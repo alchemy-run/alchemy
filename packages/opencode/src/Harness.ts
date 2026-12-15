@@ -7,10 +7,19 @@ import {
   type Evaluator,
 } from "@alchemy.run/ai/CodeMode";
 import type { DeclaredNamespace, DeclaredTool, JsonSchema } from "@alchemy.run/ai/Declarations";
+import type {
+  HistoryOptions,
+  QueuedMessage,
+  SessionEntry,
+  SessionEvent,
+  SessionPage,
+  SessionState,
+} from "@alchemy.run/ai/Harness";
+import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
+import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
-import { Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
-import type { AnySkill } from "@alchemy.run/ai/Skill";
+import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
 import {
   callTool,
   parametersJsonSchema,
@@ -29,14 +38,32 @@ import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { LanguageModel, McpClient, Tool as AiToolSchema } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { NotOnHarness, OpenCodeError } from "./Errors.ts";
-import { chatResponse, complete, type ChatRequest } from "./internal/chat.ts";
+import {
+  chatResponse,
+  chatStream,
+  complete,
+  type ChatDelta,
+  type ChatRequest,
+} from "./internal/chat.ts";
+import {
+  inFlight,
+  logReader,
+  NOTHING,
+  says,
+  throttled,
+  WRITING,
+  type Flight,
+  type LogEvent,
+} from "./Live.ts";
 import { Storage, type Host } from "./Storage.ts";
 import {
   ENGINE,
@@ -53,7 +80,6 @@ import {
 export interface HarnessOptions<
   Models extends ReadonlyArray<AnyModel>,
   Tools extends ReadonlyArray<Listed>,
-  Skills extends ReadonlyArray<AnySkill> = readonly [],
 > {
   /**
    * What OpenCode calls this harness: the provider its models belong to,
@@ -74,8 +100,6 @@ export interface HarnessOptions<
    * writes; the others are direct calls.
    */
   readonly tools?: Tools;
-  /** Skills every session can load when a task calls for one. */
-  readonly skills?: Skills;
   /**
    * The directory sessions work in: where a tool's `AI.Sandbox` runs
    * commands and resolves relative paths, and the directory OpenCode files
@@ -85,7 +109,24 @@ export interface HarnessOptions<
   readonly cwd?: string;
   /** OpenCode's own configuration (`opencode.json`), merged under what the harness sets. */
   readonly config?: Readonly<Record<string, unknown>>;
+  /**
+   * What each session acts as, by its name: what a model's middleware is
+   * answered with on each round.
+   *
+   * @internal
+   */
+  readonly acting?: (session: string) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
+  /**
+   * What the sandboxes of sessions are given, by the start of the session's
+   * name. `OpenCode.HarnessLive` sets it from the bindings each process
+   * mentions.
+   * @internal
+   */
+  readonly grants?: ReadonlyArray<SessionGrants>;
 }
+
+/** The header a model request carries its session's name under, from OpenCode to this harness. */
+const SESSION_HEADER = "x-alchemy-session";
 
 /** What a prompt runs with. Unset fields keep the session's, then the harness's. */
 export interface PromptOptions {
@@ -106,6 +147,12 @@ export interface PromptOptions {
    * for the original and gets its answer.
    */
   readonly requestId?: string;
+  /**
+   * What a busy session does with the prompt: `queue` runs it after the
+   * turn that is running, `steer` gives it to that turn at its next step.
+   * @default "queue"
+   */
+  readonly delivery?: "queue" | "steer";
 }
 
 /**
@@ -161,6 +208,14 @@ export interface Session {
   readonly sandboxKey: string;
   /** OpenCode's id for the session. */
   readonly id: Effect.Effect<string, OpenCodeError, RuntimeContext>;
+  /** Whether OpenCode has this session. */
+  readonly exists: Effect.Effect<boolean, OpenCodeError, RuntimeContext>;
+  /**
+   * Make the session if OpenCode does not have it, on `model` or the
+   * harness's first, without giving it a prompt. Gives the name its tool
+   * calls carry as `AI.ToolCall`'s `conversationId`.
+   */
+  readonly open: (model?: AnyModel) => Effect.Effect<string, OpenCodeError, RuntimeContext>;
   /** Send a prompt and wait for the answer, through every tool call it takes. */
   readonly prompt: (
     text: string,
@@ -175,6 +230,24 @@ export interface Session {
     text: string,
     options?: PromptOptions,
   ) => Effect.Effect<void, OpenCodeError | NotOnHarness, RuntimeContext>;
+  /** Take back a prompt that is still in the session's inbox. */
+  readonly withdraw: (id: string) => Effect.Effect<void, OpenCodeError, RuntimeContext>;
+  /**
+   * Whether the session is working and what is in its inbox, then every
+   * transcript item after `after`, then what happens next.
+   */
+  readonly events: (options?: {
+    readonly after?: number;
+  }) => Stream.Stream<SessionEvent, OpenCodeError, RuntimeContext>;
+  /**
+   * Where the session stands now: whether it is working, what is queued,
+   * the tools that are running, and how its newest turn ended.
+   */
+  readonly state: Effect.Effect<SessionState, OpenCodeError, RuntimeContext>;
+  /** A page of the transcript, numbered as `events` numbers it. */
+  readonly history: (
+    options?: HistoryOptions,
+  ) => Effect.Effect<SessionPage, OpenCodeError, RuntimeContext>;
   /** Return once the session has nothing left to run. */
   readonly wait: Effect.Effect<void, OpenCodeError, RuntimeContext>;
   /** Stop the prompt that is running. */
@@ -192,15 +265,25 @@ export interface Session {
    * tool call starts one again, empty. The session keeps its transcript.
    */
   readonly removeSandbox: Effect.Effect<void, OpenCodeError, RuntimeContext>;
+  /**
+   * Delete the session and everything OpenCode stored for it. What is in
+   * its inbox is withdrawn and the prompt that is running stopped; its
+   * sandbox is removed; then OpenCode removes the session with its
+   * transcript, and its name is free again. Does nothing when there is no
+   * session with the name.
+   */
+  readonly delete: Effect.Effect<void, OpenCodeError, RuntimeContext>;
 }
 
-/** A harness: sessions, and the models, tools and skills they may use. */
+/** A harness: sessions, and the models and tools they may use. */
 export interface Harness {
   /**
    * The session with this name. Nothing runs until it is used. `defaults`
    * are what its prompts run with unless they say otherwise.
    */
   readonly session: (name: string, defaults?: PromptOptions) => Session;
+  /** What the model calls a tool here: OpenCode's own name for its tools, `<name>_<tool>` for yours. */
+  readonly toolName: (tool: ToolRef) => string;
   /**
    * Call OpenCode's own client, for what this view doesn't cover. Starts
    * OpenCode in this instance when it is not running.
@@ -310,6 +393,9 @@ interface Built {
   /** How programs are written, when the harness runs them itself. */
   readonly convention?: Convention;
 }
+
+/** How long a prompt waits for the instance to be reading its session's log. */
+const WATCH_READY = Duration.seconds(5);
 
 /** How long OpenCode stays open after its last call with nothing running. */
 const IDLE_CLOSE = Duration.seconds(30);
@@ -423,9 +509,8 @@ interface Resolved {
 export const Harness = <
   const Models extends ReadonlyArray<AnyModel>,
   const Tools extends ReadonlyArray<Listed> = readonly [],
-  const Skills extends ReadonlyArray<AnySkill> = readonly [],
 >(
-  options: HarnessOptions<Models, Tools, Skills>,
+  options: HarnessOptions<Models, Tools>,
 ): Effect.Effect<
   Harness,
   never,
@@ -528,7 +613,6 @@ export const Harness = <
           ({ client }) => ({ server, client }),
         ),
     );
-    const skills = options.skills ?? [];
     const captured = yield* Effect.context<never>();
 
     /** What the model may call a tool of ours. */
@@ -767,26 +851,30 @@ export const Harness = <
       const cwd = options.cwd;
       const at = (path: string) =>
         cwd === undefined || path.startsWith("/") ? path : `${cwd.replace(/\/+$/, "")}/${path}`;
-      return {
-        exec: (command, execOptions) =>
-          Effect.flatMap(open, (sandbox) =>
-            sandbox.exec(command, {
-              ...(cwd === undefined ? {} : { cwd }),
-              ...execOptions,
-            }),
-          ),
-        readFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readFile(at(path))),
-        readTextFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readTextFile(at(path))),
-        writeFile: (path, content) =>
-          Effect.flatMap(open, (sandbox) => sandbox.writeFile(at(path), content)),
-      };
+      // Every command runs with what the session's process was granted.
+      return granting(
+        {
+          exec: (command, execOptions) =>
+            Effect.flatMap(open, (sandbox) =>
+              sandbox.exec(command, {
+                ...(cwd === undefined ? {} : { cwd }),
+                ...execOptions,
+              }),
+            ),
+          readFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readFile(at(path))),
+          readTextFile: (path) => Effect.flatMap(open, (sandbox) => sandbox.readTextFile(at(path))),
+          writeFile: (path, content) =>
+            Effect.flatMap(open, (sandbox) => sandbox.writeFile(at(path), content)),
+        },
+        grantsOf(options.grants ?? [], session),
+      );
     };
 
     /** OpenCode's id for each session, and the session each id is. */
     const sessionIds = new Map<string, Promise<string>>();
     const namesById = new Map<string, string>();
 
-    /** Our tools, skills and models, as the plugin OpenCode loads them from. */
+    /** Our tools and models, as the plugin OpenCode loads them from. */
     const pluginOf = (state: Built, client: () => Promise<Host>): Plugin.Plugin => ({
       id: `alchemy.${name}`,
       setup: async (ctx) => {
@@ -815,6 +903,12 @@ export const Harness = <
           namesById.set(sessionID, session);
           return session;
         };
+        // A model with middleware is told which session each request is for.
+        if (models.some(({ model }) => model.middleware.length > 0)) {
+          await ctx.session.hook("model.request", async (request) => {
+            request.headers[SESSION_HEADER] = await sessionOf(request.sessionID);
+          });
+        }
         const tools = await ctx.tool.transform((editor) => {
           for (const [server, listed] of Object.entries(state.servers)) {
             for (const tool of listed) {
@@ -856,19 +950,7 @@ export const Harness = <
             }
           }
         });
-        const loaded = await ctx.skill.transform((editor) => {
-          for (const skill of skills) {
-            editor.add({
-              id: skill.skillName,
-              name: skill.skillName,
-              description: skill.skill.description,
-              path: `${directory}/.alchemy/skills/${skill.skillName}/SKILL.md`,
-              content: skill.skill.instructions,
-            } as never);
-          }
-        });
         return async () => {
-          await loaded.dispose();
           await tools.dispose();
         };
       },
@@ -888,14 +970,30 @@ export const Harness = <
             { status: 404 },
           );
         }
-        const reply = await Effect.runPromiseWith(base!)(
-          complete(model, body).pipe(
-            Effect.map((reply) => ({ reply })),
-            Effect.catchCause((cause) =>
-              Effect.succeed({ error: messageOf(cause.pipe(Cause.squash)) }),
+        const guarded = models.find((each) => each.model.modelName === body.model);
+        const session = request.headers.get(SESSION_HEADER);
+        const acting = options.acting;
+        // A round runs through its model's middleware, as its session acts.
+        const answer = (onDelta?: (delta: ChatDelta) => void) =>
+          Effect.runPromiseWith(base!)(
+            (guarded === undefined || guarded.model.middleware.length === 0
+              ? complete(model, body, onDelta)
+              : Effect.flatMap(
+                  session === null || acting === undefined
+                    ? Effect.succeed(undefined)
+                    : Effect.orDie(acting(session)),
+                  (as) => guarded.service.round(as)(complete(model, body, onDelta)),
+                )
+            ).pipe(
+              Effect.map((reply) => ({ reply })),
+              Effect.catchCause((cause) =>
+                Effect.succeed({ error: messageOf(cause.pipe(Cause.squash)) }),
+              ),
             ),
-          ),
-        );
+          );
+        // OpenCode asks for a stream: it is given the answer as the model writes it.
+        if (body.stream === true) return chatStream(body, answer);
+        const reply = await answer();
         return "error" in reply
           ? Response.json(
               { error: { message: reply.error, type: "server_error" } },
@@ -926,15 +1024,15 @@ export const Harness = <
                   name,
                   options: { baseURL: `https://${MODEL_HOST}/v1`, apiKey: name },
                   models: Object.fromEntries(
-                    models.map(({ model }) => [
+                    models.map(({ model, service }) => [
                       model.modelName,
                       {
                         name: model.modelName,
                         tool_call: true,
-                        attachment: model.options.images === true,
+                        attachment: service.options.images === true,
                         limit: {
-                          context: model.options.contextWindow ?? 128_000,
-                          output: model.options.maxTokens ?? 8192,
+                          context: service.options.contextWindow ?? 128_000,
+                          output: service.options.maxTokens ?? 8192,
                         },
                       },
                     ]),
@@ -1012,6 +1110,10 @@ export const Harness = <
           ? Effect.void
           : wake.schedule(sessionID, { payload: sessionID, after: 0 }).pipe(Effect.ignore),
       );
+    // Set once the log can be read: it is defined below, after the client.
+    const reading = {
+      current: (_sessionID: string): Effect.Effect<void, never, RuntimeContext> => Effect.never,
+    };
     const callbacks = storage.callbacks;
     if (storage.evictable && callbacks !== undefined) {
       const setup = yield* Effect.serviceOption(InstanceSetup);
@@ -1042,8 +1144,11 @@ export const Harness = <
                   after: Duration.sum(WAKE_SLICE, Duration.seconds(10)),
                 });
                 if ((yield* active).has(sessionID)) {
+                  // While it waits, it reads what the session writes, for a
+                  // caller that asks where the session stands.
                   yield* use((client) => client.experimental.session.wait({ sessionID })).pipe(
                     Effect.timeoutOption(WAKE_SLICE),
+                    Effect.raceFirst(reading.current(sessionID)),
                   );
                 }
                 if ((yield* active).has(sessionID)) {
@@ -1059,6 +1164,8 @@ export const Harness = <
       }
     }
 
+    /** Sessions this instance created and has not yet given a model. */
+    const fresh = new Set<string>();
     const sessionIdOf = (session: string) =>
       use((client) => {
         let id = sessionIds.get(session);
@@ -1076,6 +1183,7 @@ export const Harness = <
                 title: sessionTitle(session),
                 location: { directory },
               });
+              fresh.add(sessionID);
             }
             namesById.set(sessionID, session);
             return sessionID;
@@ -1169,7 +1277,6 @@ export const Harness = <
           programmed = [...new Set(programs.flatMap((entry) => entry.names))];
           on.add(nameOf(name, CODEMODE_TOOL));
         }
-        if (skills.length > 0) on.add("skill");
         // What the model is told about programs: the tools one may call.
         const section =
           programmed.length === 0 || state.convention === undefined
@@ -1225,6 +1332,257 @@ export const Harness = <
 
     /** One prompt at a time per session: a second waits for the first. */
     const locks = new Map<string, Semaphore.Semaphore>();
+    /** One event of a session's log, as OpenCode stores it. */
+    const contentText = (content: unknown): string =>
+      Array.isArray(content)
+        ? content
+            .flatMap((part: { readonly type?: string; readonly text?: string }) =>
+              part.type === "text" && part.text !== undefined ? [part.text] : [],
+            )
+            .join("")
+        : "";
+    /**
+     * Reads a session's log into transcript items. It is given every event
+     * from the first, since a tool's name and a prompt's text are in
+     * earlier events than the one that places them.
+     */
+    const folder = () => {
+      const names = new Map<string, string>();
+      const texts = new Map<string, string>();
+      return (
+        event: LogEvent,
+      ): { readonly entry?: SessionEntry; readonly status?: true } | undefined => {
+        const seq = event.durable?.seq ?? 0;
+        const data = event.data ?? {};
+        switch (event.type) {
+          case "session.inbox.enqueued":
+            if (data.item?.type === "user") texts.set(data.inboxID, data.item.payload?.text ?? "");
+            return { status: true };
+          case "session.inbox.cancelled":
+          case "session.inbox.delivery.changed":
+          case "session.execution.started":
+          case "session.execution.succeeded":
+          case "session.execution.failed":
+          case "session.execution.interrupted":
+            return { status: true };
+          case "session.inbox.delivered": {
+            const text = texts.get(data.inboxID);
+            return text === undefined
+              ? { status: true }
+              : { status: true, entry: { seq, item: { type: "user", text } } };
+          }
+          case "session.tool.input.started":
+            names.set(data.id, data.name);
+            return undefined;
+          case "session.tool.called":
+            return {
+              entry: {
+                seq,
+                item: {
+                  type: "assistant",
+                  text: "",
+                  toolCalls: [{ id: data.id, name: names.get(data.id) ?? "", input: data.input }],
+                },
+              },
+            };
+          case "session.tool.success":
+            return {
+              entry: {
+                seq,
+                item: {
+                  type: "tool",
+                  callId: data.id,
+                  name: names.get(data.id) ?? "",
+                  output: contentText(data.content),
+                  isError: false,
+                },
+              },
+            };
+          case "session.tool.failed":
+            return {
+              entry: {
+                seq,
+                item: {
+                  type: "tool",
+                  callId: data.id,
+                  name: names.get(data.id) ?? "",
+                  output: contentText(data.content) || String(data.error?.message ?? ""),
+                  isError: true,
+                },
+              },
+            };
+          case "session.text.ended":
+            return {
+              entry: { seq, item: { type: "assistant", text: data.text ?? "", toolCalls: [] } },
+            };
+          default:
+            return undefined;
+        }
+      };
+    };
+    /** Whether OpenCode is working on a session, and what is in its inbox. */
+    const statusOf = (sessionID: string) =>
+      use(async (client): Promise<Extract<SessionEvent, { type: "status" }>> => {
+        const [working, inbox] = await Promise.all([
+          client.session.active(),
+          client.session.inbox.list({ sessionID }),
+        ]);
+        return {
+          type: "status",
+          status: sessionID in working ? "working" : "idle",
+          queued: inbox.flatMap((item): ReadonlyArray<QueuedMessage> =>
+            item.type === "user"
+              ? [{ id: item.id, text: item.payload.text, delivery: item.delivery }]
+              : [],
+          ),
+        };
+      }, "status");
+    /** Every transcript item the session has stored. */
+    const stored = (sessionID: string) =>
+      use(async (client) => {
+        const fold = folder();
+        const entries: Array<SessionEntry> = [];
+        for await (const event of client.experimental.session.log({ sessionID })) {
+          const entry = fold(event as LogEvent)?.entry;
+          if (entry !== undefined) entries.push(entry);
+        }
+        return entries;
+      }, "log");
+    /**
+     * Where the session stands, from OpenCode and the log it has stored: the
+     * tools that are running and how its newest turn ended. What the
+     * model is writing is not stored, so only `events` reports it.
+     */
+    /** The context window of a model, by its name. */
+    const sizeOf = (model: string) => {
+      const listed = models.find((each) => each.model.modelName === model);
+      return listed === undefined ? undefined : (listed.service.options.contextWindow ?? 128_000);
+    };
+    /** What the session's stored log leaves in flight. */
+    const flownOf = (sessionID: string) =>
+      use(async (client) => {
+        const flight = inFlight(sizeOf);
+        let flown = NOTHING;
+        for await (const event of client.experimental.session.log({ sessionID })) {
+          flown = flight(event as LogEvent);
+        }
+        return flown;
+      }, "log");
+    /**
+     * What each working session has in flight, as the instance reads it
+     * while the session runs: what the model is writing is in no stored log.
+     */
+    const watched = new Map<string, Flight>();
+    /**
+     * The session's log as it grows, and beside it what its model is
+     * writing, which OpenCode says on its event bus and stores none of.
+     */
+    const followed = (client: Host, sessionID: string) =>
+      Stream.merge(
+        Stream.fromAsyncIterable(
+          client.experimental.session.log({ sessionID, follow: true }),
+          (cause) => failureOf("log", cause),
+        ).pipe(Stream.map((event) => ({ event: event as LogEvent, written: false }))),
+        Stream.fromAsyncIterable(
+          client.event.subscribe({ types: WRITING as ReadonlyArray<never> }),
+          (cause) => failureOf("events", cause),
+        ).pipe(
+          Stream.map((event) => ({ event: event as unknown as LogEvent, written: true })),
+          Stream.filter(({ event }) => event.data?.sessionID === sessionID),
+        ),
+      );
+    /** The sessions whose log the instance is reading. */
+    const watching = new Set<string>();
+    /**
+     * Read the session's log, keeping what is in flight for `stateOf`, until
+     * the turn that runs ends. `reading` is done once it reads what is
+     * written from then on. One read per session: a second ends at once.
+     */
+    const watch = (sessionID: string, reading?: Deferred.Deferred<void>) =>
+      Effect.gen(function* () {
+        if (watching.has(sessionID)) return;
+        watching.add(sessionID);
+        const client = yield* open;
+        const flight = inFlight(sizeOf);
+        let synced = false;
+        let flown = NOTHING;
+        yield* followed(client, sessionID).pipe(
+          Stream.mapEffect(({ event, written }) =>
+            Effect.gen(function* () {
+              const type = event.type;
+              if (written || !WRITING.includes(type)) flown = flight(event);
+              if (type === "log.synced") {
+                synced = true;
+                if (reading !== undefined) yield* Deferred.succeed(reading, undefined);
+              }
+              if (synced) watched.set(sessionID, flown);
+              // What ends the turn, read as it happens and not from storage.
+              return synced && flown.stopped !== undefined && type !== "log.synced";
+            }),
+          ),
+          Stream.takeUntil((ended) => ended),
+          Stream.runDrain,
+        );
+      }).pipe(
+        Effect.ignore,
+        Effect.ensuring(
+          Effect.suspend(() => {
+            watching.delete(sessionID);
+            watched.delete(sessionID);
+            return reading === undefined ? Effect.void : Deferred.succeed(reading, undefined);
+          }),
+        ),
+      );
+    /**
+     * Where the session stands, from OpenCode and its log: the tools that are
+     * running and how its newest turn ended, from what is stored, and what
+     * the model is writing, where the instance is reading the session's log.
+     */
+    const stateOf = (sessionID: string) =>
+      Effect.gen(function* () {
+        const { type: _, ...status } = yield* statusOf(sessionID);
+        const flown =
+          (status.status === "working" ? watched.get(sessionID) : undefined) ??
+          (yield* flownOf(sessionID));
+        return {
+          ...status,
+          ...(status.status === "idle" ? flown.stopped : {}),
+          ...(flown.usage === undefined ? {} : { usage: flown.usage }),
+          ...(status.status === "working" && says(flown.live) ? { live: flown.live } : {}),
+        } satisfies SessionState;
+      });
+    reading.current = watch;
+    const eventsOf = (sessionID: string, after: number) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          // The host stays open for as long as the log is read.
+          const client = yield* Effect.acquireRelease(
+            Effect.andThen(
+              Effect.sync(() => host.inFlight++),
+              open,
+            ),
+            () => Effect.sync(() => host.inFlight--),
+          );
+          const reader = logReader({
+            after,
+            fold: folder(),
+            status: statusOf(sessionID),
+            sizeOf,
+            standing: yield* flownOf(sessionID),
+          });
+          return Stream.concat(
+            Stream.fromIterableEffect(reader.first),
+            followed(client, sessionID).pipe(
+              Stream.mapEffect(({ event, written }) =>
+                written ? Effect.succeed(reader.written(event)) : reader.on(event),
+              ),
+              Stream.flatMap((events) => Stream.fromIterable(events)),
+              throttled,
+            ),
+          );
+        }),
+      );
+
     const lockOf = (session: string) => {
       let lock = locks.get(session);
       if (lock === undefined) {
@@ -1262,11 +1620,15 @@ export const Harness = <
           }
           const { rules, section } = yield* permissions(chosen.tools);
           const sessionID = yield* sessionIdOf(sessionName);
-          // A prompt runs with what the session has: set what this one asks for.
-          const model = { id: (chosen.model ?? models[0]!.model).modelName, providerID: name };
-          yield* apply(sessionID, "model", model, (client) =>
-            client.session.switchModel({ sessionID, model }),
-          );
+          // A prompt runs with what the session has: set what this one asks
+          // for. A session keeps its model until a prompt names another.
+          if (chosen.model !== undefined || fresh.has(sessionID)) {
+            const model = { id: (chosen.model ?? models[0]!.model).modelName, providerID: name };
+            yield* apply(sessionID, "model", model, (client) =>
+              client.session.switchModel({ sessionID, model }),
+            );
+            fresh.delete(sessionID);
+          }
           const agent = chosen.agent ?? "build";
           yield* apply(sessionID, "agent", agent, (client) =>
             client.session.switchAgent({ sessionID, agent }),
@@ -1296,9 +1658,20 @@ export const Harness = <
               (yield* transcript(sessionID)).some((message) => message.id === messageID));
           // The alarm is armed first: an eviction right after the prompt is stored still wakes.
           yield* armWake(sessionID);
+          // The log is read from before the prompt is given, so a caller that
+          // asks where the session stands gets the answer from its first word.
+          const reading = yield* Deferred.make<void>();
+          yield* Effect.forkDetach(watch(sessionID, reading));
+          yield* Deferred.await(reading).pipe(Effect.timeoutOption(WATCH_READY));
           if (!known) {
             yield* use(
-              (client) => client.session.prompt({ sessionID, id: messageID, text }),
+              (client) =>
+                client.session.prompt({
+                  sessionID,
+                  id: messageID,
+                  text,
+                  ...(chosen.delivery === undefined ? {} : { delivery: chosen.delivery }),
+                }),
               "prompt",
             );
           }
@@ -1327,9 +1700,56 @@ export const Harness = <
         name: sessionName,
         sandboxKey: sandboxKey(instanceId, sessionName),
         id: sessionIdOf(sessionName),
+        exists: use(
+          (client) =>
+            client.session.get({ sessionID: sessionIdFor(sessionName) }).then(
+              () => true,
+              () => false,
+            ),
+          "session",
+        ),
+        open: (model) =>
+          Effect.gen(function* () {
+            const sessionID = yield* sessionIdOf(sessionName);
+            if (fresh.has(sessionID)) {
+              const chosen = { id: (model ?? models[0]!.model).modelName, providerID: name };
+              yield* apply(sessionID, "model", chosen, (client) =>
+                client.session.switchModel({ sessionID, model: chosen }),
+              );
+              fresh.delete(sessionID);
+            }
+            return sessionName;
+          }),
         prompt: (text, promptOptions = {}) => run(text, { ...defaults, ...promptOptions }, true),
         submit: (text, promptOptions = {}) =>
           Effect.asVoid(run(text, { ...defaults, ...promptOptions }, false)),
+        withdraw: (id) =>
+          Effect.flatMap(sessionIdOf(sessionName), (sessionID) =>
+            use((client) => client.session.inbox.cancel({ sessionID, inboxID: id }), "withdraw"),
+          ),
+        events: (eventOptions) =>
+          Stream.unwrap(
+            Effect.map(sessionIdOf(sessionName), (sessionID) =>
+              eventsOf(sessionID, eventOptions?.after ?? 0),
+            ),
+          ),
+        state: Effect.flatMap(sessionIdOf(sessionName), stateOf).pipe(Effect.ensuring(closeSoon)),
+        history: (historyOptions = {}) =>
+          Effect.gen(function* () {
+            const entries = yield* stored(yield* sessionIdOf(sessionName));
+            const take = historyOptions.take ?? 50;
+            const after = historyOptions.after;
+            const ordered =
+              historyOptions.order === "desc"
+                ? entries.filter((entry) => after === undefined || entry.seq < after).reverse()
+                : entries.filter((entry) => after === undefined || entry.seq > after);
+            const items = ordered.slice(0, take);
+            const lastItem = items.at(-1);
+            return {
+              items,
+              ...(ordered.length > take && lastItem !== undefined ? { next: lastItem.seq } : {}),
+            };
+          }).pipe(Effect.ensuring(closeSoon)),
         wait: Effect.flatMap(sessionIdOf(sessionName), (sessionID) =>
           use((client) => client.experimental.session.wait({ sessionID }), "wait"),
         ).pipe(Effect.ensuring(closeSoon)),
@@ -1341,10 +1761,52 @@ export const Harness = <
         ),
         suspendSandbox: onSandbox(sessionName, (sandboxes, key) => sandboxes.suspend(key)),
         removeSandbox: onSandbox(sessionName, (sandboxes, key) => sandboxes.remove(key)),
+        delete: Effect.gen(function* () {
+          const sessionID = sessionIdFor(sessionName);
+          const exists = yield* use(
+            (client) =>
+              client.session.get({ sessionID }).then(
+                () => true,
+                () => false,
+              ),
+            "session",
+          );
+          if (!exists) return;
+          // Stopped before the lock is asked for: a prompt that is waiting for its answer holds it.
+          const inbox = yield* use((client) => client.session.inbox.list({ sessionID }), "inbox");
+          yield* Effect.forEach(
+            inbox,
+            (item) =>
+              use(
+                (client) => client.session.inbox.cancel({ sessionID, inboxID: item.id }),
+                "withdraw",
+              ),
+            { discard: true },
+          );
+          yield* use((client) => client.session.interrupt({ sessionID }), "interrupt");
+          yield* Effect.gen(function* () {
+            yield* use((client) => client.experimental.session.wait({ sessionID }), "wait");
+            yield* onSandbox(sessionName, (sandboxes, key) => sandboxes.remove(key));
+            yield* use((client) => client.session.remove({ sessionID }), "remove");
+            // What this instance remembers of the session goes with it.
+            sessionIds.delete(sessionName);
+            namesById.delete(sessionID);
+            fresh.delete(sessionID);
+            for (const key of applied.keys()) {
+              if (key.startsWith(`${sessionID}:`)) applied.delete(key);
+            }
+            if (wake !== undefined) yield* Effect.ignore(wake.cancel(sessionID));
+          }).pipe(lockOf(sessionName).withPermits(1));
+        }).pipe(Effect.ensuring(closeSoon)),
       };
     };
 
-    return { session, use } satisfies Harness;
+    const toolName = (tool: ToolRef): string =>
+      isBuiltin(tool)
+        ? tool.toolName
+        : ((isToolTag(tool) ? nativeOf.get(tool.key) : undefined) ?? nameOf(name, tool.toolName));
+
+    return { session, toolName, use } satisfies Harness;
     // Models, tools and servers are read by tag, so their requirements are stated by the signature.
   }) as unknown as Effect.Effect<
     Harness,

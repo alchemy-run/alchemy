@@ -228,6 +228,55 @@ test.provider(
   { tags, timeout: 300_000 },
 );
 
+// Two Web Functions bound to each other's URL form a dependency cycle. On a
+// fresh stage each precreates a stub with its endpoint, so the other can
+// bind its URL before either reconciles (#4081).
+test.provider(
+  "two web functions bound to each other's URL deploy on a fresh stage",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { api, web } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const api = yield* AWS.Lambda.WebFunction("CycleApi", {
+            main: asyncServerMain,
+            authType: "ApplicationManaged",
+            // A canary has no stable revision to keep on the stub.
+            canary: { weight: 10 },
+          });
+          const web = yield* AWS.Lambda.WebFunction("CycleWeb", {
+            main: asyncServerMain,
+            authType: "ApplicationManaged",
+          });
+          yield* web.bind`ApiUrl`({ env: { GREETING: api.url } });
+          yield* api.bind`WebUrl`({ env: { GREETING: web.url } });
+          return { api, web };
+        }),
+      );
+
+      // Each serves its peer's URL, the URL it was deployed at.
+      expect(yield* getTextUntil(api.url, (body) => body === `greeting=${web.url}`)).toBe(
+        `greeting=${web.url}`,
+      );
+      expect(yield* getTextUntil(web.url, (body) => body === `greeting=${api.url}`)).toBe(
+        `greeting=${api.url}`,
+      );
+
+      // All traffic is on the real revision; nothing stays on the stub.
+      for (const fn of [api, web]) {
+        expect((yield* getEndpoint(fn.functionName)).revisionWeights).toEqual([
+          { revisionId: fn.revisionId, weight: 100 },
+        ]);
+      }
+
+      yield* stack.destroy();
+      yield* expectFunctionDeleted(api.functionName, api.roleName);
+      yield* expectFunctionDeleted(web.functionName, web.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags, timeout: 300_000 },
+);
+
 /** Sorted so a two-revision split compares regardless of order. */
 const sortedWeights = (weights: readonly { revisionId: string; weight: number }[]) =>
   [...weights].sort((a, b) => a.revisionId.localeCompare(b.revisionId));
@@ -391,6 +440,55 @@ test.provider(
       yield* expectFunctionDeleted(fn.functionName, fn.roleName);
     }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
   { tags, timeout: 240_000 },
+);
+
+/** Retention in days of both of a Web Function's log groups. */
+const logRetention = (functionName: string) =>
+  Logs.describeLogGroups({ logGroupNamePrefix: `/aws/lambda/web/${functionName}` }).pipe(
+    Effect.map((result) =>
+      Object.fromEntries(
+        (result.logGroups ?? []).map((group) => [group.logGroupName, group.retentionInDays]),
+      ),
+    ),
+  );
+
+test.provider(
+  "logging.retention applies to both log groups and updates in place",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (retention: Duration.Input | "forever") =>
+        stack.deploy(
+          AWS.Lambda.WebFunction("Retention", {
+            main: asyncServerMain,
+            authType: "ApplicationManaged",
+            logging: { retention },
+          }),
+        );
+
+      const fn = yield* deploy("2 weeks");
+      const groups = (days: number | undefined) => ({
+        [`/aws/lambda/web/${fn.functionName}`]: days,
+        [`/aws/lambda/web/${fn.functionName}.local`]: days,
+      });
+      expect(fn.logRetentionInDays).toBe(14);
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(14));
+
+      // Rounded up to the next retention CloudWatch allows.
+      const updated = yield* deploy("20 days");
+      expect(updated.functionArn).toBe(fn.functionArn);
+      expect(updated.logRetentionInDays).toBe(30);
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(30));
+
+      const forever = yield* deploy("forever");
+      expect(forever.logRetentionInDays).toBeUndefined();
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(undefined));
+
+      yield* stack.destroy();
+      yield* expectFunctionDeleted(fn.functionName, fn.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: [...tags, "provider:aws:logs"], timeout: 300_000 },
 );
 
 test.provider(

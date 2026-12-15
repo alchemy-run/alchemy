@@ -269,9 +269,13 @@ describe(
         const polled = yield* execution.poll(executionId);
         expect(Option.isSome(polled) && polled.value._tag).toBe("Complete");
         const exit = (polled as Option.Some<Workflow.Complete<string, Refused>>).value.exit;
+        // The run failed, then its compensation died: the cause keeps both, and
+        // the dead compensation is how the run ended.
         expect(Exit.isFailure(exit) && exit.cause.reasons.map((reason) => reason._tag)).toEqual([
+          "Fail",
           "Die",
         ]);
+        expect(Workflows.statusOf(exit)._tag).toBe("Died");
         expect(yield* execution.pendingRun).toBeUndefined();
         expect(execution.compensations).toEqual(["f"]);
       }).pipe(Effect.provide(RuntimeContext.phantom)),

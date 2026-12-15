@@ -16,7 +16,8 @@ import * as Schema from "effect/Schema";
 import type * as Aggregate from "./Aggregate.ts";
 import type * as Compaction from "./Compaction.ts";
 import type * as Decision from "./Decision.ts";
-import type { Verdict } from "./Prove/internal/Check.ts";
+import type { Counterexample, Death, Verdict } from "./Prove/internal/Check.ts";
+import * as Check from "./Prove/internal/Check.ts";
 import * as History from "./Prove/internal/History.ts";
 import * as Induction from "./Prove/internal/Induction.ts";
 import * as Interpreter from "./Prove/internal/Interpreter.ts";
@@ -28,7 +29,7 @@ import * as Symbolic from "./Prove/internal/Symbolic.ts";
 import * as Value from "./Prove/internal/Value.ts";
 import type * as Rewrite from "./Rewrite.ts";
 
-export type { Counterexample, Verdict } from "./Prove/internal/Check.ts";
+export type { Counterexample, Death, Verdict } from "./Prove/internal/Check.ts";
 export type { Suggestion } from "./Prove/internal/Suggest.ts";
 export type { Reading } from "./Prove/internal/Source.ts";
 
@@ -79,6 +80,19 @@ export interface DecisionReport {
    */
   readonly accepted: boolean | undefined;
   /**
+   * Inputs on which `decide` dies, the real one as the prover read it to: a
+   * schema's class it builds refuses a field, or it throws. Every state is
+   * what it was, so the rules stand.
+   */
+  readonly dies: Death | undefined;
+  /**
+   * How far the prover's reading was held against the real code: on inputs
+   * picked for each path through the decision, the real `decide` and each
+   * instance's `evolve` were run. `differs` names each path where they did
+   * something else.
+   */
+  readonly agreement: Agreement;
+  /**
    * Every rule the decision must keep: the invariants and transitions of the
    * aggregates it reads, named `Account.NeverOverdrawn`, then its own
    * transitions.
@@ -94,6 +108,21 @@ export interface DecisionReport {
   readonly unkept: ReadonlyArray<string>;
   /** What the proof takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
+}
+
+/** How far a report's reading was held against the real code. */
+export interface Agreement {
+  /** The paths inputs were picked and run for. */
+  readonly compared: number;
+  /** The paths inputs take that could not be run on the real code. */
+  readonly uncompared: number;
+  /**
+   * How many of those take the items of a hash set or a hash map in an
+   * order the real one did not give for the items picked. The prover reads
+   * every order, and the order the real one gives is compared on its own path.
+   */
+  readonly unordered: number;
+  readonly differs: ReadonlyArray<string>;
 }
 
 /** The prover could not start: a file did not load, or the solver is missing. */
@@ -119,6 +148,12 @@ export interface Report {
      * another only when every command keeps the state there.
      */
     readonly schema: Verdict;
+    /**
+     * Inputs on which the command's handler dies, the real one as the prover
+     * read it to: a schema's class it builds refuses a field, or it throws.
+     * The state is what it was, so the invariants stand.
+     */
+    readonly dies: Death | undefined;
     /**
      * Whether some state lets the command record an event. `false` when none
      * does: the command is proved to keep every invariant only because it
@@ -177,13 +212,7 @@ export interface Report {
    * picked for each path through a command, the real `decide` and `evolve`
    * were run. `differs` names each path where they did something else.
    */
-  readonly agreement: {
-    /** The paths inputs were picked and run for. */
-    readonly compared: number;
-    /** The paths inputs take that could not be run on the real code. */
-    readonly uncompared: number;
-    readonly differs: ReadonlyArray<string>;
-  };
+  readonly agreement: Agreement;
   /** What the proof takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
 }
@@ -195,6 +224,7 @@ export const ATOMIC =
 const ASSUMPTIONS = [
   "whole numbers are exact: a number stays within ±2^53, and a bigint has no limit",
   "a duration an input holds is a whole number of milliseconds",
+  "code between two waits takes no time: a time limit never stops a computation that does not wait",
   "an event or rejection whose fields fail its schema crashes the command, and nothing is committed",
 ];
 
@@ -231,6 +261,7 @@ export const report = (
     >;
     const solver = yield* Smt.solver;
     const interpreter = Interpreter.make(loader, new Value.Run([]));
+    interpreter.current.feasible = Check.feasible(solver);
 
     const own = yield* Induction.rows(solver, interpreter, aggregate, definition);
     // Each decision that records on the aggregate is one more command its rules must survive.
@@ -277,6 +308,7 @@ export const report = (
         command: row.command,
         paths: row.paths,
         schema: row.fits,
+        dies: row.dies,
         accepted: row.accepted,
       })),
       invariants: yield* Effect.forEach(names, (name) =>
@@ -317,11 +349,7 @@ export const report = (
       outside: aggregate.definition.events
         .map((event) => event.tag)
         .filter((tag) => !recorded.has(tag)),
-      agreement: {
-        compared: own.reduce((sum, row) => sum + row.compared, 0),
-        uncompared: own.reduce((sum, row) => sum + row.uncompared, 0),
-        differs: own.flatMap((row) => row.differs),
-      },
+      agreement: agreementOf(rows),
       assumptions: [...ASSUMPTIONS, ...pure(loader.opaques())],
     };
     return made;
@@ -344,7 +372,7 @@ const closed = (report: Report): boolean =>
 export const proved = (report: Report): boolean =>
   closed(report) &&
   report.outside.length === 0 &&
-  report.commands.every((c) => c.accepted !== false) &&
+  report.commands.every((c) => c.accepted !== false && c.dies === undefined) &&
   report.invariants.every(
     (invariant) =>
       invariant.initial && invariant.commands.every((c) => c.verdict._tag === "Proved"),
@@ -377,22 +405,42 @@ export const invariants = (
     ),
   );
 
+/** What a counterexample starts from: the state, the command, and what the command read. */
+const inputsOf = (c: Counterexample): ReadonlyArray<readonly [string, string]> => [
+  ["state", Symbolic.show(c.state)],
+  ["command", Symbolic.show(c.command)],
+  ...c.context.map((entry) => [entry.name, Symbolic.show(entry.value)] as const),
+  ...(c.now === undefined ? [] : [["now", DateTime.formatIso(c.now)] as const]),
+];
+
+/** Where a handler dies, and what it throws, as lines of a report. */
+const died = (death: Death): ReadonlyArray<string> =>
+  table([...inputsOf(death.counterexample), ["throws", death.defect]]);
+
+/** How far a set of rows was held against the real code, summed. */
+const agreementOf = (rows: ReadonlyArray<Induction.Row>): Agreement => ({
+  compared: rows.reduce((sum, row) => sum + row.compared, 0),
+  uncompared: rows.reduce((sum, row) => sum + row.uncompared, 0),
+  unordered: rows.reduce((sum, row) => sum + row.unordered, 0),
+  differs: rows.flatMap((row) => row.differs),
+});
+
+const table = (rows: ReadonlyArray<readonly [string, string]>): ReadonlyArray<string> => {
+  const width = Math.max(...rows.map(([label]) => label.length));
+  return rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`);
+};
+
 const detail = (verdict: Verdict): ReadonlyArray<string> => {
   switch (verdict._tag) {
     case "Proved":
       return [];
     case "Violated": {
       const c = verdict.counterexample;
-      const rows: ReadonlyArray<readonly [string, string]> = [
-        ["state", Symbolic.show(c.state)],
-        ["command", Symbolic.show(c.command)],
-        ...c.context.map((entry) => [entry.name, Symbolic.show(entry.value)] as const),
-        ...(c.now === undefined ? [] : [["now", DateTime.formatIso(c.now)] as const]),
+      return table([
+        ...inputsOf(c),
         ["events", c.events.map(Symbolic.show).join(", ")],
         ["after", Symbolic.show(c.after)],
-      ];
-      const width = Math.max(...rows.map(([label]) => label.length));
-      return rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`);
+      ]);
     }
     case "NotTranslated":
       return [`${verdict.file}:${verdict.line}`, verdict.reason];
@@ -406,7 +454,7 @@ const LABEL = {
   Bounded: "proved for short lists only",
   Violated: "violated",
   Unconfirmed: "not proved",
-  NotTranslated: "not read",
+  NotTranslated: "not supported",
   Unknown: "not decided",
   Misread: "read wrongly",
 } as const;
@@ -464,6 +512,8 @@ export const render = (report: Report): string => {
     section(invariant.name, invariant.initial, invariant.commands, open, invariant.suggested);
   for (const transition of report.transitions)
     section(transition.name, undefined, transition.commands, open, transition.suggested);
+  for (const c of report.commands)
+    if (c.dies) lines.push(`✗ ${c.command} dies`, ...died(c.dies).map((line) => `    ${line}`), "");
   for (const c of report.commands.filter((c) => c.accepted === false))
     lines.push(
       `✗ ${c.command} is never accepted: no state the invariants allow lets it record an event`,
@@ -488,19 +538,36 @@ export const suggestion = (
   `${indent}  ${suggested.name}: ${suggested.source},`,
 ];
 
+/** The paths that were not run on the real code, and why, as the end of a line. */
+const unrun = (uncompared: number, unordered: number): string => {
+  const unbuilt = uncompared - unordered;
+  const why = [
+    ...(unbuilt > 0 ? [`the prover cannot build the inputs of ${unbuilt}`] : []),
+    ...(unordered > 0
+      ? [
+          `${unordered} take the items of a hash set or a hash map in an order the real one does not give`,
+        ]
+      : []),
+  ];
+  return uncompared > 0 ? ` (${uncompared} more could not be run: ${why.join(", and ")})` : "";
+};
+
 /** How far a report's reading was held against the real code, as a line. */
-export const agreed = (agreement: {
-  readonly compared: number;
-  readonly uncompared: number;
-  readonly differs: ReadonlyArray<string>;
-}): string =>
+export const agreed = (
+  agreement: {
+    readonly compared: number;
+    readonly uncompared: number;
+    readonly unordered?: number;
+    readonly differs: ReadonlyArray<string>;
+  },
+  through = "the commands",
+): string =>
   agreement.differs.length > 0
     ? `✗ The real code does something else on ${agreement.differs.length} of the ${agreement.compared} paths compared`
-    : `Agreed with the real code: inputs picked for each of ${agreement.compared} paths through the commands did what the prover read${
-        agreement.uncompared > 0
-          ? ` (${agreement.uncompared} more could not be run: the prover cannot build their inputs)`
-          : ""
-      }`;
+    : `Agreed with the real code: inputs picked for each of ${agreement.compared} paths through ${through} did what the prover read${unrun(
+        agreement.uncompared,
+        agreement.unordered ?? 0,
+      )}`;
 
 /** The schema checks a report could not read or prove kept, then what it takes for granted. */
 const notes = (report: {
@@ -510,7 +577,7 @@ const notes = (report: {
 }): ReadonlyArray<string> => [
   ...(report.unread.length > 0
     ? [
-        "Schema checks not read: a value one refuses may be tried",
+        "Schema checks not supported: a value one refuses may be tried",
         ...report.unread.map((check) => `  - ${check}`),
         "",
       ]
@@ -573,6 +640,7 @@ export const decisionReport = (
     loader.adopt(decision);
     const solver = yield* Smt.solver;
     const interpreter = Interpreter.make(loader, new Value.Run([]));
+    interpreter.current.feasible = Check.feasible(solver);
     const impl = yield* decisionAt(loader, interpreter, decision, options.source);
     const row = yield* Induction.decisionRow(solver, interpreter, impl);
     const aggregates = [...new Set(Object.values(impl.reads))].filter(
@@ -587,6 +655,8 @@ export const decisionReport = (
       paths: row.paths,
       schema: row.fits,
       accepted: row.accepted,
+      dies: row.dies,
+      agreement: agreementOf([row]),
       rules: [
         ...aggregates.flatMap((read) => [
           ...Paths.invariantNames(read.definition).map((name) => ({
@@ -626,6 +696,7 @@ export const decisionReport = (
 export const decisionProved = (report: DecisionReport): boolean =>
   report.schema._tag === "Proved" &&
   report.accepted !== false &&
+  report.dies === undefined &&
   report.rules.every((rule) => rule.verdict._tag === "Proved");
 
 /**
@@ -673,11 +744,13 @@ export const renderDecision = (report: DecisionReport): string => {
   };
   line("Every state stays in its schema", report.schema);
   for (const rule of report.rules) line(rule.name, rule.verdict);
+  if (report.dies)
+    lines.push(`✗ ${report.decision} dies`, ...died(report.dies).map((line) => `    ${line}`));
   if (report.accepted === false)
     lines.push(
       `✗ ${report.decision} is never accepted: no states the invariants allow let it record an event`,
     );
-  lines.push("", ...notes(report));
+  lines.push("", agreed(report.agreement, "the decision"), "", ...notes(report));
   return lines.join("\n");
 };
 
@@ -773,6 +846,7 @@ export const compactionReport = (
     loader.adopt(compaction);
     const solver = yield* Smt.solver;
     const interpreter = Interpreter.make(loader, new Value.Run([]));
+    interpreter.current.feasible = Check.feasible(solver);
     const file = yield* fileOf(options.source);
     const modules = yield* Paths.reach(loader, file);
     const written = History.compactionIn(modules, compaction);
@@ -942,6 +1016,7 @@ export const rewriteReport = (
     loader.adopt(rewrite);
     const solver = yield* Smt.solver;
     const interpreter = Interpreter.make(loader, new Value.Run([]));
+    interpreter.current.feasible = Check.feasible(solver);
     const file = yield* fileOf(options.source);
     const modules = yield* Paths.reach(loader, file);
     const written = History.rewriteIn(modules, rewrite);

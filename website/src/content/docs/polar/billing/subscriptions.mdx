@@ -1,0 +1,99 @@
+---
+title: Subscriptions
+description: How Polar subscriptions move through trialing, active, past due, paused and canceled — renewals, failed payments, plan changes and proration, trials, and cancelling — and how to drive them from a Worker.
+---
+
+import StateMachine from "../../../../components/diagrams/StateMachine.astro";
+
+A **subscription** is a customer's ongoing purchase of a recurring product. It renews at the end of every period, creating an order and charging the saved card, and its **status** decides whether the customer keeps the product's benefits. Polar moves it between statuses on its own as payments succeed or fail, and you move it by cancelling, pausing or changing plan.
+
+<StateMachine
+  states={[
+    { id: "trialing", label: "trialing", col: 0, row: 0, start: true },
+    { id: "active", label: "active", col: 1, row: 0, tone: "accent" },
+    { id: "canceled", label: "canceled", col: 2, row: 1, end: true, tone: "danger" },
+    { id: "ended", label: "trial_ended", col: 0, row: 1, tone: "warn" },
+    { id: "pastdue", label: "past_due", col: 1, row: 1, tone: "warn" },
+  ]}
+  transitions={[
+    { from: "trialing", to: "active", label: "converts" },
+    { from: "trialing", to: "ended", label: "no card" },
+    { from: "active", to: "pastdue", label: "fails", bend: 0.18 },
+    { from: "pastdue", to: "active", label: "paid", bend: 0.18 },
+    { from: "active", to: "canceled", label: "ends" },
+    { from: "pastdue", to: "canceled", label: "retries out" },
+  ]}
+  caption="A subscription starts trialing, or active when there's no trial. Trialing and active subscriptions have their benefits; past due, trial_ended and canceled ones lose them. A failed renewal makes a subscription past due and is retried for 21 days before it's canceled. An active one ends when revoked, or at the end of a period it was canceled for. Pausing, below, is a side path back to active."
+/>
+
+## Read a customer's subscriptions
+
+```typescript
+const listSubscriptions = yield* Polar.ListSubscriptions();
+
+const page = yield* listSubscriptions({ external_customer_id: userId, active: true });
+```
+
+To decide what a user may do, read their [state](/polar/customers/customers) instead: it lists active subscriptions, granted benefits and meter balances in one call. Polar recommends reacting to the `customer.state_changed` [webhook](/polar/webhooks) rather than to every subscription event.
+
+## Renewals and failed payments
+
+At the end of each period Polar creates a renewal order and charges the saved card, together with any [metered usage](/polar/usage/meters) for the period. If the charge fails, the subscription becomes `past_due` and Polar retries 2, 7, 14 and 21 days after the first failure. A payment that succeeds makes it `active` again; after the last retry it's `canceled`.
+
+A past-due customer loses their benefits at once, unless the organization sets a grace period of 2, 7, 14 or 21 days. Customers can retry the payment, or change their card, from the [portal](/polar/customers/customer-portal).
+
+## Cancel at the end of the period
+
+`Polar.UpdateSubscription` changes a subscription, one kind of change at a time. Cancelling at the end of the period keeps it `active`, with its benefits, until the period ends, and can be undone until then:
+
+```typescript
+const updateSubscription = yield* Polar.UpdateSubscription();
+
+yield* updateSubscription({
+  id: subscriptionId,
+  body: { cancel_at_period_end: true, customer_cancellation_reason: "too_expensive" },
+});
+```
+
+## Revoke now
+
+Revoking ends a subscription at once, and can't be undone. It doesn't refund the period; [refund](/polar/billing/orders-refunds-disputes) the order for that.
+
+```typescript
+const revoke = yield* Polar.RevokeSubscription();
+
+yield* revoke({ id: subscriptionId });
+```
+
+## Change plan
+
+Move a subscription to another recurring product in the same currency, and say how to bill the difference:
+
+```typescript
+yield* updateSubscription({
+  id: subscriptionId,
+  body: { product_id: teamProductId, proration_behavior: "prorate" },
+});
+```
+
+- `prorate` switches now and adds the difference to the next invoice.
+- `invoice` switches now and charges or credits the difference at once.
+- `next_period` switches at the next renewal.
+
+Credit from a downgrade goes to the customer's balance, never back to the card. If the charge for an immediate change fails, the change doesn't happen. Canceled and canceling subscriptions can't change plan.
+
+## Trials
+
+A product's [trial](/polar/catalog/products#trials) asks for a card up front, then charges when the trial ends. Polar emails a reminder before it does. A trial that doesn't need a card (`trialPaymentSetupRequired: false` on the product) ends as `trial_ended` if the customer never adds one, and is revoked 14 days later. Usage during a trial isn't billed. End a trial early with `trial_end: "now"`.
+
+## Pause and resume
+
+A pause takes effect at the end of the period, and a paused subscription has no benefits. Resuming starts a new period and charges at once:
+
+```typescript
+yield* updateSubscription({ id: subscriptionId, body: { pause_at_period_end: true } });
+```
+
+## Free subscriptions by API
+
+`Polar.CreateSubscription` starts a subscription without a checkout, for free products only, and for a customer that already exists. Paid subscriptions start at [checkout](/polar/customers/checkout).

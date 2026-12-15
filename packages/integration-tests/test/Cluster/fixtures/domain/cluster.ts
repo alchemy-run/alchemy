@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 
 export const DomainDatabase = ClusterDocker.Database("ClusterDomain");
 
-/** How many connections each of a runner's pools to the database holds at most. */
+/** How many connections each runner holds to the database at most. */
 export const DOMAIN_DATABASE_CONNECTIONS = 4;
 
 /** The pool's runners. */

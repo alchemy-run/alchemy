@@ -1,10 +1,11 @@
-import * as Hetzner from "@alchemy.run/hetzner";
 import * as Railway from "@alchemy.run/railway";
 import * as Rivet from "@alchemy.run/rivet";
 import * as RivetRailway from "@alchemy.run/rivet/Railway";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import { Query } from "@distilled.cloud/core/query";
+import { Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as RivetApi from "@distilled.cloud/rivet";
 import * as Namespaces from "@distilled.cloud/rivet/namespaces";
 import * as Pools from "@distilled.cloud/rivet/pools";
@@ -18,6 +19,7 @@ import * as Schedule from "effect/Schedule";
 import { conformanceTests, waitForReady } from "../Cloudflare/Workers/conformance/spec.ts";
 import { railwayApi } from "../Railway/limit.ts";
 import { suitePartition } from "../Railway/suiteProject.ts";
+import { deployed } from "./fixtures/deployed.ts";
 import { expectDurableStream } from "./fixtures/durable-stream-check.ts";
 import { Cluster } from "./fixtures/railway/cluster.ts";
 import { CounterLive } from "./fixtures/railway/counter-live.ts";
@@ -26,7 +28,7 @@ import { expectRustCounter, RustActors, rustTarget, type RustTarget } from "./fi
 
 const testOptions = {
   limit: railwayApi,
-  providers: Layer.mergeAll(Hetzner.providers(), Railway.providers(), Rivet.providers()),
+  providers: Layer.mergeAll(Railway.providers(), Rivet.providers()),
 };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 // File-backed scratch state: the leading `destroy()` drains whatever a
@@ -36,15 +38,36 @@ const sharedStack = Core.scratchStack(testOptions, "RivetRailwayConformance", im
 let baseUrl = "";
 let rust: RustTarget;
 
+/** Out-of-band reads run with the Railway credentials the stack deploys with. */
+const railway = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Core.withProviders(effect, testOptions, sharedStack.name);
+
+const queryVariables = Query.fn((projectId: string, environmentId: string, serviceId: string) =>
+  RailwayApi.variables({ projectId, environmentId, serviceId }),
+);
+
+/** A service's variables. distilled marks the map sensitive, so it arrives as Redacted. */
+const readVariables = (projectId: string, environmentId: string, serviceId: string) =>
+  queryVariables(projectId, environmentId, serviceId).pipe(
+    Effect.map(
+      (variables) =>
+        (Redacted.isRedacted(variables) ? Redacted.value(variables) : variables) as Record<
+          string,
+          string
+        >,
+    ),
+  );
+
 // A Rust Durable Object on a pool of its own.
 const RustPool = RivetRailway.ServicePool("Rust").pipe(Layer.provide(Cluster));
 
-// The engine conformance spec, run against Rivet Durable Objects on a
-// control plane on Hetzner and a pool of nodes on Railway, called from a Railway Service.
-// Skipped: Railway is out of scope for now.
-describe.skipIf(true)(
-  "Rivet on Railway (Hetzner control plane, Railway Service pool)",
-  { tags: ["provider:rivet", "provider:hetzner", "provider:railway", "live"] },
+// The engine conformance spec, run against Rivet Durable Objects with the
+// whole of Rivet in one Railway project: the control plane, a pool of nodes
+// reaching it over the private network, the Services pool, and the Railway
+// Service that calls them.
+describe.skipIf(!!process.env.FAST)(
+  "Rivet on Railway (Railway control plane, Railway Service pool)",
+  { tags: ["provider:rivet", "provider:railway", "live"] },
   () => {
     beforeAll(
       Effect.gen(function* () {
@@ -73,6 +96,32 @@ describe.skipIf(true)(
       "Durable Streams: the front appends to and reads a stream on its cloud's Services pool",
       Effect.suspend(() => expectDurableStream(baseUrl)),
       { timeout: 180_000 },
+    );
+
+    test(
+      "every pool runs in the control plane's project and reaches it over the private network",
+      railway(
+        Effect.gen(function* () {
+          const [engine] = yield* deployed(sharedStack, "Railway.Service", /RivetEngine$/);
+          expect(engine).toBeDefined();
+          const nodes = yield* deployed(
+            sharedStack,
+            "Railway.Service",
+            /(Default|Rust|Services)Nodes$/,
+          );
+          expect(nodes).toHaveLength(3);
+          for (const node of nodes) {
+            expect(node.attr.projectId).toEqual(engine!.attr.projectId);
+            const variables = yield* readVariables(
+              String(node.attr.projectId),
+              String(node.attr.environmentId),
+              String(node.attr.serviceId),
+            );
+            expect(variables.RIVET_ENDPOINT).toEqual(`http://${engine!.attr.dnsName}:6420`);
+          }
+        }),
+      ),
+      { timeout: 120_000 },
     );
 
     test(

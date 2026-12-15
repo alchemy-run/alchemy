@@ -133,7 +133,8 @@ it.effect(
       expect(report.disagreements).toEqual([]);
       expect(report.unread).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
-  300_000,
+  // About two and a half minutes on its own; longer beside the other tables under coverage.
+  600_000,
 );
 
 it.effect(
@@ -172,6 +173,29 @@ it.effect(
       // `check` fails where `report` only tells.
       const failed = yield* Explore.check(Careless, { ...options, depth: 1 }).pipe(Effect.flip);
       expect(failed._tag).toBe("InvariantBroken");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a search that stops at its budget fails the check until that is allowed",
+  () =>
+    Effect.gen(function* () {
+      const options = {
+        source: new URL("../src/Bank.model.ts", import.meta.url),
+        apis: [CustomerApi, SupportApi],
+        depth: 2,
+        budget: 50,
+      };
+      const failed = yield* Explore.check(Bank, options).pipe(Effect.flip);
+      expect(failed._tag).toBe("Incomplete");
+      if (failed._tag !== "Incomplete") return;
+      expect(failed.report.truncated).toBe(true);
+      const report = yield* Explore.check(Bank, {
+        ...options,
+        allow: { truncated: true },
+      });
+      expect(report.truncated).toBe(true);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

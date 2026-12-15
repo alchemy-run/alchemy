@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import * as AWS from "@alchemy.run/aws";
 import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import { expect } from "@alchemy.run/test";
@@ -7,9 +8,12 @@ import * as kms from "@distilled.cloud/aws/kms";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Alchemist from "alchemy/Alchemist";
 import type { ResourceState } from "alchemy/State";
+import { exec } from "alchemy/Util/exec";
+import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -169,5 +173,96 @@ test.provider(
       "live",
     ],
     timeout: 180_000,
+  },
+);
+
+/**
+ * Delete a store's own key, which teardown keeps, so the next bootstrap
+ * creates a new one, as on an account alchemy has never run on.
+ */
+const forgetStateKey = (alias: string) =>
+  kms.describeKey({ KeyId: alias }).pipe(
+    Effect.map((result) => result.KeyMetadata),
+    Effect.catchTag("NotFoundException", () => Effect.undefined),
+    Effect.flatMap((metadata) =>
+      metadata === undefined
+        ? Effect.void
+        : Effect.all([
+            kms
+              .deleteAlias({ AliasName: alias })
+              .pipe(Effect.catchTag("NotFoundException", () => Effect.void)),
+            metadata.KeyState === "PendingDeletion"
+              ? Effect.void
+              : kms.scheduleKeyDeletion({ KeyId: metadata.KeyId, PendingWindowInDays: 7 }),
+          ]),
+    ),
+  );
+
+/** The alchemy CLI, run as a user's shell runs it. */
+const CLI = fileURLToPath(new URL("../../../../alchemy/bin/cli.js", import.meta.url));
+
+/** Run `alchemy <args>` in a new process, with the test run's profile; its output when it fails. */
+const alchemy = (args: ReadonlyArray<string>) =>
+  exec(
+    ChildProcess.make("node", [CLI, ...args], {
+      cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+      env: { CI: "false" },
+      extendEnv: true,
+      stdout: "pipe",
+      stderr: "pipe",
+    }),
+  ).pipe(
+    Effect.map((run) =>
+      Number(run.exitCode) === 0 ? "" : `exited ${run.exitCode}:\n${run.stdout}\n${run.stderr}`,
+    ),
+    Effect.provide(PlatformServices),
+  );
+
+// A new process asks KMS from new connections, which can answer a key it
+// created a moment ago as missing: `CreateAlias` failed with
+// NotFoundException on about one first bootstrap in three, leaving the new
+// key behind without its alias. Each round bootstraps a store of its own on
+// an account without its key, as a first bootstrap does.
+test.provider(
+  "the CLI bootstraps stores whose keys don't exist yet",
+  (stack) =>
+    Effect.gen(function* () {
+      const hash = yield* Effect.sync(() =>
+        createHash("sha256").update(stack.stage).digest("hex").slice(0, 8),
+      );
+      const stores = Array.from({ length: 12 }, (_, round) => {
+        const name = `fresh-${hash}-${round}`;
+        return {
+          alias: `alias/alchemy-state-${name}`,
+          args: ["--backend", "aws-s3", "--name", name],
+        };
+      });
+      const teardown = Effect.forEach(stores, ({ alias, args }) =>
+        Effect.gen(function* () {
+          expect(yield* alchemy(["state", "teardown", ...args, "--yes"])).toBe("");
+          yield* forgetStateKey(alias);
+        }),
+      );
+
+      yield* teardown;
+      for (const { alias, args } of stores) {
+        expect(yield* alchemy(["state", "bootstrap", ...args])).toBe("");
+        const key = (yield* kms.describeKey({ KeyId: alias })).KeyMetadata;
+        expect(key?.KeyState).toBe("Enabled");
+        expect((yield* kms.getKeyRotationStatus({ KeyId: key!.KeyId })).KeyRotationEnabled).toBe(
+          true,
+        );
+      }
+      yield* teardown;
+    }),
+  {
+    tags: [
+      "provider:aws",
+      "provider:aws:s3",
+      "provider:aws:kms",
+      "provider:aws:statestore",
+      "live",
+    ],
+    timeout: 300_000,
   },
 );

@@ -30,8 +30,14 @@ export interface Module {
 
 export type Declaration =
   | { readonly _tag: "Const"; readonly init: Node | undefined }
+  /** A name a pattern binds: `const { a, b: [c] } = made` declares `a` and `c`. */
+  | { readonly _tag: "Pattern"; readonly pattern: Node; readonly init: Node }
   | { readonly _tag: "Function"; readonly node: Node }
-  | { readonly _tag: "Class"; readonly node: Node };
+  | { readonly _tag: "Class"; readonly node: Node }
+  /** `enum Kind { Good, Gift }`: an object of its members, made where it is declared. */
+  | { readonly _tag: "Enum"; readonly node: Node }
+  /** `namespace Space { export const n = 1 }`: an object of what it exports. */
+  | { readonly _tag: "Space"; readonly node: Node };
 
 export interface Import {
   readonly specifier: string;
@@ -48,6 +54,8 @@ export interface Scope {
 export interface Env {
   readonly scope: Scope;
   readonly module: Module;
+  /** The label of the statement being run: `outer: for (...)`. */
+  readonly label?: string | undefined;
 }
 
 /** A domain class instance: an event, a rejection or a command. */
@@ -91,9 +99,17 @@ export interface Brand {
   readonly cls: unknown;
 }
 
-export type OpticStep =
-  | { readonly _tag: "Tag"; readonly tag: string }
-  | { readonly _tag: "Key"; readonly key: string };
+/** The kinds of the library's optics: what each finds, and how it puts a value back. */
+export type OpticKind = "Iso" | "Lens" | "Prism" | "Optional";
+/** What a step of an optic finds: nothing, where a Prism or an Optional misses. */
+export type OpticGot = { readonly ok: true; readonly value: V } | { readonly ok: false };
+/** A step of an optic: an Iso, a Lens, a Prism or an Optional. */
+export interface OpticStep {
+  readonly kind: OpticKind;
+  readonly get: (source: V, site: Site) => Eval<OpticGot>;
+  /** The value with the focus put back; an Iso and a Prism are given no source. */
+  readonly set: (value: V, source: V, site: Site) => Eval<OpticGot>;
+}
 
 /**
  * A value while the prover runs the code. Concrete values are computed as
@@ -149,9 +165,11 @@ export type V =
     }
   /**
    * A field of an input, before the code looks at it: whether an optional
-   * field is there, which member of a union it is. It is only ever a field
-   * of an object. Reading the field makes the choice, which the run takes
-   * each way; a field no code reads is never chosen.
+   * field is there, which member of a union it is. It is a field of an
+   * object, and what `??` or a function of `effect/Option` is given when it
+   * reads one, until that looks at it. Reading the field makes the choice,
+   * which the run takes each way; a field no code reads is never chosen, and
+   * one read only for a value or a default is one conditional value.
    */
   | {
       readonly _tag: "Pending";
@@ -179,6 +197,11 @@ export type V =
       readonly _tag: "Native";
       readonly name: string;
       readonly call: (args: ReadonlyArray<V>, site: Site) => Eval<V>;
+      /**
+       * What a function written both ways was given, before `pipe` gives it
+       * what it works on: `Option.getOrElse(() => 0)`.
+       */
+      readonly given?: ReadonlyArray<V>;
     }
   | { readonly _tag: "Optic"; readonly path: ReadonlyArray<OpticStep> }
   | {
@@ -232,6 +255,13 @@ const OPTION: Brand = { kind: "Option", cls: undefined };
 
 /** `Option.none()`: there is one, as in the library. */
 export const none: V = obj({ _tag: str("None") }, OPTION);
+
+/**
+ * An error the library makes, such as a `NoSuchElementError`: its tag, and
+ * the mark the library gives its own, which `Cause.isNoSuchElementError` looks for.
+ */
+export const libraryError = (tag: string, fields: Record<string, V> = {}): V =>
+  obj({ [`~effect/Cause/${tag}`]: str(`~effect/Cause/${tag}`), _tag: str(tag), ...fields });
 /** `Option.some(value)`. */
 export const some = (value: V): V => obj({ _tag: str("Some"), value }, OPTION);
 
@@ -341,6 +371,11 @@ export class Rejected extends Data.TaggedError("Rejected")<{
   readonly rejection: V;
   /** The effect died: nothing that handles a failure handles it. */
   readonly defect?: boolean;
+  /**
+   * It came out of a `yield*`. The generator it was yielded in is left where
+   * it stands, so no `catch` and no `finally` of that generator sees it.
+   */
+  readonly yielded?: boolean;
 }> {}
 
 /** The prover met code it cannot turn into a formula. */
@@ -413,8 +448,9 @@ export class Run {
   readonly contexts = new Map<string, { readonly tag: unknown; readonly value: V }>();
   /**
    * The lists the code looked at, by name, with the items this path gave
-   * each; and under `?name`, the fields it looked at, with what this path
-   * chose for each.
+   * each; under `?name`, the fields it looked at, with what this path chose
+   * for each; and under `??name`, the fields read only for a value or a
+   * default, with the input that says whether each is there.
    */
   readonly lists = new Map<string, V>();
   /** Each object an input holds with every field chosen, as this run settled it. */
@@ -505,13 +541,21 @@ export class Run {
     if (condition !== "true") this.conditions.push(condition);
   }
 
-  /** Take one side of a condition, and remember which. */
-  branch(condition: string): boolean {
+  /** The side of a condition this path is on, where it has taken one. */
+  sideOf(condition: string): boolean | undefined {
     if (condition === "true") return true;
     if (condition === "false") return false;
-    const known = this.decided.get(condition);
+    return this.decided.get(condition);
+  }
+
+  /**
+   * Take one side of a condition, and remember which. Where only one side
+   * can occur, `only` is that side: it is taken, and no path is made for the other.
+   */
+  branch(condition: string, only?: boolean): boolean {
+    const known = this.sideOf(condition);
     if (known !== undefined) return known;
-    const taken = this.choose(2) === 0;
+    const taken = only ?? this.choose(2) === 0;
     this.decided.set(condition, taken);
     this.conditions.push(taken ? condition : Smt.not(condition));
     return taken;

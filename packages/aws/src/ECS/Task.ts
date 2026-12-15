@@ -15,11 +15,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
@@ -34,7 +31,6 @@ import type { Credentials } from "../Credentials.ts";
 import {
   IMAGE_AGENT_DIR,
   imageAgentEntryPoint,
-  makeBunBootstrap,
   makeImageSource,
   type BundledImageSource,
   type DockerfileImageSource,
@@ -667,8 +663,10 @@ const sandboxAgentMain = new URL(
 export const isImageSandbox = (
   props: TaskProps,
   bindings: ReadonlyArray<ResourceBinding<TaskBindingContract>> | undefined,
-) =>
-  (props as { main?: string }).main === undefined &&
+) => (props as { main?: string }).main === undefined && isSandbox(bindings);
+
+/** Whether a binding runs the task's containers as sandboxes. */
+const isSandbox = (bindings: ReadonlyArray<ResourceBinding<TaskBindingContract>> | undefined) =>
   (bindings ?? []).some(
     (binding: ResourceBinding<TaskBindingContract> & { action?: string }) =>
       binding.action !== "delete" && binding.data?.sandbox === true,
@@ -684,8 +682,8 @@ export const taskImageInput = (
     platform: taskImagePlatform(props.runtimePlatform),
     port: props.port,
     isExternal: props.isExternal,
-    bootstrap: makeBunBootstrap(source.handler ?? "default"),
     agent: isImageSandbox(props, bindings) ? { main: sandboxAgentMain } : undefined,
+    terminals: isSandbox(bindings),
   };
 };
 

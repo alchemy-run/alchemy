@@ -8,13 +8,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { WorkflowEngine } from "effect/workflow";
 import * as Aggregate from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import * as CatchUp from "./CatchUp.ts";
-import type * as Command from "./Command.ts";
+import * as Command from "./Command.ts";
 import * as Compaction from "./Compaction.ts";
 import type * as Decision from "./Decision.ts";
 import {
@@ -25,11 +26,15 @@ import {
   LazyViewNeedsOneSource,
   MissingRewriteHandler,
   MissingWorkflowEngine,
+  ReservedMember,
   UnvalidatedRead,
 } from "./DefinitionError.ts";
 import { type Filter, matches } from "./Filter.ts";
+import * as Implemented from "./Implemented.ts";
 import * as Kernel from "./Kernel.ts";
 import * as Key from "./Key.ts";
+import * as Mention from "./Mention.ts";
+import type * as Middleware from "./Middleware.ts";
 import {
   type Accepted,
   type AggregateStore,
@@ -47,8 +52,9 @@ import {
   type StreamEntry,
   type StreamMeta,
   type StreamStore,
+  type StreamWrite,
   type ViewEntry,
-  type ViewSnapshot,
+  type StoredViewSnapshot,
   type ViewStore,
   runDirectly,
   RunWait,
@@ -63,6 +69,8 @@ import * as Rewrite from "./Rewrite.ts";
 import * as Saga from "./Saga.ts";
 import type * as DomainStream from "./Stream.ts";
 import * as Telemetry from "./Telemetry.ts";
+import { isThunk, memo, type Thunk, withLateMembers } from "./Thunk.ts";
+import * as Vault from "./Vault.ts";
 import * as View from "./View.ts";
 import * as Watch from "./Watch.ts";
 
@@ -107,14 +115,44 @@ export class Internals extends Context.Service<
      *
      * "Applied" is what the view key's stored checkpoints say, so the
      * guarantee is only as strong as the platform's: see
-     * `ViewSnapshot.checkpoints` for what a platform with read replicas owes.
+     * `StoredViewSnapshot.checkpoints` for what a platform with read replicas owes.
      */
     readonly applied: (
       receipt: Aggregate.Receipt,
       options?: { readonly timeout?: Duration.Input },
     ) => Effect.Effect<void, View.ConsistencyTimeout>;
+    /**
+     * Where each policy, projection and saga this model runs was written: the
+     * `toLayer` call of the implementation its Layer holds, by `Kind:name`.
+     * `Verify` reads the code there.
+     */
+    readonly implemented: Implemented.Sites;
   }
 >()("alchemy/Domain/ModelInternals") {}
+
+/**
+ * The key a hosted model's {@link Internals} are also held under, by the
+ * model's name. A context holds one `Internals`, the last model hosted, and
+ * one of these for every model hosted in it.
+ */
+const internalsKey = (modelName: string) =>
+  Context.Service<Internals, Internals["Service"]>(`alchemy/Domain/ModelInternals/${modelName}`);
+
+/**
+ * The {@link Internals} of one model, whichever other models are hosted in
+ * the same context: an Api reads its own model's with it. Falls back to the
+ * context's `Internals` where they were provided on their own.
+ *
+ * @internal
+ */
+export const internalsOf = (model: {
+  readonly modelName: string;
+}): Effect.Effect<Internals["Service"], never, Internals> =>
+  Effect.map(Effect.context<Internals>(), (context) =>
+    Option.getOrElse(Context.getOption(context, internalsKey(model.modelName)), () =>
+      Context.get(context, Internals),
+    ),
+  );
 
 /**
  * The entities that make up a Model.
@@ -381,6 +419,58 @@ type ProvidedBy<
   | Saga.Identifier<G[number]>
   | Projection.ProgressIdentifier<J[number]>;
 
+/** The middleware among `Ms` that checks something, where one that provides request context only says who is calling. */
+type Checks<Ms extends Middleware.List> = Ms[number] extends infer M
+  ? M extends RpcMiddleware.AnyService
+    ? [RpcMiddleware.Provides<M["Identifier"]>] extends [never]
+      ? M["Identifier"]
+      : never
+    : never
+  : never;
+
+/**
+ * A mention of something behind the middleware `Ms`: running the process
+ * requires the hosted model and a Layer for each middleware that checks
+ * something, and a session is started as the request context the others
+ * provide.
+ */
+type MentionBehind<Provided, Ms extends Middleware.List> = Mention.Mention<
+  Provided | Checks<Ms>,
+  Middleware.Provides<Ms>
+>;
+
+/**
+ * What an `AI.Process` mentions of a model, as members of its class: each
+ * command by its tag, each aggregate by its name (every command it takes),
+ * and each view by its name (its state for a key).
+ */
+export type Mentions<
+  Provided,
+  A extends ReadonlyArray<Aggregate.Any>,
+  V extends ReadonlyArray<View.Any>,
+  D extends ReadonlyArray<Decision.Any> = readonly [],
+> = {
+  readonly [
+    C in A[number]["definition"]["commands"][number] | D[number]["command"] as Named<C["tag"]>
+  ]: MentionBehind<Provided, C["middleware"]>;
+} & {
+  readonly [K in A[number] as Named<K["aggregateName"]>]: MentionBehind<
+    Provided,
+    K["definition"]["commands"][number]["middleware"]
+  >;
+} & {
+  readonly [K in V[number] as Named<K["viewName"]>]: MentionBehind<
+    Provided,
+    Read.MiddlewareOf<K["definition"]>
+  >;
+};
+
+/**
+ * A name known as one literal. A model whose members were widened, or
+ * named by a pattern (`Balance\${number}`), has no member to mention for them.
+ */
+type Named<Name extends string> = {} extends Record<Name, unknown> ? never : Name;
+
 /** How a model's `layer` hosts it: tuning that doesn't change what the model means. */
 export interface LayerOptions<Views extends string = string> {
   /** What the hosted model records in traces. See {@link Telemetry.Options}. */
@@ -495,6 +585,21 @@ type HandledBy<
  * }) {}
  * ```
  *
+ * ### Breaking an import cycle
+ * Give the members as a thunk when a member's file imports the model: a
+ * policy that holds an AI process whose prose mentions the model's
+ * commands. The thunk is read the first time the model is used, when both
+ * files have loaded. The model's type is the same; given directly, its
+ * members are checked as the file loads, so use a thunk only for a cycle.
+ *
+ * **Example:** A model whose policy holds a process that mentions it
+ * ```typescript
+ * export class Bank extends Domain.Model("Bank", () => ({
+ *   aggregates: [Account],
+ *   policies: [Assist],
+ * })) {}
+ * ```
+ *
  * ### Annotating models
  * The last argument is its annotations: data for what is built on the
  * model, read back as `X.annotations`. Add your own keys by augmenting
@@ -529,76 +634,211 @@ export const make = <
   const C extends ReadonlyArray<Compaction.Any> = readonly [],
 >(
   name: Name,
-  members: Members<A, V, P, J, S, G, Q, D, C>,
+  members: Thunk<Members<A, V, P, J, S, G, Q, D, C>>,
   annotations: Annotations = {},
 ): ModelClass<
   Name,
   ProvidedBy<A, V, J, S, G, D>,
   HandledBy<P, J, G, Q, V, S, C>,
   ServableBy<A, V, S, Q, D>
-> => {
-  const decisions = (members.decisions ?? []) as ReadonlyArray<Decision.Any>;
-  const definitions: Kernel.Definitions = {
-    aggregates: members.aggregates,
-    decisions,
-    views: members.views ?? [],
-    policies: members.policies ?? [],
-    projections: members.projections ?? [],
-    streams: members.streams ?? [],
-    queries: members.queries ?? [],
-    rewrites: members.rewrites ?? [],
-    compactions: members.compactions ?? [],
-  };
-  return class {
-    static readonly kind = "Model" as const;
-    static readonly annotations: Annotations = annotations;
-    static readonly modelName: Name = name;
-    static readonly definitions: Kernel.Definitions = definitions;
-    static readonly sagas: ReadonlyArray<Saga.Any> = members.sagas ?? [];
-    static readonly invariants = (members.invariants ?? {}) as {
-      readonly [name: string]: (model: never) => boolean;
+> &
+  Mentions<ProvidedBy<A, V, J, S, G, D>, A, V, D> => {
+  /** Everything the model is made of, read from its members once. */
+  const read = memo(() => {
+    const given = membersOf();
+    const decisions = (given.decisions ?? []) as ReadonlyArray<Decision.Any>;
+    const definitions: Kernel.Definitions = {
+      aggregates: given.aggregates,
+      decisions,
+      views: given.views ?? [],
+      policies: given.policies ?? [],
+      projections: given.projections ?? [],
+      streams: given.streams ?? [],
+      queries: given.queries ?? [],
+      rewrites: given.rewrites ?? [],
+      compactions: given.compactions ?? [],
     };
-    static readonly eventually = (members.eventually ?? {}) as {
-      readonly [name: string]: (model: never) => boolean;
-    };
-    static readonly sometimes = (members.sometimes ?? {}) as {
-      readonly [name: string]: (model: never) => boolean;
-    };
-    static readonly relations = members.relations ?? {};
-    static readonly aggregates = definitions.aggregates;
-    static readonly decisions = decisions;
-    static readonly commands = [
+    const commands = [
       ...new Set([
-        ...definitions.aggregates.flatMap((aggregate) => aggregate.definition.commands),
+        ...given.aggregates.flatMap((aggregate) => aggregate.definition.commands),
         ...decisions.map((decision) => decision.command),
       ]),
     ];
-    static readonly views = definitions.views;
-    static readonly streams = definitions.streams;
-    static readonly queries: ReadonlyArray<Query.Any> = members.queries ?? [];
+    return { given, decisions, definitions, commands };
+  });
+  const membersOf = memo(members);
+  const inner = class {
+    static readonly kind = "Model" as const;
+    static readonly annotations: Annotations = annotations;
+    static readonly modelName: Name = name;
+    static get definitions(): Kernel.Definitions {
+      return read().definitions;
+    }
+    static get sagas(): ReadonlyArray<Saga.Any> {
+      return read().given.sagas ?? [];
+    }
+    static get invariants() {
+      return (read().given.invariants ?? {}) as {
+        readonly [name: string]: (model: never) => boolean;
+      };
+    }
+    static get eventually() {
+      return (read().given.eventually ?? {}) as {
+        readonly [name: string]: (model: never) => boolean;
+      };
+    }
+    static get sometimes() {
+      return (read().given.sometimes ?? {}) as {
+        readonly [name: string]: (model: never) => boolean;
+      };
+    }
+    static get relations() {
+      return read().given.relations ?? {};
+    }
+    static get aggregates() {
+      return read().given.aggregates;
+    }
+    static get decisions() {
+      return read().decisions;
+    }
+    static get commands() {
+      return read().commands;
+    }
+    static get views() {
+      return read().definitions.views;
+    }
+    static get streams() {
+      return read().definitions.streams;
+    }
+    static get queries(): ReadonlyArray<Query.Any> {
+      return read().given.queries ?? [];
+    }
     static layer<E, R>(
       handlers: Layer.Layer<HandledBy<P, J, G, Q, V, S, C>, E, R>,
       options?: LayerOptions,
     ) {
+      const { given, definitions } = read();
       return Layer.effectContext(
         build(
           name,
           definitions,
           handlers,
-          members.sagas ?? [],
-          members.queries ?? [],
+          given.sagas ?? [],
+          given.queries ?? [],
           Telemetry.resolve(options?.telemetry),
           options?.legacyData ?? true,
           options?.lazy ?? [],
         ),
       );
     }
-  } as unknown as ModelClass<
+  };
+  // Members given as a thunk are only known once read: so are the mentions.
+  const model = (isThunk(members)
+    ? withLateMembers(inner, () => mention())
+    : inner) as unknown as ModelClass<
     Name,
     ProvidedBy<A, V, J, S, G, D>,
     HandledBy<P, J, G, Q, V, S, C>,
     ServableBy<A, V, S, Q, D>
-  >;
+  > &
+    Mentions<ProvidedBy<A, V, J, S, G, D>, A, V, D>;
+  // What a process mentions: each command, each aggregate (every command it
+  // takes) and each view, by name.
+  const mention = memo(() => {
+    const { given, commands } = read();
+    const mentioned: ReadonlyArray<readonly [string, Mention.Entries]> = [
+      ...commands.map((command) => [command.tag, { commands: [command.tag] }] as const),
+      ...given.aggregates.map(
+        (aggregate) =>
+          [
+            aggregate.aggregateName,
+            { commands: aggregate.definition.commands.map((command) => command.tag) },
+          ] as const,
+      ),
+      ...(given.views ?? []).map((view) => [view.viewName, { views: [view.viewName] }] as const),
+    ];
+    // A command, an aggregate or a view may share a name: one member gives them all.
+    const merged = new Map<string, Mention.Entries>();
+    for (const [member, entries] of mentioned) {
+      const before = merged.get(member);
+      merged.set(member, {
+        commands: [...(before?.commands ?? []), ...(entries.commands ?? [])],
+        views: [...(before?.views ?? []), ...(entries.views ?? [])],
+      });
+    }
+    for (const [member, entries] of merged) {
+      if (Reflect.has(inner, member)) {
+        throw new DefinitionError({ reason: new ReservedMember({ model: name, member }) });
+      }
+      let made: Mention.Mention<unknown, unknown> | undefined;
+      Object.defineProperty(inner, member, {
+        enumerable: true,
+        get: () => (made ??= Mention.of(model as unknown as Any, entries)),
+      });
+    }
+  });
+  // Members given directly are read now, so a mistake is reported when the module loads.
+  if (!isThunk(members)) mention();
+  return model;
+};
+
+/**
+ * A projection run's appends, held until its handler returns and then written
+ * to each stream key in one call, not one call per append.
+ */
+class HeldAppends extends Context.Service<
+  HeldAppends,
+  { readonly hold: (store: StreamStore, key: string, write: StreamWrite) => void }
+>()("alchemy/Domain/HeldAppends") {}
+
+/** Hold appends for a projection run; `flush` writes what is held, in order per key. */
+const holdAppends = () => {
+  const held = new Map<StreamStore, Map<string, Array<StreamWrite>>>();
+  const service = HeldAppends.of({
+    hold: (store, key, write) => {
+      let byKey = held.get(store);
+      if (byKey === undefined) held.set(store, (byKey = new Map()));
+      const writes = byKey.get(key);
+      if (writes === undefined) byKey.set(key, [write]);
+      else writes.push(write);
+    },
+  });
+  const flush = Effect.suspend(() => {
+    const writes = [...held].flatMap(([store, byKey]) =>
+      [...byKey].map(([key, list]) => ({ store, key, list })),
+    );
+    held.clear();
+    // A key's writes go in order, a call at a time.
+    return Effect.forEach(
+      writes,
+      ({ store, key, list }) =>
+        Effect.forEach(byBytes(list), (part) => store.append(key, part), { discard: true }),
+      { concurrency: 6, discard: true },
+    );
+  });
+  return { service, flush };
+};
+
+/** The most one flushed call carries, as JSON, unless one write alone is more. */
+const APPEND_BYTES = 4 * 1024 * 1024;
+
+/** Writes in runs of at most {@link APPEND_BYTES}, in order. */
+const byBytes = (writes: ReadonlyArray<StreamWrite>): ReadonlyArray<ReadonlyArray<StreamWrite>> => {
+  const runs: Array<Array<StreamWrite>> = [];
+  let run: Array<StreamWrite> = [];
+  let bytes = 0;
+  for (const write of writes) {
+    const size = JSON.stringify(write).length;
+    if (run.length > 0 && bytes + size > APPEND_BYTES) {
+      runs.push(run);
+      run = [];
+      bytes = 0;
+    }
+    run.push(write);
+    bytes += size;
+  }
+  if (run.length > 0) runs.push(run);
+  return runs;
 };
 
 /**
@@ -609,16 +849,7 @@ const observeProjection =
   (name: string, key: string, batch: ReadonlyArray<Accepted>) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) => {
     const tags = { "domain.kind": "projection", "domain.consumer": name };
-    const links = batch.flatMap(({ delivery }) =>
-      delivery.envelope.trace
-        ? [{ span: Telemetry.spanOf(delivery.envelope.trace), attributes: {} }]
-        : [],
-    );
-    const correlations = [
-      ...new Set(
-        batch.map(({ delivery }) => delivery.envelope.correlationId ?? delivery.envelope.commandId),
-      ),
-    ];
+    const { links, correlations } = Telemetry.batch(batch.map(({ delivery }) => delivery.envelope));
     return effect.pipe(
       Effect.onExit((exit) =>
         Effect.gen(function* () {
@@ -642,6 +873,7 @@ const observeProjection =
           "domain.key": key,
           "domain.batch": batch.length,
           ...(correlations.length === 1 ? { "domain.correlation_id": correlations[0] } : {}),
+          "domain.correlation_ids": correlations,
         },
       }),
     );
@@ -667,6 +899,10 @@ const build = <A, E, R>(
     });
     const kernel = yield* Kernel.make(definitions, telemetry);
     const random = yield* SecureRandom.SecureRandom;
+    // A command's values that wait to be sealed are sealed here, before the command is stored.
+    const vault = yield* Effect.serviceOption(Vault.Vault);
+    const settle: Settle = <A>(json: A) =>
+      Effect.orDie(Vault.settle(json, vault)) as Effect.Effect<A>;
 
     const aggregateStores = new Map<string, AggregateStore>();
     const viewStores = new Map<string, ViewStore>();
@@ -677,14 +913,29 @@ const build = <A, E, R>(
     const validators = new Map<string, Read.AnyValidate>();
     const validatorOf = (name: string) => validators.get(name);
 
-    const deliver = (delivery: Delivery): Effect.Effect<void> =>
+    // Each target object is given its share of a batch in one call, in order.
+    const deliver = (deliveries: ReadonlyArray<Delivery>): Effect.Effect<void> =>
       Effect.suspend(() => {
-        const { kind, name } = delivery.target;
-        if (kind === "view") return viewStores.get(name)!.receive(delivery.key, [delivery]);
-        const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
-        return store
-          ? store.receive(delivery)
-          : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
+        const runs = new Map<string, Array<Delivery>>();
+        for (const delivery of deliveries) {
+          const { kind, name } = delivery.target;
+          const run = kind === "view" ? `view\0${name}\0${delivery.key}` : `${kind}\0${name}`;
+          const held = runs.get(run);
+          if (held === undefined) runs.set(run, [delivery]);
+          else held.push(delivery);
+        }
+        return Effect.forEach(
+          runs.values(),
+          (run) => {
+            const { kind, name } = run[0].target;
+            if (kind === "view") return viewStores.get(name)!.receive(run[0].key, run);
+            const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
+            return store
+              ? store.receive(run)
+              : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
+          },
+          { discard: true },
+        );
       });
 
     for (const aggregate of definitions.aggregates) {
@@ -770,6 +1021,9 @@ const build = <A, E, R>(
         aggregate,
         aggregateStores.get(aggregate.aggregateName)!,
         random,
+        settle,
+        modelName,
+        vault,
         { views: viewStores, projections: projectionStores },
       );
       hosts = Context.add(hosts, aggregate, client);
@@ -781,6 +1035,7 @@ const build = <A, E, R>(
         decision,
         decisionStores.get(decision.decisionName)!,
         random,
+        settle,
       );
       hosts = Context.add(hosts, decision, client);
       // An Api and a story send every command the same way.
@@ -949,6 +1204,8 @@ const build = <A, E, R>(
         streamStores.get(stream.streamName)!,
       );
       const generation = kernel.generationOf("projection", projection.projectionName);
+      // The handler gets `size` inputs at a time, however many a platform hands a run.
+      const size = Projection.batchMillis(implementation.options)?.size ?? 1;
       projectionStores.set(
         projection.projectionName,
         yield* platform.projection(projection, {
@@ -959,21 +1216,30 @@ const build = <A, E, R>(
           history: kernel.history,
           run: (key, batch) =>
             Effect.gen(function* () {
+              // The handler's appends are written once it returns, a call per stream key.
+              const appends = holdAppends();
               // Platforms run handlers inside their runtime (a Durable Object, or this process).
               // A rewrite's revisions go to `rewrite`, in order with the key's other inputs.
               for (const run of projectionRuns(batch)) {
                 if (run.kind === "apply") {
                   const inputs = yield* kernel.projectionInputs(projection, key, run.rows);
-                  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
-                  yield* implementation.handle(inputs) as Effect.Effect<void>;
+                  for (let at = 0; at < inputs.length; at += size) {
+                    const chunk = inputs.slice(at, at + size);
+                    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
+                    const handled = implementation.handle(chunk) as Effect.Effect<void>;
+                    yield* handled.pipe(Effect.provideService(HeldAppends, appends.service));
+                  }
                   continue;
                 }
                 const rewrite = implementation.rewrite;
                 if (rewrite === undefined) continue;
+                // A rewrite replaces what was appended: what is held is written first.
+                yield* appends.flush;
                 const inputs = yield* kernel.projectionRewrites(projection, key, run.rows);
                 // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
                 yield* rewrite(inputs as ReadonlyArray<never>) as Effect.Effect<void>;
               }
+              yield* appends.flush;
               // What this run handled, so stream reads `atLeast` a receipt see it.
               if (writes.length === 0) return;
               const checkpoints: Record<string, number> = {};
@@ -995,10 +1261,11 @@ const build = <A, E, R>(
       );
     }
     for (const policy of definitions.policies) {
+      // Platforms run handlers inside their runtime (a Durable Object, or this process).
       const handler = Context.getUnsafe(
         implementations as Context.Context<unknown>,
         policy as Context.Key<unknown, Policy.Handler<unknown>>,
-      );
+      ) as (trigger: unknown) => Effect.Effect<void>;
       policyStores.set(
         policy.policyName,
         yield* platform.policy(policy, kernel.policyKit(policy, handler)),
@@ -1046,7 +1313,19 @@ const build = <A, E, R>(
       caughtUp.set(stream.streamName, caughtUpOf(stream));
     }
 
-    return Context.add(hosts, Internals, {
+    const implemented = new Map<string, Implemented.Site>();
+    for (const [kind, names] of [
+      ["Policy", definitions.policies.map((policy) => policy.policyName)],
+      ["Projection", definitions.projections.map((projection) => projection.projectionName)],
+      ["Saga", sagas.map((saga) => saga.sagaName)],
+    ] as const)
+      for (const name of names) {
+        const site = Implemented.find(implementations as Context.Context<never>, kind, name);
+        if (site !== undefined) implemented.set(Implemented.idOf(kind, name), site);
+      }
+
+    const internals: Internals["Service"] = {
+      implemented,
       kernel,
       aggregates: aggregateStores,
       views: viewStores,
@@ -1067,7 +1346,15 @@ const build = <A, E, R>(
             : history(platform, () => viewTarget(view.viewName)),
         })),
       ),
-    });
+    };
+    // Under the model's own name too: another model hosted beside this one
+    // replaces `Internals`, and an Api must still find its own model's.
+    const hosted = Context.add(
+      Context.add(hosts, Internals, internals),
+      internalsKey(modelName),
+      internals,
+    );
+    return hosted as typeof hosts;
   });
 
 /**
@@ -1176,11 +1463,17 @@ const rewriteSettled = (
     });
   }).pipe(Effect.withSpan("Domain.rewritten", { attributes: { "domain.stream": receipt.stream } }));
 
+/** Seals what waits to be sealed in an encoded command; dies when it can't. */
+type Settle = <A>(json: A) => Effect.Effect<A>;
+
 const aggregateClient = (
   kernel: Kernel.Kernel,
   aggregate: Aggregate.Any,
   store: AggregateStore,
   random: SecureRandom.SecureRandom["Service"],
+  settle: Settle,
+  modelName: string,
+  vault: Option.Option<Vault.Vault["Service"]>,
   consumers: Consumers,
 ): Aggregate.ClientImpl => {
   /** What a send carries besides the command: its id, context, flow and trace. */
@@ -1239,13 +1532,33 @@ const aggregateClient = (
         // The span records a rejection as an outcome; the caller still fails with it.
         const result = yield* Effect.gen(function* () {
           const { id, meta } = yield* metaFor(target, command, options, false);
-          const encoded = yield* kernel.encodeCommand(aggregate, command);
-          const result = yield* store.send(id, encoded, meta);
+          const unsealed = yield* kernel.encodeCommand(aggregate, command);
+          // A caller that names the id gets its input checked. Fingerprint
+          // before sealing replaces plain boxes with randomized ciphertext.
+          const fingerprint =
+            options?.commandId !== undefined
+              ? yield* Effect.orDie(
+                  Vault.commandFingerprint(unsealed, vault, [
+                    modelName,
+                    aggregate.aggregateName,
+                    id,
+                    meta.commandId,
+                  ]),
+                )
+              : undefined;
+          const encoded = yield* settle(unsealed);
+          const result = yield* store.send(
+            id,
+            encoded,
+            fingerprint === undefined ? meta : { ...meta, fingerprint },
+          );
           yield* Effect.annotateCurrentSpan(
             "domain.outcome",
             result._tag === "Accepted"
               ? "accepted"
-              : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
+              : result._tag === "Reused"
+                ? "reused"
+                : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
           );
           return result;
         }).pipe(
@@ -1254,6 +1567,9 @@ const aggregateClient = (
             spanOptions(target),
           ),
         );
+        if (result._tag === "Reused") {
+          return yield* Command.CommandIdReused.make({ commandId: result.commandId });
+        }
         return result._tag === "Rejected"
           ? yield* Effect.fail(kernel.decodeRejection(aggregate, result.rejection))
           : yield* kernel.decodeReceipt(aggregate, command._tag, result.receipt);
@@ -1270,7 +1586,7 @@ const aggregateClient = (
         const at = yield* store.schedule(
           id,
           name,
-          yield* kernel.encodeCommand(aggregate, command),
+          yield* settle(yield* kernel.encodeCommand(aggregate, command)),
           meta,
           options.at !== undefined
             ? { at: DateTime.toEpochMillis(options.at) }
@@ -1426,6 +1742,7 @@ const decisionClient = (
   decision: Decision.Any,
   store: DecisionStore,
   random: SecureRandom.SecureRandom["Service"],
+  settle: Settle,
 ): Decision.ClientImpl => ({
   send: (command, options) =>
     Effect.gen(function* () {
@@ -1439,7 +1756,8 @@ const decisionClient = (
           "domain.correlation_id": correlationId,
         });
         const trace = yield* Telemetry.currentTrace;
-        const result = yield* store.send(yield* kernel.encodeDecisionCommand(decision, command), {
+        const encoded = yield* settle(yield* kernel.encodeDecisionCommand(decision, command));
+        const result = yield* store.send(encoded, {
           commandId,
           context,
           correlationId,
@@ -1467,7 +1785,7 @@ const decisionClient = (
 const decodeSnapshot = (
   kernel: Kernel.Kernel,
   view: View.Any,
-  snapshot: ViewSnapshot,
+  snapshot: StoredViewSnapshot,
 ): Option.Option<unknown> =>
   snapshot.state === null
     ? Option.none()
@@ -1568,6 +1886,7 @@ const viewHost = (
         Effect.map((snapshot) => ({
           state: Option.getOrNull(decodeSnapshot(kernel, view, snapshot)),
           cursor: snapshot.seq,
+          position: snapshot.last ?? null,
         })),
       ),
     waitFor: (key, where, options) =>
@@ -1621,7 +1940,18 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
     | undefined,
 ): Effect.Effect<View.Page<A>> =>
   Effect.gen(function* () {
-    const take = options?.take === undefined ? undefined : Math.max(0, options.take);
+    // Stores read whole seqs and whole counts: a take that is not a number, or
+    // infinite, is no take; a fractional one rounds down.
+    const take =
+      options?.take === undefined || Number.isNaN(options.take) || options.take === Infinity
+        ? undefined
+        : Math.max(0, Math.floor(options.take));
+    const desc = options?.order === "desc";
+    const cursor = options?.after;
+    // Past either end of the key there is nothing to read: seqs start at 1.
+    if (desc ? cursor !== undefined && cursor <= 1 : cursor === Infinity) {
+      return { entries: [], cursor: null };
+    }
     const where = options?.where;
     const limit =
       take === undefined
@@ -1631,7 +1961,14 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
           : Math.max(take + 1, LIST_BATCH);
     const page: Array<A> = [];
     let last: number | null = null;
-    let after = options?.after;
+    // A cursor that is not a number, or before the first entry, is none; a
+    // fractional one is the seq on its near side (after 1.5 is after 1).
+    let after =
+      cursor === undefined || !Number.isFinite(cursor)
+        ? undefined
+        : desc
+          ? Math.ceil(cursor)
+          : Math.max(0, Math.floor(cursor));
     for (;;) {
       const rows = yield* read({
         ...(options?.order === undefined ? {} : { order: options.order }),
@@ -1758,21 +2095,28 @@ const streamHost = (
           );
         }
         meta.appends += 1;
+        const position: readonly [number, number] = [meta.position, meta.appends];
         return Effect.forEach(events, (event) =>
           kernel.encodeEvent(event as { readonly _tag: string }),
         ).pipe(
-          Effect.flatMap((encoded) =>
-            store.append(meta.key, {
+          Effect.flatMap((encoded) => {
+            const write: StreamWrite = {
               generation: meta.generation,
-              origin: [meta.position, meta.appends],
+              origin: position,
               root: meta.root,
               source: meta.source,
               sourceSeq: meta.sourceSeq,
               at: meta.at,
               commandId: meta.commandId,
               events: encoded,
-            }),
-          ),
+            };
+            // In a projection run, held until its handler returns; otherwise written now.
+            return Effect.flatMap(Effect.serviceOption(HeldAppends), (held) =>
+              Option.isSome(held)
+                ? Effect.sync(() => held.value.hold(store, meta.key, write))
+                : store.append(meta.key, [write]),
+            );
+          }),
         );
       }),
     rewrite: (origin, ...events) =>
@@ -1875,7 +2219,7 @@ interface AppliedKey {
   readonly key: string;
   /** The position it had to reach on each source stream. */
   readonly streams: ReadonlyMap<string, number>;
-  readonly snapshot: ViewSnapshot;
+  readonly snapshot: StoredViewSnapshot;
   /** Its cursor before it applied them; `undefined` if it had when first read. */
   readonly before: number | undefined;
 }
@@ -1970,7 +2314,7 @@ const follow = (route: Route, receipt: CaughtUpReceipt, timeout: Duration.Input 
           only === undefined ? waits : [...waits].filter(([key]) => key === only),
           ([key, streams]) =>
             Effect.gen(function* () {
-              const missing = (snapshot: ViewSnapshot) =>
+              const missing = (snapshot: StoredViewSnapshot) =>
                 [...streams].find(([stream, seq]) => (snapshot.checkpoints[stream] ?? 0) < seq);
               const first = yield* viewStore.read(key);
               const unapplied = missing(first);
@@ -2176,7 +2520,10 @@ const projectionProgress = (
           let missing: readonly [string, number] = [...streams][0]!;
           return chain.until(
             store()
-              .checkpoints(key)
+              .checkpoints(
+                key,
+                [...streams].map(([stream]) => stream),
+              )
               .pipe(
                 Effect.flatMap((checkpoints) => {
                   const behind = [...streams].find(

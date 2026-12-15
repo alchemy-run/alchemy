@@ -14,10 +14,17 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import { Activity } from "effect/workflow";
-import { latencyAggregates, latencyViews } from "./latency-model.ts";
+import {
+  latencyAggregates,
+  latencyProjections,
+  latencyStreams,
+  latencyViews,
+  LoggedWriterLive,
+} from "./latency-model.ts";
 
 export class Incremented extends Domain.Event("Incremented", { by: Schema.Int }) {}
 export class TooBig extends Domain.Rejection("TooBig", { max: Schema.Int }) {}
@@ -303,6 +310,45 @@ const TallyWriterV1Live = TallyWriterV1.toLayer(
   { version: 1 },
 );
 
+/** A backlog run's key, for a counter of the backlog case (`<run>.<n>`); other counters have none. */
+export const backlogKey = (counter: string): string | undefined =>
+  counter.startsWith("backlog-") && counter.includes(".") ? counter.split(".")[0] : undefined;
+
+export class BacklogHandled extends Domain.Event("BacklogHandled", { counter: Schema.String }) {}
+
+/** Which counters of a backlog run its key has handled, in the order it handled them. */
+export class Drained extends Domain.Stream("Drained", {
+  key: Schema.String,
+  entries: [BacklogHandled],
+}) {}
+
+/**
+ * Every counter of a backlog run feeds one key, which takes {@link BACKLOG_DELAY}
+ * over each input: a backlog that takes minutes to drain, with nothing else arriving.
+ */
+export class BacklogWriter extends Domain.Projection("BacklogWriter", {
+  from: [Counter],
+  key: Schema.String,
+  keyOf: { Incremented: ({ source }) => backlogKey(source.id) },
+  on: [Incremented],
+  writes: [Drained],
+}) {}
+
+/** How long the backlog's key takes over each input. */
+export const BACKLOG_DELAY = "1 second";
+
+const BacklogWriterLive = BacklogWriter.toLayer(
+  Effect.gen(function* () {
+    const drained = yield* Drained;
+    return Effect.fn(function* (batch) {
+      for (const input of batch) {
+        yield* Effect.sleep(BACKLOG_DELAY);
+        yield* drained.append(input, new BacklogHandled({ counter: input.source.id }));
+      }
+    });
+  }),
+);
+
 /**
  * Mirrors a counter's first increment onto its Echo; one run per counter.
  * Its step fails its first attempt after it sends, so the step runs again:
@@ -348,6 +394,16 @@ const StartMirrorLive = StartMirror.toLayer(
 
 /** How long a hold lasts before it expires, unless it is released first. */
 export const HOLD_WINDOW = "4 seconds";
+
+/**
+ * How long every platform's front keeps command receipts: short, so the
+ * retention case sees one expire. Long enough that nothing else in the
+ * suite sends a command again after it: a saga step that a killed runner
+ * left unfinished runs again, and sends its commands again, only once
+ * Effect Cluster gives the runner's shards to another, after its shard
+ * locks expire (`shardLockExpiration`, 35 seconds).
+ */
+export const RECEIPT_RETENTION = "60 seconds";
 /** The command id a hold's expiry is scheduled under. */
 export const EXPIRY = "expire";
 
@@ -519,8 +575,8 @@ export class Conformance extends Domain.Model("Conformance", {
   aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
   decisions: [Giving],
   views: [CounterTotal, CounterTimes, HiddenTotal, TicketedTotal, MemoText, ...latencyViews],
-  projections: [TotalWriter, TallyWriter],
-  streams: [Recorded, Tallies],
+  projections: [TotalWriter, TallyWriter, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
@@ -543,8 +599,8 @@ export class ConformanceV1 extends Domain.Model("Conformance", {
     CounterReplay,
     ...latencyViews,
   ],
-  projections: [TotalWriter, TallyWriterV1],
-  streams: [Recorded, Tallies],
+  projections: [TotalWriter, TallyWriterV1, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
@@ -573,14 +629,30 @@ const handlers = Layer.mergeAll(
   HiddenTotalLive,
   TicketedTotalLive,
   TotalWriterLive,
+  BacklogWriterLive,
   MemoForwardLive,
+  LoggedWriterLive,
+);
+
+/**
+ * A Vault whose keys live on the model's own host, one object per subject,
+ * each wrapped under a root key.
+ */
+const ConformanceVault = Domain.VaultLive.pipe(
+  Layer.provide(
+    Layer.merge(Domain.HostKeyStore, Domain.RootKeyWrap(Redacted.make("c0".repeat(32)))),
+  ),
 );
 
 /** The model's Layer, given the platform it runs on. */
-export const ConformanceLive = Conformance.layer(Layer.merge(handlers, TallyWriterLive));
+export const ConformanceLive = Conformance.layer(Layer.merge(handlers, TallyWriterLive)).pipe(
+  Layer.provideMerge(ConformanceVault),
+);
 
 /**
  * The next version's Layer: deployed over {@link ConformanceLive}, it rebuilds
  * the tallies and backfills {@link CounterReplay}.
  */
-export const ConformanceLiveV1 = ConformanceV1.layer(Layer.merge(handlers, TallyWriterV1Live));
+export const ConformanceLiveV1 = ConformanceV1.layer(Layer.merge(handlers, TallyWriterV1Live)).pipe(
+  Layer.provideMerge(ConformanceVault),
+);

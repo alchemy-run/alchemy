@@ -41,10 +41,13 @@ export const BOAT_AUTH_PROVIDER_NAME = "Boat";
  *
  * - `browser`: Boat's agent sign-in (https://boat.dev/auth.md). You sign in
  *   to boat.dev with GitHub, Google or an email code, type the code Alchemy
- *   shows, and Boat issues a key. The identity assertion that comes with it
- *   mints the next key when this one expires.
+ *   shows, and Boat issues a key that lasts an hour. The identity assertion
+ *   that comes with it mints the next key for 30 days. Boat never gives an
+ *   agent key `account.admin`, so it cannot create API keys, webhooks,
+ *   credential profiles or the AI proxy setting.
  * - `stored`: you paste a key created with `boat api-keys create` or on the
- *   dashboard.
+ *   dashboard. Deploys that bind hosts need an account key (not an
+ *   organization's) with `account.admin`.
  *
  * Either may pin `org`, the organization Alchemy works in, the way the
  * dashboard's organization select or `boat --org` do: every call bills it

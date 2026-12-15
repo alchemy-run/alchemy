@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import * as Brands from "./Brands.ts";
 import * as Compare from "./Compare.ts";
-import type { Sort } from "./Smt.ts";
+import type { Sort, Term } from "./Smt.ts";
 import * as Smt from "./Smt.ts";
 import type { Brand, Run, V } from "./Value.ts";
 import * as Value from "./Value.ts";
@@ -431,12 +431,136 @@ export const resolve = (pending: V & { readonly _tag: "Pending" }, run: Run): V 
   const key = `?${pending.name}`;
   const known = run.lists.get(key);
   if (known) return known === Value.absent ? undefined : known;
+  const held = keptOf(pending, run.lists);
+  if (held) {
+    // Read for a value before, and looked at now: it holds the value, or one of the others.
+    const chosen = run.choose(1 + held.others.length);
+    run.assume(chosen === 0 ? held.present.text : Smt.not(held.present.text));
+    const made = chosen === 0 ? held.whole : held.others[chosen - 1];
+    run.lists.set(key, made ?? Value.absent);
+    return made;
+  }
   const made =
     pending.optional && run.choose(2) === 1
       ? undefined
       : symbolic(pending.ast as SchemaAST.AST, pending.name, run);
   run.lists.set(key, made ?? Value.absent);
   return made;
+};
+
+/**
+ * A field read only for the value it holds, or a default: whether it holds
+ * one is an input, and no path is made for each way.
+ */
+export interface Kept {
+  /** Whether the field holds a value. */
+  readonly present: Term;
+  /** The value it holds where it holds one: a string, a number or a boolean. */
+  readonly value: V;
+  /** Whether the field is an `Option`: `value` is then what its `Some` holds. */
+  readonly option: boolean;
+  /** The field where it holds a value. */
+  readonly whole: V;
+  /** What the field is where it holds none: `undefined` for a field left out. */
+  readonly others: ReadonlyArray<V | undefined>;
+}
+
+/** Whether a schema allows only values the solver has a sort for: a string, a number, a boolean. */
+const isScalar = (ast: SchemaAST.AST): boolean =>
+  ast._tag === "String" ||
+  ast._tag === "TemplateLiteral" ||
+  ast._tag === "Number" ||
+  ast._tag === "Boolean" ||
+  (ast._tag === "Literal" && ["string", "number", "boolean"].includes(typeof ast.literal));
+
+/**
+ * The one value a field's schema allows beside nothing, and each nothing it
+ * allows: `optionalKey(String)`, `NullOr(Number)`, `Option(String)`.
+ * `undefined` for any other schema.
+ */
+const shapeOf = (
+  pending: V & { readonly _tag: "Pending" },
+):
+  | {
+      readonly leaf: SchemaAST.AST;
+      readonly name: string;
+      readonly option: boolean;
+      readonly others: ReadonlyArray<V | undefined>;
+    }
+  | undefined => {
+  const ast = pending.ast as SchemaAST.AST;
+  const left: ReadonlyArray<V | undefined> = pending.optional ? [undefined] : [];
+  if (isOption(ast)) {
+    const leaf = ast.typeParameters[0];
+    // An `Option` that is left out is not one: only the code says what it does with that.
+    return leaf && isScalar(leaf) && !pending.optional
+      ? { leaf, name: `${pending.name}.value`, option: true, others: [Value.none] }
+      : undefined;
+  }
+  if (isScalar(ast))
+    return left.length > 0
+      ? { leaf: ast, name: pending.name, option: false, others: left }
+      : undefined;
+  if (ast._tag !== "Union") return undefined;
+  const leaves = ast.types.filter(isScalar);
+  const nothing = ast.types.flatMap((member) =>
+    member._tag === "Null"
+      ? [Value.nil]
+      : member._tag === "Undefined" || member._tag === "Void"
+        ? [Value.undef]
+        : [],
+  );
+  const leaf = leaves[0];
+  return leaf && leaves.length === 1 && nothing.length === ast.types.length - 1
+    ? { leaf, name: pending.name, option: false, others: [...left, ...nothing] }
+    : undefined;
+};
+
+/** A field read only for a value, as the path that read it kept it. */
+export const keptOf = (
+  pending: V & { readonly _tag: "Pending" },
+  lists: ReadonlyMap<string, V> | undefined,
+): Kept | undefined => {
+  const known = lists?.get(`??${pending.name}`);
+  const shape = known?._tag === "Obj" ? shapeOf(pending) : undefined;
+  if (known?._tag !== "Obj" || !shape) return undefined;
+  const present = known.fields.present;
+  const value = known.fields.value;
+  return present?._tag === "Term" && value
+    ? {
+        present: present.term,
+        value,
+        option: shape.option,
+        whole: shape.option ? Value.some(value) : value,
+        others: shape.others,
+      }
+    : undefined;
+};
+
+/**
+ * A field the code reads only for a value, or a default: `field ?? other`,
+ * `Option.getOrElse(field, other)`. Both ways go to the same code, so the run
+ * does not choose: whether the field holds a value is an input, and what the
+ * code computes is one value that depends on it. `undefined` where the field
+ * was chosen already, or holds more than one kind of value.
+ */
+export const keep = (pending: V & { readonly _tag: "Pending" }, run: Run): Kept | undefined => {
+  if (run.lists.has(`?${pending.name}`)) return undefined;
+  const known = keptOf(pending, run.lists);
+  if (known) return known;
+  const shape = shapeOf(pending);
+  if (!shape) return undefined;
+  const present = run.constant(`${pending.name} is there`, "Bool");
+  const from = run.conditions.length;
+  const value = symbolic(shape.leaf, shape.name, run);
+  // What the schema says of the value holds only where there is one.
+  for (const condition of run.conditions.splice(from))
+    run.assume(`(=> ${present.text} ${condition})`);
+  run.lists.set(
+    `??${pending.name}`,
+    Value.obj({ present: { _tag: "Term", term: present }, value }),
+  );
+  return keptOf(pending, run.lists);
 };
 
 /** Whether an object has a field the run has not chosen yet. */
@@ -581,53 +705,6 @@ export const symbolic = (ast: SchemaAST.AST, name: string, run: Run, brand?: Bra
   }
 };
 
-/**
- * Assume a value passes a schema's checks, where the prover reads them: a
- * domain class refuses to construct otherwise, so nothing is committed.
- * Returns `false` when the value can never pass.
- */
-export const assumeFits = (value: V, ast: SchemaAST.AST, run: Run): boolean => {
-  if (ast._tag === "Objects" && value._tag === "Obj") {
-    return ast.propertySignatures.every((property) => {
-      const held = value.fields[String(property.name)];
-      // A field no code looked at is the one the input held: it fits where it came from.
-      if (held?._tag === "Pending" && alike(held.ast as SchemaAST.AST, property.type)) return true;
-      const field = held?._tag === "Pending" ? resolve(held, run) : held;
-      return field === undefined || assumeFits(field, property.type, run);
-    });
-  }
-  if (isOption(ast) && ast.typeParameters[0]) {
-    const option = Value.optionOf(value);
-    return option?._tag !== "Some" || assumeFits(option.value, ast.typeParameters[0], run);
-  }
-  if (ast._tag === "Arrays" && value._tag === "Arr") {
-    const checks = checksOf(ast);
-    return (
-      long(checks, value.items.length) &&
-      value.items.every((item, index) => {
-        const member = ast.elements[index] ?? ast.rest[0];
-        return member === undefined || assumeFits(item, member, run);
-      })
-    );
-  }
-  if (isDecimal(ast)) {
-    const decimal = Brands.decimalOf(value);
-    if (!decimal) return true;
-    if (Brands.isKnown(decimal)) return within(checksOf(ast), decimal);
-    for (const formula of checkFormulas(checksOf(ast), "Real", decimal.text)) run.assume(formula);
-    return true;
-  }
-  if (ast._tag !== "Number" && ast._tag !== "BigInt" && ast._tag !== "String") return true;
-  const checks = checksOf(ast);
-  if (value._tag === "Num" || value._tag === "Big") return passes(checks, value.value);
-  if (value._tag === "Str") return long(checks, value.value.length);
-  if (value._tag !== "Term" || value.term.sort === "Bool") return true;
-  if (checks.integer && value.term.sort === "Real") run.assume(`(is_int ${value.term.text})`);
-  for (const formula of checkFormulas(checks, value.term.sort, value.term.text))
-    run.assume(formula);
-  return true;
-};
-
 const all = (parts: ReadonlyArray<string>): string => {
   if (parts.includes("false")) return "false";
   const open = parts.filter((part) => part !== "true");
@@ -764,6 +841,78 @@ export const fits = (value: V, ast: SchemaAST.AST, run?: Run): string => {
   }
 };
 
+/**
+ * That each value fits its schema, as one formula: what a schema's class asks
+ * of the fields it is made from, and a schema's `make` of its value.
+ */
+export const fitAll = (
+  values: ReadonlyArray<readonly [value: V | undefined, ast: SchemaAST.AST]>,
+  run: Run,
+): string =>
+  all(
+    values.map(([value, ast]) => {
+      // A field that is not there fits when it may be left out, or may be `undefined`.
+      if (value === undefined) return isOptional(ast) ? "true" : fits(Value.undef, ast, run);
+      if (value._tag !== "Pending") return fits(value, ast, run);
+      // A field no code looked at is the one the input held: it fits where it came from.
+      if (alike(value.ast as SchemaAST.AST, ast)) return "true";
+      const made = resolve(value, run);
+      return made === undefined ? "true" : fits(made, ast, run);
+    }),
+  );
+
+/**
+ * Whether `fits` says exactly which values a schema allows: every part of it
+ * is one the prover reads, so a value fits when the formula holds and only then.
+ */
+export const exact = (ast: SchemaAST.AST, seen: Set<SchemaAST.AST> = new Set()): boolean => {
+  // A schema that holds itself is not read to its end.
+  if (seen.has(ast)) return false;
+  seen.add(ast);
+  if (checksOf(ast).unread.length > 0) return false;
+  switch (ast._tag) {
+    case "String":
+    case "BigInt":
+    case "Boolean":
+    case "Null":
+    case "Undefined":
+    case "Void":
+    case "Number":
+    case "Unknown":
+    case "Any":
+      return true;
+    case "Literal":
+      return ["string", "number", "boolean"].includes(typeof ast.literal);
+    case "Arrays":
+      // A tuple may leave out an item, which `fits` does not ask about.
+      return ast.elements.length === 0 && ast.rest.length === 1 && exact(ast.rest[0]!, seen);
+    case "Objects":
+      return (
+        ast.indexSignatures.length === 0 &&
+        ast.propertySignatures.every(
+          (property) => typeof property.name === "string" && exact(property.type, seen),
+        )
+      );
+    case "Union":
+      return ast.types.every((member) => exact(member, seen));
+    case "Declaration": {
+      if (isDecimal(ast)) return true;
+      const held = ast.typeParameters[0];
+      return isOption(ast) && held !== undefined && exact(held, seen);
+    }
+    default:
+      return false;
+  }
+};
+
+/** The members of a schema of several, and the schema of what an `Option` or a list holds. */
+export const partsOf = (
+  ast: SchemaAST.AST,
+): { readonly _tag: "Option"; readonly value: SchemaAST.AST } | { readonly _tag: "Other" } => {
+  const held = ast._tag === "Declaration" && isOption(ast) ? ast.typeParameters[0] : undefined;
+  return held ? { _tag: "Option", value: held } : { _tag: "Other" };
+};
+
 /** A reason a counterexample's input cannot be built as a real value. */
 export interface Unbuildable {
   readonly _tag: "Unbuildable";
@@ -875,6 +1024,9 @@ export const concretize = (
   const chosen = (pending: V & { readonly _tag: "Pending" }): V | Unbuildable | undefined => {
     const known = lists?.get(`?${pending.name}`);
     if (known) return known === Value.absent ? undefined : known;
+    // Read only for a value: the solver says whether it holds one.
+    const held = keptOf(pending, lists);
+    if (held) return model.get(held.present.text) === true ? held.whole : held.others[0];
     if (pending.optional) return undefined;
     const least = sample(pending.ast as SchemaAST.AST);
     return least ?? { _tag: "Unbuildable", reason: `the prover cannot pick a ${pending.name}` };
@@ -1072,7 +1224,11 @@ export const show = (value: unknown): string => {
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "bigint") return `${value}n`;
   if (value === null || typeof value !== "object") return String(value);
-  if (DateTime.isDateTime(value)) return DateTime.formatIso(value);
+  // A time past what a date holds has no ISO text: it is written out as one that is not valid.
+  if (DateTime.isDateTime(value))
+    return Number.isFinite(DateTime.toEpochMillis(value))
+      ? DateTime.formatIso(value)
+      : "DateTime(invalid)";
   if (Duration.isDuration(value)) return `Duration.millis(${Duration.toMillis(value)})`;
   if (Option.isOption(value))
     return Option.isSome(value) ? `Option.some(${show(value.value)})` : "Option.none()";

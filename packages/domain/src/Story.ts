@@ -1,3 +1,4 @@
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -17,12 +18,14 @@ import * as Aggregate from "./Aggregate.ts";
 import type * as Command from "./Command.ts";
 import type * as Compaction from "./Compaction.ts";
 import * as ExternalSystem from "./ExternalSystem.ts";
+import * as Implemented from "./Implemented.ts";
 import * as InMemory from "./InMemory.ts";
 import type * as Key from "./Key.ts";
 import * as Model from "./Model.ts";
 import type * as Query from "./Query.ts";
 import type * as Saga from "./Saga.ts";
 import type * as DomainStream from "./Stream.ts";
+import { Vault, VaultTest } from "./Vault.ts";
 import type * as View from "./View.ts";
 
 /** How far a story got with one step. */
@@ -170,6 +173,7 @@ export type Step =
     }
   | { readonly _tag: "Clock"; readonly at: string | number | DateTime.DateTime }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
+  | { readonly _tag: "Shred"; readonly subject: string }
   | {
       readonly _tag: "Signal";
       readonly saga: Saga.Any;
@@ -187,7 +191,27 @@ export type Step =
       readonly _tag: "Provide";
       readonly service: Context.Key<unknown, unknown>;
       readonly value: unknown;
+      /**
+       * Set by `provideWith`: computes the service for each `when`, in place of
+       * `value`.
+       */
+      readonly make?: (sent: Sent) => Effect.Effect<unknown, unknown>;
     };
+
+/** The command a `when` is about to send, as {@link Story.provideWith} sees it. */
+export interface Sent {
+  /**
+   * The command, as the `when` step has it: what a middleware reads from the
+   * request's payload, e.g. to scope a capability to one command.
+   */
+  readonly command: { readonly _tag: string };
+  /**
+   * The aggregate instances the model routes the command to: the one its
+   * aggregate targets, or each one its decision reads. Use it to scope a
+   * service to the instances a command is for.
+   */
+  readonly refs: ReadonlyArray<Aggregate.Ref>;
+}
 
 /**
  * What a {@link probe} is given of the run so far.
@@ -647,6 +671,12 @@ const clock = (at: string | number | DateTime.DateTime): StepOf<"Clock"> => ({ _
 /** Move the clock forward by a duration, like `"1 day"`: the same as `clock` at the current time plus `by`. */
 const advance = (by: Duration.Input): StepOf<"Advance"> => ({ _tag: "Advance", by });
 
+/**
+ * Shred a subject's key in the story's Vault: nothing sealed for them opens
+ * afterwards. A story runs with `Domain.VaultTest`.
+ */
+const shred = (subject: string): StepOf<"Shred"> => ({ _tag: "Shred", subject });
+
 type SagaClientOf<S> = S extends Context.Key<any, infer C> ? C : never;
 type SagaKeyOf<S> =
   SagaClientOf<S> extends Saga.Client<infer K, any, any, any> ? K | { readonly id: K } : never;
@@ -708,13 +738,59 @@ const provide = <I, S>(service: Context.Key<I, S>, value: S): ProvideStep<I> => 
   value,
 });
 
+/**
+ * Provide a service computed for each command, as a middleware computes it
+ * for each request. `make` runs at every `when` after this step, with the
+ * command about to be sent and the aggregate instances it is for, and what it
+ * succeeds with is provided to that command only. If it fails, the `when`
+ * fails, naming the service. A later `provide` or `provideWith` of the same
+ * service replaces it. A `query` step does not run it: give a query its
+ * service with `provide`.
+ *
+ * Use it when one value for the whole story cannot exercise the rule under
+ * test: the caller differs by instance, or a capability is scoped to the
+ * command or instance it was issued for.
+ *
+ * ### A caller that differs by instance
+ * **Example:** The owner of each account, from the instance the command is for
+ * ```typescript
+ * const owners: Record<string, string> = { "a-1": "sam", "a-2": "alex" };
+ *
+ * story(
+ *   Story.provideWith(Caller, ({ refs }) => Effect.succeed(owners[refs[0]!.id]!)),
+ *   Story.when(new Withdraw({ accountId: "a-1", amount: 5 })),
+ *   Story.then(Account.ref("a-1"), new Withdrawn({ by: "sam", amount: 5 })),
+ *   Story.when(new Withdraw({ accountId: "a-2", amount: 5 })),
+ *   Story.then(Account.ref("a-2"), new Withdrawn({ by: "alex", amount: 5 })),
+ * );
+ * ```
+ *
+ * ### A capability scoped to the command
+ * **Example:** A stamp naming the command and instances it authorizes
+ * ```typescript
+ * Story.provideWith(Stamp, ({ command, refs }) =>
+ *   Effect.succeed({ command: command._tag, instances: refs.map((ref) => ref.id) }),
+ * ),
+ * Story.when(new Deposit({ accountId: "a-1", amount: 100 })),
+ * ```
+ */
+const provideWith = <I, S, E>(
+  service: Context.Key<I, S>,
+  make: (sent: Sent) => Effect.Effect<S, E>,
+): ProvideStep<I> => ({
+  _tag: "Provide",
+  service: service as unknown as Context.Key<unknown, unknown>,
+  value: undefined,
+  make,
+});
+
 const normalize = (value: unknown, redact = false): unknown => {
   if (redact && Redacted.isRedacted(value)) return "<redacted>";
   if (DateTime.isDateTime(value)) return DateTime.formatIso(value);
   if (Array.isArray(value)) return value.map((v) => normalize(v, redact));
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) out[key] = normalize((value as any)[key], redact);
+    for (const key of Object.keys(value).sort()) out[key] = normalize((value as any)[key], redact);
     return out;
   }
   return value;
@@ -810,8 +886,12 @@ const describeStep = (s: Step): string => {
       const at = clockMillis(s.at);
       return Number.isNaN(at) ? String(s.at) : new Date(at).toISOString();
     }
+    case "Shred":
+      return s.subject;
     case "Provide":
-      return `${s.service.key} = ${summarize(s.value)}`;
+      return s.make === undefined
+        ? `${s.service.key} = ${summarize(s.value)}`
+        : `${s.service.key} = (computed at each when)`;
     case "Given":
       return `${refName(s.ref)}: ${summarizeAll(s.events)}`;
     case "Then":
@@ -983,7 +1063,7 @@ interface ObservedCall {
 }
 
 /** Options for {@link make}. */
-interface StoryOptions<Policies, LE, LR, Systems> {
+interface StoryOptions<Policies, LE, LR, Systems, Provided = never, Hosted = never> {
   /** The policies' and projections' Layers. Required when the model has either. */
   readonly layer?: Layer.Layer<Policies, LE, LR>;
   /**
@@ -993,6 +1073,20 @@ interface StoryOptions<Policies, LE, LR, Systems> {
    * each call returned with `returned`, `failed` or `died`.
    */
   readonly stub?: ReadonlyArray<Systems>;
+  /**
+   * What the model's handlers need hosted beside the model: an AI process a
+   * policy holds. It is given the model as the story hosts it, which a
+   * process that mentions the model needs in turn.
+   *
+   * **Example:** A process played in memory
+   * ```typescript
+   * const story = Story.make(Board, {
+   *   layer: IssueWorkLive,
+   *   host: (board) => AI.MemorySessions(TriagePlayed.pipe(Layer.provide(board))),
+   * });
+   * ```
+   */
+  readonly host?: (model: Layer.Layer<Provided>) => Layer.Layer<Hosted>;
 }
 
 /**
@@ -1153,30 +1247,46 @@ const isStoryFailure = (error: unknown): error is StoryFailure =>
   typeof error === "object" &&
   (error as { readonly _tag?: unknown })._tag === "StoryFailure";
 
-const make =
-  <
-    Name extends string,
-    Provided,
-    Policies,
-    LE = never,
-    LR = never,
-    Systems extends ExternalSystem.Any = never,
-    Cmds extends Command.Any = never,
-  >(
-    // The model's command classes: each `when` is checked against the one with its tag.
-    domain: Model.ModelClass<Name, Provided, Policies> & {
-      readonly commands: ReadonlyArray<Cmds>;
-    },
-    ...[options = {}]: [Policies] extends [never]
-      ? [options?: StoryOptions<Policies, LE, LR, Systems>]
-      : [options: StoryOptions<Policies, LE, LR, Systems> & { readonly layer: unknown }]
-  ) =>
-  <const S extends ReadonlyArray<Step>>(
+const make = <
+  Name extends string,
+  Provided,
+  Policies,
+  LE = never,
+  LR = never,
+  Systems extends ExternalSystem.Any = never,
+  Cmds extends Command.Any = never,
+  Hosted = never,
+>(
+  // The model's command classes: each `when` is checked against the one with its tag.
+  domain: Model.ModelClass<Name, Provided, Policies> & {
+    readonly commands: ReadonlyArray<Cmds>;
+  },
+  ...[options = {}]: [Policies] extends [never]
+    ? [options?: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted>]
+    : [
+        options: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted> & {
+          readonly layer: unknown;
+        },
+      ]
+) => {
+  // Where the implementations this story's Layer holds were written, once a
+  // run has built the model: `Verify` reads the code there.
+  const holds: { implemented: Implemented.Sites | undefined } = { implemented: undefined };
+  const story = <const S extends ReadonlyArray<Step>>(
     ...steps: S & Checked<S, Cmds>
   ): Effect.Effect<
     void,
     StoryFailure | LE,
-    Exclude<LR, Provided | ExternalSystem.Identifier<Systems> | WorkflowEngine.WorkflowEngine>
+    // A story is a runtime of its own, in memory: its handlers need no other.
+    Exclude<
+      LR,
+      | Provided
+      | Hosted
+      | ExternalSystem.Identifier<Systems>
+      | WorkflowEngine.WorkflowEngine
+      | RuntimeContext
+      | Vault
+    >
   > =>
     explore(steps, (scheduler) =>
       Effect.gen(function* () {
@@ -1247,16 +1357,28 @@ const make =
         const systems = Layer.mergeAll(Layer.empty, ...systemLayers);
         const policies = (
           options.layer ?? (Layer.empty as unknown as Layer.Layer<Policies, LE, LR>)
-        ).pipe(Layer.provide(systems));
-        const hosted = domain
+        ).pipe(Layer.provide(Layer.mergeAll(systems, VaultTest)));
+        // A story seals with the test Vault, so what it seals can be expected.
+        const model = domain
           .layer(policies)
-          .pipe(Layer.provide(Layer.mergeAll(platform.layer, systems)));
+          .pipe(Layer.provide(Layer.mergeAll(platform.layer, systems, VaultTest)));
+        const hosted = Layer.mergeAll(
+          options.host === undefined
+            ? model
+            : model.pipe(
+                // The same Layer the story hosts: what is hosted beside the model reaches this model.
+                Layer.provide(options.host(model as unknown as Layer.Layer<Provided>)),
+              ),
+          VaultTest,
+        );
 
         // The aggregates the story touched, for the report's "events so far".
         const touched = new Map<string, Aggregate.Ref>();
 
         const run = Effect.gen(function* () {
           const internals = yield* Model.Internals;
+          holds.implemented = internals.implemented;
+          const vault = yield* Vault;
           const cursors = new Map<string, number>();
           // The step that committed each event, by `Aggregate/id#index`.
           const committedAt = new Map<string, number>();
@@ -1278,6 +1400,14 @@ const make =
               }
             | undefined;
           let provided = Context.empty() as Context.Context<unknown>;
+          // What `provideWith` computes at each `when`, by the service's key.
+          const computed = new Map<
+            string,
+            {
+              readonly service: Context.Key<unknown, unknown>;
+              readonly make: NonNullable<StepOf<"Provide">["make"]>;
+            }
+          >();
           // Set by `loose`: a rejection no step asserts is no longer a failure.
           let lenient = false;
           const assertedDeaths = new Set<string>();
@@ -1371,8 +1501,19 @@ const make =
                 yield* settle(step);
                 break;
               }
+              case "Shred": {
+                yield* vault.shred(s.subject).pipe(Effect.orDie);
+                yield* settle(step);
+                break;
+              }
               case "Provide": {
-                provided = Context.add(provided, s.service, s.value);
+                if (s.make === undefined) {
+                  computed.delete(s.service.key);
+                  provided = Context.add(provided, s.service, s.value);
+                } else {
+                  computed.set(s.service.key, { service: s.service, make: s.make });
+                  provided = Context.omit(s.service)(provided) as Context.Context<unknown>;
+                }
                 break;
               }
               case "Given": {
@@ -1440,9 +1581,22 @@ const make =
                 if (client === undefined) {
                   return yield* fail(`the model has no command ${s.command._tag}`);
                 }
+                let context = provided;
+                for (const [key, { service, make }] of computed) {
+                  const made = yield* make({
+                    command: s.command,
+                    refs: instancesOf(domain.definitions, s.command),
+                  }).pipe(Effect.exit);
+                  if (Exit.isFailure(made)) {
+                    return yield* fail(
+                      `${key} could not be provided: ${String(Cause.squash(made.cause))}`,
+                    );
+                  }
+                  context = Context.add(context, service, made.value);
+                }
                 const result = yield* client
                   .send(s.command, { commandId: s.commandId ?? `story:${step}` })
-                  .pipe(Effect.provide(provided), Effect.result);
+                  .pipe(Effect.provide(context), Effect.result);
                 if (result._tag === "Success") {
                   last = { _tag: "Accepted", receipt: result.success };
                 } else {
@@ -1999,8 +2153,19 @@ const make =
     ) as Effect.Effect<
       void,
       StoryFailure | LE,
-      Exclude<LR, Provided | ExternalSystem.Identifier<Systems> | WorkflowEngine.WorkflowEngine>
+      // A story is a runtime of its own, in memory: its handlers need no other.
+      Exclude<
+        LR,
+        | Provided
+        | Hosted
+        | ExternalSystem.Identifier<Systems>
+        | WorkflowEngine.WorkflowEngine
+        | RuntimeContext
+        | Vault
+      >
     >;
+  return Object.assign(story, { [Implemented.OfStory]: () => holds.implemented });
+};
 
 /**
  * Given / when / then specifications of a domain model, run against the real
@@ -2143,7 +2308,9 @@ export const Story = {
   died,
   clock,
   advance,
+  shred,
   provide,
+  provideWith,
   signal,
   start,
   saga,

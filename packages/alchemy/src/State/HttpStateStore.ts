@@ -74,8 +74,14 @@ export const checkHttpStateStoreAuth = (
               error.response.status === 404 ||
               error.response.status >= 500)),
         // Bounded: a store that 404s/500s forever is a hard failure, not
-        // something to spin on until the process is killed.
-        schedule: Schedule.max([Schedule.fixed(200), Schedule.recurs(75)]),
+        // something to spin on until the process is killed. The store retries
+        // a failing Durable Object call itself for up to ~15s per request, so
+        // the attempts are capped by elapsed time as well as by count.
+        schedule: Schedule.max([
+          Schedule.fixed(200),
+          Schedule.recurs(75),
+          Schedule.during("2 minutes"),
+        ]),
       }),
     );
   });

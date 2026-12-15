@@ -472,10 +472,17 @@ export const make = (kit: Kit) => {
     "effect/Function:cast": ([value]) => Effect.succeed(value ?? Value.undef),
     "effect/Function:memoize": ([f], site) =>
       f ? Effect.succeed(f) : wrongArguments(site, "memoize"),
+    // A function of an object that gives the same for the same one, and for what it gave: the function itself, read each time.
+    "effect/Function:memoizeIdempotent": ([f], site) =>
+      f ? Effect.succeed(f) : wrongArguments(site, "memoizeIdempotent"),
     "effect/Function:absurd": (_, site) =>
       Effect.fail(
         Value.notTranslated(site, "reaches absurd, which the code says cannot be reached"),
       ),
+    "effect/Function:hole": (_, site) =>
+      Effect.fail(Value.notTranslated(site, "reaches hole, which the code says cannot be reached")),
+    // The second of two values.
+    "effect/Function:SK": ([, second]) => Effect.succeed(second ?? Value.undef),
     // A brand is a name for a type: the value is what it was.
     "effect/Brand:nominal": () =>
       Effect.succeed(native("Brand.nominal", ([value]) => Effect.succeed(value ?? Value.undef))),
@@ -580,12 +587,13 @@ export const make = (kit: Kit) => {
     ),
     "effect/Order:min": comparing("Order.min", chosen(false)),
     "effect/Order:max": comparing("Order.max", chosen(true)),
-    // As the library does it: the larger of the least and the value, then the smaller of the most and that.
+    // As the library does it: the larger of the value and the least, then the smaller of that and the most.
+    // On a tie each keeps the value it was given first.
     "effect/Order:clamp": comparing("Order.clamp", (by, self, options, site) => {
       const ends = bounds(options);
       return ends
-        ? Effect.flatMap(chosen(true)(by, ends[0], self, site), (raised) =>
-            chosen(false)(by, ends[1], raised, site),
+        ? Effect.flatMap(chosen(true)(by, self, ends[0], site), (raised) =>
+            chosen(false)(by, raised, ends[1], site),
           )
         : wrongArguments(site, "Order.clamp");
     }),

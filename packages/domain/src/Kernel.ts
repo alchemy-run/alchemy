@@ -72,7 +72,7 @@ import {
   type ViewEntry,
   type ViewKit,
   type ViewInput,
-  type ViewSnapshot,
+  type StoredViewSnapshot,
   sameJson,
   viewInputOf,
 } from "./Platform.ts";
@@ -83,6 +83,7 @@ import * as RequestContext from "./RequestContext.ts";
 import type * as Rewrite from "./Rewrite.ts";
 import type * as DomainStream from "./Stream.ts";
 import * as Telemetry from "./Telemetry.ts";
+import { findPlain, Unsealed } from "./Vault.ts";
 import type * as View from "./View.ts";
 
 /**
@@ -201,14 +202,17 @@ const parentOf = (delivery: Delivery) =>
 export interface Kernel {
   readonly aggregateKit: (
     aggregate: Aggregate.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) => Omit<AggregateKit, "push">;
   readonly decisionKit: (decision: Decision.Any) => DecisionKit;
   readonly viewKit: (
     view: View.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) => Omit<ViewKit, "push">;
-  readonly policyKit: (policy: Policy.Any, handler: Policy.Handler<unknown>) => PolicyKit;
+  readonly policyKit: (
+    policy: Policy.Any,
+    handler: (trigger: unknown) => Effect.Effect<void>,
+  ) => PolicyKit;
   /** Decode a run of a projection key's input log into handler inputs. */
   readonly projectionInputs: (
     projection: Projection.Any,
@@ -433,7 +437,15 @@ const build = (
       : Effect.die(new DefinitionError({ reason: new UnknownEvent({ event: tag }) }));
   };
   const encodeEvent = (event: { readonly _tag: string }): Effect.Effect<Json> =>
-    Effect.map(eventCodec(event._tag), (codec) => codec.encode(event));
+    Effect.flatMap(eventCodec(event._tag), (codec) => {
+      const encoded = codec.encode(event);
+      // A value made with `plain` is sealed when a command carries it in; one
+      // that reaches an event any other way is never stored.
+      const plain = findPlain(encoded);
+      return plain === undefined
+        ? Effect.succeed(encoded)
+        : Effect.die(Unsealed.make({ subject: plain.subject, event: event._tag }));
+    });
   const decodeEvent = (json: Json): Effect.Effect<unknown> =>
     Effect.map(eventCodec((json as { _tag: string })._tag), (codec) => codec.decode(json));
 
@@ -1277,13 +1289,41 @@ const build = (
 
   const aggregateKit = (
     aggregate: Aggregate.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ): Omit<AggregateKit, "push"> => {
     const def = aggregate.definition;
     const codecs = codecsOf(aggregate);
     // oxlint-disable-next-line effecttsgo/schema-sync -- ids decode synchronously when building refs
     const decodeId = Schema.decodeUnknownSync(def.id as any) as (u: unknown) => unknown;
     const commit = commitOf(aggregate);
+    /** Route one stored event to its subscribers: those in `only`, or every one (policies too). */
+    const routerOf = (rawId: string) => {
+      const id = decodeId(rawId) as string;
+      const stream = `${aggregate.aggregateName}/${id}`;
+      const sourceRef = Aggregate.makeRef(aggregate, id);
+      return (row: StoredEvent, only?: ReadonlySet<string>) =>
+        Effect.map(decodeEvent(row.event), (event) =>
+          fanOut(
+            {
+              event,
+              source: sourceRef,
+              envelope: decodeEnvelope(row.envelope),
+              state: undefined,
+              stream,
+            },
+            {
+              source: stream,
+              seq: row.envelope.seq,
+              origin: aggregate.aggregateName,
+              tag: (row.event as { readonly _tag: string })._tag,
+              event: row.event,
+              envelope: row.envelope,
+              history: true,
+            },
+            only,
+          ),
+        );
+    };
     return {
       name: aggregate.aggregateName,
       deliver,
@@ -1316,39 +1356,18 @@ const build = (
       get targets() {
         return targetsOf(aggregate.aggregateName);
       },
-      replay: (input) => {
-        const targets = targetsOf(aggregate.aggregateName);
-        const id = decodeId(input.id) as string;
-        const stream = `${aggregate.aggregateName}/${id}`;
-        const sourceRef = Aggregate.makeRef(aggregate, id);
-        return replay(
-          targets,
+      replay: (input) =>
+        replay(
+          targetsOf(aggregate.aggregateName),
           input,
           (row) => row.envelope.seq,
-          (row, only) =>
-            Effect.map(decodeEvent(row.event), (event) =>
-              fanOut(
-                {
-                  event,
-                  source: sourceRef,
-                  envelope: decodeEnvelope(row.envelope),
-                  state: undefined,
-                  stream,
-                },
-                {
-                  source: stream,
-                  seq: row.envelope.seq,
-                  origin: aggregate.aggregateName,
-                  tag: (row.event as { readonly _tag: string })._tag,
-                  event: row.event,
-                  envelope: row.envelope,
-                  history: true,
-                },
-                only,
-              ),
-            ),
-        );
-      },
+          routerOf(input.id),
+        ),
+      consumersOf: (id, rows) =>
+        Effect.map(
+          Effect.forEach(rows, (row) => routerOf(id)(row)),
+          (deliveries) => deliveries.flat(),
+        ),
       rewrite: Effect.fnUntraced(function* (run) {
         const rewrite = rewriteByName.get(run.name);
         if (rewrite === undefined || rewrite.cls.definition.of !== aggregate) {
@@ -1736,7 +1755,7 @@ const build = (
       new DefinitionError({
         reason: new UndeclaredDecision({ aggregate: name, command: command.tag, returned, list }),
       });
-    const named = Object.entries(def.reads);
+    const named = Object.entries(decision.reads);
     /**
      * The instances a decoded command involves: each once, in stream order,
      * and the stream (or streams) each name in `reads` stands for.
@@ -1997,7 +2016,7 @@ const build = (
 
   const viewKit = (
     view: View.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ): Omit<ViewKit, "push"> => {
     const def = view.definition;
     const stateful = def.state !== undefined;
@@ -2007,6 +2026,35 @@ const build = (
     const emit = handlers(def.emit);
     const encodeState = (state: unknown) =>
       codec && state !== null && state !== undefined ? codec.encode(state) : null;
+    /** Route one emitted entry to its subscribers: those in `only`, or every one (policies too). */
+    const viewRouterOf = (id: string) => {
+      const keyRef = Key.refOf(def.key, id);
+      const stream = `${view.viewName}/${id}`;
+      return (row: ViewEntry, only?: ReadonlySet<string>) =>
+        Effect.map(decodeEvent(row.event), (event) =>
+          fanOut(
+            {
+              event,
+              source: keyRef,
+              envelope: decodeEnvelope(row.envelope),
+              state: codec && row.state !== null ? codec.decode(row.state) : null,
+              stream,
+            },
+            {
+              source: stream,
+              seq: row.seq,
+              origin: view.viewName,
+              tag: (row.event as { readonly _tag: string })._tag,
+              event: row.event,
+              envelope: row.envelope,
+              state: row.state,
+              ...(row.root ? { root: row.root } : {}),
+              history: true,
+            },
+            only,
+          ),
+        );
+    };
     const kit: Omit<ViewKit, "push" | "refold" | "revise" | "recall"> = {
       name: view.viewName,
       deliver,
@@ -2027,40 +2075,13 @@ const build = (
         return singleSource(`view:${view.viewName}`);
       },
       history: (target, source, id, rows) => history(target, source, id, rows),
-      replay: (input) => {
-        const targets = targetsOf(view.viewName);
-        const keyRef = Key.refOf(def.key, input.id);
-        const stream = `${view.viewName}/${input.id}`;
-        return replay(
-          targets,
-          input,
-          (row) => row.seq,
-          (row, only) =>
-            Effect.map(decodeEvent(row.event), (event) =>
-              fanOut(
-                {
-                  event,
-                  source: keyRef,
-                  envelope: decodeEnvelope(row.envelope),
-                  state: codec && row.state !== null ? codec.decode(row.state) : null,
-                  stream,
-                },
-                {
-                  source: stream,
-                  seq: row.seq,
-                  origin: view.viewName,
-                  tag: (row.event as { readonly _tag: string })._tag,
-                  event: row.event,
-                  envelope: row.envelope,
-                  state: row.state,
-                  ...(row.root ? { root: row.root } : {}),
-                  history: true,
-                },
-                only,
-              ),
-            ),
-        );
-      },
+      replay: (input) =>
+        replay(targetsOf(view.viewName), input, (row) => row.seq, viewRouterOf(input.id)),
+      consumersOf: (id, rows) =>
+        Effect.map(
+          Effect.forEach(rows, (row) => viewRouterOf(id)(row)),
+          (deliveries) => deliveries.flat(),
+        ),
       observe: (key, batch) => (effect) => {
         if (!telemetry.views || batch.every((d) => d.history)) return effect;
         const traces = batch.flatMap((d) => (d.envelope.trace ? [d.envelope.trace] : []));
@@ -2096,7 +2117,7 @@ const build = (
      */
     const applyBatch = Effect.fnUntraced(function* (
       key: string,
-      snapshot: ViewSnapshot,
+      snapshot: StoredViewSnapshot,
       batch: ReadonlyArray<Delivery>,
       stored: boolean,
     ) {
@@ -2105,6 +2126,7 @@ const build = (
           codec && snapshot.state !== null ? codec.decode(snapshot.state) : null;
         let { version, seq } = snapshot;
         const checkpoints: Record<string, number> = { ...snapshot.checkpoints };
+        let lastFact = snapshot.last;
         // Written before this record existed: each source's fills in on its next delivery.
         const emitted: Record<string, EmittedRange> = { ...snapshot.emitted };
         const folded: Record<string, number> = { ...snapshot.folded };
@@ -2137,6 +2159,7 @@ const build = (
             folded[delivery.source] !== rollup;
           if (rollup !== undefined && !covered) folded[delivery.source] = rollup;
           checkpoints[delivery.source] = delivery.seq;
+          lastFact = { stream: delivery.source, seq: delivery.seq };
           changed = true;
           const emittedBefore = seq;
           const seqs: Array<number> = [];
@@ -2225,12 +2248,13 @@ const build = (
             through: seq,
           };
         }
-        const next: ViewSnapshot = {
+        const next: StoredViewSnapshot = {
           state: encodeState(current),
           version,
           checkpoints,
           seq,
           ...(generation > 0 ? { generation } : {}),
+          ...(lastFact === undefined ? {} : { last: lastFact }),
           emitted,
           ...(Object.keys(folded).length > 0 ? { folded } : {}),
         };
@@ -2240,7 +2264,7 @@ const build = (
     return Object.assign(kit, {
       refold: Effect.fnUntraced(function* (
         key: string,
-        cursor: { readonly snapshot: ViewSnapshot; readonly top: number },
+        cursor: { readonly snapshot: StoredViewSnapshot; readonly top: number },
         rows: ReadonlyArray<ViewInput | Delivery>,
       ) {
         let snapshot = cursor.snapshot;
@@ -2406,7 +2430,11 @@ const build = (
     });
   };
 
-  const policyKit = (policy: Policy.Any, handler: Policy.Handler<unknown>): PolicyKit => {
+  const policyKit = (
+    policy: Policy.Any,
+    // The platform runs it inside its runtime, where the handler's RuntimeContext is.
+    handler: (trigger: unknown) => Effect.Effect<void>,
+  ): PolicyKit => {
     const policyKey = policy.definition.key;
     return {
       name: policy.policyName,

@@ -46,20 +46,22 @@ export default class DomainBatchesWorker extends Cloudflare.Worker<DomainBatches
         const group = GroupId.make(decodeURIComponent(route[2]!));
         if (route[1] === "ping") {
           const commandId = url.searchParams.get("commandId");
-          yield* pingers.send(
-            new Ping({
-              id: decodeURIComponent(route[3]!),
-              group,
-              slow: url.searchParams.get("slow") === "true",
-              reset: yield* Schema.decodeUnknownEffect(Reset)(
-                url.searchParams.get("reset") ?? "none",
-              ).pipe(Effect.orDie),
-              answer: yield* Schema.decodeUnknownEffect(Answer)(
-                url.searchParams.get("answer") ?? "none",
-              ).pipe(Effect.orDie),
-            }),
-            commandId === null ? undefined : { commandId },
-          );
+          yield* pingers
+            .send(
+              new Ping({
+                id: decodeURIComponent(route[3]!),
+                group,
+                slow: url.searchParams.get("slow") === "true",
+                reset: yield* Schema.decodeUnknownEffect(Reset)(
+                  url.searchParams.get("reset") ?? "none",
+                ).pipe(Effect.orDie),
+                answer: yield* Schema.decodeUnknownEffect(Answer)(
+                  url.searchParams.get("answer") ?? "none",
+                ).pipe(Effect.orDie),
+              }),
+              commandId === null ? undefined : { commandId },
+            )
+            .pipe(Effect.orDie);
           return HttpServerResponse.text("ok");
         }
         if (route[1] === "count") {

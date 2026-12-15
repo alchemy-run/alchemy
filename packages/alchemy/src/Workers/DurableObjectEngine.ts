@@ -86,8 +86,16 @@ export const makeDurableObjectEngine = <Host, State>(
             ? Effect.succeed(namespace)
             : Effect.die(new Error(`Workflow ${workflowName} is not registered`));
         });
-      const stubOf = (workflowName: string, executionId: string) =>
-        Effect.map(namespaceOf(workflowName), (namespace) => namespace.getByName(executionId));
+      // An object that resets breaks the stub its call was made on, so each
+      // attempt of a retried call gets a new one.
+      const callExecution = <A = void>(
+        workflowName: string,
+        executionId: string,
+        invoke: (stub: Stub) => Effect.Effect<unknown, unknown>,
+      ) =>
+        Effect.flatMap(namespaceOf(workflowName), (namespace) =>
+          call<A>(Effect.suspend(() => invoke(namespace.getByName(executionId)))),
+        );
 
       const engine: WorkflowEngine.WorkflowEngine["Service"] = WorkflowEngine.makeUnsafe({
         register: (workflow, execute) =>
@@ -118,9 +126,11 @@ export const makeDurableObjectEngine = <Host, State>(
                   executionId: options.parent.executionId,
                 }
               : null;
-            const stub = yield* stubOf(workflow._tag, options.executionId);
-            const result = yield* call<string | null>(
-              stub.start(options.executionId, JSON.stringify(payload), JSON.stringify(parent)),
+            const result = yield* callExecution<string | null>(
+              workflow._tag,
+              options.executionId,
+              (stub) =>
+                stub.start(options.executionId, JSON.stringify(payload), JSON.stringify(parent)),
             );
             if (options.discard) return undefined;
             return result === null
@@ -130,26 +140,23 @@ export const makeDurableObjectEngine = <Host, State>(
 
         poll: (workflow, executionId) =>
           Effect.gen(function* () {
-            const stub = yield* stubOf(workflow._tag, executionId);
-            const polled = yield* call<{
+            const polled = yield* callExecution<{
               readonly started: boolean;
               readonly result: string | null;
-            }>(stub.poll());
+            }>(workflow._tag, executionId, (stub) => stub.poll());
             if (!polled.started) return Option.none();
             if (polled.result === null) return Option.some(Workflow.Suspended.make({}));
             return Option.some(yield* decodeResult(workflow as AnyWorkflow, polled.result));
           }),
 
         interrupt: (workflow, executionId) =>
-          Effect.flatMap(stubOf(workflow._tag, executionId), (stub) => call(stub.interrupt())),
+          callExecution(workflow._tag, executionId, (stub) => stub.interrupt()),
 
         interruptUnsafe: (workflow, executionId) =>
-          Effect.flatMap(stubOf(workflow._tag, executionId), (stub) =>
-            call(stub.interruptUnsafe()),
-          ),
+          callExecution(workflow._tag, executionId, (stub) => stub.interruptUnsafe()),
 
         resume: (workflow, executionId) =>
-          Effect.flatMap(stubOf(workflow._tag, executionId), (stub) => call(stub.resume())),
+          callExecution(workflow._tag, executionId, (stub) => stub.resume()),
 
         // An activity's result is stored the first time it completes and
         // replayed on every run after that.
@@ -220,8 +227,9 @@ export const makeDurableObjectEngine = <Host, State>(
             ) {
               return yield* current.value.complete(options.deferredName, exit);
             }
-            const stub = yield* stubOf(options.workflowName, options.executionId);
-            yield* call(stub.deferredDone(options.deferredName, exit));
+            yield* callExecution(options.workflowName, options.executionId, (stub) =>
+              stub.deferredDone(options.deferredName, exit),
+            );
           }),
 
         // A clock keeps the due time it was first given, however many times

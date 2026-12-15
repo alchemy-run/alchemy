@@ -106,9 +106,10 @@ export const loadSecrets = Effect.fn("1password.loadSecrets")(function* (
     return env;
   }
 
-  const result = yield* call("read", () => client.environments.getVariables(environmentId));
-  for (const variable of result.variables) {
-    env[variable.name] = variable.value;
+  // reveal: concealed secrets otherwise come back as empty strings.
+  const secrets = yield* call("read", () => client.environments.listSecrets(environmentId, true));
+  for (const secret of secrets) {
+    env[secret.name] = secret.value;
   }
   return env;
 });

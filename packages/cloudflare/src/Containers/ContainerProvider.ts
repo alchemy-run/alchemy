@@ -34,12 +34,10 @@ import type {
   DurableObjectContainerProps,
 } from "./ContainerApplication.ts";
 import {
-  buildFinalDockerfile,
-  bundleContainerProgram,
-  containerEnvPreamble,
   createContainerApplicationName,
   makeContainerEnv,
   materializeInlineDockerfileContext,
+  planContainerProgram,
   validateContainerImageProps,
 } from "./ContainerBundle.ts";
 import {
@@ -88,6 +86,7 @@ export class ContainerProviderUnexpectedResponse extends Data.TaggedError(
 type ImageBuild =
   | {
       readonly kind: "effectful";
+      readonly dockerfile: string;
       readonly files: ReadonlyArray<{ path: string; content: Uint8Array }>;
     }
   | {
@@ -342,7 +341,9 @@ export const LiveContainerProvider = () =>
         return {
           server: registryId,
           username,
-          password: credentials.password,
+          password: Redacted.isRedacted(credentials.password)
+            ? credentials.password
+            : Redacted.make(credentials.password),
         };
       });
 
@@ -459,26 +460,14 @@ export const LiveContainerProvider = () =>
         // generated Dockerfile around it; the environment preamble comes
         // from `image` / inline `dockerfile` (default: the runtime base).
         if (props.main) {
-          const runtime = props.runtime ?? "bun";
-          const { files, hash: bundleHash } = yield* bundleContainerProgram({
+          const { files, bundleHash, dockerfile } = yield* planContainerProgram(
             id,
-            main: props.main,
-            runtime,
-            handler: props.handler,
-            isExternal: props.isExternal,
-            external: props.external,
-            build: props.build,
-          });
-          const finalDockerfile = buildFinalDockerfile(
-            yield* containerEnvPreamble(props),
-            runtime,
-            props.external,
-            props.autoInstallExternals,
-            props.imageInstall,
+            props.main,
+            props,
           );
           const imageHash = (yield* sha256Object({
             bundleHash,
-            dockerfile: finalDockerfile,
+            dockerfile,
             imageName: props.publish?.repository?.toLowerCase(),
           })).slice(0, 16);
           // The dev image is the deterministic build-context directory that
@@ -493,7 +482,7 @@ export const LiveContainerProvider = () =>
             `${id}-container`,
           );
           return {
-            build: { kind: "effectful" as const, files },
+            build: { kind: "effectful" as const, files, dockerfile },
             imageRef: makeRef(imageHash),
             imageHash,
             dev: {
@@ -664,7 +653,7 @@ export const LiveContainerProvider = () =>
           // to pull from, so when the pull fails and the image is present
           // locally, publish the local copy.
           const usedLocalImage = yield* docker.image
-            .pull(build.image, platform, undefined, session)
+            .pull(build.image, platform, undefined, session, props.registry)
             .pipe(
               Effect.as(false),
               Effect.catch((pullError) =>
@@ -739,22 +728,14 @@ export const LiveContainerProvider = () =>
           if (session) {
             yield* session.note(`Building container image ${imageRef}...`);
           }
-          const runtime = props.runtime ?? "bun";
           const contextDir = yield* getStableContextDir(
             process.cwd(),
             dotAlchemy,
             `${id}-container`,
           );
-          const finalDockerfile = buildFinalDockerfile(
-            yield* containerEnvPreamble(props),
-            runtime,
-            props.external,
-            props.autoInstallExternals,
-            props.imageInstall,
-          );
           yield* docker.materialize({
             context: contextDir,
-            dockerfile: finalDockerfile,
+            dockerfile: build.dockerfile,
             files: build.files.map((f, i) => ({
               path: i === 0 ? "index.mjs" : f.path,
               content: f.content,
@@ -1833,6 +1814,13 @@ export const LiveContainerProvider = () =>
               };
             });
 
+          // A Durable Object Container records no application: its Durable
+          // Object class owns it, and reads it as its own resource. There is
+          // nothing of this Container's to look up.
+          if (output?.schedulingPolicy === "durable_object" && output.applicationId === "") {
+            return output;
+          }
+
           let attrs: ContainerApplication["Attributes"] | undefined;
           // A `dev:` applicationId never exists on Cloudflare — look the
           // application up by its (deterministic) name instead of hitting the
@@ -1993,7 +1981,7 @@ const toAttributes = (
   application: Containers.CreateContainerApplicationResponse,
 ): ContainerApplication["Attributes"] => {
   // Durable Object applications have no scaling, affinities or versions.
-  const scheduled = "version" in application ? application : undefined;
+  const scheduled = "instances" in application ? application : undefined;
   return {
     applicationId: application.id,
     applicationName: application.name,

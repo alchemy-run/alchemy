@@ -125,6 +125,21 @@ const url = yield* sign({ object: "reports/2026.pdf", expiresIn: 3600 });
 The URL is signed with the service's own identity. There's no key
 file. Provide `GCP.Storage.SignGetObjectUrlHttp`.
 
+## Mount a bucket
+
+`MountBucket` mounts the bucket into the service, job or worker pool
+with Cloud Storage FUSE, so its objects appear as files:
+
+```typescript
+const assets = yield* GCP.Storage.MountBucket(Assets, { path: "/assets", readOnly: true });
+const logo = yield* fs.readFile(`${assets.path}/logo.png`);
+// …provided with Effect.provide(GCP.Storage.MountBucketLive)
+```
+
+It grants `roles/storage.objectViewer` on the bucket with `readOnly`,
+and `roles/storage.objectUser` without it. Use the object bindings above
+when you need metadata, listings or signed URLs.
+
 ## Destroying a Bucket with objects
 
 Cloud Storage won't delete a Bucket that still has objects. Set

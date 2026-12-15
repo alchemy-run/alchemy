@@ -45,7 +45,9 @@ export type ApplicationType =
   | "infrastructure"
   | "app_launcher"
   | "biso"
-  | "dash_sso";
+  | "dash_sso"
+  | "mcp"
+  | "mcp_portal";
 
 /**
  * A destination that this Access application protects.
@@ -263,6 +265,13 @@ export interface ApplicationProps {
    */
   eagerRedirectCookieSetting?: boolean;
   /**
+   * UUIDs of `Cloudflare.Access.CustomPage`s shown for this application,
+   * at most one per page type (`login`, `identity_denied`, `forbidden`,
+   * `interstitial`). An assigned page overrides the account default for
+   * its type. Pass `[]` to revert to the defaults.
+   */
+  customPages?: string[];
+  /**
    * Token TTL for sessions issued by this application. Accepts Go-style
    * duration strings, e.g. `"24h"`, `"720h"`, `"2h45m"`.
    *
@@ -471,6 +480,45 @@ export type ApplicationLookup =
  *       allowAnyOnLoopback: true,
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### MCP server portals
+ * Gate an MCP server portal with a `mcp_portal` app, and each server behind
+ * it with a `mcp` app. Adding a server to the portal itself is configured
+ * outside Alchemy.
+ *
+ * **Example:** Gate an MCP portal and a server behind it
+ * ```typescript
+ * const allowTeam = yield* Cloudflare.Access.Policy("AllowTeam", {
+ *   name: "Allow example.com",
+ *   decision: "allow",
+ *   include: [{ emailDomain: { domain: "example.com" } }],
+ * });
+ *
+ * const portal = yield* Cloudflare.Access.McpPortal("Portal", {
+ *   portalId: "team",
+ *   hostname: "mcp.example.com",
+ * });
+ * yield* Cloudflare.Access.Application("PortalAccess", {
+ *   type: "mcp_portal",
+ *   destinations: [{ type: "public", uri: portal.hostname }],
+ *   policies: [allowTeam],
+ *   oauthConfiguration: {
+ *     enabled: true,
+ *     dynamicClientRegistration: { enabled: true, allowAnyOnLocalhost: true },
+ *   },
+ * });
+ *
+ * const server = yield* Cloudflare.Access.McpServer("Docs", {
+ *   serverId: "docs",
+ *   hostname: "https://docs.example.com/mcp",
+ *   authType: "unauthenticated",
+ * });
+ * yield* Cloudflare.Access.Application("DocsAccess", {
+ *   type: "mcp",
+ *   destinations: [{ type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+ *   policies: [allowTeam],
  * });
  * ```
  *
@@ -1201,6 +1249,7 @@ const SETTINGS = [
   "enableBindingCookie",
   "pathCookieAttribute",
   "eagerRedirectCookieSetting",
+  "customPages",
 ] as const satisfies ReadonlyArray<keyof ApplicationProps>;
 
 type Settings = Pick<ApplicationProps, (typeof SETTINGS)[number]>;

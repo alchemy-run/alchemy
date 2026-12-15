@@ -6,6 +6,7 @@ import type * as Aggregate from "./Aggregate.ts";
 import type { InstanceOf, SendOptions } from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import type * as Command from "./Command.ts";
+import { memo, type Thunk } from "./Thunk.ts";
 
 const RecordedOn = Symbol.for("alchemy/Domain/Decision/RecordedOn");
 
@@ -48,28 +49,43 @@ export interface Read<A extends Aggregate.Any> {
   readonly record: <E extends Aggregate.EventOf<A>>(event: E) => Recorded<E>;
 }
 
-/** The aggregates a decision reads, each under a name `decide` reads it by. */
-export type Reads = { readonly [name: string]: Aggregate.Any };
+/**
+ * The aggregates a decision reads, each under a name `decide` reads it by:
+ * an aggregate for one instance of it, `Schema.Array(Aggregate)` for several.
+ */
+export type Reads = {
+  readonly [name: string]: Readable | Schema.$Array<Readable>;
+};
+
+/** An aggregate class, which is also the Schema of its id. */
+type Readable = Aggregate.Any & Schema.Constraint;
+
+/** The aggregate one entry in `reads` is of. */
+export type AggregateOf<X> =
+  X extends Schema.$Array<infer A extends Readable> ? A : X extends Readable ? X : never;
+
+/** Each name in `reads`, with the aggregate it reads. */
+export type AggregatesOf<R extends Reads> = { readonly [N in keyof R]: AggregateOf<R[N]> };
+
+/** One `T` for a name that reads one instance, an array for one that reads several. */
+type OneOrMany<X, T> = X extends Schema.$Array<Readable> ? ReadonlyArray<T> : T;
 
 /**
  * The instances one command involves: for each name in `reads`, the id of
- * one instance of that aggregate, or an array of ids for several.
+ * its instance, or an array of ids for a name that reads several.
  */
 export type KeysOf<R extends Reads> = {
-  readonly [N in keyof R]: Aggregate.IdOf<R[N]> | ReadonlyArray<Aggregate.IdOf<R[N]>>;
+  readonly [N in keyof R]: OneOrMany<R[N], Aggregate.IdOf<AggregateOf<R[N]>>>;
 };
 
-/** One `T` for a name `keyOf` gives one id, an array for a name it gives several. */
-type OneOrMany<Key, T> = Key extends ReadonlyArray<unknown> ? ReadonlyArray<T> : T;
-
 /** What `decide` receives for the instances `keyOf` names. */
-export type ReadsOf<R extends Reads, K extends KeysOf<R> = KeysOf<R>> = {
-  readonly [N in keyof R]: OneOrMany<K[N], Read<R[N]>>;
+export type ReadsOf<R extends Reads> = {
+  readonly [N in keyof R]: OneOrMany<R[N], Read<AggregateOf<R[N]>>>;
 };
 
 /** The state of each instance `keyOf` names, after the decision's events. */
-export type StatesOf<R extends Reads, K extends KeysOf<R> = KeysOf<R>> = {
-  readonly [N in keyof R]: OneOrMany<K[N], Aggregate.StateOf<R[N]>>;
+export type StatesOf<R extends Reads> = {
+  readonly [N in keyof R]: OneOrMany<R[N], Aggregate.StateOf<AggregateOf<R[N]>>>;
 };
 
 /**
@@ -114,19 +130,19 @@ type ReplyOf<C extends Command.Any> = C["reply"] extends Schema.Top ? C["reply"]
  * The definition of a decision: the aggregates it reads, the instances of
  * them its command involves, and what it records on them.
  */
-export type Definition<C extends Command.Any, R extends Reads, K extends KeysOf<R>> = {
+export type Definition<C extends Command.Any, R extends Reads> = {
   /**
-   * The aggregates the decision reads, each under a name. Known without a
-   * command, so a model can check that it hosts every one of them.
+   * The aggregates the decision reads, each under a name: the aggregate for
+   * one instance of it, `Schema.Array(Aggregate)` for several. Known without
+   * a command, so a model can check that it hosts every one of them.
    */
   readonly reads: R;
   /**
    * The instances a command involves: an id for each name in `reads`, or an
-   * array of ids for a name that stands for several instances. They are read
-   * together, and nothing commits unless every one of them is still as it
-   * was read.
+   * array of ids for a name that reads several. They are read together, and
+   * nothing commits unless every one of them is still as it was read.
    */
-  readonly keyOf: (command: InstanceOf<C>) => K;
+  readonly keyOf: (command: InstanceOf<C>) => KeysOf<R>;
   /**
    * Decide the command against every instance it read: the events to record
    * (each on one instance, with its `record`), an empty array for an accepted
@@ -135,7 +151,7 @@ export type Definition<C extends Command.Any, R extends Reads, K extends KeysOf<
    * else.
    */
   readonly decide: (
-    reads: ReadsOf<R, K>,
+    reads: ReadsOf<R>,
     command: InstanceOf<C>,
     context: DecideContext,
   ) => Outcome<C>;
@@ -149,14 +165,14 @@ export type Definition<C extends Command.Any, R extends Reads, K extends KeysOf<
    */
   readonly transitions?: {
     readonly [name: string]: (
-      step: Transition<StatesOf<R, K>, InstanceOf<C>, InstanceOf<C["events"][number]>>,
+      step: Transition<StatesOf<R>, InstanceOf<C>, InstanceOf<C["events"][number]>>,
     ) => boolean | Effect.Effect<boolean, never, Command.ContextOf<C>>;
   };
 } & (C["reply"] extends Schema.Top
   ? {
       /** The command's reply, from each instance's state after the events. */
       readonly reply: (
-        states: StatesOf<R, K>,
+        states: StatesOf<R>,
         events: ReadonlyArray<InstanceOf<C["events"][number]>>,
       ) => ReplyOf<C>;
     }
@@ -234,8 +250,8 @@ export interface Any extends Context.Key<unknown, unknown> {
   /** The tag of the command it implements. */
   readonly decisionName: string;
   readonly command: Command.Any;
-  /** The aggregates it reads, each under the name `decide` reads it by. */
-  readonly reads: Reads;
+  /** The aggregate behind each name `decide` reads instances by. */
+  readonly reads: { readonly [name: string]: Aggregate.Any };
   readonly definition: AnyDefinition;
 }
 
@@ -248,7 +264,8 @@ export interface DecisionClass<
   readonly annotations: Annotations;
   readonly decisionName: C["tag"];
   readonly command: C;
-  readonly reads: R;
+  /** Each name in `reads`, with the aggregate it reads. */
+  readonly reads: AggregatesOf<R>;
   readonly definition: AnyDefinition;
 }
 
@@ -310,8 +327,9 @@ export interface DecisionClass<
  * is for. A model checks that it hosts every aggregate in `reads`.
  *
  * ### Reading several instances under one name
- * `keyOf` may return an array of ids for a name. `decide` then receives an
- * array for it.
+ * An aggregate class is also the Schema of its id, so `Schema.Array(Account)`
+ * in `reads` reads several accounts under one name. `keyOf` gives an array of
+ * ids for it, and `decide` receives an array.
  *
  * **Example:** Paying out to many accounts
  * ```typescript
@@ -321,7 +339,7 @@ export interface DecisionClass<
  * }) {}
  *
  * export class Payout extends Domain.Decision(PayOut, {
- *   reads: { from: Account, to: Account },
+ *   reads: { from: Account, to: Schema.Array(Account) },
  *   keyOf: (cmd) => ({ from: cmd.from, to: cmd.to }),
  *   decide: ({ from, to }, cmd) =>
  *     to.flatMap((account) => [
@@ -390,18 +408,32 @@ export interface DecisionClass<
  *
  * @primitive
  */
-export const make = <C extends Command.Any, const R extends Reads, K extends KeysOf<R>>(
+export const make = <C extends Command.Any, const R extends Reads>(
   command: C,
-  definition: Definition<C, R, K>,
+  definition: Thunk<Definition<C, R>>,
   annotations: Annotations = {},
 ): DecisionClass<C, R> => {
+  const given = memo(definition);
+  const aggregates = memo(
+    () =>
+      Object.fromEntries(
+        Object.entries(given().reads).map(([name, read]) => [
+          name,
+          "kind" in read ? read : (read as Schema.$Array<Readable>).value,
+        ]),
+      ) as AggregatesOf<R>,
+  );
   const Tag = Context.Service<Key<C["tag"]>, Client<C>>()(`alchemy/Domain/Decision/${command.tag}`);
   return class extends Tag {
     static readonly kind = "Decision" as const;
     static readonly annotations: Annotations = annotations;
     static readonly decisionName: C["tag"] = command.tag;
     static readonly command: C = command;
-    static readonly reads: R = definition.reads;
-    static readonly definition = definition as unknown as AnyDefinition;
+    static get reads(): AggregatesOf<R> {
+      return aggregates();
+    }
+    static get definition(): AnyDefinition {
+      return given() as unknown as AnyDefinition;
+    }
   } as unknown as DecisionClass<C, R>;
 };
