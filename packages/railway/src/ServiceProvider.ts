@@ -46,6 +46,7 @@ import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { Service } from "./Service.ts";
 import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
+import { readServiceConfigFile, syncServiceConfigFile } from "./ServiceConfigFile.ts";
 import {
   deleteOwnedServiceDomain,
   ensureServiceDomain,
@@ -65,6 +66,7 @@ import { withEnvironmentConfigLock } from "./transient.ts";
 import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
 
+export { ServiceConfigFileNotApplied } from "./ServiceConfigFile.ts";
 export { ServiceIpv6EgressNotApplied } from "./ServiceIpv6Egress.ts";
 export {
   ServiceImageUpdatesInvalid,
@@ -893,6 +895,7 @@ const toAttrs = (input: {
   region: string | undefined;
   replicas?: number | undefined;
   limits?: ServiceLimits | undefined;
+  configFile?: string | undefined;
   ipv6Egress: boolean | undefined;
   imageUpdates?: ObservedImageUpdates | undefined;
   waitForChecks?: boolean | undefined;
@@ -911,6 +914,7 @@ const toAttrs = (input: {
   startCommand: input.instance?.startCommand ?? undefined,
   cronSchedule: input.instance?.cronSchedule ?? undefined,
   rootDirectory: input.instance?.rootDirectory ?? undefined,
+  configFile: input.configFile,
   region: input.region,
   ipv6Egress: input.ipv6Egress,
   imageUpdates: input.imageUpdates,
@@ -1032,6 +1036,11 @@ export const ServiceProvider = () =>
                   serviceId: found.id,
                 })
               : undefined;
+          const configFile = yield* readServiceConfigFile({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
           const ipv6Egress =
             resolvedEnvId.length > 0
               ? yield* readServiceIpv6Egress({
@@ -1062,6 +1071,7 @@ export const ServiceProvider = () =>
             region: placement?.region,
             replicas: placement?.replicas,
             limits,
+            configFile,
             ipv6Egress,
             imageUpdates,
             waitForChecks,
@@ -1133,6 +1143,7 @@ export const ServiceProvider = () =>
             startCommand: undefined,
             cronSchedule: undefined,
             rootDirectory: undefined,
+            configFile: undefined,
             region: undefined,
             ipv6Egress: undefined,
             imageUpdates: undefined,
@@ -1407,6 +1418,14 @@ export const ServiceProvider = () =>
             serviceId,
             limits: props.limits,
           });
+          const configFileResult = yield* syncServiceConfigFile({
+            environmentId,
+            projectId,
+            serviceId,
+            configFile: props.configFile,
+          });
+          let configFile = configFileResult.configFile;
+          if (configFileResult.changed) needsDeploy = true;
           const placeIpv6Egress = () =>
             syncServiceIpv6Egress({
               environmentId,
@@ -1549,6 +1568,13 @@ export const ServiceProvider = () =>
           }
 
           placement = yield* placeRegion();
+          const observedConfigFile = yield* readServiceConfigFile({
+            environmentId,
+            projectId,
+            serviceId,
+          });
+          configFile =
+            props.configFile === null ? observedConfigFile : (observedConfigFile ?? configFile);
           ipv6Egress = yield* placeIpv6Egress();
           const imageUpdates = yield* readServiceImageUpdates({
             environmentId,
@@ -1569,6 +1595,7 @@ export const ServiceProvider = () =>
             region: placement.region,
             replicas: placement.replicas,
             limits,
+            configFile,
             ipv6Egress,
             imageUpdates,
             waitForChecks,

@@ -296,6 +296,13 @@ export interface ServiceProps extends PlatformProps {
    */
   builder?: Builder;
   /**
+   * Linked config-as-code path (`railway.json` / `railway.toml`). Railway
+   * applies a linked config file over dashboard and API settings. Pass `null`
+   * to unlink a file on an adopted service so Alchemy's props take effect.
+   * Omit to leave the current Railway setting unchanged.
+   */
+  configFile?: string | null;
+  /**
    * Git watch patterns that trigger a rebuild.
    */
   watchPatterns?: string[];
@@ -333,6 +340,11 @@ export type Service = Resource<
     cronSchedule: string | undefined;
     /** Observed root directory. */
     rootDirectory: string | undefined;
+    /**
+     * Observed linked config-as-code file (`configFile` / `railwayConfigFile`).
+     * `undefined` when no file is linked.
+     */
+    configFile: string | undefined;
     /**
      * Region the service is placed in. Set when
      * `deploy.multiRegionConfig` has replicas in exactly one region.

@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Railway from "@alchemy.run/railway";
 import { serviceCheckSuites } from "@alchemy.run/railway/ServiceChecks";
+import { serviceConfigFile } from "@alchemy.run/railway/ServiceConfigFile";
 import { serviceImageUpdates } from "@alchemy.run/railway/ServiceImageUpdates";
 import { serviceIpv6Egress } from "@alchemy.run/railway/ServiceIpv6Egress";
 import { serviceLimitsOf } from "@alchemy.run/railway/ServiceLimits";
@@ -62,8 +63,18 @@ const readServiceInstance = Query.fn((environmentId: string, serviceId: string) 
     startCommand: instance.startCommand,
     numReplicas: instance.numReplicas,
     dockerfilePath: instance.dockerfilePath,
+    railwayConfigFile: instance.railwayConfigFile,
   };
 });
+
+const updateServiceInstance = Query.fn(
+  (args: { environmentId: string; serviceId: string; railwayConfigFile: string }) =>
+    RailwayApi.serviceInstanceUpdate({
+      environmentId: args.environmentId,
+      serviceId: args.serviceId,
+      input: { railwayConfigFile: args.railwayConfigFile },
+    }),
+);
 
 const readServiceDomains = Query.fn(
   (input: { projectId: string; environmentId: string; serviceId: string }) => ({
@@ -1045,6 +1056,99 @@ test.provider(
       expect(disabled.api.serviceId).toEqual(created.api.serviceId);
       expect(disabled.api.ipv6Egress).toEqual(false);
       expect(yield* observed(disabled.api)).toEqual(Option.some(false));
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(created.api.serviceId);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 180_000,
+  },
+);
+
+test.provider(
+  "leave configFile alone when omitted and unlink it with null",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (
+        configFile: string | null | undefined,
+        options?: { readonly drainingSeconds?: number },
+      ) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("ConfigFile", {
+            project,
+            environment,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+            ...(options?.drainingSeconds !== undefined
+              ? { drainingSeconds: options.drainingSeconds }
+              : {}),
+            ...(configFile !== undefined ? { configFile } : {}),
+          });
+          return { api };
+        });
+      const observed = (api: { environmentId: string; projectId: string; serviceId: string }) =>
+        readEnvironmentConfig(api.environmentId, api.projectId).pipe(
+          Effect.flatMap((environment) => serviceConfigFile(environment.config, api.serviceId)),
+        );
+
+      const created = yield* stack.deploy(program(undefined));
+      expect(created.api.configFile).toBeUndefined();
+      expect(yield* observed(created.api)).toEqual(Option.none());
+
+      // Populate configFile out of band (`""` is accepted even after Railway
+      // deprecated non-empty config-as-code paths) so omitting vs `null` is
+      // observable against live Railway.
+      yield* withEnvironmentConfigLock(
+        created.api.environmentId,
+        updateServiceInstance({
+          environmentId: created.api.environmentId,
+          serviceId: created.api.serviceId,
+          railwayConfigFile: "",
+        }),
+      );
+      const linked = yield* observed(created.api).pipe(
+        Effect.repeat({
+          until: Option.isSome,
+          schedule: Schedule.spaced("1 second"),
+          times: 10,
+        }),
+      );
+      expect(linked).toEqual(Option.some(""));
+
+      // Omitting `configFile` during an unrelated update leaves the existing
+      // value untouched.
+      const kept = yield* stack.deploy(program(undefined, { drainingSeconds: 15 }));
+      expect(kept.api.serviceId).toEqual(created.api.serviceId);
+      expect(kept.api.configFile).toEqual("");
+      expect(yield* observed(kept.api)).toEqual(Option.some(""));
+
+      // Passing `null` unlinks configFile from both env config and instance.
+      const unlinkedProgram = program(null, { drainingSeconds: 15 });
+      const unlinked = yield* stack.deploy(unlinkedProgram);
+      expect(unlinked.api.serviceId).toEqual(created.api.serviceId);
+      expect(unlinked.api.configFile).toBeUndefined();
+      expect(yield* observed(unlinked.api)).toEqual(Option.none());
+      const instance = yield* readServiceInstance(
+        unlinked.api.environmentId,
+        unlinked.api.serviceId,
+      );
+      expect(instance.railwayConfigFile).toBeNull();
+
+      // Deploying `configFile: null` again changes nothing.
+      expect((yield* stack.plan(unlinkedProgram)).resources.ConfigFile?.action).toEqual("noop");
 
       yield* stack.destroy();
 
