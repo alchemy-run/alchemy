@@ -19,6 +19,17 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // GKE cluster create and delete each take 5-10 minutes.
 const runLifecycle = !!process.env.GCP_TEST_SLOW && !process.env.FAST;
 
+// Saturdays and Sundays between two UTC times. GKE needs at least 48 hours
+// of maintenance availability in any 32 days, which 16 hours a week meets.
+const weekendWindow = (start: string, end: string): GCP.Container.ClusterMaintenancePolicy => ({
+  window: {
+    recurringWindow: {
+      window: { startTime: `2026-01-03T${start}:00Z`, endTime: `2026-01-03T${end}:00Z` },
+      recurrence: "FREQ=WEEKLY;BYDAY=SA,SU",
+    },
+  },
+});
+
 const waitUntilGone = (name: string) =>
   container.getProjectsLocationsClusters({ name }).pipe(
     Effect.as("found" as const),
@@ -107,6 +118,7 @@ test.provider.skipIf(!runLifecycle)(
                 managedPrometheusConfig: { enabled: true },
               },
               removeDefaultNodePool: true,
+              maintenancePolicy: weekendWindow("00:00", "08:00"),
             });
           }),
         );
@@ -155,6 +167,15 @@ test.provider.skipIf(!runLifecycle)(
         expect(fetched.status).toEqual("RUNNING");
         expect(fetched.shieldedNodes?.enabled).toEqual(true);
         expect(fetched.costManagementConfig?.enabled).toEqual(true);
+        expect(fetched.maintenancePolicy?.window?.recurringWindow?.recurrence).toEqual(
+          "FREQ=WEEKLY;BYDAY=SA,SU",
+        );
+        expect(
+          Date.parse(fetched.maintenancePolicy?.window?.recurringWindow?.window?.startTime ?? ""),
+        ).toEqual(Date.parse("2026-01-03T00:00:00Z"));
+        expect(created.maintenancePolicy?.window?.recurringWindow?.recurrence).toEqual(
+          "FREQ=WEEKLY;BYDAY=SA,SU",
+        );
 
         const defaultPool = yield* container
           .getProjectsLocationsClustersNodePools({
@@ -186,6 +207,7 @@ test.provider.skipIf(!runLifecycle)(
           addonsConfig: { horizontalPodAutoscaling: { disabled: false } },
           costManagementConfig: { enabled: true },
           removeDefaultNodePool: true,
+          maintenancePolicy: weekendWindow("02:00", "10:00"),
         };
         const prod = (props: Partial<GCP.Container.ClusterProps> = {}) =>
           GCP.Container.Cluster("App", { ...prodProps, ...props });
@@ -205,6 +227,32 @@ test.provider.skipIf(!runLifecycle)(
         expect(refetched.loggingService).toEqual("none");
         // An unspecified monitoring service keeps its observed value.
         expect(refetched.monitoringService).toEqual(created.monitoringService);
+        // The maintenance window moved in place.
+        expect(
+          Date.parse(refetched.maintenancePolicy?.window?.recurringWindow?.window?.startTime ?? ""),
+        ).toEqual(Date.parse("2026-01-03T02:00:00Z"));
+        expect((yield* stack.plan(prod())).resources.App.action).toBe("noop");
+        // The same instants spelled differently don't call setMaintenancePolicy,
+        // so GKE keeps the policy's resourceVersion.
+        yield* stack.deploy(
+          prod({
+            maintenancePolicy: {
+              window: {
+                recurringWindow: {
+                  window: {
+                    startTime: "2026-01-03T02:00:00.000+00:00",
+                    endTime: "2026-01-03T10:00:00.000+00:00",
+                  },
+                  recurrence: "FREQ=WEEKLY;BYDAY=SA,SU",
+                },
+              },
+            },
+          }),
+        );
+        const respelled = yield* container.getProjectsLocationsClusters({ name: created.name });
+        expect(respelled.maintenancePolicy?.resourceVersion).toEqual(
+          refetched.maintenancePolicy?.resourceVersion,
+        );
 
         // The default pool is gone, so its node shape describes no node.
         const reshaped = yield* stack.plan(
@@ -240,16 +288,22 @@ test.provider.skipIf(!runLifecycle)(
           Effect.ensuring(Effect.ignore(stack.deploy(prod({ deletionProtection: false })))),
         );
 
+        // `{}` clears the maintenance window.
+        yield* stack.deploy(prod({ maintenancePolicy: {} }));
+        const cleared = yield* container.getProjectsLocationsClusters({ name: created.name });
+        expect(cleared.maintenancePolicy?.window?.recurringWindow).toBeUndefined();
+
         yield* stack.destroy();
 
         const gone = yield* waitUntilGone(created.name);
         expect(gone).toEqual("gone");
       }),
     ).pipe(logLevel),
-  // Create ~6 min, logging update ~5 min, delete ~5 min.
+  // Create ~6 min, logging update ~5 min, maintenance updates ~2 min,
+  // delete ~5 min.
   {
     tags: ["provider:gcp", "provider:gcp:container", "live"],
-    timeout: 1_800_000,
+    timeout: 2_100_000,
     retry: 0,
   },
 );

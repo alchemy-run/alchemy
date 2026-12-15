@@ -43,6 +43,12 @@ const DEFAULT_NODE_COUNT = 1;
 const DEFAULT_POOL_NAME = "default-pool";
 const MAX_NAME_LENGTH = 40;
 
+/**
+ * GKE maintenance policy without `resourceVersion`, which Alchemy reads from
+ * the cluster before each update.
+ */
+export type ClusterMaintenancePolicy = Omit<container.MaintenancePolicy, "resourceVersion">;
+
 export type ClusterProps = {
   /**
    * Cluster id (the `{cluster}` segment of
@@ -151,6 +157,13 @@ export type ClusterProps = {
    * Release channel (`RAPID`, `REGULAR`, `STABLE`, `EXTENDED`).
    */
   releaseChannel?: container.ReleaseChannelChannelEnum | (string & {});
+  /**
+   * When GKE may run automatic maintenance such as upgrades: a recurring or
+   * daily window, plus exclusions. Emergency maintenance can still happen
+   * outside it. Updates in place, replacing the whole policy. Omitting it
+   * leaves the current policy alone; `{}` clears it.
+   */
+  maintenancePolicy?: ClusterMaintenancePolicy;
   /**
    * Zones in which nodes should run. Must include the cluster's primary
    * zone for zonal clusters.
@@ -307,6 +320,8 @@ export type Cluster = Resource<
     enableKubernetesAlpha: boolean;
     /** Release channel (`RAPID`, `REGULAR`, …). */
     releaseChannel: string | undefined;
+    /** Maintenance policy currently applied. */
+    maintenancePolicy: ClusterMaintenancePolicy | undefined;
     /** Node locations currently configured. */
     nodeLocations: string[];
     /** Services IPv4 CIDR. */
@@ -358,7 +373,7 @@ export interface ClusterLookup {
  * the cluster — except that default-pool props are ignored on update while
  * `removeDefaultNodePool` is set. Labels, endpoint access, Shielded Nodes,
  * addons, datapath, logging/monitoring, cost management, release channel,
- * and node locations update in place.
+ * maintenance policy, and node locations update in place.
  *
  * Provisioning typically takes several minutes.
  *
@@ -436,6 +451,21 @@ export interface ClusterLookup {
  *   location: "us-central1",
  *   autopilot: true,
  *   serviceAccount: nodes.email,
+ * });
+ * ```
+ *
+ * ### Maintenance Window
+ * **Example:** Allow automatic upgrades only on weekends, 00:00-08:00 UTC
+ * ```typescript
+ * const cluster = yield* GCP.Container.Cluster("App", {
+ *   maintenancePolicy: {
+ *     window: {
+ *       recurringWindow: {
+ *         window: { startTime: "2026-01-03T00:00:00Z", endTime: "2026-01-03T08:00:00Z" },
+ *         recurrence: "FREQ=WEEKLY;BYDAY=SA,SU",
+ *       },
+ *     },
+ *   },
  * });
  * ```
  *
@@ -580,6 +610,87 @@ const toId = (id: string, clusterId: string | undefined, existing?: string) =>
     );
   });
 
+const withoutResourceVersion = (
+  policy: container.MaintenancePolicy | undefined,
+): ClusterMaintenancePolicy | undefined => {
+  if (policy === undefined) return undefined;
+  const { resourceVersion: _, ...rest } = policy;
+  return rest;
+};
+
+// RFC 3339 times can be spelled several ways (`Z` or `+00:00`, with or
+// without fractional seconds); compare the instant, not the text.
+const normalizeTime = (value: string | undefined) => {
+  if (value === undefined) return undefined;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? value : new Date(ms).toISOString();
+};
+
+const normalizeTimeWindow = (
+  window: container.TimeWindow | undefined,
+): container.TimeWindow | undefined =>
+  window === undefined
+    ? undefined
+    : {
+        ...window,
+        startTime: normalizeTime(window.startTime),
+        endTime: normalizeTime(window.endTime),
+      };
+
+const normalizeMaintenancePolicy = (
+  policy: ClusterMaintenancePolicy | undefined,
+): ClusterMaintenancePolicy | undefined => {
+  const window = policy?.window;
+  if (policy === undefined || window === undefined) return policy;
+  return {
+    ...policy,
+    window: {
+      ...window,
+      recurringWindow:
+        window.recurringWindow === undefined
+          ? undefined
+          : {
+              ...window.recurringWindow,
+              window: normalizeTimeWindow(window.recurringWindow.window),
+            },
+      maintenanceExclusions:
+        window.maintenanceExclusions === undefined
+          ? undefined
+          : Object.fromEntries(
+              Object.entries(window.maintenanceExclusions).map(([key, value]) => [
+                key,
+                normalizeTimeWindow(value),
+              ]),
+            ),
+    },
+  };
+};
+
+const hasMaintenanceWindow = (window: container.MaintenanceWindow | undefined) =>
+  window?.recurringWindow !== undefined ||
+  window?.recurringMaintenanceWindow !== undefined ||
+  window?.dailyMaintenanceWindow !== undefined ||
+  Object.keys(window?.maintenanceExclusions ?? {}).length > 0;
+
+/**
+ * Whether the observed policy differs from the desired one. Keys the
+ * desired policy leaves out are ignored (GKE fills in output-only fields
+ * such as a daily window's `duration`), except that a desired policy with
+ * no window clears any window GKE still reports.
+ */
+const maintenancePolicyChanged = (
+  observed: container.MaintenancePolicy | undefined,
+  desired: ClusterMaintenancePolicy,
+) => {
+  if (!hasMaintenanceWindow(desired.window) && desired.disruptionBudget === undefined) {
+    return hasMaintenanceWindow(observed?.window);
+  }
+  return !matchesDesired(
+    normalizeMaintenancePolicy(withoutResourceVersion(observed)),
+    normalizeMaintenancePolicy(desired),
+  );
+};
+
 const toAttrs = (
   cluster: container.Cluster,
   project: string,
@@ -629,6 +740,7 @@ const toAttrs = (
     autopilot: cluster.autopilot?.enabled === true,
     enableKubernetesAlpha: cluster.enableKubernetesAlpha === true,
     releaseChannel: cluster.releaseChannel?.channel,
+    maintenancePolicy: withoutResourceVersion(cluster.maintenancePolicy),
     nodeLocations: [...(cluster.locations ?? [])],
     servicesIpv4Cidr: cluster.servicesIpv4Cidr,
     selfLink: cluster.selfLink,
@@ -882,6 +994,7 @@ const toCreateBody = (
     workloadIdentityConfig: { workloadPool: workloadPoolOf(project) },
     releaseChannel:
       channel.length > 0 ? { channel: channel as container.ReleaseChannelChannelEnum } : undefined,
+    maintenancePolicy: news.maintenancePolicy,
     nodePools: autopilot ? undefined : [defaultPool(news)],
   };
 };
@@ -1183,6 +1296,24 @@ export const ClusterProvider = () =>
       }
       if (locationsChanged) {
         live = yield* applyUpdate({ desiredLocations });
+      }
+
+      // `ClusterUpdate` has no maintenance field. `setMaintenancePolicy`
+      // replaces the whole policy and needs the live `resourceVersion`, so
+      // a concurrent change fails instead of being overwritten.
+      if (
+        news.maintenancePolicy !== undefined &&
+        maintenancePolicyChanged(live.maintenancePolicy, news.maintenancePolicy)
+      ) {
+        const scheduled = yield* container.setMaintenancePolicyProjectsLocationsClusters({
+          maintenancePolicy: {
+            ...news.maintenancePolicy,
+            resourceVersion: live.maintenancePolicy?.resourceVersion,
+          },
+          name,
+        });
+        yield* waitForOperation(env.project, location, scheduled);
+        live = yield* waitUntilReady(name);
       }
 
       if (
