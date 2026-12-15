@@ -142,6 +142,7 @@ const makeExecution = Effect.fn(function* (
     }),
     start: (id: string, wait = false, unwind = false) =>
       Once.execute({ id, wait, unwind }, { discard: true }).pipe(Effect.provide(context)),
+    resume: (executionId: string) => Once.resume(executionId).pipe(Effect.provide(context)),
     /** Stop the execution without running compensations. */
     interruptUnsafe: (executionId: string) =>
       Effect.flatMap(WorkflowEngine.WorkflowEngine, (engine) =>
@@ -221,6 +222,13 @@ describe(
         yield* child.restart;
         yield* child.drain;
         expect(yield* parent.pendingRun).toBeDefined();
+
+        // A later wake of the finished child must leave its parent asleep.
+        yield* parent.drain;
+        yield* child.restart;
+        yield* child.resume(childId);
+        yield* child.drain;
+        expect(yield* parent.pendingRun).toBeUndefined();
         expect(child.activities).toEqual(["child"]);
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );

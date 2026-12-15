@@ -17,6 +17,7 @@ export interface Journal {
   readonly read: Effect.Effect<ExecutionRow | undefined>;
   readonly start: (id: string, payload: string, parent: string | null) => Effect.Effect<void>;
   readonly storeResult: (result: string) => Effect.Effect<boolean>;
+  readonly clearParent: Effect.Effect<void>;
   readonly interrupt: Effect.Effect<void>;
   readonly ran: Effect.Effect<boolean>;
   readonly markRan: Effect.Effect<void>;
@@ -101,6 +102,9 @@ const sqlJournal = (storage: SqlStorage, context: Context.Context<RuntimeContext
           ),
           (rows) => rows.length > 0,
         ),
+      clearParent: Effect.asVoid(
+        query("UPDATE workflow_execution SET parent = NULL WHERE result IS NOT NULL"),
+      ),
       interrupt: Effect.asVoid(
         query("UPDATE workflow_execution SET interrupted = 1 WHERE result IS NULL"),
       ),
@@ -177,6 +181,12 @@ const keyValueJournal = (
         yield* storage.put("execution", { ...row, result });
         return true;
       }),
+    clearParent: storage.transaction(
+      Effect.gen(function* () {
+        const row = yield* read;
+        if (row && row.result !== null) yield* storage.put("execution", { ...row, parent: null });
+      }),
+    ),
     interrupt: Effect.gen(function* () {
       const row = yield* read;
       if (row?.result === null) yield* storage.put("execution", { ...row, interrupted: 1 });

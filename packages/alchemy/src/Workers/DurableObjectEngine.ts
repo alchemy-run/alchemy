@@ -385,7 +385,7 @@ const executionObject = <State>(
         if (row === undefined) return;
         // A child can commit its result and then fail to wake its parent.
         // Redelivery retries just the wake, without replaying the child.
-        if (row.result !== null) return yield* resumeParent(registration, row.parent);
+        if (row.result !== null) return yield* resumeParent(registration, journal, row.parent);
         // A duplicate start reads this to tell a run that suspended from an
         // execution whose first run was never scheduled.
         yield* journal.markRan;
@@ -421,7 +421,7 @@ const executionObject = <State>(
         // Suspended: a clock or a completed deferred wakes it again.
         if (result._tag === "Suspended") return;
         yield* storeResult(yield* encodeResult(workflow, result.exit));
-        yield* resumeParent(registration, row.parent);
+        yield* resumeParent(registration, journal, row.parent);
       });
 
       const result = Effect.map(readExecution, (row) => row?.result ?? null);
@@ -480,12 +480,14 @@ const executionObject = <State>(
   });
 
 /** A child execution finished: its parent replays and reads the child's result. */
-const resumeParent = (registration: Registration, encoded: string | null) =>
+const resumeParent = (registration: Registration, journal: Journal, encoded: string | null) =>
   Effect.gen(function* () {
     if (encoded === null) return;
     const parent: ParentRef = JSON.parse(encoded);
     const engine = registration.engine();
     yield* engine.resume({ _tag: parent.workflowName } as Workflow.Any, parent.executionId);
+    // Only clear the parent once it accepted the wake. A late signal can wake the child again.
+    yield* journal.clearParent;
   });
 
 // ---------------------------------------------------------------- Durable Object calls
