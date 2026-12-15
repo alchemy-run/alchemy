@@ -546,7 +546,14 @@ for (const scenario of [
         });
         expect(batches).toHaveLength(2);
         const names = batches.flatMap(({ spans }) => spans).sort();
-        expect(names).toEqual(["GET", "otel-event-flush.rpc", "otel-event-flush.worker"]);
+        // The call's client span (the Worker's) and server span (the object's).
+        expect(names).toEqual([
+          "GET",
+          "OtelEventFlushTarget/ping",
+          "OtelEventFlushTarget/ping",
+          "otel-event-flush.rpc",
+          "otel-event-flush.worker",
+        ]);
         expect(rpcBatch.closedAt).toBeTypeOf("number");
         expect(response.receivedAt).toBeLessThan(rpcBatch.closedAt!);
         expect(rpcBatch.completed).toBe(scenario.delivered);
