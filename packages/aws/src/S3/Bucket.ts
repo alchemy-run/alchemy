@@ -715,16 +715,13 @@ export const BucketProvider = () =>
       const ensureBucketExists = Effect.fn(function* ({
         id,
         news = {},
-        bucketName: knownBucketName,
       }: {
         id: string;
         news: BucketProps;
-        /** The name a previous reconcile recorded; the engine owns it. */
-        bucketName?: string;
       }) {
         const { region } = yield* AWSEnvironment.current;
         const { accountId } = yield* AWSEnvironment.current;
-        const bucketName = knownBucketName ?? (yield* createBucketName(id, news));
+        const bucketName = yield* createBucketName(id, news);
 
         yield* Effect.logInfo(`S3 Bucket create: bucket=${bucketName} region=${region} `);
 
@@ -1970,31 +1967,12 @@ export const BucketProvider = () =>
         }),
         precreate: (props) => ensureBucketExists(props),
         reconcile: Effect.fn(function* ({ id, news = {}, olds, output, session, bindings }) {
-          // `output` caches the bucket's identity, not its existence: a
-          // bucket deleted out of band (or lost with a restarted emulator)
-          // is created again under the same name.
-          const { accountId } = yield* AWSEnvironment.current;
-          const exists =
-            output !== undefined &&
-            (yield* s3
-              .getBucketLocation({
-                Bucket: output.bucketName,
-                ExpectedBucketOwner: accountId,
-              })
-              .pipe(
-                Effect.as(true),
-                Effect.catchTag("NoSuchBucket", () => Effect.succeed(false)),
-              ));
-          const operation = exists ? "update" : "create";
-          // The last observed attributes, only while they describe a bucket
-          // that still exists.
-          const prior = exists ? output : undefined;
-          const resolved =
-            prior ?? (yield* ensureBucketExists({ id, news, bucketName: output?.bucketName }));
+          const operation = output === undefined ? "create" : "update";
+          const resolved = output ?? (yield* ensureBucketExists({ id, news }));
 
           const tags = yield* syncBucketTags({
             bucketName: resolved.bucketName,
-            previous: prior?.tags,
+            previous: output?.tags,
             // Omit `oldTags` so syncBucketTags fetches the cloud's actual
             // current tags. This makes drift detection correct even after
             // a cold-start adoption where olds.tags would equal news.tags.
@@ -2007,14 +1985,14 @@ export const BucketProvider = () =>
           // grants public access, else those puts can fail with AccessDenied.
           const objectOwnership = yield* syncBucketOwnershipControls({
             bucketName: resolved.bucketName,
-            previous: prior?.objectOwnership,
+            previous: output?.objectOwnership,
             objectOwnership: news.objectOwnership,
             session,
           });
 
           const publicAccessBlock = yield* syncPublicAccessBlock({
             bucketName: resolved.bucketName,
-            previous: prior?.publicAccessBlock,
+            previous: output?.publicAccessBlock,
             publicAccessBlock: news.publicAccessBlock,
             session,
           });
@@ -2023,16 +2001,16 @@ export const BucketProvider = () =>
           const versioning = yield* syncBucketVersioning({
             bucketName: resolved.bucketName,
             previous:
-              prior?.versioning === undefined && prior?.mfaDelete === undefined
+              output?.versioning === undefined && output?.mfaDelete === undefined
                 ? undefined
-                : { versioning: prior.versioning, mfaDelete: prior.mfaDelete },
+                : { versioning: output.versioning, mfaDelete: output.mfaDelete },
             versioning: news.versioning,
             mfaDelete: news.mfaDelete,
             session,
           });
 
           if (
-            yield* syncBucketEncryption(resolved.bucketName, news.encryption, prior?.encryption)
+            yield* syncBucketEncryption(resolved.bucketName, news.encryption, output?.encryption)
           ) {
             yield* session.note(`Updated bucket encryption: ${resolved.bucketName}`);
           }
@@ -2040,56 +2018,56 @@ export const BucketProvider = () =>
 
           const cors = yield* syncBucketCors({
             bucketName: resolved.bucketName,
-            previous: prior?.cors,
+            previous: output?.cors,
             cors: news.cors,
             session,
           });
 
           const lifecycleRules = yield* syncBucketLifecycle({
             bucketName: resolved.bucketName,
-            previous: prior?.lifecycleRules,
+            previous: output?.lifecycleRules,
             lifecycleRules: news.lifecycleRules,
             session,
           });
 
           const logging = yield* syncBucketLogging({
             bucketName: resolved.bucketName,
-            previous: prior?.logging,
+            previous: output?.logging,
             logging: news.logging,
             session,
           });
 
           const transferAcceleration = yield* syncTransferAcceleration({
             bucketName: resolved.bucketName,
-            previous: prior?.transferAcceleration,
+            previous: output?.transferAcceleration,
             transferAcceleration: news.transferAcceleration,
             session,
           });
 
           const requestPayer = yield* syncRequestPayment({
             bucketName: resolved.bucketName,
-            previous: prior?.requestPayer,
+            previous: output?.requestPayer,
             requestPayer: news.requestPayer,
             session,
           });
 
           const defaultStorageClass = yield* syncDefaultStorageClass({
             bucketName: resolved.bucketName,
-            previous: prior?.defaultStorageClass,
+            previous: output?.defaultStorageClass,
             defaultStorageClass: news.defaultStorageClass,
             session,
           });
 
           const website = yield* syncBucketWebsite({
             bucketName: resolved.bucketName,
-            previous: prior?.website,
+            previous: output?.website,
             website: news.website,
             session,
           });
 
           const replication = yield* syncBucketReplication({
             bucketName: resolved.bucketName,
-            previous: prior?.replication,
+            previous: output?.replication,
             replication: news.replication,
             session,
           });
@@ -2103,7 +2081,7 @@ export const BucketProvider = () =>
 
           const objectLockConfiguration = yield* syncObjectLockRetention({
             bucketName: resolved.bucketName,
-            previous: prior?.objectLockConfiguration,
+            previous: output?.objectLockConfiguration,
             objectLockConfiguration: news.objectLockConfiguration,
             session,
           });
@@ -2111,14 +2089,14 @@ export const BucketProvider = () =>
           // ACL after ownership/public-access-block.
           const aclGrants = yield* syncBucketAcl({
             bucketName: resolved.bucketName,
-            previous: prior?.aclGrants,
+            previous: output?.aclGrants,
             acl: news.acl,
             session,
           });
 
           const policy = yield* syncBucketPolicy({
             bucketName: resolved.bucketName,
-            previous: prior?.policy,
+            previous: output?.policy,
             bindings,
             explicitStatements: news.policy,
             session,
