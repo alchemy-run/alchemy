@@ -695,27 +695,21 @@ export const answerRpc = (
   }
   // The resolved value may itself be a `Stream` (a forwarded nested
   // *streaming* RPC), or hold one: {@link rpcResponse} encodes each.
-  return Effect.match(
-    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
-    (
-      (Effect.isEffect(invoked) ? invoked : Effect.succeed(invoked)) as Effect.Effect<
-        unknown,
-        unknown
-      >
-    ).pipe((effect) => (spanned === undefined ? effect : spanned(effect))),
-    {
-      onSuccess: (value) => respond(parented(value)),
-      onFailure: (error) => {
-        const envelope = {
-          _tag: ErrorTag,
-          error: encodeRpcError(error),
-        } satisfies RpcErrorEnvelope;
-        return options?.cbor
-          ? cborResponse(envelope)
-          : HttpServerResponse.text(encodeRpcJson(envelope), JSON_RESPONSE);
-      },
+  const invocation = Effect.isEffect(invoked) ? invoked : Effect.succeed(invoked);
+  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
+  const result = invocation as Effect.Effect<unknown, unknown>;
+  return Effect.match(spanned === undefined ? result : spanned(result), {
+    onSuccess: (value) => respond(parented(value)),
+    onFailure: (error) => {
+      const envelope = {
+        _tag: ErrorTag,
+        error: encodeRpcError(error),
+      } satisfies RpcErrorEnvelope;
+      return options?.cbor
+        ? cborResponse(envelope)
+        : HttpServerResponse.text(encodeRpcJson(envelope), JSON_RESPONSE);
     },
-  ).pipe(withRpcParent(parent));
+  }).pipe(withRpcParent(parent));
 };
 
 /**
