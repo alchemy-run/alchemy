@@ -507,17 +507,22 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
             });
             expect(liveUnprotected.deletion_protected).toBe(false);
 
-            // Protection turned back on out of band is drift: the next
-            // deploy turns it off again.
+            // Protection turned back on out of band is drift, and repairing
+            // it turns protection off again.
             yield* ps.updateBranch({
               organization,
               database: dbName,
               branch: branchName,
               deletion_protected: true,
             });
-            const driftPlan = yield* stack.plan(program(false));
+            const { plan: driftPlan } = yield* Drift.plan({
+              name: stack.name,
+              stage: stack.stage,
+            }).pipe(Effect.provide(stack.state));
             expect(driftPlan.resources.BranchProtectBranch).toMatchObject({ action: "update" });
-            yield* deploy(false);
+            yield* Drift.repair({ name: stack.name, stage: stack.stage }).pipe(
+              Effect.provide(stack.state),
+            );
             const liveConverged = yield* ps.getBranch({
               organization,
               database: dbName,
