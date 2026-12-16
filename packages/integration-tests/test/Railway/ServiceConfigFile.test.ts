@@ -1,4 +1,4 @@
-import { configFileChange, serviceConfigFile } from "@alchemy.run/railway/ServiceConfigFile";
+import { serviceConfigFile } from "@alchemy.run/railway/ServiceConfigFile";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -61,20 +61,5 @@ describe(
         expect(error._tag).toEqual("SchemaError");
       }),
     );
-
-    it("writes only when the observed value differs", () => {
-      expect(configFileChange(null, Option.none())).toEqual(Option.none());
-      expect(configFileChange(null, Option.some("railway.json"))).toEqual(
-        Option.some({ configFile: null }),
-      );
-      expect(configFileChange(null, Option.some(""))).toEqual(Option.some({ configFile: null }));
-      expect(configFileChange("railway.json", Option.some("railway.json"))).toEqual(Option.none());
-      expect(configFileChange("railway.json", Option.none())).toEqual(
-        Option.some({ configFile: "railway.json" }),
-      );
-      expect(configFileChange("apps/api/railway.toml", Option.some("railway.json"))).toEqual(
-        Option.some({ configFile: "apps/api/railway.toml" }),
-      );
-    });
   },
 );

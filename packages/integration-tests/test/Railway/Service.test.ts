@@ -1081,7 +1081,7 @@ test.provider(
       yield* stack.destroy();
 
       const program = (
-        configFile: string | null | undefined,
+        configFile: null | undefined,
         options?: { readonly drainingSeconds?: number },
       ) =>
         Effect.gen(function* () {

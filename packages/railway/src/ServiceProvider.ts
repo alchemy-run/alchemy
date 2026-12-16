@@ -982,6 +982,11 @@ export const ServiceProvider = () =>
               return { action: "update" as const };
             }
           }
+          // A config file linked out of band (or since adoption) overrides
+          // the declared settings until it is unlinked.
+          if (news.configFile === null && output.configFile !== undefined) {
+            return { action: "update" as const };
+          }
           return undefined;
         }),
 
@@ -1424,7 +1429,7 @@ export const ServiceProvider = () =>
             serviceId,
             configFile: props.configFile,
           });
-          let configFile = configFileResult.configFile;
+          const configFile = configFileResult.configFile;
           if (configFileResult.changed) needsDeploy = true;
           const placeIpv6Egress = () =>
             syncServiceIpv6Egress({
@@ -1568,13 +1573,6 @@ export const ServiceProvider = () =>
           }
 
           placement = yield* placeRegion();
-          const observedConfigFile = yield* readServiceConfigFile({
-            environmentId,
-            projectId,
-            serviceId,
-          });
-          configFile =
-            props.configFile === null ? observedConfigFile : (observedConfigFile ?? configFile);
           ipv6Egress = yield* placeIpv6Egress();
           const imageUpdates = yield* readServiceImageUpdates({
             environmentId,

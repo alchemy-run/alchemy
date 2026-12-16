@@ -1,5 +1,3 @@
-import { Query } from "@distilled.cloud/core/query";
-import { Railway, type ServiceInstanceUpdateInput } from "@distilled.cloud/railway";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,13 +11,10 @@ export class ServiceConfigFileNotApplied extends Data.TaggedError(
 )<{
   serviceId: string;
   environmentId: string;
-  desired: string | null;
-  observed: string | undefined;
+  observed: string;
 }> {
   override get message() {
-    const want = this.desired === null ? "unlinked" : JSON.stringify(this.desired);
-    const where = this.observed === undefined ? "unset" : JSON.stringify(this.observed);
-    return `Railway service ${this.serviceId} has configFile ${where} after requesting ${want}`;
+    return `Railway service ${this.serviceId} still has configFile ${JSON.stringify(this.observed)} after unlinking it`;
   }
 }
 
@@ -54,30 +49,11 @@ export const serviceConfigFile = (config: unknown, serviceId: string) =>
     Effect.map((service) => Option.fromNullishOr(service?.configFile)),
   );
 
-/**
- * Desired change for `configFile`. `None` when the observed value already
- * matches `desired` (`null` matches `None`; a string matches `Some(desired)`).
- */
-export const configFileChange = (
-  desired: string | null,
-  observed: Option.Option<string>,
-): Option.Option<{ readonly configFile: string | null }> => {
-  if (desired === null) {
-    return Option.isNone(observed) ? Option.none() : Option.some({ configFile: null });
-  }
-  return Option.contains(observed, desired) ? Option.none() : Option.some({ configFile: desired });
-};
-
 interface ServiceTarget {
   readonly environmentId: string;
   readonly projectId: string;
   readonly serviceId: string;
 }
-
-const serviceInstanceUpdate = Query.fn(
-  (args: { environmentId: string; serviceId: string; input: ServiceInstanceUpdateInput }) =>
-    Railway.serviceInstanceUpdate(args),
-);
 
 const readObserved = (target: ServiceTarget) =>
   readEnvironmentConfig({
@@ -102,67 +78,52 @@ export const readServiceConfigFile = Effect.fn(function* (target: ServiceTarget)
 });
 
 /**
- * Converge a service's linked config-as-code file (`configFile` /
- * `railwayConfigFile`), or read the current value when `configFile` is
- * omitted.
+ * Unlink a service's config-as-code file (`configFile` / `railwayConfigFile`)
+ * when `configFile` is `null`, or read the current value when it is omitted.
  *
- * Passing `null` unlinks any config file through `environmentPatchCommit`
- * (`configFile: null`, `skipDeploys: true`) and waits until the environment
- * config drops it. Passing a path writes `railwayConfigFile` through
- * `serviceInstanceUpdate` only when it differs from the observed value.
+ * Unlinking goes through `environmentPatchCommit` (`configFile: null`,
+ * `skipDeploys: true`), only when a file is linked, and waits until the
+ * environment config drops it: Railway applies the patch a few seconds after
+ * the mutation returns.
  */
 export const syncServiceConfigFile = Effect.fn(function* (
-  input: ServiceTarget & { readonly configFile: string | null | undefined },
+  input: ServiceTarget & { readonly configFile: null | undefined },
 ) {
   if (input.configFile === undefined) {
     const configFile = yield* readServiceConfigFile(input);
     return { configFile, changed: false };
   }
-  const desired = input.configFile;
 
   const committed = yield* withEnvironmentConfigLock(
     input.environmentId,
     readObserved(input).pipe(
       Effect.flatMap((observed) =>
-        Option.match(configFileChange(desired, observed), {
-          onNone: () => Effect.succeed(false),
-          onSome: ({ configFile }) =>
-            configFile === null
-              ? environmentPatchCommit({
-                  environmentId: input.environmentId,
-                  commitMessage: "Unlink Railway service config file",
-                  patch: { services: { [input.serviceId]: { configFile: null } } },
-                  skipDeploys: true,
-                }).pipe(Effect.as(true))
-              : serviceInstanceUpdate({
-                  environmentId: input.environmentId,
-                  serviceId: input.serviceId,
-                  input: { railwayConfigFile: configFile },
-                }).pipe(Effect.as(true)),
-        }),
+        Option.isNone(observed)
+          ? Effect.succeed(false)
+          : environmentPatchCommit({
+              environmentId: input.environmentId,
+              commitMessage: "Unlink Railway service config file",
+              patch: { services: { [input.serviceId]: { configFile: null } } },
+              skipDeploys: true,
+            }).pipe(Effect.as(true)),
       ),
     ),
   );
-  if (!committed) return { configFile: desired ?? undefined, changed: false };
+  if (!committed) return { configFile: undefined, changed: false };
 
-  const matches = (observed: Option.Option<string>) =>
-    desired === null ? Option.isNone(observed) : Option.contains(observed, desired);
-  const applied = yield* readObserved(input).pipe(
+  const remaining = yield* readObserved(input).pipe(
     Effect.repeat({
-      until: matches,
+      until: (observed) => Option.isNone(observed),
       schedule: Schedule.spaced("1 second"),
       times: 10,
     }),
-    Effect.filterOrFail(
-      matches,
-      (observed) =>
-        new ServiceConfigFileNotApplied({
-          serviceId: input.serviceId,
-          environmentId: input.environmentId,
-          desired,
-          observed: Option.getOrUndefined(observed),
-        }),
-    ),
   );
-  return { configFile: Option.getOrUndefined(applied), changed: true };
+  if (Option.isSome(remaining)) {
+    return yield* new ServiceConfigFileNotApplied({
+      serviceId: input.serviceId,
+      environmentId: input.environmentId,
+      observed: remaining.value,
+    });
+  }
+  return { configFile: undefined, changed: true };
 });
