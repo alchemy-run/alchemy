@@ -565,6 +565,9 @@ test.provider(
       );
       const ready = recent.find((line) => line.message === "alchemy-logs-ready")!;
       expect(ready).toBeDefined();
+      expect(
+        recent.filter((line) => line.message === "alchemy-logs-tick").length,
+      ).toBeGreaterThanOrEqual(5);
       const times = recent.map((line) => line.timestamp.getTime());
       expect(times).toEqual([...times].sort((a, b) => a - b));
 

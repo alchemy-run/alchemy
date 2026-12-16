@@ -75,27 +75,62 @@ const serviceFilter = (serviceId: string) => `@service:${serviceId}`;
 const hasService = (target: ServiceLogTarget) =>
   target.environmentId.length > 0 && target.serviceId.length > 0;
 
+const NS_PER_MS = 1_000_000n;
+const NS_PER_SECOND = 1_000_000_000n;
+const TAIL_OVERLAP_NS = BigInt(TAIL_OVERLAP_MS) * NS_PER_MS;
+
+const RFC3339 = /^(.+T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Nanoseconds since the epoch of an RFC3339 timestamp. Railway prints a
+ * nanosecond fraction (`2026-12-16T12:00:00.123900000Z`), which `Date` cuts to
+ * milliseconds; comparing at that precision would reorder lines inside one
+ * millisecond. Fractions of any width are accepted.
+ */
+export const timestampNanos = (timestamp: string): bigint | undefined => {
+  const match = RFC3339.exec(timestamp);
+  if (match === null) return undefined;
+  const wholeMs = Date.parse(`${match[1]}${match[3]}`);
+  if (Number.isNaN(wholeMs)) return undefined;
+  const fraction = (match[2] ?? "").padEnd(9, "0").slice(0, 9);
+  return BigInt(wholeMs) * NS_PER_MS + BigInt(fraction);
+};
+
+/**
+ * The UTC RFC3339 form Railway prints, with a nanosecond fraction. A tail
+ * passes it back as `anchorDate`, as it passes Railway's own timestamps when
+ * draining a full page, so the anchor keeps the precision of the lines.
+ */
+export const formatNanos = (ns: bigint): string => {
+  const seconds = ns / NS_PER_SECOND;
+  const fraction = (ns % NS_PER_SECOND).toString().padStart(9, "0");
+  return `${new Date(Number(seconds) * 1000).toISOString().slice(0, 19)}.${fraction}Z`;
+};
+
 interface ParsedRow {
-  readonly ms: number;
+  readonly ns: bigint;
   readonly timestamp: string;
   readonly key: string;
   readonly line: LogLine;
 }
 
 const parseRow = (row: RawLogRow): ParsedRow | undefined => {
-  const ms = Date.parse(row.timestamp);
-  if (Number.isNaN(ms)) return undefined;
+  const ns = timestampNanos(row.timestamp);
+  if (ns === undefined) return undefined;
   return {
-    ms,
+    ns,
     timestamp: row.timestamp,
     // Two replicas can print the same message at the same instant.
     key: `${row.timestamp}\0${row.deploymentInstanceId ?? ""}\0${row.message}`,
-    line: { timestamp: new Date(ms), message: row.message.trimEnd() },
+    line: { timestamp: new Date(Number(ns / NS_PER_MS)), message: row.message.trimEnd() },
   };
 };
 
+// `sort` is stable, so lines at the same instant keep Railway's order.
 const parseRows = (rows: ReadonlyArray<RawLogRow>) =>
-  rows.flatMap((row) => parseRow(row) ?? []).sort((a, b) => a.ms - b.ms);
+  rows
+    .flatMap((row) => parseRow(row) ?? [])
+    .sort((a, b) => (a.ns < b.ns ? -1 : a.ns > b.ns ? 1 : 0));
 
 /** The newest `limit` lines, oldest first. */
 export const newestLines = (rows: ReadonlyArray<RawLogRow>, limit: number): LogLine[] =>
@@ -108,11 +143,13 @@ export const linesSince = (
   rows: ReadonlyArray<RawLogRow>,
   sinceMs: number,
   limit: number,
-): LogLine[] =>
-  parseRows(rows)
-    .filter((row) => row.ms >= sinceMs)
+): LogLine[] => {
+  const sinceNs = BigInt(sinceMs) * NS_PER_MS;
+  return parseRows(rows)
+    .filter((row) => row.ns >= sinceNs)
     .slice(0, limit)
     .map((row) => row.line);
+};
 
 /**
  * `Provider.logs` for a Railway service-backed resource: runtime logs only,
@@ -140,18 +177,19 @@ export const serviceLogs = (target: ServiceLogTarget, options: LogsInput) => {
  * Where a tail reads next. Each poll asks for the lines after `anchor`, which
  * trails the newest line seen by {@link TAIL_OVERLAP_MS} so a line another
  * replica printed earlier but Railway indexed later is still picked up;
- * `seen` drops the lines the overlap reads twice.
+ * `seen` drops the lines the overlap reads twice. Instants are nanoseconds
+ * since the epoch (see {@link timestampNanos}).
  */
 export interface TailCursor {
   /** `anchorDate` of the next poll. */
   readonly anchor: string;
-  readonly anchorMs: number;
+  readonly anchorNs: bigint;
   /** Newest timestamp seen so far. */
-  readonly newestMs: number;
+  readonly newestNs: bigint;
   /** Lines before this predate the tail and are never emitted. */
-  readonly startMs: number;
-  /** Lines already emitted at or after `anchorMs`, by key. */
-  readonly seen: ReadonlyMap<string, number>;
+  readonly startNs: bigint;
+  /** Lines already emitted at or after `anchorNs`, by key. */
+  readonly seen: ReadonlyMap<string, bigint>;
 }
 
 /**
@@ -161,14 +199,14 @@ export interface TailCursor {
  */
 export const startTail = (seedRows: ReadonlyArray<RawLogRow>, nowMs: number): TailCursor => {
   const parsed = parseRows(seedRows);
-  const startMs = parsed.at(-1)?.ms ?? nowMs - TAIL_OVERLAP_MS;
-  const anchorMs = startMs - TAIL_OVERLAP_MS;
+  const startNs = parsed.at(-1)?.ns ?? BigInt(nowMs) * NS_PER_MS - TAIL_OVERLAP_NS;
+  const anchorNs = startNs - TAIL_OVERLAP_NS;
   return {
-    anchor: new Date(anchorMs).toISOString(),
-    anchorMs,
-    newestMs: startMs,
-    startMs,
-    seen: new Map(parsed.map((row) => [row.key, row.ms])),
+    anchor: formatNanos(anchorNs),
+    anchorNs,
+    newestNs: startNs,
+    startNs,
+    seen: new Map(parsed.map((row) => [row.key, row.ns])),
   };
 };
 
@@ -179,54 +217,49 @@ export const startTail = (seedRows: ReadonlyArray<RawLogRow>, nowMs: number): Ta
  * next poll then reads from the page's newest line instead of trailing it,
  * so a burst is drained page by page (the overlap is skipped for that poll).
  * If every line of a full page shares the anchor's timestamp the cursor can't
- * move, so it steps 1 ms past it and reports `skipped`: lines beyond the page
- * at that exact timestamp are lost.
+ * move, so it steps 1 ns past it and reports `skipped`: lines beyond the page
+ * at that exact nanosecond are lost.
  */
 export const advanceTail = (
   cursor: TailCursor,
   rows: ReadonlyArray<RawLogRow>,
   pageLimit: number,
 ): { readonly cursor: TailCursor; readonly lines: LogLine[]; readonly skipped: boolean } => {
-  const parsed = parseRows(rows);
   const seen = new Map(cursor.seen);
   const lines: LogLine[] = [];
-  let newestMs = cursor.newestMs;
+  let newestNs = cursor.newestNs;
   let pageNewest: ParsedRow | undefined;
-  for (const row of parsed) {
-    if (
-      pageNewest === undefined ||
-      row.ms > pageNewest.ms ||
-      (row.ms === pageNewest.ms && row.timestamp > pageNewest.timestamp)
-    ) {
-      pageNewest = row;
-    }
-    newestMs = Math.max(newestMs, row.ms);
-    if (row.ms < cursor.startMs || seen.has(row.key)) continue;
-    seen.set(row.key, row.ms);
+  for (const row of parseRows(rows)) {
+    // The poll asked for lines at or after the anchor; ignore any it didn't.
+    if (row.ns < cursor.anchorNs) continue;
+    pageNewest = row;
+    if (row.ns > newestNs) newestNs = row.ns;
+    if (row.ns < cursor.startNs || seen.has(row.key)) continue;
+    seen.set(row.key, row.ns);
     lines.push(row.line);
   }
 
   let anchor = cursor.anchor;
-  let anchorMs = cursor.anchorMs;
+  let anchorNs = cursor.anchorNs;
   let skipped = false;
   if (rows.length >= pageLimit && pageNewest !== undefined) {
-    if (pageNewest.timestamp === cursor.anchor) {
-      anchorMs = pageNewest.ms + 1;
-      anchor = new Date(anchorMs).toISOString();
+    if (pageNewest.ns === cursor.anchorNs) {
+      anchorNs = pageNewest.ns + 1n;
+      anchor = formatNanos(anchorNs);
       skipped = true;
     } else {
       anchor = pageNewest.timestamp;
-      anchorMs = pageNewest.ms;
+      anchorNs = pageNewest.ns;
     }
-  } else if (newestMs - TAIL_OVERLAP_MS > cursor.anchorMs) {
-    anchorMs = newestMs - TAIL_OVERLAP_MS;
-    anchor = new Date(anchorMs).toISOString();
+  } else if (newestNs - TAIL_OVERLAP_NS > cursor.anchorNs) {
+    anchorNs = newestNs - TAIL_OVERLAP_NS;
+    anchor = formatNanos(anchorNs);
   }
 
-  // Polls never read before `anchorMs` again, so older keys can go.
-  for (const [key, ms] of seen) if (ms < anchorMs) seen.delete(key);
+  // Polls never read before `anchorNs` again, so older keys can go.
+  for (const [key, ns] of seen) if (ns < anchorNs) seen.delete(key);
 
-  return { cursor: { anchor, anchorMs, newestMs, startMs: cursor.startMs, seen }, lines, skipped };
+  return { cursor: { anchor, anchorNs, newestNs, startNs: cursor.startNs, seen }, lines, skipped };
 };
 
 /**

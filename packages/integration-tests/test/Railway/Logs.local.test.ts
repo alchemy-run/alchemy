@@ -1,18 +1,24 @@
 import {
   advanceTail,
+  formatNanos,
   linesSince,
   newestLines,
   startTail,
   TAIL_OVERLAP_MS,
+  timestampNanos,
   type RawLogRow,
 } from "@alchemy.run/railway/internal/Logs";
 import { describe, expect, it } from "@alchemy.run/test";
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 11, 15, 23, 0, 0) + seconds * 1000);
+const nanos = (seconds: number) => BigInt(at(seconds).getTime()) * 1_000_000n;
+const OVERLAP_NS = BigInt(TAIL_OVERLAP_MS) * 1_000_000n;
 // Railway timestamps carry nanoseconds.
 const ts = (seconds: number) => at(seconds).toISOString().replace("Z", "000000Z");
-const row = (seconds: number, message: string, replica = "inst-1"): RawLogRow => ({
-  timestamp: ts(seconds),
+// A timestamp inside second 0 with the given nanosecond fraction, e.g. "123900000".
+const frac = (fraction: string) => `${at(0).toISOString().slice(0, 19)}.${fraction}Z`;
+const row = (seconds: number | string, message: string, replica = "inst-1"): RawLogRow => ({
+  timestamp: typeof seconds === "string" ? seconds : ts(seconds),
   message,
   deploymentInstanceId: replica,
 });
@@ -33,10 +39,33 @@ describe("Railway service logs", { tags: ["unit", "provider:railway", "local"] }
     expect(lines[0]!.timestamp).toEqual(at(0));
   });
 
+  it("parses timestamps to the nanosecond, whatever the fraction's width", () => {
+    expect(timestampNanos(frac("123900000"))).toBe(nanos(0) + 123_900_000n);
+    expect(timestampNanos(frac("1239"))).toBe(nanos(0) + 123_900_000n);
+    expect(timestampNanos(frac("000000001"))).toBe(nanos(0) + 1n);
+    expect(timestampNanos(ts(0).replace("Z", "+00:00"))).toBe(nanos(0));
+    expect(timestampNanos("yesterday")).toBeUndefined();
+    expect(formatNanos(nanos(0) + 123_100_001n)).toBe(frac("123100001"));
+  });
+
+  it("orders lines inside one millisecond by their full timestamp", () => {
+    const rows = [
+      row(frac("123900000"), "tick"),
+      row(frac("1231"), "ready"),
+      row(frac("123500000"), "middle"),
+    ];
+    expect(messages(newestLines(rows, 10))).toEqual(["ready", "middle", "tick"]);
+    expect(messages(linesSince(rows, at(0).getTime() + 123, 2))).toEqual(["ready", "middle"]);
+    // `since` has millisecond precision: a line earlier in the same millisecond is in range.
+    expect(
+      messages(linesSince([row(frac("122999999"), "before"), ...rows], at(0).getTime() + 123, 10)),
+    ).toEqual(["ready", "middle", "tick"]);
+  });
+
   it("starts at the newest line and does not replay history", () => {
     const cursor = startTail([row(10, "seed")], at(99).getTime());
-    expect(cursor.startMs).toBe(at(10).getTime());
-    expect(cursor.anchorMs).toBe(at(10).getTime() - TAIL_OVERLAP_MS);
+    expect(cursor.startNs).toBe(nanos(10));
+    expect(cursor.anchorNs).toBe(nanos(10) - OVERLAP_NS);
 
     const { lines } = advanceTail(
       cursor,
@@ -47,10 +76,25 @@ describe("Railway service logs", { tags: ["unit", "provider:railway", "local"] }
     expect(messages(lines)).toEqual(["seed", "live"]);
   });
 
+  it("does not replay a line earlier in the seed's millisecond", () => {
+    const cursor = startTail([row(frac("123900000"), "seed")], at(99).getTime());
+    expect(cursor.startNs).toBe(nanos(0) + 123_900_000n);
+    const { lines } = advanceTail(
+      cursor,
+      [
+        row(frac("123100000"), "history", "inst-2"),
+        row(frac("123900000"), "seed"),
+        row(frac("123950000"), "live"),
+      ],
+      500,
+    );
+    expect(messages(lines)).toEqual(["live"]);
+  });
+
   it("starts a little before now when the service has no logs yet", () => {
     const now = at(0).getTime();
     const cursor = startTail([], now);
-    expect(cursor.startMs).toBe(now - TAIL_OVERLAP_MS);
+    expect(cursor.startNs).toBe(BigInt(now) * 1_000_000n - OVERLAP_NS);
     const { lines } = advanceTail(cursor, [row(-2, "first ever")], 500);
     expect(messages(lines)).toEqual(["first ever"]);
   });
@@ -60,8 +104,8 @@ describe("Railway service logs", { tags: ["unit", "provider:railway", "local"] }
     let step = advanceTail(cursor, [row(0, "seed"), row(10, "replica 1")], 500);
     expect(messages(step.lines)).toEqual(["replica 1"]);
     cursor = step.cursor;
-    expect(cursor.anchorMs).toBe(at(10).getTime() - TAIL_OVERLAP_MS);
-    expect(cursor.anchor).toBe(at(5).toISOString());
+    expect(cursor.anchorNs).toBe(nanos(10) - OVERLAP_NS);
+    expect(cursor.anchor).toBe(ts(5));
 
     step = advanceTail(
       cursor,
@@ -69,16 +113,24 @@ describe("Railway service logs", { tags: ["unit", "provider:railway", "local"] }
       500,
     );
     expect(messages(step.lines)).toEqual(["replica 2, late", "next"]);
-    expect(step.cursor.anchorMs).toBe(at(7).getTime());
+    expect(step.cursor.anchorNs).toBe(nanos(7));
     // Keys behind the new anchor are dropped; ones it can still read stay.
-    expect([...step.cursor.seen.values()].every((ms) => ms >= at(7).getTime())).toBe(true);
+    expect([...step.cursor.seen.values()].every((ns) => ns >= nanos(7))).toBe(true);
     expect(step.cursor.seen.size).toBe(3);
+  });
+
+  it("ignores lines behind the anchor a poll returns anyway", () => {
+    const cursor = startTail([row(0, "seed")], at(0).getTime());
+    const behind = formatNanos(cursor.anchorNs - 1n);
+    const step = advanceTail(cursor, [row(behind, "behind"), row(1, "live")], 500);
+    expect(messages(step.lines)).toEqual(["live"]);
+    expect(step.cursor.newestNs).toBe(nanos(1));
   });
 
   it("never moves the anchor back", () => {
     const cursor = startTail([row(20, "seed")], at(0).getTime());
     const step = advanceTail(cursor, [], 500);
-    expect(step.cursor.anchorMs).toBe(cursor.anchorMs);
+    expect(step.cursor.anchorNs).toBe(cursor.anchorNs);
     expect(step.cursor.anchor).toBe(cursor.anchor);
   });
 
@@ -94,13 +146,20 @@ describe("Railway service logs", { tags: ["unit", "provider:railway", "local"] }
     expect(messages(next.lines)).toEqual(["d"]);
   });
 
-  it("steps past a full page that all shares the anchor's timestamp", () => {
-    const cursor = startTail([row(0, "seed")], at(0).getTime());
-    const first = advanceTail(cursor, [row(1, "a"), row(1, "b"), row(1, "c")], 3);
-    expect(first.cursor.anchor).toBe(ts(1));
-    const stuck = advanceTail(first.cursor, [row(1, "a"), row(1, "b"), row(1, "c")], 3);
+  it("steps 1 ns past a full page that all shares the anchor's timestamp", () => {
+    const cursor = startTail([row(-1, "seed")], at(-1).getTime());
+    const same = frac("123100000");
+    const full = [row(same, "a"), row(same, "b"), row(same, "c")];
+    const first = advanceTail(cursor, full, 3);
+    expect(first.cursor.anchor).toBe(same);
+    const stuck = advanceTail(first.cursor, full, 3);
     expect(stuck.lines).toEqual([]);
     expect(stuck.skipped).toBe(true);
-    expect(stuck.cursor.anchorMs).toBe(at(1).getTime() + 1);
+    expect(stuck.cursor.anchorNs).toBe(nanos(0) + 123_100_001n);
+    expect(stuck.cursor.anchor).toBe(frac("123100001"));
+
+    // A newer line in the same millisecond is still read.
+    const next = advanceTail(stuck.cursor, [row(frac("123200000"), "d")], 3);
+    expect(messages(next.lines)).toEqual(["d"]);
   });
 });
