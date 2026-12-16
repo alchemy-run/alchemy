@@ -159,11 +159,25 @@ test.provider(
       });
       expect(relaxed.rulesetId).toBe(created.rulesetId);
       const afterRelax = yield* getRuleset(repo, created.rulesetId);
-      expect(
-        afterRelax?.rules?.find((rule) => rule.type === "pull_request")?.parameters,
-      ).toMatchObject({
+      expect(afterRelax?.rules?.find((rule) => rule.type === "pull_request")?.parameters).toEqual({
+        required_approving_review_count: 0,
+        dismiss_stale_reviews_on_push: false,
+        require_code_owner_review: false,
+        require_last_push_approval: false,
+        required_review_thread_resolution: false,
         allowed_merge_methods: ["merge", "squash", "rebase"],
         require_extra_approval_for_unattributed_changes: true,
+        required_reviewers: [],
+        dismissal_restriction: { enabled: false, allowed_actors: [] },
+      });
+      // Every parameter GitHub returns is one the request sends, so a matching
+      // ruleset compares equal and isn't written again.
+      expect(
+        afterRelax?.rules?.find((rule) => rule.type === "required_status_checks")?.parameters,
+      ).toEqual({
+        required_status_checks: [{ context: "ci/test" }],
+        strict_required_status_checks_policy: false,
+        do_not_enforce_on_create: false,
       });
       // An empty merge queue converges to GitHub's defaults.
       expect(afterRelax?.rules?.find((rule) => rule.type === "merge_queue")?.parameters).toEqual({
