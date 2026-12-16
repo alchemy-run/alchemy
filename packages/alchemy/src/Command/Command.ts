@@ -284,7 +284,7 @@ export const CommandExecutorLive = () =>
                     cwd: path.resolve(initialCwd, props.cwd ?? "."),
                     shell: props.shell ?? false,
                     env: {
-                      // Under `alchemy dev`, every CA the dev session trusts;
+                      // Under `alchemy dev` (and the test runner), every CA it trusts;
                       // the command's own env wins.
                       ...trust,
                       ...Object.fromEntries(

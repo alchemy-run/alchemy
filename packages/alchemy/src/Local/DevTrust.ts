@@ -63,10 +63,10 @@ const writeBundle = Effect.fn("DevTrust.writeBundle")(function* (
  * provider's, see {@link trustEnv}) to a bundle and names it. The bundle is
  * removed when the scope closes: call this in the child's own scope.
  *
- * Empty outside `alchemy dev`, and while no provider's CA exists yet: the
- * caller's own already reaches the process, and Node warns about an empty or
- * missing file on every start. Spread it before a command's own `env`, which
- * wins.
+ * Empty outside `alchemy dev` and the test runner, and while no provider's CA
+ * exists yet: the caller's own already reaches the process, and Node warns
+ * about an empty or missing file on every start. Spread it before a
+ * command's own `env`, which wins.
  */
 export const nodeEnv = Effect.fn("DevTrust.nodeEnv")(function* () {
   // The process's own variables, not `Config`: they are what a child inherits
