@@ -121,6 +121,7 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
       );
     const state: {
       nextBackend?: Backend;
+      intercept?: (path: string) => Response | undefined;
       loseWriteReply?: boolean;
       nullWait?: boolean;
       startBody?: string;
@@ -137,6 +138,8 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
           hostname: "127.0.0.1",
           fetch: async (request) => {
             const { pathname, search } = new URL(request.url);
+            const intercepted = state.intercept?.(pathname);
+            if (intercepted) return intercepted;
             const destination = pathname.startsWith("/instance-1/")
               ? backend
               : (state.nextBackend ?? backend);
@@ -435,6 +438,37 @@ test.provider(
       const after = yield* variables(backend);
       expect(after.MODE).toBe("one");
       expect(after).not.toHaveProperty("TOKEN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a push retries transient read failures without repeating writes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("read-retry");
+      yield* startBackend(stack, "retry", backend);
+      const proxy = yield* lossyProxy(backend);
+      const reads = [
+        "/api/v1/list_environment_variables",
+        EVALUATE_SCHEMA,
+        "/api/deploy2/wait_for_schema",
+      ];
+      const calls: Record<string, number> = {};
+      proxy.state.intercept = (path) => {
+        const attempt = (calls[path] = (calls[path] ?? 0) + 1);
+        // Outlast the SDK default of three attempts.
+        if (reads.includes(path) && attempt <= 3)
+          return Response.json({ code: "ServiceUnavailable", message: "busy" }, { status: 503 });
+      };
+      yield* stack.deploy(app("retry", backend, { rootDir, url: proxy.url, env: { MODE: "one" } }));
+      for (const path of reads) expect(calls[path]).toBeGreaterThanOrEqual(4);
+      for (const path of ["/api/v1/update_environment_variables", START_PUSH, FINISH_PUSH])
+        expect(calls[path]).toBe(1);
+      expect((yield* variables(backend)).MODE).toBe("one");
       yield* stack.destroy();
     }),
   options,

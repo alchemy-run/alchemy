@@ -1,6 +1,14 @@
 import * as Retry from "@distilled.cloud/convex/Retry";
-import { isThrottling } from "@distilled.cloud/core/category";
+import { isThrottling, isTransientError } from "@distilled.cloud/core/category";
 import type * as Effect from "effect/Effect";
+
+const backoff = { baseMs: 1000, factor: 2, capMs: 5000, jitterMs: 50 };
+
+/** Give a deployment read about 27 seconds of backoff, plus any server hints. */
+export const retryRead = Retry.policy({
+  while: isTransientError,
+  backoff: { ...backoff, maxRetries: 7, serverHint: true },
+});
 
 /**
  * The retry policy for a Convex create. Convex answers a repeated create by
@@ -9,7 +17,7 @@ import type * as Effect from "effect/Effect";
  */
 export const createPolicy = {
   while: (error: unknown) => isThrottling(error),
-  backoff: { baseMs: 1000, factor: 2, capMs: 5000, maxRetries: 6, jitterMs: 50 },
+  backoff: { ...backoff, maxRetries: 6 },
 };
 
 /** Run a create that retries on throttling only. */

@@ -10,7 +10,7 @@ import * as Schedule from "effect/Schedule";
 import { fromDeployment } from "../Credentials.ts";
 import type { PushRequest } from "./bundle/pushRequest.ts";
 import { ConcurrentPush, type EnvSyncPlan, readEnv, restoreEnv, writeEnv } from "./env.ts";
-import { createPolicy } from "./retry.ts";
+import { createPolicy, retryRead } from "./retry.ts";
 import { checkSchema, hasValidIndexes } from "./schemaChecks.ts";
 
 /** Where the push goes, and the key it is sent with. */
@@ -120,6 +120,7 @@ export const pushCode = (input: {
     const body = { ...input.request, adminKey };
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
       const evaluation = yield* Push.evaluateSchema(body).pipe(
+        retryRead,
         Effect.provide(ResponseValidation.additionalProperties),
         onTarget,
         Effect.mapError(failed("evaluateSchema")),
@@ -158,6 +159,7 @@ export const pushCode = (input: {
         return yield* concurrent("environment variables changed before startPush");
     }
     const wait = Push.waitForSchema({ adminKey, schemaChange: started.schemaChange }).pipe(
+      retryRead,
       onTarget,
       Effect.mapError(failed("waitForSchema")),
       // Distilled passes this response through as an unvalidated JSON value.

@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import { InvalidConvexProject } from "./bundle/errors.ts";
-import { createPolicy } from "./retry.ts";
+import { createPolicy, retryRead } from "./retry.ts";
 
 /** Another writer changed the deployment. During cleanup the new code is already live. */
 export class ConcurrentPush extends Data.TaggedError("ConcurrentPush")<{
@@ -83,6 +83,7 @@ const envError =
 
 export const readEnv = () =>
   deployment.listEnvironmentVariables({}).pipe(
+    retryRead,
     Effect.provide(ResponseValidation.additionalProperties),
     Effect.mapError(envError("read")),
     Effect.map(({ environmentVariables }) => environmentVariables),
