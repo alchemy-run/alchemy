@@ -1,4 +1,5 @@
 import type {
+  FlyFile,
   FlyMachineConfig,
   FlyMachineGuest,
   FlyMachineInit,
@@ -174,6 +175,14 @@ export interface MachineService {
 
 export type MachineMount = DiskSpec;
 
+/** A file Fly writes into the Machine before its process starts. */
+export interface MachineFile {
+  /** Absolute path in the Machine. */
+  guestPath: string;
+  /** Base64-encoded contents. */
+  rawValue: string;
+}
+
 /** Startup dependency on another named container in the same Machine. */
 export interface MachineContainerDependency {
   /** Name of another container in this Machine. */
@@ -320,6 +329,8 @@ export interface MachinePropsBase {
    * when an out-of-band rotation requires reconciliation.
    */
   minSecretsVersion?: number;
+  /** Files written into the Machine before its process starts. */
+  files?: MachineFile[];
 }
 
 export type MachineProps =
@@ -958,6 +969,9 @@ const desiredMetadata = (
   alchemy: Record<string, string>,
 ): Record<string, string> => ({ ...props.metadata, ...alchemy });
 
+const toFlyFiles = (files: MachineFile[] | undefined): FlyFile[] | undefined =>
+  files?.map((file) => ({ guest_path: file.guestPath, raw_value: file.rawValue }));
+
 const buildConfig = (input: {
   image: string | undefined;
   containers: FlyMachineConfig["containers"];
@@ -969,6 +983,7 @@ const buildConfig = (input: {
   restart: FlyMachineRestart | undefined;
   autoDestroy: boolean | undefined;
   init: FlyMachineInit | undefined;
+  files: FlyFile[] | undefined;
 }): FlyMachineConfig => ({
   image: input.image,
   containers: input.containers,
@@ -980,6 +995,7 @@ const buildConfig = (input: {
   restart: input.restart,
   auto_destroy: input.autoDestroy,
   init: input.init,
+  files: input.files,
 });
 
 const sameImage = (machine: FlyMachine, image: string) => {
@@ -1028,6 +1044,9 @@ const sameRestart = (
 const sameInit = (observed: FlyMachineInit | undefined, desired: FlyMachineInit | undefined) =>
   deepEqual(observed ?? {}, desired ?? {}, { stripNullish: true });
 
+const sameFiles = (observed: FlyFile[] | undefined, desired: FlyFile[] | undefined) =>
+  deepEqual(observed ?? [], desired ?? [], { stripNullish: true });
+
 const metadataChanged = (
   observed: Record<string, string | undefined> | undefined,
   desired: Record<string, string>,
@@ -1049,6 +1068,7 @@ const configDrifted = (
     restart: FlyMachineRestart | undefined;
     autoDestroy: boolean | undefined;
     init: FlyMachineInit | undefined;
+    files: FlyFile[] | undefined;
   },
 ) => {
   const config = machine.config;
@@ -1065,7 +1085,8 @@ const configDrifted = (
     metadataChanged(config?.metadata, desired.metadata) ||
     !sameRestart(config?.restart, desired.restart) ||
     (desired.autoDestroy ?? false) !== (config?.auto_destroy ?? false) ||
-    !sameInit(config?.init, desired.init)
+    !sameInit(config?.init, desired.init) ||
+    !sameFiles(config?.files, desired.files)
   );
 };
 
@@ -1229,6 +1250,7 @@ export const MachineProvider = () =>
       const services = props.services?.map(toFlyService);
       const restart = props.restart ? toFlyRestart(props.restart) : undefined;
       const init = props.init ? toFlyInit(props.init) : undefined;
+      const files = toFlyFiles(props.files);
       const containers =
         props.containers === undefined ? undefined : toFlyContainers(props.containers);
 
@@ -1262,6 +1284,7 @@ export const MachineProvider = () =>
             restart,
             autoDestroy: props.autoDestroy,
             init,
+            files,
           }),
         buildConfig: ({ mounts, metadata }) =>
           buildConfig({
@@ -1275,6 +1298,7 @@ export const MachineProvider = () =>
             restart,
             autoDestroy: props.autoDestroy,
             init,
+            files,
           }),
       }).pipe(
         Effect.catchTag("Fly.ReplicaNotCreated", (error) =>
