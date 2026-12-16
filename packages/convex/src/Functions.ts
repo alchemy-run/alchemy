@@ -360,7 +360,7 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * them in place. Check them before deploying again.
  * If the final commit gets no clear answer, the deploy fails with
  * `PushOutcomeUnknown`. The new code may be live, so the variables stay
- * as they are. Deploy again.
+ * as they are. Retry the same revision with the same variables before reverting.
  * If the push succeeds but Convex refuses to remove a variable, the deploy
  * succeeds with a warning. Alchemy retries cleanup on the next deploy.
  *
@@ -1035,7 +1035,29 @@ export const FunctionsProvider = () =>
           if (prior?.envHashes && sameTarget(prior, olds)) return prior;
           return output;
         }),
-        reconcile: Effect.fn(function* ({ fqn, news, olds, output, session, bindings }) {
+        reconcile: Effect.fn(function* ({
+          fqn,
+          instanceId,
+          news,
+          olds,
+          output,
+          session,
+          bindings,
+        }) {
+          const saved = output && previousState(output, olds);
+          // A failed first upgrade leaves the attempted props in the row. Save
+          // the old values' hashes before destroy loses access to the old props.
+          if (saved && !saved.envHashes && saved.envNames.length && olds) {
+            const stack = yield* Stack;
+            const state = yield* yield* State;
+            const key = { stack: stack.name, stage: stack.stage, fqn };
+            const row = yield* state.get(key);
+            if (row?.status === "updating" && row.instanceId === instanceId) {
+              const attr = { ...saved, envHashes: managedHashes(saved, olds) };
+              yield* state.set({ ...key, value: { ...row, attr } });
+            }
+          }
+
           const salt =
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
@@ -1049,7 +1071,6 @@ export const FunctionsProvider = () =>
 
           const url = deploymentUrl(urlOf(news));
           const dataRevision = news.backend?.dataRevision ?? null;
-          const saved = output && previousState(output, olds);
           const previous = saved && sameTarget(saved, news) ? saved : undefined;
           const managed = previous?.envNames ?? [];
           let after: ReadonlyArray<EnvChange> = [];

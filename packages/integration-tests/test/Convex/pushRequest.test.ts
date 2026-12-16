@@ -215,6 +215,35 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
+    "forks, relative paths and patches keep their installed code with wildcard externals",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const appDir = yield* scratchApp("push-request-non-registry");
+        yield* fs.writeFileString(
+          path.join(appDir, "convex.json"),
+          '{"node":{"externalPackages":["*"]}}',
+        );
+        for (const spec of [
+          "github:example/is-number#myfork",
+          "example/is-number#myfork",
+          "../is-number",
+          "patch:is-number@npm%3A7.0.0#./my.patch",
+        ]) {
+          yield* addExternalPackage(appDir, spec);
+          const { request } = yield* build(appDir);
+          expect(request.nodeDependencies).toEqual([]);
+          const action = request.appDefinition.changedModules.find(
+            (mod) => mod.path === "nodeTools.js",
+          );
+          expect(action?.sourceMap).toContain("node_modules/is-number/index.js");
+        }
+      }),
+    local,
+  );
+
+  it.effect(
     "local dependencies stay in the bundle even when all registry packages are external",
     () =>
       Effect.gen(function* () {
@@ -409,6 +438,25 @@ layer(PlatformServices)("convex push request", (it) => {
         expect((yield* buildPushRequest({ appDir }).pipe(Effect.flip))._tag).toBe(
           "InvalidConvexProject",
         );
+      }),
+    local,
+  );
+
+  it.effect(
+    "a README alone cannot replace the deployed app, but a schema can stand alone",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const appDir = yield* scratchApp("push-request-empty");
+        const dir = path.join(appDir, "empty");
+        yield* fs.makeDirectory(dir);
+        yield* fs.writeFileString(path.join(appDir, "convex.json"), '{"functions":"empty/"}');
+        yield* fs.writeFileString(path.join(dir, "README.md"), "Unused");
+        const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
+        expect(error.message).toContain("No Convex entry points");
+        yield* fs.copyFile(path.join(appDir, "convex/schema.ts"), path.join(dir, "schema.ts"));
+        expect((yield* buildPushRequest({ appDir })).appDefinition.schema?.path).toBe("schema.js");
       }),
     local,
   );

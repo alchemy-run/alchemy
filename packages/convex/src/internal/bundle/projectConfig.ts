@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { InvalidConvexProject } from "./errors.ts";
+import { readAppPackageJson } from "./externalPackages.ts";
 
 /** The `convex.json` options that change the push request. */
 export interface ProjectConfig {
@@ -86,12 +87,6 @@ export const unknownConfigKeys = (
 
 const Json = Schema.fromJsonString(Schema.Unknown);
 
-const Dependencies = Schema.optional(Schema.Record(Schema.String, Schema.Unknown));
-
-const PackageJson = Schema.fromJsonString(
-  Schema.Struct({ dependencies: Dependencies, devDependencies: Dependencies }),
-);
-
 /**
  * Reads `convex.json` in `appDir`, with the CLI's defaults when the file or an
  * option is absent.
@@ -101,21 +96,21 @@ export const readProjectConfig = Effect.fn(function* (appDir: string) {
   const path = yield* Path.Path;
   const configPath = path.join(appDir, "convex.json");
 
+  // Like the CLI's ensureHasConvexDependency, check this package even when
+  // Node can find a hoisted installation and convex.json sets the folder.
+  const packagePath = path.join(appDir, "package.json");
+  const packages = yield* readAppPackageJson(packagePath);
+  const dependencies = { ...packages.dependencies, ...packages.devDependencies };
+  if (!("convex" in dependencies) && packages.peerDependencies?.convex === undefined) {
+    return yield* new InvalidConvexProject({
+      path: packagePath,
+      message: `${packagePath} must declare convex in dependencies, devDependencies or peerDependencies. Check rootDir.`,
+    });
+  }
+
   if (!(yield* fs.exists(configPath))) {
-    const packageJsonPath = path.join(appDir, "package.json");
-    const packages = yield* fs.readFileString(packageJsonPath).pipe(
-      Effect.flatMap(Schema.decodeEffect(PackageJson)),
-      Effect.mapError(
-        (cause) =>
-          new InvalidConvexProject({
-            path: packageJsonPath,
-            message: `Cannot read ${packageJsonPath}: ${cause.message}`,
-          }),
-      ),
-    );
     // create-react-app refuses imports from outside `src/`.
-    const createReactApp =
-      "react-scripts" in { ...packages.dependencies, ...packages.devDependencies };
+    const createReactApp = "react-scripts" in dependencies;
     const config: ProjectConfig = {
       functions: createReactApp ? `src/${DEFAULT_FUNCTIONS}` : DEFAULT_FUNCTIONS,
       externalPackages: [],

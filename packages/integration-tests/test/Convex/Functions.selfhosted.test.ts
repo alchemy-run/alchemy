@@ -9,6 +9,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as deployments from "@distilled.cloud/convex/deployment";
 import * as Push from "@distilled.cloud/convex/unstable/functions";
+import { RemovalPolicy, renamedFrom } from "alchemy";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
@@ -499,13 +500,23 @@ test.provider(
       ] as const) {
         yield* fs.writeFileString(file, original.replace("hello from the fixture", mode));
         proxy.state.commitAnswer = answer;
-        const failed = yield* stack
-          .deploy(app("unknown", backend, { rootDir, env: { MODE: mode }, url: proxy.url }))
-          .pipe(Effect.flip);
+        const update = app("unknown", backend, {
+          rootDir,
+          env: { MODE: mode, ADDED: "new" },
+          url: proxy.url,
+        });
+        const failed = yield* stack.deploy(update).pipe(Effect.flip);
         expect(failed).toMatchObject({ _tag: "PushOutcomeUnknown" });
         // Convex committed the push, so the new code needs the new value.
         expect(yield* hello(backend)).toBe(mode);
         expect((yield* variables(backend)).MODE).toBe(mode);
+        delete proxy.state.commitAnswer;
+        yield* stack.deploy(update);
+        yield* fs.writeFileString(file, original);
+        yield* stack.deploy(
+          app("unknown", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }),
+        );
+        expect((yield* variables(backend)).ADDED).toBeUndefined();
       }
       yield* stack.destroy();
     }),
@@ -934,6 +945,7 @@ test.provider(
       const project = yield* scratchApp("selfhosted-sibling");
       const rootDir = path.join(project, "frontend");
       yield* fs.makeDirectory(rootDir);
+      yield* fs.copyFile(path.join(project, "package.json"), path.join(rootDir, "package.json"));
       yield* fs.writeFileString(path.join(rootDir, "convex.json"), '{"functions":"../convex/"}');
       yield* startBackend(stack, "sibling", backend);
       const deploy = app("sibling", backend, { rootDir });
@@ -1320,6 +1332,94 @@ test.provider(
       if (row?.status !== "created" && row?.status !== "updated")
         return yield* Effect.die("Missing Functions state");
       expect(Redacted.value(row.props.backend.adminKey) === Redacted.value(rotated)).toBe(true);
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a hoisted Convex installation cannot turn a sibling package into an empty app",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("invalid-project-root");
+      yield* startBackend(stack, "project-root", backend);
+      yield* stack.deploy(app("project-root", backend, { rootDir }));
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const other = path.join(rootDir, "other");
+      yield* fs.makeDirectory(path.join(other, "convex"), { recursive: true });
+      yield* fs.writeFileString(path.join(other, "package.json"), '{"private":true}');
+      yield* fs.writeFileString(path.join(other, "convex/README.md"), "Unused");
+      const failure = yield* stack
+        .deploy(app("project-root", backend, { rootDir: other }))
+        .pipe(Effect.flip);
+      expect(failure).toMatchObject({ _tag: "InvalidConvexProject" });
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "destroy after the first failed upgrade checks the original variable values",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("legacy-update");
+      yield* startBackend(stack, "legacy", backend);
+      const program = (env: Record<string, string>) => app("legacy", backend, { rootDir, env });
+      yield* stack.deploy(program({ MODE: "x", DROPPED: "old", EDITED: "original" }));
+      yield* useLegacyState(stack, backend.url);
+      yield* breakApp(rootDir);
+      const failed = yield* stack.deploy(program({ TOKEN: "test", MODE: "y" })).pipe(Effect.flip);
+      const restored = yield* variables(backend);
+      yield* deployments
+        .updateEnvironmentVariables({ changes: [{ name: "EDITED", value: "theirs" }] })
+        .pipe(Effect.provide(fromDeployment({ url: backend.url, token: backend.adminKey })));
+      yield* stack.deploy(app("legacy", backend));
+      const removed = yield* variables(backend);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed" });
+      expect(restored).toMatchObject({ MODE: "x", DROPPED: "old" });
+      expect(removed.MODE).toBeUndefined();
+      expect(removed.DROPPED).toBeUndefined();
+      expect(removed.EDITED).toBe("theirs");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "renamedFrom and retain preserve live variables across a rename and a proxy URL change",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("rename-proxy");
+      const proxy = yield* lossyProxy(backend);
+      yield* startBackend(stack, "rename", backend);
+      const program = (id: string, prefix: string, retain = false) =>
+        Effect.gen(function* () {
+          yield* app("rename", backend);
+          const functions = Convex.Functions(id, {
+            rootDir,
+            backend: { url: proxy.url + prefix, adminKey: backend.adminKey },
+            env: { MODE: "one" },
+          });
+          yield* (id === "Renamed" ? functions.pipe(renamedFrom("Original")) : functions).pipe(
+            RemovalPolicy.retain(retain),
+          );
+        });
+      yield* stack.deploy(program("Original", "/instance-1"));
+      yield* stack.deploy(program("Renamed", "/instance-1"));
+      expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.deploy(program("Renamed", "/instance-2", true));
+      expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.deploy(program("Renamed", "/instance-2"));
+      yield* stack.deploy(app("rename", backend));
+      expect((yield* variables(backend)).MODE).toBeUndefined();
       yield* stack.destroy();
     }),
   options,

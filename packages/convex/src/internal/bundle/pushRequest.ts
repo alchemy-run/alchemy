@@ -81,6 +81,11 @@ export const buildPushRequest = Effect.fn(function* (
   let entries: ReadonlyArray<Entry>;
   if (spec === undefined) {
     entries = yield* directoryEntries(functionsDir, true);
+    if (entries.length === 0)
+      return yield* new InvalidConvexProject({
+        path: functionsDir,
+        message: `No Convex entry points in ${functionsDir}. Check rootDir and convex.json before replacing the deployed app.`,
+      });
   } else {
     const glue = yield* glueOf(spec);
     entries = glue.app;

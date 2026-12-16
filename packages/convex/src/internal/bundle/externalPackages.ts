@@ -3,7 +3,9 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SemVerRange from "effect/SemVerRange";
 import { InvalidConvexProject } from "./errors.ts";
 
 /** A package that the Node.js bundle leaves out, and that the server installs. */
@@ -27,6 +29,20 @@ const AppPackageJson = Schema.fromJsonString(
   }),
 );
 
+export const readAppPackageJson = Effect.fn(function* (packageJsonPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFileString(packageJsonPath).pipe(
+    Effect.flatMap(Schema.decodeEffect(AppPackageJson)),
+    Effect.mapError(
+      (cause) =>
+        new InvalidConvexProject({
+          path: packageJsonPath,
+          message: `Cannot read ${packageJsonPath}: ${cause.message}`,
+        }),
+    ),
+  );
+});
+
 const InstalledPackageJson = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.String,
@@ -43,34 +59,16 @@ export const packageNameOf = (importPath: string): string =>
     .slice(0, importPath.startsWith("@") ? 2 : 1)
     .join("/");
 
-const BUNDLED_VERSION_PREFIXES = [
-  // Convex installs name@version. That would install the alias as a different package.
-  "npm:",
-  "workspace:",
-  "link:",
-  "portal:",
-  "file:",
-  "git+file://",
-  "http://",
-  "https://",
-  "git://",
-  "git+ssh://",
-  "git+http://",
-  "git+https://",
-];
-
-/**
- * Whether the server installs the package. `convex` is always bundled, and so
- * are npm aliases, local packages and dependencies installed from git or HTTP.
- */
+// Convex installs name@version from the registry. A fork, patch, alias or
+// local package can have the same name and version but different code.
 export const shouldMarkExternal = (
   packageName: string,
   packageJsonVersion: string,
   allowList: ReadonlyArray<string>,
 ): boolean =>
   packageName !== "convex" &&
-  !BUNDLED_VERSION_PREFIXES.some((prefix) => packageJsonVersion.startsWith(prefix)) &&
-  (allowList.includes(packageName) || allowList.includes("*"));
+  (allowList.includes(packageName) || allowList.includes("*")) &&
+  Result.isSuccess(SemVerRange.parse(packageJsonVersion));
 
 /** The nearest `package.json` from `appDir` upwards. The CLI does not look in the root folder. */
 const findPackageJson = Effect.fn(function* (appDir: string) {
@@ -103,19 +101,12 @@ export const findExternalPackages = Effect.fn(function* (
   const path = yield* Path.Path;
   // Folder projects follow the CLI. For declarations, only Node action owners
   // can contribute external packages. A deployment has one installation per name.
+  // A peer range must never override a fork or patch under the same name.
+  const mustBundle = new Set<string>();
   const dirs = typeof source === "string" ? [source] : source;
   const manifests = new Set(yield* Effect.forEach(new Set(dirs), (dir) => findPackageJson(dir)));
   for (const packageJsonPath of manifests) {
-    const packageJson = yield* fs.readFileString(packageJsonPath).pipe(
-      Effect.flatMap(Schema.decodeEffect(AppPackageJson)),
-      Effect.mapError(
-        (cause) =>
-          new InvalidConvexProject({
-            path: packageJsonPath,
-            message: `Cannot read ${packageJsonPath}: ${cause.message}`,
-          }),
-      ),
-    );
+    const packageJson = yield* readAppPackageJson(packageJsonPath);
     for (const dependencies of [
       packageJson.dependencies,
       packageJson.devDependencies,
@@ -123,7 +114,12 @@ export const findExternalPackages = Effect.fn(function* (
       packageJson.optionalDependencies,
     ]) {
       for (const [name, version] of Object.entries(dependencies ?? {})) {
-        if (!shouldMarkExternal(name, version, allowList)) continue;
+        if (mustBundle.has(name)) continue;
+        if (!shouldMarkExternal(name, version, allowList)) {
+          mustBundle.add(name);
+          externalPackages.delete(name);
+          continue;
+        }
         const packagePath = path.join(path.dirname(packageJsonPath), "node_modules", name);
         if (!(yield* fs.exists(packagePath))) continue;
         const previous = externalPackages.get(name);
@@ -151,7 +147,7 @@ export const findExternalPackages = Effect.fn(function* (
   }
   if (bundled.length > 0) {
     yield* Effect.logWarning(
-      `\`node.externalPackages\` of convex.json lists ${bundled.join(", ")}, which the push does not leave out of the bundle. A package must be installed next to its package.json, listed with a registry version and cannot be convex.`,
+      `\`node.externalPackages\` of convex.json lists ${bundled.join(", ")}, which the push does not leave out of the bundle. A package must be installed next to its package.json, listed with a semantic version or range and cannot be convex.`,
     );
   }
   return externalPackages;

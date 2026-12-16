@@ -35,6 +35,9 @@ const tree = Effect.fn(function* (files: Record<string, string>) {
   return root;
 });
 
+const project = (files: Record<string, string>) =>
+  tree({ "package.json": '{"dependencies":{"convex":"1.51.2"}}', ...files });
+
 layer(PlatformServices)("convex bundle rules", (it) => {
   it.effect(
     "a file is a module by its extension, unless its name or folder excludes it",
@@ -238,6 +241,26 @@ layer(PlatformServices)("convex bundle rules", (it) => {
   );
 
   it.effect(
+    "a registry range cannot override a fork declared under the same name",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* tree({
+          "package.json": JSON.stringify({
+            devDependencies: { socket: "github:example/socket" },
+            peerDependencies: { socket: "^1" },
+            dependencies: { native: "2.0.0" },
+            optionalDependencies: { native: "github:example/native" },
+          }),
+          "node_modules/socket/package.json": "{}",
+          "node_modules/native/package.json": "{}",
+        });
+        const external = yield* findExternalPackages(app, ["*"]);
+        expect([...external.keys()]).toEqual([]);
+      }),
+    { tags },
+  );
+
+  it.effect(
     "only the copy next to the app's package.json is external, and its peers follow",
     () =>
       Effect.gen(function* () {
@@ -330,18 +353,18 @@ layer(PlatformServices)("convex bundle rules", (it) => {
     "convex.json gives the options, and the CLI's defaults when it is absent",
     () =>
       Effect.gen(function* () {
-        const plain = yield* tree({ "package.json": `{"dependencies":{"convex":"1.51.2"}}` });
+        const plain = yield* project({});
         expect(yield* readProjectConfig(plain)).toEqual({
           functions: "convex/",
           externalPackages: [],
           nodeVersion: undefined,
           includeSourcesContent: false,
         });
-        const reactScripts = yield* tree({
-          "package.json": `{"devDependencies":{"react-scripts":"5.0.1"}}`,
+        const reactScripts = yield* project({
+          "package.json": `{"devDependencies":{"react-scripts":"5.0.1","convex":"^1.51.2"}}`,
         });
         expect((yield* readProjectConfig(reactScripts)).functions).toBe("src/convex/");
-        const configured = yield* tree({
+        const configured = yield* project({
           "convex.json": JSON.stringify({
             functions: "backend/fns/",
             node: { externalPackages: ["*"], nodeVersion: "22" },
@@ -360,9 +383,27 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           { "convex.json": `{}`, "src/convex.json": `{}` },
         ];
         for (const files of invalid) {
-          const error = yield* readProjectConfig(yield* tree(files)).pipe(Effect.flip);
+          const root = yield* project(files);
+          const error = yield* readProjectConfig(root).pipe(Effect.flip);
           expect(error._tag).toBe("InvalidConvexProject");
         }
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "a folder project must declare convex even when convex.json sets the functions path",
+    () =>
+      Effect.gen(function* () {
+        const config = { "convex.json": '{"functions":"backend/"}' };
+        const peer = yield* tree({
+          ...config,
+          "package.json": '{"peerDependencies":{"convex":""}}',
+        });
+        expect((yield* readProjectConfig(peer)).functions).toBe("backend/");
+        const other = yield* tree({ ...config, "package.json": '{"private":true}' });
+        const error = yield* readProjectConfig(other).pipe(Effect.flip);
+        expect(error.message).toContain("must declare convex");
       }),
     { tags },
   );
@@ -376,9 +417,8 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           [`{"node":{"nodeVersion":"22","futureOption":1}}`, "`node.futureOption`"],
           [`{"bundler":{"minify":true}}`, "`bundler.minify`"],
         ] as const) {
-          const error = yield* readProjectConfig(yield* tree({ "convex.json": text })).pipe(
-            Effect.flip,
-          );
+          const root = yield* project({ "convex.json": text });
+          const error = yield* readProjectConfig(root).pipe(Effect.flip);
           expect(error._tag).toBe("InvalidConvexProject");
           expect(error.message).toContain(key);
         }
@@ -390,7 +430,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
     "the keys of convex.json for steps that a push does not do are left alone",
     () =>
       Effect.gen(function* () {
-        const app = yield* tree({
+        const app = yield* project({
           "convex.json": JSON.stringify({
             $schema: "./node_modules/convex/schemas/convex.schema.json",
             functions: "fns/",
@@ -410,12 +450,12 @@ layer(PlatformServices)("convex bundle rules", (it) => {
     "node.defaultMemoryMb must be an integer when set",
     () =>
       Effect.gen(function* () {
-        const set = yield* tree({ "convex.json": `{"node":{"defaultMemoryMb":1024}}` });
+        const set = yield* project({ "convex.json": `{"node":{"defaultMemoryMb":1024}}` });
         expect((yield* readProjectConfig(set)).nodeDefaultMemoryMb).toBe(1024);
-        const unset = yield* tree({ "convex.json": `{"node":{}}` });
+        const unset = yield* project({ "convex.json": `{"node":{}}` });
         expect((yield* readProjectConfig(unset)).nodeDefaultMemoryMb).toBeUndefined();
         for (const value of [`"1024"`, `512.5`, `null`]) {
-          const wrong = yield* tree({ "convex.json": `{"node":{"defaultMemoryMb":${value}}}` });
+          const wrong = yield* project({ "convex.json": `{"node":{"defaultMemoryMb":${value}}}` });
           expect((yield* readProjectConfig(wrong).pipe(Effect.flip))._tag).toBe(
             "InvalidConvexProject",
           );

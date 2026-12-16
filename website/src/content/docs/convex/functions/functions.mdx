@@ -32,7 +32,9 @@ yield* Convex.Functions("Functions", {
 });
 ```
 
-`rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package. A folder can use `Convex.serve(fn, layer)` and pass a Layer in `functions` to capture bindings and configuration. The folder supplies the exports. A function list and `rootDir` are mutually exclusive.
+`rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package that declares `convex` in `dependencies`, `devDependencies` or `peerDependencies`. A hoisted installation alone doesn't identify a project. Alchemy rejects a functions folder with no entry points so that a misplaced `rootDir` cannot replace a live app with an empty one. A schema, auth config or component definition counts as an entry point.
+
+A folder can use `Convex.serve(fn, layer)` and pass a Layer in `functions` to capture bindings and configuration. The folder supplies the exports. A function list and `rootDir` are mutually exclusive.
 
 ## Define the app in Alchemy
 
@@ -160,7 +162,7 @@ yield* Audit.run(Append, { action: "page.view", detail: "home" });
 yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
 ```
 
-Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component. Declare external Node.js dependencies in the packages that contain the actions using them. Convex installs each external package by name and version. With `externalPackages: ["*"]`, Alchemy bundles `npm:` aliases so Convex won't install an unrelated package under the alias.
+Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component. Declare external Node.js dependencies in the packages that contain the actions using them. Convex installs each external package by name and version. With `externalPackages: ["*"]`, Alchemy leaves out only dependencies declared with a semantic version or range. Git forks, relative paths, patches, tags and aliases stay in the bundle because the registry copy can contain different code.
 
 After a successful deployment, Alchemy saves the names in `components` so the plan can show which mounts a retry will remove. If you upgrade from a preview that didn't save these names, retry warnings become reliable after the first successful deployment with this version.
 
@@ -210,6 +212,10 @@ Rotating a self-hosted admin key triggers a push so Alchemy can verify and save 
 
 For a self-hosted backend, the URL path is part of its identity. If you reset the backend at the same address, change `backend.dataRevision`. Alchemy treats it as a fresh backend. Existing variables with different values need [explicit adoption](/convex/functions/environment-variables) again.
 
+When [renaming the resource](/infrastructure-as-code/renaming), use `.pipe(Alchemy.renamedFrom("Original"))` on the new declaration. Otherwise Alchemy creates a new resource and deletes the old one, which can remove variables still in use.
+
+If two proxy URLs reach the **same** self-hosted backend, keep the URL stable or use `.pipe(Alchemy.RemovalPolicy.retain())` for the switch. This skips cleanup of the old resource, including variables you dropped. Remove the policy after the switch if you want normal cleanup on destroy.
+
 If a switch to another backend fails, you can return to the original backend. Alchemy keeps the variables still listed in `env` and removes dropped names after the push. Finish any interrupted switch before upgrading from a version that stored only the URL origin.
 
 ## Handle a failed push
@@ -223,7 +229,7 @@ If validation fails or the initial variable write loses its reply, Alchemy reads
 - `SchemaValidationFailed`: existing documents don't match the new schema. The error names the table.
 - `ConcurrentPush`: another push or a variable update ran at the same time. Restoring the previous values could overwrite another writer's changes. Alchemy leaves the variables in place. Check them before deploying again.
 
-If the last request gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Deploy again.
+If the last request gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Retry the same revision with the same variables before reverting. Reverting immediately can leave newly added variables unmanaged.
 
 **If the push succeeds but cleanup fails**, the deploy succeeds with a warning that lists the outstanding variable names. For example, Convex can refuse to remove `AUTH_DOMAIN` while the new auth config still reads it. Fix the config and deploy again. Alchemy tracks both new and outstanding names, so a revert can also remove variables added by the last push.
 
