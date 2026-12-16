@@ -73,12 +73,10 @@ export interface VolumeProps {
    *
    * While `volumeId` is set it pins the volume: a `project`, `environment`
    * or `region` that differs from the adopted volume's fails the plan with
-   * `Railway.AdoptedVolumeMismatch` instead of replacing it. Pointing
-   * `volumeId` at a different volume replaces this one with that volume and
-   * deletes the previously adopted volume. With `service` set, that swap
-   * fails with `Railway.MultipleVolumes`, because the new volume is attached
-   * before the old one is deleted: detach the old volume from the service in
-   * Railway first.
+   * `Railway.AdoptedVolumeMismatch` instead of replacing it. Changing
+   * `volumeId` once a volume is tracked fails with `Railway.VolumeIdChanged`
+   * rather than swapping volumes, which would delete the tracked one: adopt
+   * the other volume under a new logical ID instead.
    *
    * Destroying the stack deletes the adopted volume and its data in every
    * environment: Railway's API deletes a whole volume (`volumeDelete`) and
@@ -433,7 +431,16 @@ export class AdoptedVolumeMismatch extends Data.TaggedError("Railway.AdoptedVolu
   readonly desired: string;
 }> {
   override get message() {
-    return `Railway volume '${this.volumeId}' is pinned by volumeId and its ${this.property} is ${this.observed ?? "unset"}, not ${this.desired}. A volume cannot move; remove volumeId to replace it with a new volume.`;
+    return `Railway volume '${this.volumeId}' is pinned by volumeId and its ${this.property} is ${this.observed ?? "unset"}, not ${this.desired}. A volume cannot move: set ${this.property} to match it, or leave ${this.property} out.`;
+  }
+}
+
+export class VolumeIdChanged extends Data.TaggedError("Railway.VolumeIdChanged")<{
+  readonly tracked: string;
+  readonly desired: string;
+}> {
+  override get message() {
+    return `Railway.Volume tracks volume '${this.tracked}', but volumeId is now '${this.desired}'. Swapping volumes would delete the tracked one; set volumeId back, or adopt '${this.desired}' under a new logical ID.`;
   }
 }
 
@@ -747,10 +754,9 @@ const readVolumeAttributes = Effect.fn(function* ({
       : undefined);
 
   // A volume named by `volumeId` is adopted on purpose: the ID is the consent.
-  // `diff` fails instead of replacing while `volumeId` is set, so the only
-  // replacement that reaches here with one is a repoint to a new id. Should
-  // any other replacement come through, a pin naming the generation being
-  // replaced must not be adopted: that generation is deleted after it.
+  // `diff` never replaces while `volumeId` is set. Should a replacement come
+  // through anyway, a pin naming the generation being replaced must not be
+  // adopted: that generation is deleted after it.
   const adopting =
     output === undefined && olds?.volumeId !== undefined && olds.volumeId !== previous?.volumeId;
   if (adopting) {
@@ -768,9 +774,8 @@ const readVolumeAttributes = Effect.fn(function* ({
       });
     }
     const attrs = toAttrs(adopted);
-    // `diff` checks a pinned volume against the one it tracks, so a repoint to
-    // a volume in another region is only caught here, before the volume being
-    // replaced is deleted.
+    // `diff` only sees a tracked volume, so a first adoption whose props
+    // resolved late is checked here, before anything is written.
     if (olds.region !== undefined && olds.region !== attrs.region) {
       return yield* new AdoptedVolumeMismatch({
         volumeId: olds.volumeId!,
@@ -815,17 +820,18 @@ export const VolumeProvider = () =>
     stables: ["volumeId", "volumeInstanceId", "projectId", "environmentId", "createdAt"],
     nuke: { dependsOn: ["Railway.Project"] },
 
-    diff: Effect.fn(function* ({ olds, news, output }) {
+    diff: Effect.fn(function* ({ news, output }) {
       if (news === undefined || !isResolved(news)) return undefined;
       if (output === undefined) return undefined;
-      // Pointing `volumeId` at a volume this resource doesn't track adopts it
-      // as a replacement.
+      // Swapping a tracked volume for another would delete the tracked one,
+      // and a failed swap leaves a half-applied replacement whose recovery
+      // deletes it too. Refuse it; another volume is adopted under a new id.
       if (
         news.volumeId !== undefined &&
-        news.volumeId !== olds?.volumeId &&
+        output.volumeId !== undefined &&
         news.volumeId !== output.volumeId
       ) {
-        return { action: "replace" as const };
+        return yield* new VolumeIdChanged({ tracked: output.volumeId, desired: news.volumeId });
       }
       const nextProject = projectIdOf(news.project);
       const nextEnv = environmentIdOf(news.environment);
@@ -839,8 +845,7 @@ export const VolumeProvider = () =>
               : undefined;
       if (moved === undefined) return undefined;
       // A pinned volume can't move, and replacing it would delete the volume
-      // the user pinned. This also keeps every replacement with `volumeId`
-      // set a repoint, so `read` never re-adopts an id already consumed.
+      // the user pinned.
       if (news.volumeId !== undefined) {
         return yield* new AdoptedVolumeMismatch({ volumeId: news.volumeId, ...moved });
       }
