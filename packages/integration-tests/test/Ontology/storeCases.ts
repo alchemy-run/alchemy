@@ -90,10 +90,19 @@ export const storeCases: Record<string, (storeOf: StoreOf) => Effect.Effect<void
       // And asked of one individual.
       expect(yield* store.has(sentByPremium, transfer("t-1"))).toBe(true);
       expect(yield* store.has(sentByPremium, transfer("t-2"))).toBe(false);
-      // Every value, and a count of them.
+    }).pipe(Effect.provide(storeOf(Bank))),
+
+  "asks about every value of a property derived from a chain": (storeOf) =>
+    Effect.gen(function* () {
+      const store = yield* seed;
       expect(
         yield* store.members(Ontology.and(Transfer, Ontology.only(SentBy, PremiumCustomer))),
       ).toEqual([transfer("t-1")]);
+    }).pipe(Effect.provide(storeOf(Bank))),
+
+  "counts the values of a property derived from a chain": (storeOf) =>
+    Effect.gen(function* () {
+      const store = yield* seed;
       expect(yield* store.members(Ontology.and(Transfer, Ontology.min(SentBy, 1)))).toEqual([
         transfer("t-1"),
       ]);
