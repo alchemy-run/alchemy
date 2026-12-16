@@ -5,10 +5,12 @@ import { WorkerPreviewConfigError } from "@alchemy.run/cloudflare/Workers/Worker
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as containers from "@distilled.cloud/cloudflare/containers";
+import * as durableObjects from "@distilled.cloud/cloudflare/durable-objects";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import * as path from "pathe";
 import { expectUrlContains } from "../Utils/Http.ts";
 
@@ -46,6 +48,32 @@ const linearConfig = {
   stateIds: { "FIN/Triage": "state-1", "In Review": "state-2" },
 };
 const envMarker = "team-fin|state-1|state-2|P-256";
+
+/** A Worker whose `Counter` Durable Object stores a value; `extra` adds empty classes. */
+const counterScript = (
+  marker: string,
+  extra: string[] = [],
+) => `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject {
+  async set() { await this.ctx.storage.put("value", "persisted-value"); }
+  async get() { return (await this.ctx.storage.get("value")) ?? "empty"; }
+}
+${extra.map((name) => `export class ${name} extends DurableObject {}`).join("\n")}
+export default {
+  async fetch(request, env) {
+    const stub = env.Counter.getByName("shared");
+    if (new URL(request.url).pathname === "/set") await stub.set();
+    return new Response("${marker}:" + (await stub.get()));
+  },
+};`;
+
+/** The Durable Object classes Cloudflare has provisioned for a Preview. */
+const previewNamespaceClasses = (accountId: string, scriptName: string, previewId: string) =>
+  durableObjects.listNamespaces.items({ accountId }).pipe(
+    Stream.filter((ns) => ns.script === scriptName && ns.preview?.id === previewId),
+    Stream.runCollect,
+    Effect.map((namespaces) => Array.from(namespaces, (ns) => ns.class!).sort()),
+  );
 
 const ECDSA_P256_JWK = {
   kty: "EC",
@@ -135,6 +163,194 @@ describe.concurrent(
           expect(gone).toBe(true);
         }).pipe(logLevel),
       { timeout: 240_000 },
+    );
+
+    test.provider(
+      "adopts a Preview made outside Alchemy whose Durable Object is declared in exports",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const previewName = "adopted";
+          const deployParent = Cloudflare.Worker("AdoptExportsParent", {
+            script: script("adopt-exports-parent"),
+          });
+          const parent = yield* stack.deploy(deployParent);
+
+          // Create the Preview the way `wrangler preview` does with `exports`
+          // in its config: outside Alchemy's state, no migrations.
+          const existing = yield* workers.createPreview({
+            accountId,
+            workerId: parent.workerName,
+            name: previewName,
+            ignoreBaseConfig: true,
+          });
+          yield* workers.createPreviewDeployment({
+            accountId,
+            workerId: parent.workerName,
+            previewId: existing.id,
+            metadata: {
+              mainModule: "main.js",
+              compatibilityDate: "2026-08-31",
+              exports: { Counter: { type: "durable-object", storage: "sqlite" } },
+              env: { Counter: { type: "durable_object_namespace", class_name: "Counter" } },
+            },
+            files: [
+              new File([counterScript("outside")], "main.js", {
+                type: "application/javascript+module",
+              }),
+            ],
+          });
+          const { subdomain } = yield* workers.getSubdomain({ accountId });
+          const url = `https://${existing.slug}-${parent.workerName}.${subdomain}.workers.dev`;
+          yield* expectUrlContains(`${url}/set`, "outside:persisted-value", {
+            label: "outside Preview writes Durable Object state",
+          });
+
+          const adopted = yield* stack.deploy(
+            Effect.gen(function* () {
+              const parent = yield* deployParent;
+              return yield* Cloudflare.Worker("AdoptExportsPreview", {
+                script: counterScript("alchemy"),
+                env: { Counter: Cloudflare.DurableObject("Counter") },
+                preview: { of: parent, name: previewName },
+              });
+            }),
+          );
+
+          expect(adopted.previewId).toEqual(existing.id);
+          expect(adopted.previewDoClasses).toEqual(["Counter"]);
+          yield* expectUrlContains(adopted.url!, "alchemy:persisted-value", {
+            label: "adopted Preview serves new code over its Durable Object state",
+          });
+
+          yield* stack.destroy();
+
+          const gone = yield* workers
+            .getPreview({ accountId, workerId: parent.workerName, previewId: existing.id })
+            .pipe(
+              Effect.map(() => false),
+              Effect.catchTag(["PreviewNotFound", "WorkerNotFound"], () => Effect.succeed(true)),
+            );
+          expect(gone).toBe(true);
+        }).pipe(logLevel),
+      { timeout: 240_000 },
+    );
+
+    test.provider(
+      "redeploys a Preview whose latest deployment declared its Durable Object in exports",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const deployPreview = (marker: string) =>
+            stack.deploy(
+              Effect.gen(function* () {
+                const parent = yield* Cloudflare.Worker("ExportsRedeployParent", {
+                  script: script("exports-redeploy-parent"),
+                });
+                return yield* Cloudflare.Worker("ExportsRedeployPreview", {
+                  script: counterScript(marker),
+                  env: { Counter: Cloudflare.DurableObject("Counter") },
+                  preview: { of: parent },
+                });
+              }),
+            );
+
+          const v1 = yield* deployPreview("v1");
+          yield* expectUrlContains(`${v1.url!}/set`, "v1:persisted-value", {
+            label: "Preview writes Durable Object state",
+          });
+
+          // Deploy to the same Preview outside Alchemy with `exports`, as
+          // `wrangler preview` does with `exports` in its config.
+          yield* workers.createPreviewDeployment({
+            accountId,
+            workerId: v1.workerName,
+            previewId: v1.previewId!,
+            metadata: {
+              mainModule: "main.js",
+              compatibilityDate: "2026-08-31",
+              exports: { Counter: { type: "durable-object", storage: "sqlite" } },
+              env: { Counter: { type: "durable_object_namespace", class_name: "Counter" } },
+            },
+            files: [
+              new File([counterScript("outside")], "main.js", {
+                type: "application/javascript+module",
+              }),
+            ],
+          });
+          yield* expectUrlContains(v1.url!, "outside:persisted-value", {
+            label: "outside deployment serves",
+          });
+
+          const v2 = yield* deployPreview("v2");
+          expect(v2.previewId).toEqual(v1.previewId);
+          yield* expectUrlContains(v2.url!, "v2:persisted-value", {
+            label: "Alchemy's redeploy serves new code over the same state",
+          });
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
+      { timeout: 240_000 },
+    );
+
+    test.provider(
+      "a Preview that drops a Durable Object class deletes it and keeps deploying",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const deployPreview = (marker: string, classes: string[]) =>
+            stack.deploy(
+              Effect.gen(function* () {
+                const parent = yield* Cloudflare.Worker("TombstoneParent", {
+                  script: script("tombstone-parent"),
+                });
+                return yield* Cloudflare.Worker("TombstonePreview", {
+                  script: counterScript(marker, classes),
+                  env: Object.fromEntries(
+                    ["Counter", ...classes].map((name) => [name, Cloudflare.DurableObject(name)]),
+                  ),
+                  preview: { of: parent },
+                });
+              }),
+            );
+
+          const v1 = yield* deployPreview("v1", ["Retired"]);
+          expect(v1.previewDoClasses).toEqual(["Counter", "Retired"]);
+          expect(yield* previewNamespaceClasses(accountId, v1.workerName, v1.previewId!)).toEqual([
+            "Counter",
+            "Retired",
+          ]);
+          yield* expectUrlContains(`${v1.url!}/set`, "v1:persisted-value", {
+            label: "Preview writes Durable Object state",
+          });
+
+          // Dropping `Retired` sends it as a `deleted` tombstone.
+          const v2 = yield* deployPreview("v2", []);
+          expect(v2.previewId).toEqual(v1.previewId);
+          expect(v2.previewDoClasses).toEqual(["Counter"]);
+          expect(yield* previewNamespaceClasses(accountId, v2.workerName, v2.previewId!)).toEqual([
+            "Counter",
+          ]);
+          yield* expectUrlContains(v2.url!, "v2:persisted-value", {
+            label: "Preview keeps the remaining class's state",
+          });
+
+          // The next deploy, which no longer mentions `Retired`, is accepted.
+          const v3 = yield* deployPreview("v3", []);
+          expect(v3.previewId).toEqual(v1.previewId);
+          yield* expectUrlContains(v3.url!, "v3:persisted-value", {
+            label: "Preview deploys again after the tombstone",
+          });
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
+      { timeout: 300_000 },
     );
 
     test.provider(
