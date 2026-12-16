@@ -2165,6 +2165,27 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  * ) {}
  * ```
  *
+ * Besides `fetch`, the returned object can hold workerd's event handlers
+ * (`scheduled`, `email`, `queue`, `tail`, `trace`, `tailStream`, `test`),
+ * which run on those events next to any listener registered for the same
+ * event, such as `Cloudflare.Workers.cron()`. Every other method is an RPC
+ * method other Workers call through `Cloudflare.Workers.bindWorker`.
+ *
+ * **Example:** Scheduled handler on the Worker
+ * ```typescript
+ * export default class MyWorker extends Cloudflare.Worker<MyWorker>()(
+ *   "MyWorker",
+ *   { main: import.meta.url, crons: ["0 * * * *"] },
+ *   Effect.gen(function* () {
+ *     return {
+ *       fetch: Effect.succeed(HttpServerResponse.text("ok")),
+ *       scheduled: (controller: ScheduledController) =>
+ *         Effect.log(`cron fired at ${controller.scheduledTime}`),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
  * ### Worker Layer
  * When two Workers need to reference each other (e.g. WorkerA calls
  * WorkerB and vice versa), or you simply want optimal tree-shaking,
