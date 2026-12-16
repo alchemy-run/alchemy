@@ -393,7 +393,9 @@ test.provider(
       // The prebuild watcher stopped, so its output never saw the edit.
       yield* Effect.sleep("1500 millis");
       const root = path.join(yield* dotAlchemyDirectory, "local", "prebuilt");
-      for (const file of yield* prebuiltFiles("DroppedPluginWorker")) {
+      const files = yield* prebuiltFiles("DroppedPluginWorker");
+      expect(files.some((file) => file.endsWith("worker.js"))).toBe(true);
+      for (const file of files) {
         if (!file.endsWith("worker.js")) continue;
         expect(yield* fs.readFileString(path.join(root, file))).not.toContain("v2");
       }
