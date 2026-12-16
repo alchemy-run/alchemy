@@ -21,7 +21,9 @@
   },
   "files": [
     "lib",
-    "src"
+    "src",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -68,6 +70,8 @@
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/docker": "workspace:*",
+    "@confect/core": "11.1.0",
+    "@confect/server": "11.1.0",
     "@distilled.cloud/aws": "workspace:*",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
@@ -78,6 +82,8 @@
   "peerDependencies": {
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/docker": "workspace:*",
+    "@confect/core": "^11.1.0",
+    "@confect/server": "^11.1.0",
     "@distilled.cloud/aws": "workspace:*",
     "alchemy": "workspace:*",
     "convex": "^1.49.0",
@@ -88,6 +94,12 @@
       "optional": true
     },
     "@alchemy.run/docker": {
+      "optional": true
+    },
+    "@confect/core": {
+      "optional": true
+    },
+    "@confect/server": {
       "optional": true
     },
     "@distilled.cloud/aws": {

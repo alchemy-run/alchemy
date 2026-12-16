@@ -2,8 +2,11 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type {
   Auth as ConvexAuth,
   FunctionReference,
+  FunctionReturnType,
+  GenericActionCtx,
   GenericDatabaseReader,
   GenericDatabaseWriter,
+  OptionalRestArgs,
   Scheduler as ConvexScheduler,
   UserIdentity,
 } from "convex/server";
@@ -51,6 +54,29 @@ export interface RunnerShape {
 export class Runner extends Context.Service<Runner, RunnerShape>()("Convex.Runner") {}
 
 /**
+ * Runs a query by its reference, in the transaction of the caller. Every
+ * kind of function has it. See {@link callQuery}.
+ */
+export class QueryRunner extends Context.Service<QueryRunner, GenericActionCtx<any>["runQuery"]>()(
+  "Convex.QueryRunner",
+) {}
+
+/**
+ * Runs a mutation by its reference. A mutation and an action have it. See
+ * {@link callMutation}.
+ */
+export class MutationRunner extends Context.Service<
+  MutationRunner,
+  GenericActionCtx<any>["runMutation"]
+>()("Convex.MutationRunner") {}
+
+/** Runs an action by its reference. An action has it. See {@link callAction}. */
+export class ActionRunner extends Context.Service<
+  ActionRunner,
+  GenericActionCtx<any>["runAction"]
+>()("Convex.ActionRunner") {}
+
+/**
  * What each kind of function may use. A query only reads; a mutation reads,
  * writes and schedules, all in one transaction; an action calls other
  * functions, schedules, and calls the clients of Alchemy bindings, which is
@@ -58,10 +84,10 @@ export class Runner extends Context.Service<Runner, RunnerShape>()("Convex.Runne
  * type-check.
  */
 export type ServicesOf<Kind extends FunctionKind> = Kind extends "query"
-  ? Reader | Auth
+  ? Reader | Auth | QueryRunner
   : Kind extends "mutation"
-    ? Reader | Writer | Scheduler | Auth
-    : Runner | Scheduler | Auth | RuntimeContext;
+    ? Reader | Writer | Scheduler | Auth | QueryRunner | MutationRunner
+    : Runner | Scheduler | Auth | RuntimeContext | QueryRunner | MutationRunner | ActionRunner;
 
 type ValueOf<S> = S extends Codec ? S["Type"] : void;
 type FailureOf<S> = S extends Codec ? S["Type"] : never;
@@ -170,6 +196,25 @@ export const encodeArgs = <F extends FunctionDeclaration>(fn: F, args: Args<F>) 
   Schema.encodeEffect(fn.args)(args) as Effect.Effect<Record<string, Value>, Schema.SchemaError>;
 
 /**
+ * The answer of a call of `fn`: its decoded result, or its typed failure from
+ * the data of a thrown `ConvexError`. Any other throw is a defect.
+ * @internal
+ */
+export const answerOf = <F extends FunctionDeclaration>(
+  fn: F,
+  call: () => Promise<unknown>,
+): Effect.Effect<Success<F>, Failure<F>> =>
+  Effect.tryPromise({ try: call, catch: (cause) => new CallRejected({ cause }) }).pipe(
+    Effect.catchTag("CallRejected", ({ cause }) =>
+      Option.match(convexErrorData(cause), {
+        onNone: () => Effect.die(cause),
+        onSome: (data) => decodeFailure(fn, data, cause),
+      }),
+    ),
+    Effect.flatMap((value) => decodeSuccess(fn, value)),
+  );
+
+/**
  * Call a query, mutation or action from an action, typed by its declaration.
  * Each call is its own transaction.
  *
@@ -183,27 +228,52 @@ export const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, ar
   const runner = yield* Runner;
   const encoded = yield* encodeArgs(fn, args);
   const reference = referenceTo(fn);
-  const value = yield* Effect.tryPromise({
-    try: () =>
-      fn.kind === "query"
-        ? runner.runQuery(reference as FunctionReference<"query">, encoded)
-        : fn.kind === "mutation"
-          ? runner.runMutation(reference as FunctionReference<"mutation">, encoded)
-          : runner.runAction(reference as FunctionReference<"action">, encoded),
-    catch: (cause) => new CallRejected({ cause }),
-  }).pipe(
-    Effect.catchTag("CallRejected", ({ cause }) =>
-      Option.match(convexErrorData(cause), {
-        onNone: () => Effect.die(cause),
-        onSome: (data) => decodeFailure(fn, data, cause),
-      }),
-    ),
+  return yield* answerOf(fn, () =>
+    fn.kind === "query"
+      ? runner.runQuery(reference as FunctionReference<"query">, encoded)
+      : fn.kind === "mutation"
+        ? runner.runMutation(reference as FunctionReference<"mutation">, encoded)
+        : runner.runAction(reference as FunctionReference<"action">, encoded),
   );
-  return yield* decodeSuccess(fn, value);
 }) as <F extends FunctionDeclaration>(
   fn: F,
   args: Args<F>,
 ) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, Runner>;
+
+/**
+ * Call a query by its reference, such as a function of a component. The
+ * arguments and the result are Convex values: no Effect schema encodes or
+ * decodes them. A call that throws is a defect.
+ *
+ * **Example:** Read from a component
+ * ```typescript
+ * const count = yield* Convex.callQuery(Counter.api.public.count, { name: "hits" });
+ * ```
+ */
+export const callQuery = <Reference extends FunctionReference<"query", "public" | "internal">>(
+  reference: Reference,
+  ...args: OptionalRestArgs<Reference>
+): Effect.Effect<FunctionReturnType<Reference>, never, QueryRunner> =>
+  QueryRunner.use((runQuery) => Effect.promise(() => runQuery(reference, ...args)));
+
+/**
+ * Call a mutation by its reference, from a mutation or an action. See
+ * {@link callQuery}.
+ */
+export const callMutation = <
+  Reference extends FunctionReference<"mutation", "public" | "internal">,
+>(
+  reference: Reference,
+  ...args: OptionalRestArgs<Reference>
+): Effect.Effect<FunctionReturnType<Reference>, never, MutationRunner> =>
+  MutationRunner.use((runMutation) => Effect.promise(() => runMutation(reference, ...args)));
+
+/** Call an action by its reference, from an action. See {@link callQuery}. */
+export const callAction = <Reference extends FunctionReference<"action", "public" | "internal">>(
+  reference: Reference,
+  ...args: OptionalRestArgs<Reference>
+): Effect.Effect<FunctionReturnType<Reference>, never, ActionRunner> =>
+  ActionRunner.use((runAction) => Effect.promise(() => runAction(reference, ...args)));
 
 export interface ScheduleOptions {
   /** How long to wait. @default 0 */

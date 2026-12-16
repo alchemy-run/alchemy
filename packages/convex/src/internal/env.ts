@@ -19,8 +19,7 @@ export const envChanges = (
 
 /**
  * A digest of the variables that changes when any of them does. Keyed, because
- * it lands in state and in the push command's environment, and an unkeyed hash
- * of a short secret can be guessed.
+ * it lands in state, and an unkeyed hash of a short secret can be guessed.
  */
 export const envHash = (env: Readonly<Record<string, string>>, key: string) =>
   createHmac("sha256", key)

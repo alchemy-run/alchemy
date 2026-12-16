@@ -1,0 +1,10 @@
+{
+  "name": "convex-effect-modules-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@convex-dev/sharded-counter": "0.2.4",
+    "camelcase": "10.0.0",
+    "convex": "1.49.0"
+  }
+}

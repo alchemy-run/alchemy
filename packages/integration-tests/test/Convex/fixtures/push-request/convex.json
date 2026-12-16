@@ -1,0 +1,9 @@
+{
+  "node": {
+    "externalPackages": ["is-number"],
+    "nodeVersion": "22"
+  },
+  "bundler": {
+    "includeSourcesContent": true
+  }
+}

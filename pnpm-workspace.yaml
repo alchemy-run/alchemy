@@ -47,6 +47,8 @@ packages:
   - demos/*
   - submodules/distilled/packages/*
   - packages/frontend-frameworks/fixtures/*
+  # A Convex app with an external package and a component, which must be installed next to its package.json.
+  - packages/integration-tests/test/Convex/fixtures/effect-modules
   - packages/frontend-frameworks/src/nextjs/wrangler-stub
 
 catalog:
