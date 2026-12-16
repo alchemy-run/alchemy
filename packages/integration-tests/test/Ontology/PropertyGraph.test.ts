@@ -76,6 +76,42 @@ const graphCases = (Graph: Layer.Layer<PropertyGraph.Database>) =>
       expect(yield* store.values(HeldBy, account("a-1"))).toEqual([customer("kim")]);
     }).pipe(Effect.provide(PropertyGraph.Store(Bank).pipe(Layer.provide(Counting))));
 
+    // Many writes are one statement for each property and class they are about.
+    yield* cypher("MATCH (n) DETACH DELETE n");
+    yield* Effect.gen(function* () {
+      const store = yield* Bank.Store;
+      asked.length = 0;
+      yield* store.apply(
+        Array.from({ length: 40 }, (_, i) => [
+          {
+            _tag: "Assert" as const,
+            property: HeldBy,
+            subject: account(`a-${i}`),
+            value: customer("sam"),
+          },
+          { _tag: "Assert" as const, property: Balance, subject: account(`a-${i}`), value: 0 },
+          { _tag: "Assert" as const, property: Balance, subject: account(`a-${i}`), value: i },
+          // Held by sam, then by kim: the later holder is the one it has.
+          ...(i === 7
+            ? [
+                {
+                  _tag: "Assert" as const,
+                  property: HeldBy,
+                  subject: account("a-7"),
+                  value: customer("kim"),
+                },
+              ]
+            : []),
+          { _tag: "Declare" as const, class: SavingsAccount, individual: account(`a-${i}`) },
+        ]).flat(),
+      );
+      expect(asked).toHaveLength(3);
+      expect(yield* store.values(Balance, account("a-39"))).toEqual([39]);
+      expect(yield* store.values(HeldBy, account("a-7"))).toEqual([customer("kim")]);
+      expect(yield* store.subjects(HeldBy, customer("sam"))).toHaveLength(39);
+      expect(yield* store.members(SavingsAccount)).toHaveLength(40);
+    }).pipe(Effect.provide(PropertyGraph.Store(Bank).pipe(Layer.provide(Counting))));
+
     // A value taken back leaves no node behind that holds only it.
     const Tagged = Ontology.Property("Tagged", Account, Schema.String);
     const Tags = Ontology.Graph("Tags", { properties: [Tagged] });
