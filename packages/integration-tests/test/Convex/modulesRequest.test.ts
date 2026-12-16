@@ -95,21 +95,34 @@ const backend = { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-k
 const { test } = Test.make({ providers: Convex.providers() });
 
 test.provider(
-  "planning resolves schema flags and whole or nested auth Effects without losing Outputs",
+  "planning resolves target, folder, schema flag and auth Effects without losing Outputs",
   (stack) =>
     Effect.gen(function* () {
       const provider = { domain: "https://example.org", applicationID: "convex" };
       const auth = { providers: [provider] };
+      const deployment = { deploymentName: "example", url: "https://example.convex.cloud" };
       const flags = {
         allowUnstagingSchema: Effect.succeed(false),
         skipLargeIndexesCheck: Effect.succeed(false),
       };
       const plan = yield* stack.plan(
         Effect.gen(function* () {
-          yield* Convex.Functions("Folder", { backend, rootDir: ".", ...flags });
-          yield* Convex.Functions("Whole", { backend, auth: Effect.succeed(auth), ...flags });
+          yield* Convex.Functions("Folder", {
+            deployment: Effect.succeed(deployment),
+            rootDir: Effect.succeed("."),
+            memo: { include: [Effect.succeed("src/**")] },
+            ...flags,
+          });
+          yield* Convex.Functions("Whole", {
+            backend: Effect.succeed(backend),
+            auth: Effect.succeed(auth),
+            ...flags,
+          });
           yield* Convex.Functions("Nested", {
-            backend,
+            backend: {
+              url: Effect.succeed(backend.url),
+              adminKey: Output.literal(backend.adminKey),
+            },
             auth: {
               providers: [
                 {
@@ -123,9 +136,9 @@ test.provider(
       );
       const resolved = { allowUnstagingSchema: false, skipLargeIndexesCheck: false };
       expect(plan.resources).toMatchObject({
-        Folder: { props: resolved },
-        Whole: { props: { ...resolved, app: { auth } } },
-        Nested: { props: { app: { auth } } },
+        Folder: { props: { ...resolved, deployment, rootDir: ".", memo: { include: ["src/**"] } } },
+        Whole: { props: { ...resolved, backend, app: { auth } } },
+        Nested: { props: { backend, app: { auth } } },
       });
     }),
   local,

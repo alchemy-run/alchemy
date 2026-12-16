@@ -6,7 +6,7 @@ import { isResolved } from "alchemy/Diff";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
-import { Resource, type ResourceClass } from "alchemy/Resource";
+import { isResource, Resource, type ResourceClass } from "alchemy/Resource";
 import {
   type BaseRuntimeContext,
   packEnvValueKeepRedacted,
@@ -14,6 +14,7 @@ import {
   sanitizeKey,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { State } from "alchemy/State/State";
 import { isPlainData, unwrapRedacted } from "alchemy/Util/data";
 import { isEffectOf } from "alchemy/Util/effect";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
@@ -549,34 +550,26 @@ export const Functions = Object.assign(
               message: "Pass a folder or served functions.",
             }),
           );
-        const prepared = yield* props.rootDir === undefined
+        const prepared: InputProps<ProviderProps> = yield* props.rootDir === undefined
           ? fromFunctions(id, props)
           : fromFolder(id, props);
-        return {
-          ...prepared,
-          env: yield* resolveInput<PushOptions["env"]>(prepared.env),
-          skipLargeIndexesCheck: yield* resolveInput<boolean | undefined>(
-            prepared.skipLargeIndexesCheck,
-          ),
-          allowUnstagingSchema: yield* resolveInput<boolean | undefined>(
-            prepared.allowUnstagingSchema,
-          ),
-        };
+        return yield* resolveInputs(prepared);
       }),
     ),
   FunctionsResource,
 ) as FunctionsClass;
 
-// Input<T> permits Effects at any depth. The engine resolves Outputs and
-// Config during planning, but declaration Effects belong to the stack.
-function resolveInput<T>(value: Input<T>): Effect.Effect<Input<T>>;
-function resolveInput(value: unknown): Effect.Effect<unknown> {
-  if (Output.isOutput(value) || isConfig(value)) return Effect.succeed(value);
+// Walk the serialized props once, after removing the live Layers and handlers.
+// Alchemy resolves resource references, Outputs and Config during planning.
+function resolveInputs(value: InputProps<ProviderProps>): Effect.Effect<InputProps<ProviderProps>>;
+function resolveInputs(value: unknown): Effect.Effect<unknown>;
+function resolveInputs(value: unknown): Effect.Effect<unknown> {
+  if (isResource(value) || Output.isOutput(value) || isConfig(value)) return Effect.succeed(value);
   if (isEffectOf(value)) return value;
   if (!isPlainData(value)) return Effect.succeed(value);
   return Array.isArray(value)
-    ? Effect.forEach(value, (item) => resolveInput(item))
-    : Effect.all(Record.map(value, (item) => resolveInput(item)));
+    ? Effect.forEach(value, resolveInputs)
+    : Effect.all(Record.map(value, resolveInputs));
 }
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
@@ -718,7 +711,7 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
       ...rest,
       boundEnv,
       // The values of `auth` can be outputs: they are resolved with the props.
-      app: auth === undefined ? app : { ...app, auth: yield* resolveInput<AuthConfig>(auth) },
+      app: auth === undefined ? app : { ...app, auth },
     };
   }).pipe(Effect.orDie);
 
@@ -872,14 +865,40 @@ const deploymentUrl = (url: string) => {
   return target ? target.origin + target.pathname.replace(/\/+$/, "") : url;
 };
 
-// Reconcile receives the last successful props, even on retry. Use them to
-// recover the path and revision once when upgrading an origin-only record.
+// Older state only stored the origin. Recover the path and revision from its props.
 const previousState = (saved: FunctionsState, olds: ProviderProps | undefined) => {
   if (saved.dataRevision !== undefined || !olds?.backend) return saved;
   const { url, dataRevision } = olds.backend;
   if (URL.parse(url)?.origin !== saved.url) return saved;
   return { ...saved, url: deploymentUrl(url), dataRevision: dataRevision ?? null };
 };
+
+const sameTarget = (saved: FunctionsState, props: FunctionsTarget) =>
+  deploymentUrl(urlOf(props)) === saved.url &&
+  (props.backend?.dataRevision ?? null) === (saved.dataRevision ?? null);
+
+// Replacement cleanup runs after the new Functions are live. Like Route 53,
+// check who owns the target before deleting anything from the old generation.
+const namesToDelete = Effect.fn(function* (fqn: string, instanceId: string, saved: FunctionsState) {
+  const stack = yield* Stack;
+  const state = yield* yield* State;
+  const current = yield* state.get({ stack: stack.name, stage: stack.stage, fqn });
+  if (current?.status === "replacing") {
+    // An interrupted switch has no output. The address may already serve a new database.
+    const next = current.props.backend ?? current.props.deployment;
+    if (typeof next?.url !== "string" || deploymentUrl(next.url) === saved.url) return [];
+  }
+  if (
+    current?.status !== "replaced" ||
+    current.instanceId === instanceId ||
+    current.attr.url !== saved.url
+  )
+    return saved.envNames;
+  if ((current.attr.dataRevision ?? null) !== (saved.dataRevision ?? null)) return [];
+  // A refused A → B switch can return to A. Keep even unchanged values that A still needs.
+  const active = new Set<string>(current.attr.envNames);
+  return saved.envNames.filter((name) => !active.has(name));
+});
 
 const componentNames = (app: AppSpec | undefined) =>
   app ? (app.components ?? []).map((component) => component.name) : null;
@@ -947,14 +966,19 @@ export const FunctionsProvider = () =>
           const target = news.deployment ?? news.backend;
           const url = target && "url" in target ? target.url : undefined;
           const savedState = previousState(output, olds);
-          if (typeof url === "string" && deploymentUrl(url) !== savedState.url)
+          if (typeof url !== "string" || deploymentUrl(url) !== savedState.url)
             return { action: "replace" } as const;
 
-          if (
-            isResolved(news.backend) &&
-            news.backend?.dataRevision !== (savedState.dataRevision ?? undefined)
-          )
+          // A reset at the same URL leaves no old database to clean up. Older
+          // records only identify it through their props. Retire that record
+          // before the push so a retry cannot delete from the new database.
+          const revision =
+            news.backend && "dataRevision" in news.backend ? news.backend.dataRevision : undefined;
+          if (!isResolved(revision) || revision !== (savedState.dataRevision ?? undefined)) {
+            if (!("dataRevision" in output) && olds?.backend)
+              return { action: "replace", deleteFirst: true } as const;
             return { action: "update" } as const;
+          }
 
           // Only the names matter here. Values and auth can still be Outputs.
           const { env, boundEnv, app } = news;
@@ -999,7 +1023,11 @@ export const FunctionsProvider = () =>
             : undefined;
           return { action: hash(request) === output.hash ? "noop" : "update" } as const;
         }),
-        read: Effect.fn(function* ({ output }) {
+        read: Effect.fn(function* ({ output, previous, olds }) {
+          // Replacement admission passes the new target and the last successful
+          // output. A return to the original backend keeps its ownership.
+          const prior: FunctionsState | undefined = previous;
+          if (prior?.envHashes && sameTarget(prior, olds)) return prior;
           return output;
         }),
         reconcile: Effect.fn(function* ({ fqn, news, olds, output, session, bindings }) {
@@ -1017,8 +1045,7 @@ export const FunctionsProvider = () =>
           const url = deploymentUrl(urlOf(news));
           const dataRevision = news.backend?.dataRevision ?? null;
           const saved = output && previousState(output, olds);
-          const previous =
-            saved?.url === url && (saved.dataRevision ?? null) === dataRevision ? saved : undefined;
+          const previous = saved && sameTarget(saved, news) ? saved : undefined;
           const managed = previous?.envNames ?? [];
           let after: ReadonlyArray<EnvChange> = [];
           const expected = previous ? managedHashes(previous, olds) : {};
@@ -1130,16 +1157,15 @@ export const FunctionsProvider = () =>
         }),
         // Variables live on their deployment and go with it.
         list: () => Effect.succeed([]),
-        delete: Effect.fn(function* ({ olds, output, session }) {
+        delete: Effect.fn(function* ({ fqn, instanceId, olds, output, session }) {
+          if (!output.envNames.length) return;
           // A failed retarget can leave the attempted props alongside the prior output.
-          const saved: FunctionsState = output;
-          if (
-            deploymentUrl(urlOf(olds)) !== saved.url ||
-            (olds.backend?.dataRevision ?? null) !== (saved.dataRevision ?? null)
-          )
-            return;
-          const changes = output.envNames.map((name) => ({ name, value: null }));
-          if (changes.length === 0) return;
+          const saved = previousState(output, olds);
+          if (!sameTarget(saved, olds)) return;
+
+          const names = yield* namesToDelete(fqn, instanceId, saved);
+          if (!names.length) return;
+          const changes = names.map((name) => ({ name, value: null }));
           const update = Effect.gen(function* () {
             const safe = yield* checkedRemovals(
               changes,

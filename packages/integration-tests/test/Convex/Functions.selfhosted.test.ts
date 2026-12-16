@@ -11,6 +11,7 @@ import * as deployments from "@distilled.cloud/convex/deployment";
 import * as Push from "@distilled.cloud/convex/unstable/functions";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
+import { State } from "alchemy/State/State";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 import * as Effect from "effect/Effect";
@@ -1035,7 +1036,17 @@ test.provider(
   options,
 );
 
-for (const change of ["path", "dataRevision"] as const) {
+// Older versions stored only the origin, with the path and revision in props.
+const useLegacyState = Effect.fn(function* (stack: Test.ScratchStack, origin: string) {
+  const state = yield* yield* State;
+  const key = { stack: stack.name, stage: stack.stage, fqn: "Functions" };
+  const row = yield* state.get(key);
+  if (row?.status !== "created") return yield* Effect.die("Missing Functions state");
+  const { envNames, hash, salt } = row.attr;
+  yield* state.set({ ...key, value: { ...row, attr: { url: origin, envNames, hash, salt } } });
+});
+
+for (const change of ["path", "dataRevision", "dataRevision after upgrade"] as const) {
   test.provider(
     `a different backend selected by ${change} has its own variable ownership`,
     (stack) =>
@@ -1053,20 +1064,23 @@ for (const change of ["path", "dataRevision"] as const) {
         yield* ready(b);
         // Both local instances accept the fixture key. The proxy selects the live instance.
         const proxy = yield* lossyProxy(a);
-        const program = (revision: string) =>
+        const program = (revision: string, url = proxy.url, reverted = false) =>
           Effect.gen(function* () {
             yield* containers;
             yield* Convex.Functions("Functions", {
               rootDir,
               backend: {
-                url: change === "path" ? proxy.url + "/instance-" + revision : proxy.url,
-                dataRevision: change === "dataRevision" ? revision : undefined,
+                url: change === "path" ? proxy.url + "/instance-" + revision : url,
+                dataRevision: change === "path" ? undefined : revision,
                 adminKey: a.adminKey,
               },
-              env: { MODE: "mine", SHARED: "same" },
+              env: reverted
+                ? { MODE: "mine", EDIT: "changed" }
+                : { MODE: "mine", EDIT: "old", SHARED: "same" },
             }).pipe(adopt(false));
           });
         yield* stack.deploy(program("1"));
+        if (change === "dataRevision after upgrade") yield* useLegacyState(stack, proxy.url);
         yield* deployments
           .updateEnvironmentVariables({
             changes: [
@@ -1080,13 +1094,83 @@ for (const change of ["path", "dataRevision"] as const) {
           const failed = yield* stack.deploy(program("2")).pipe(Effect.flip);
           expect(failed).toMatchObject({ _tag: "VariablesOwnedBySomeoneElse", names: ["MODE"] });
         }
+        if (change === "path") {
+          // Return to A. Cleanup of its old generation must drop only SHARED.
+          const reverted = program("1", proxy.url, true);
+          yield* stack.deploy(reverted);
+          const live = yield* variables(a);
+          expect(live.MODE).toBe("mine");
+          expect(live.EDIT).toBe("changed");
+          expect(live.SHARED).toBeUndefined();
+          expect((yield* stack.plan(reverted)).resources.Functions?.action).toBe("noop");
+        } else {
+          // The replacement database at the same address owns SHARED, even
+          // though its value matches A. A later switch must leave it alone.
+          yield* stack.deploy(program("3", a.url));
+        }
         yield* stack.deploy(containers);
+        if (change === "path") expect((yield* variables(a)).MODE).toBeUndefined();
         expect(yield* variables(b)).toMatchObject({ MODE: "theirs", SHARED: "same" });
         yield* stack.destroy();
       }),
     options,
   );
 }
+
+test.provider(
+  "an Effect can supply the whole backend for a direct declaration",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* startBackend(stack, "effect-target", backend);
+      const program = Effect.gen(function* () {
+        yield* app("effect-target", backend);
+        yield* Convex.Functions("Functions", {
+          backend: Effect.succeed({ url: backend.url, adminKey: backend.adminKey }),
+          auth: { providers: [] },
+        });
+      });
+      yield* stack.deploy(program);
+      expect((yield* variables(backend)).ALCHEMY_STACK_NAME).toBe(stack.name);
+      expect((yield* stack.plan(program)).resources.Functions?.action).toBe("noop");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "removing Functions after an upgrade uses the previous backend path and revision",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("legacy-delete");
+      yield* startBackend(stack, "legacy", backend);
+      const containers = app("legacy", backend);
+      const proxy = yield* lossyProxy(backend);
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* containers;
+          yield* Convex.Functions("Functions", {
+            rootDir: Effect.succeed(rootDir),
+            backend: {
+              url: proxy.url + "/instance-1",
+              adminKey: backend.adminKey,
+              dataRevision: "first",
+            },
+            env: { MODE: "mine" },
+          });
+        }),
+      );
+      expect((yield* variables(backend)).MODE).toBe("mine");
+      yield* useLegacyState(stack, proxy.url);
+      yield* stack.deploy(containers);
+      expect((yield* variables(backend)).MODE).toBeUndefined();
+      yield* stack.destroy();
+    }),
+  options,
+);
 
 test.provider(
   "an ambiguous env write before any push restores the previous value when it still matches",

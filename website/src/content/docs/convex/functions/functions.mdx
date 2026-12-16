@@ -69,6 +69,8 @@ export const add = Convex.serve(AddMessage, AddMessageLive, here);
 export const list = Convex.serve(ListMessages, ListMessagesLive, here);
 ```
 
+Give each implementation its own named export. If the choice depends on the environment, make it in the stack, for example `functions: [isProduction ? liveRead : testRead]`. A conditional export can select a different handler when esbuild builds for production.
+
 List the functions to deploy. You can spread ordinary arrays into the list. A push replaces the deployment's function set, so include every function you want to keep.
 
 ```typescript title="alchemy.run.ts"
@@ -205,6 +207,8 @@ yield* Convex.Functions("Functions", {
 The push goes to the URL of the `deployment` or `backend` you pass, and nowhere else. No `convex` command runs, so a `CONVEX_*` variable, a Convex login or a `.env.local` on your machine can't redirect it.
 
 For a self-hosted backend, the URL path is part of its identity. If you reset the backend at the same address, change `backend.dataRevision`. Alchemy treats it as a fresh backend. Existing variables with different values need [explicit adoption](/convex/functions/environment-variables) again.
+
+If a switch to another backend fails, you can return to the original backend. Alchemy keeps the variables still listed in `env` and removes dropped names after the push. Finish any interrupted switch before upgrading from a version that stored only the URL origin.
 
 ## Handle a failed push
 
