@@ -483,7 +483,7 @@ export const AppProvider = () =>
   Provider.succeed(App, {
     stables: ["appId", "appName", "orgSlug", "network", "internalNumericId"],
 
-    diff: Effect.fn(function* ({ id, news, output, newBindings }) {
+    diff: Effect.fn(function* ({ id, news, olds, output, newBindings }) {
       // At plan time, including for an App created in the same deploy.
       if (isResolved(newBindings)) {
         yield* validateServicePorts(
@@ -495,8 +495,13 @@ export const AppProvider = () =>
       if (output === undefined) return undefined;
       const desiredName = news.name !== undefined ? sanitizeFlyAppName(news.name) : output.appName;
       const nameChanged = desiredName !== output.appName;
-      const orgChanged = news.orgSlug !== undefined && news.orgSlug !== output.orgSlug;
-      const networkChanged = news.network !== undefined && news.network !== output.network;
+      // Fly's GET omits `network` and may report the org under another slug, so compare props.
+      const orgChanged =
+        news.orgSlug !== undefined &&
+        news.orgSlug !== (olds !== undefined ? olds.orgSlug : output.orgSlug);
+      const networkChanged =
+        news.network !== undefined &&
+        news.network !== (olds !== undefined ? olds.network : output.network);
       if (nameChanged || orgChanged || networkChanged) {
         return {
           action: "replace" as const,
