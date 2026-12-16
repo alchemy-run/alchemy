@@ -51,6 +51,11 @@ export const checkHttpStateStoreAuth = (
      * an unresolvable host before spending the retry budget on it.
      */
     readonly retry?: boolean;
+    /**
+     * Rewrites each request after the bearer token is set, e.g. to add the
+     * headers a proxy in front of the store requires. Applied only to
+     * requests sent to `url`.
+     */
     readonly transformClient?: (
       req: HttpClientRequest.HttpClientRequest,
     ) => HttpClientRequest.HttpClientRequest;

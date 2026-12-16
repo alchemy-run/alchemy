@@ -33,11 +33,10 @@ import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
-/** Run with `CI` and the given env set, as a CI deploy would. */
-const inCI = <A, E, R>(env: Readonly<Record<string, string>>, effect: Effect.Effect<A, E, R>) =>
+/** Run with the given env set on the process. */
+const withEnv = <A, E, R>(vars: Readonly<Record<string, string>>, effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
-      const vars = { CI: "true", ...env };
       const previous = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
       Object.assign(process.env, vars);
       return previous;
@@ -51,6 +50,10 @@ const inCI = <A, E, R>(env: Readonly<Record<string, string>>, effect: Effect.Eff
         }
       }),
   );
+
+/** Run with `CI` and the given env set, as a CI deploy would. */
+const inCI = <A, E, R>(env: Readonly<Record<string, string>>, effect: Effect.Effect<A, E, R>) =>
+  withEnv({ CI: "true", ...env }, effect);
 
 const scriptExists = (accountId: string, scriptName: string) =>
   workers.getScriptSetting({ accountId, scriptName }).pipe(
@@ -404,5 +407,119 @@ test.provider(
   {
     tags: ["provider:cloudflare", "provider:cloudflare:statestore", "live"],
     timeout: 300_000,
+  },
+);
+
+/** The immutable ID of `scriptName`, which an Access `worker` destination names. */
+const workerId = (accountId: string, scriptName: string) =>
+  workers.listScripts.items({ accountId }).pipe(
+    Stream.filter((script) => script.id === scriptName),
+    Stream.runHead,
+    Effect.map((script) => (script._tag === "Some" ? script.value.tag : undefined)),
+  );
+
+/** Whether Cloudflare Access intercepts `url`, redirecting it to the team's login. */
+const accessIntercepts = (url: string) =>
+  Effect.promise((signal) =>
+    fetch(url, { redirect: "manual", cache: "no-store", signal }).then(
+      (res) =>
+        res.status === 302 &&
+        (res.headers.get("location")?.includes("cloudflareaccess.com") ?? false),
+      () => false,
+    ),
+  );
+
+test.provider(
+  "a state store behind Cloudflare Access serves and redeploys with a service token",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      // A worktree's stage is longer than a store's 54-character Worker name.
+      const stage = yield* Effect.sync(() =>
+        crypto.createHash("sha256").update(stack.stage).digest("hex").slice(0, 12),
+      );
+      const workerName = `alchemy-state-store-access-${stage}`;
+      const record = {
+        kind: "resource" as const,
+        resourceType: "Test.Resource",
+        namespace: undefined,
+        fqn: "access/a",
+        logicalId: "a",
+        instanceId: "kept",
+        providerVersion: 1,
+        status: "created" as const,
+        downstream: [],
+        bindings: [],
+        props: { hello: "world" },
+        attr: { id: "kept" },
+      };
+      yield* stack.destroy();
+      yield* teardownStateStore({ workerName, accountId });
+
+      // Deploy the store in the open, then put an Access application in front
+      // of its Worker that admits only a service token.
+      const open = yield* State.pipe(
+        Effect.flatten,
+        Effect.provide(Cloudflare.state({ workerName, accountId })),
+      );
+      yield* open.set({ stack: "access", stage: "test", fqn: "access/a", value: record });
+      const id = yield* workerId(accountId, workerName);
+      expect(id).toBeDefined();
+      const token = yield* stack.deploy(
+        Effect.gen(function* () {
+          const token = yield* Cloudflare.Access.ServiceToken("StateStoreToken", {});
+          yield* Cloudflare.Access.Application("StateStoreAccess", {
+            type: "self_hosted",
+            destinations: [{ type: "worker", workerId: id! }],
+            policies: [
+              {
+                decision: "non_identity",
+                include: [{ serviceToken: { tokenId: token.serviceTokenId } }],
+              },
+            ],
+          });
+          return token;
+        }),
+      );
+      const { subdomain } = yield* workers.getSubdomain({ accountId });
+      const intercepted = yield* accessIntercepts(
+        `https://${workerName}.${subdomain}.workers.dev`,
+      ).pipe(
+        Effect.repeat({ until: (yes) => yes, schedule: Schedule.spaced("5 seconds"), times: 24 }),
+      );
+      expect(intercepted).toBe(true);
+
+      yield* withEnv(
+        {
+          CLOUDFLARE_ACCESS_CLIENT_ID: token.clientId,
+          CLOUDFLARE_ACCESS_CLIENT_SECRET: Redacted.value(token.clientSecret!),
+        },
+        Effect.gen(function* () {
+          // Opening the store checks its cached credentials through Access.
+          const state = yield* State.pipe(
+            Effect.flatten,
+            Effect.provide(Cloudflare.state({ workerName, accountId })),
+          );
+          expect(yield* state.get({ stack: "access", stage: "test", fqn: "access/a" })).toEqual(
+            record,
+          );
+
+          // A redeploy waits for the new version on `/version` through Access.
+          const redeployed = yield* bootstrap({ workerName, accountId, force: true });
+          expect(
+            yield* redeployed.get({ stack: "access", stage: "test", fqn: "access/a" }),
+          ).toEqual(record);
+        }),
+      );
+
+      yield* teardownStateStore({ workerName, accountId });
+      expect(yield* scriptExists(accountId, workerName)).toBe(false);
+      yield* stack.destroy();
+    }),
+  // Exclusive: sets the Access service token on the process.
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:statestore", "live"],
+    timeout: 300_000,
+    exclusive: true,
   },
 );
