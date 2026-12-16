@@ -7,6 +7,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { initialCwd } from "alchemy/Util/Node";
 import { cacheControlOf, contentTypeOf } from "alchemy/Website/assets";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -191,31 +192,26 @@ const deleteKeys = (
 ) =>
   withTigris(
     scope,
-    Effect.gen(function* () {
-      const refused: TigrisObjectsNotDeleted["refused"] = [];
-      for (let i = 0; i < keys.length; i += 1000) {
-        const { Errors = [] } = yield* s3.deleteObjects({
+    Effect.forEach(Arr.chunksOf(keys, 1000), (batch) =>
+      s3
+        .deleteObjects({
           Bucket: scope.bucketName,
-          Delete: {
-            Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })),
-            Quiet: true,
-          },
-        });
-        refused.push(
-          ...Errors.filter(({ Code }) => Code !== "NoSuchKey").map(({ Key, Code, Message }) => ({
-            key: Key,
-            code: Code,
-            message: Message,
-          })),
-        );
-      }
-      if (refused.length > 0) {
-        return yield* new TigrisObjectsNotDeleted({
-          bucketName: scope.bucketName,
-          refused,
-        });
-      }
-    }),
+          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+        })
+        .pipe(Effect.map(({ Errors = [] }) => Errors)),
+    ).pipe(
+      Effect.map((errors) =>
+        errors
+          .flat()
+          .filter(({ Code }) => Code !== "NoSuchKey")
+          .map(({ Key, Code, Message }) => ({ key: Key, code: Code, message: Message })),
+      ),
+      Effect.flatMap((refused) =>
+        refused.length === 0
+          ? Effect.void
+          : Effect.fail(new TigrisObjectsNotDeleted({ bucketName: scope.bucketName, refused })),
+      ),
+    ),
   );
 
 export const AssetDeploymentProvider = () =>
