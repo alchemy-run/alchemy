@@ -5,11 +5,7 @@ import { api, workspace } from "./workspace.ts";
 
 export class PiDaytonaWorkspace extends Cloudflare.DurableObject<PiDaytonaWorkspace>()(
   "PiDaytonaWorkspace",
-  workspace(
-    AIDaytona.Sandboxes(
-      Daytona.Snapshot("PiDaytonaBase", { image: "node:22-bookworm", cpu: 1, memory: 1, disk: 3 }),
-    ),
-  ),
+  workspace(AIDaytona.Sandboxes(Daytona.Image("PiDaytonaBase", { image: "node:22-bookworm" }))),
 ) {}
 
 export default class PiDaytonaApi extends Cloudflare.Worker<PiDaytonaApi>()(

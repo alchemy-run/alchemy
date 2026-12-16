@@ -1,124 +1,128 @@
-import type { UnsupportedDockerfile } from "@alchemy.run/docker/BuildPlan";
-import type { DockerfileSyntaxError } from "@alchemy.run/docker/DockerfileParser";
-import type * as sandboxes from "@distilled.cloud/daytona/sandbox";
-import type * as snapshots from "@distilled.cloud/daytona/snapshots";
+import type * as snapshots from "@distilled.cloud/daytona/v2/snapshots";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { NameOutsidePrefix } from "./CreateVolume.ts";
-import type { ProcessError } from "./internal/Errors.ts";
 import type { StateFailed, StateTimeout } from "./internal/Wait.ts";
-import type {
-  ResolvedSnapshotSource,
-  SnapshotAttributes,
-  SnapshotContextUnsupported,
-  SnapshotImageTagInvalid,
-  SnapshotRunFailed,
-} from "./Snapshot.ts";
+import type { SnapshotAttributes } from "./Snapshot.ts";
 
-/** `create` input: a name and one source, as `Daytona.Snapshot` takes them (Dockerfile as content). */
-export interface CreateSnapshotInput extends Omit<ResolvedSnapshotSource, "contextHashes"> {
+export interface CaptureSnapshotInput {
+  /** Source sandbox ID. */
+  readonly sandboxId: string;
+  /** Project-unique snapshot name. */
   readonly name: string;
 }
 
 export interface CreateSnapshotClient {
-  /**
-   * Build a snapshot and wait until it is active: pull `image`, build
-   * `dockerfile` on Daytona, or start a sandbox from `from`, `run` the
-   * commands and capture it. Returns the same attributes as
-   * `Daytona.Snapshot`.
-   */
-  create(
-    input: CreateSnapshotInput,
+  /** Capture a full memory+disk snapshot of a sandbox and wait until `ready`. */
+  capture(
+    input: CaptureSnapshotInput,
   ): Effect.Effect<
     SnapshotAttributes,
-    | snapshots.CreateSnapshotError
+    | snapshots.CreateSandboxSnapshotError
     | snapshots.GetSnapshotError
-    | snapshots.ActivateSnapshotError
-    | sandboxes.CreateSandboxError
-    | sandboxes.GetSandboxError
-    | sandboxes.CreateSandboxSnapshotError
-    | ProcessError
-    | SnapshotRunFailed
-    | SnapshotImageTagInvalid
-    | SnapshotContextUnsupported
-    | UnsupportedDockerfile
-    | DockerfileSyntaxError
     | StateTimeout
     | StateFailed
     | NameOutsidePrefix,
     RuntimeContext
   >;
-  /** The snapshot with this id or name, or `undefined`. */
+  /** Fetch a snapshot by ID or name, or `undefined`. */
   get(
     idOrName: string,
   ): Effect.Effect<SnapshotAttributes | undefined, snapshots.GetSnapshotError, RuntimeContext>;
-  /** Snapshots matching Daytona's list filters. */
+  /**
+   * List the project's snapshots (within `prefix`, when set), optionally by
+   * exact `name` or source `sandbox_id`. Backed by snapshot search, so a
+   * snapshot captured or deleted a moment ago may not show yet.
+   */
   list(
-    input?: Omit<snapshots.GetAllSnapshotsRequest, "xDaytonaOrganizationID" | "page">,
-  ): Effect.Effect<SnapshotAttributes[], snapshots.GetAllSnapshotsError, RuntimeContext>;
-  /** Make a deactivated snapshot usable again and wait until it is active. */
-  activate(
-    idOrName: string,
+    input?: Pick<snapshots.SearchSnapshotsRequest, "name" | "sandbox_id" | "limit">,
+  ): Effect.Effect<SnapshotAttributes[], snapshots.SearchSnapshotsError, RuntimeContext>;
+  /** Search snapshots with filters. */
+  search(
+    input?: snapshots.SearchSnapshotsRequest,
   ): Effect.Effect<
-    SnapshotAttributes,
-    snapshots.GetSnapshotError | snapshots.ActivateSnapshotError | StateTimeout | StateFailed,
+    snapshots.SnapshotSearchPage,
+    snapshots.SearchSnapshotsError | NameOutsidePrefix,
     RuntimeContext
   >;
-  /** Deactivate a snapshot; sandboxes can't be created from it until it is activated. */
-  deactivate(
-    idOrName: string,
-  ): Effect.Effect<void, snapshots.DeactivateSnapshotError, RuntimeContext>;
-  /** A URL streaming the snapshot's build logs. */
-  buildLogsUrl(
-    idOrName: string,
-  ): Effect.Effect<snapshots.Url, snapshots.GetSnapshotBuildLogsUrlError, RuntimeContext>;
-  /** Delete a snapshot and wait until it is gone. Deleting a missing one succeeds. */
+  /** Delete a snapshot and wait until gone. Deleting a missing snapshot succeeds. */
   delete(
     idOrName: string,
   ): Effect.Effect<
     void,
-    snapshots.RemoveSnapshotError | snapshots.GetSnapshotError | StateTimeout,
+    snapshots.DeleteSnapshotError | snapshots.GetSnapshotError | StateTimeout | NameOutsidePrefix,
     RuntimeContext
   >;
 }
 
-/**
- * Options for {@link CreateSnapshot}. Snapshots have only a name, no labels
- * or description, so a `prefix` is how you find the ones a binding
- * created: the binding refuses names that don't start with it.
- */
 export interface CreateSnapshotOptions {
-  /** Every name the binding creates must start with this. */
+  /** Restrict captured names to start with this prefix. */
   readonly prefix?: string;
 }
 
 /**
- * Build Daytona snapshots at runtime: a warm base per repository, built
- * when it's first needed, that later sandboxes start from. To capture a
- * sandbox you already have, use `sandbox.createSandboxSnapshot` on its
- * handle.
+ * Capture, search, and delete Daytona full sandbox snapshots at runtime
+ * from any host.
  *
- * The host gets its own Daytona API key with `write:snapshots`,
- * `delete:snapshots` and, for `from` builds, `write:sandboxes` and
- * `delete:sandboxes`. Snapshots have only a name, so the `prefix` you give
- * is how you find the ones it created. They are not deleted when the stack
- * is destroyed: `list()` and delete the names with your prefix to clean
- * them up.
+ * Mints a project-wide {@link ProjectApiKey} with `read:snapshots`,
+ * `write:snapshots`, `delete:snapshots`, and `write:sandboxes`. Daytona
+ * signs no workload identity a host could federate with, so the host gets its
+ * own key, kept `Redacted` in its environment. Snapshots captured at runtime
+ * are not deleted when the stack is destroyed.
  *
- * ### A Warm Base per Repository
- * **Example:** Build it on first use, then start sandboxes from it
+ * Only a running or paused persistent Linux sandbox with no volume mounted
+ * can be captured. Restoring a snapshot takes about 2.7 s and brings back its
+ * running processes.
+ *
+ * ### Binding to a Host
+ * **Example:** A Worker that checkpoints a user's sandbox
  * ```typescript
- * const images = yield* Daytona.CreateSnapshot({ prefix: "repo-" });
- * const name = `repo-${owner}-${repo}`;
- * const base =
- *   (yield* images.get(name)) ??
- *   (yield* images.create({
- *     name,
- *     from: "daytonaio/sandbox:0.4.3",
- *     run: [`git clone https://github.com/${owner}/${repo} /home/daytona/repo`, "cd /home/daytona/repo && npm ci"],
- *   }));
- * const sandbox = yield* sandboxes.create({ snapshot: base.name });
+ * import { Warm } from "./images.ts";
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const sandboxes = yield* Daytona.CreateSandbox(Warm);
+ *     const snaps = yield* Daytona.CreateSnapshot({ prefix: "ckpt-" });
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const sandbox = yield* sandboxes.getOrCreate("agent", { persistent: true });
+ *         const saved = yield* snaps.capture({ sandboxId: sandbox.sandboxId, name: "ckpt-agent" });
+ *         return yield* HttpServerResponse.json({ snapshotId: saved.snapshotId });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Layer.mergeAll(Daytona.CreateSandboxHttp, Daytona.CreateSnapshotHttp))),
+ * ) {}
+ * ```
+ *
+ * ### Capturing a Sandbox Checkpoint
+ * **Example:** Save a warm agent checkpoint and restore it later
+ * ```typescript
+ * import { Warm } from "./images.ts";
+ *
+ * // init
+ * const sandboxes = yield* Daytona.CreateSandbox(Warm);
+ * const snaps = yield* Daytona.CreateSnapshot({ prefix: "ckpt-" });
+ * // runtime
+ * const runId = "run-42";
+ * const sandbox = yield* sandboxes.getOrCreate("agent", { persistent: true });
+ * const saved = yield* snaps.capture({ sandboxId: sandbox.sandboxId, name: `ckpt-${runId}` });
+ * const restored = yield* sandboxes.create({ snapshot: saved.name });
+ * ```
+ *
+ * ### Cleaning Up Checkpoints
+ * **Example:** Delete every checkpoint of a finished run
+ * ```typescript
+ * // init
+ * const snaps = yield* Daytona.CreateSnapshot({ prefix: "ckpt-" });
+ * // runtime: `delete` waits until the snapshot is gone
+ * const runId = "run-42";
+ * const page = yield* snaps.search({ name_prefix: `ckpt-${runId}` });
+ * yield* Effect.forEach(page.snapshots, (s) => snaps.delete(s.id));
  * ```
  *
  * @binding
