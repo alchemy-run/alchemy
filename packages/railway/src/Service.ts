@@ -635,8 +635,9 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *
  * ### Unlink config-as-code
  * A linked `railway.json` / `railway.toml` overrides the settings a stack
- * declares. Adopt the service and pass `configFile: null` to unlink it; a
- * file linked again later shows up as drift on the next plan.
+ * declares. Adopt the service and pass `configFile: null` to unlink it. A
+ * file linked again later is reported by drift detection (`alchemy drift` or
+ * `deploy --detect-drift`), and the next deploy unlinks it again.
  *
  * **Example:** Adopt a service and unlink its config file
  * ```typescript
@@ -644,6 +645,7 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *
  * const api = yield* Railway.Service("Api", {
  *   project: site,
+ *   name: "api", // the existing service's name
  *   repo: "acme/web",
  *   dockerfilePath: "apps/api/Dockerfile",
  *   configFile: null,
