@@ -1,16 +1,16 @@
+import * as Fly from "@alchemy.run/fly";
+import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
 import { fromCredentials } from "@distilled.cloud/aws/Credentials";
 import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
 import type { RegionName } from "@distilled.cloud/aws/Region";
 import * as s3 from "@distilled.cloud/aws/s3";
-import { expect } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import * as Fly from "@alchemy.run/fly";
-import * as Test from "@alchemy.run/test/Alchemy";
 import { flyApi } from "../limit.ts";
 
 const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
@@ -72,7 +72,7 @@ test.provider(
           Effect.repeat({
             schedule: Schedule.spaced("500 millis"),
             until: (keys) => keys.join("\n") === expected.join("\n"),
-            times: 15,
+            times: 10,
           }),
           Effect.map((keys) => expect(keys).toEqual(expected)),
         );

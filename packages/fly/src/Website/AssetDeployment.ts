@@ -202,7 +202,7 @@ const deleteKeys = (
           },
         });
         refused.push(
-          ...Errors.map(({ Key, Code, Message }) => ({
+          ...Errors.filter(({ Code }) => Code !== "NoSuchKey").map(({ Key, Code, Message }) => ({
             key: Key,
             code: Code,
             message: Message,

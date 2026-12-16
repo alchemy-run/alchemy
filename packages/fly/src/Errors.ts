@@ -22,7 +22,7 @@ export class TigrisObjectsNotDeleted extends Data.TaggedError("Fly.TigrisObjects
   bucketName: string;
   refused: { key?: string; code?: string; message?: string }[];
 }> {
-  get message() {
+  override get message() {
     return `Tigris refused to delete ${this.refused.length} object(s) in bucket ${this.bucketName}: ${this.refused
       .map(
         ({ key, code, message }) =>
