@@ -31,26 +31,24 @@ interface Env {
 const HEADER_LOOPBACK_HOPS = "x-alchemy-loopback-hops";
 const MAX_LOOPBACK_HOPS = 16;
 
-const isLoopback = (url: string) => {
-  const { hostname } = new URL(url);
-  return (
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    hostname === "[::1]" ||
-    hostname.startsWith("127.")
-  );
-};
+// URL parsing normalizes `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`.
+const LOOPBACK_HOST =
+  /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/;
 
-const loopbackHops = (request: Request) =>
-  Number.parseInt(request.headers.get(HEADER_LOOPBACK_HOPS) ?? "0", 10) || 0;
+const isLoopback = (url: string) => LOOPBACK_HOST.test(new URL(url).hostname.replace(/\.$/, ""));
+
+/** A forged or garbled count (negative, fractional, huge) starts over at 0. */
+const loopbackHops = (request: Request) => {
+  const hops = Number(request.headers.get(HEADER_LOOPBACK_HOPS) ?? 0);
+  return Number.isSafeInteger(hops) && hops >= 0 ? hops : 0;
+};
 
 const loopDetected = (request: Request, env: Env) =>
   new Response(
     `Worker "${env.WORKER_NAME}" forwarded ${request.method} ${request.url} back to localhost ${MAX_LOOPBACK_HOPS} times. ` +
-      "workerd found no handler for it and sent it out through the outbound service, which looped. " +
-      "This happens when the module is an Alchemy Effect Worker (or exports Effect Workflow / Durable Object classes) " +
-      "deployed through Cloudflare.Worker(id, { main }), which installs no Effect bridges. " +
-      "`yield*` the Effect Worker class in your stack instead, or export a native fetch handler.",
+      "Either it fetch()es its own URL (a fetch(request) passthrough), or workerd found no handler for the module and sent the request out through the outbound service. " +
+      "The second happens when the module is an Alchemy Effect Worker deployed through Cloudflare.Worker(id, { main }), which installs no Effect bridges: " +
+      "`yield*` the Effect Worker class in your stack instead.",
     { status: 508, statusText: "Loop Detected" },
   );
 
@@ -94,7 +92,7 @@ const resizeImage = async (request: Request, env: Env, image: Record<string, unk
 
 export default {
   fetch(request: Request, env: Env) {
-    if (loopbackHops(request) >= MAX_LOOPBACK_HOPS && isLoopback(request.url)) {
+    if (isLoopback(request.url) && loopbackHops(request) >= MAX_LOOPBACK_HOPS) {
       return loopDetected(request, env);
     }
     const image = (request.cf as { image?: unknown } | undefined)?.image;
