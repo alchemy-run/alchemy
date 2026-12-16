@@ -22,6 +22,79 @@ interface Env {
   REGISTRY_OWNER_ID: string;
 }
 
+// -----------------------------------------------------------------------------
+// Tail event serialization (`@cloudflare/workers-utils/tail-events`)
+// -----------------------------------------------------------------------------
+
+const SERIALIZED_DATE = "___serialized_date___";
+const SERIALIZED_BIGINT = "___serialized_bigint___";
+
+// A payload key that looks like one of the tags (optionally already escaped
+// with leading "~") gets one more "~" on the way out and loses one on the way
+// back, so a tag key that reaches the reviver unescaped is always one we wrote.
+const RESERVED_KEY = /^~*___serialized_(?:date|bigint)___$/;
+const ESCAPED_KEY = /^~+___serialized_(?:date|bigint)___$/;
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * JSON replacer that serializes `Date` and `bigint` values into tagged
+ * objects so they survive a JSON round-trip in tail event forwarding. A
+ * `function` (not an arrow) so it can read the holder through `this`.
+ */
+function tailEventsReplacer(this: unknown, key: string, value: unknown): unknown {
+  // `JSON.stringify()` calls `Date.prototype.toJSON()` before handing a value
+  // to the replacer, so a real `Date` arrives here already flattened to an ISO
+  // string. Read the untouched value back off the holder to catch those.
+  if (typeof value === "string") {
+    const original = (this as Record<string, unknown>)[key];
+    return original instanceof Date ? { [SERIALIZED_DATE]: original.toISOString() } : value;
+  }
+  // Values a custom `toJSON()` returns reach the replacer unconverted.
+  if (value instanceof Date) {
+    return { [SERIALIZED_DATE]: value.toISOString() };
+  }
+  if (typeof value === "bigint") {
+    return { [SERIALIZED_BIGINT]: value.toString() };
+  }
+  if (!isPlainRecord(value)) return value;
+  if (!Object.keys(value).some((k) => RESERVED_KEY.test(k))) return value;
+  const escaped: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    escaped[RESERVED_KEY.test(k) ? `~${k}` : k] = v;
+  }
+  return escaped;
+}
+
+/**
+ * JSON reviver that restores `Date` and `bigint` values from the tagged
+ * objects produced by {@link tailEventsReplacer}.
+ */
+function tailEventsReviver(_key: string, value: unknown): unknown {
+  if (!isPlainRecord(value)) return value;
+  const keys = Object.keys(value);
+  if (keys.length === 1) {
+    const tagged = value[keys[0]!];
+    if (keys[0] === SERIALIZED_DATE && typeof tagged === "string") {
+      return new Date(tagged);
+    }
+    if (keys[0] === SERIALIZED_BIGINT && typeof tagged === "string") {
+      try {
+        return BigInt(tagged);
+      } catch {
+        return value;
+      }
+    }
+  }
+  if (!keys.some((k) => ESCAPED_KEY.test(k))) return value;
+  const unescaped: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    unescaped[ESCAPED_KEY.test(k) ? k.slice(1) : k] = v;
+  }
+  return unescaped;
+}
+
 /**
  * Receives registry pushes from the owning process (Miniflare's
  * `dev-registry-proxy.worker.ts` default export). The credential is verified
@@ -349,8 +422,8 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
       (item) => !(item.event && "rpcMethod" in item.event && item.event.rpcMethod === "tail"),
     );
     const serializedEvents = JSON.parse(
-      JSON.stringify(filtered, ExternalService.tailEventsReplacer),
-      ExternalService.tailEventsReviver,
+      JSON.stringify(filtered, tailEventsReplacer),
+      tailEventsReviver,
     );
     // @ts-expect-error tail() is not in the `Fetcher` type but it's a valid RPC call
     return await fetcher.tail(serializedEvents);
@@ -390,10 +463,7 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
       return drop;
     }
     const serialize = (tailEvent: unknown) =>
-      JSON.parse(
-        JSON.stringify(tailEvent, ExternalService.tailEventsReplacer),
-        ExternalService.tailEventsReviver,
-      );
+      JSON.parse(JSON.stringify(tailEvent, tailEventsReplacer), tailEventsReviver);
     const remote: TailStream.TailEventHandlerType | undefined =
       // @ts-expect-error tailStream() is not in the `Fetcher` type but it's a valid RPC call
       await fetcher.tailStream(serialize(event));
@@ -415,29 +485,6 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
   private notFoundMessage() {
     return `Worker "${this.ctx.props.scriptName}" not found. Make sure the worker is running locally.`;
   }
-
-  private static SERIALIZED_DATE = "___serialized_date___";
-  private static SERIALIZED_BIGINT = "___serialized_bigint___";
-
-  private static tailEventsReplacer = (_: string, value: any) => {
-    if (value instanceof Date) {
-      return { [ExternalService.SERIALIZED_DATE]: value.toISOString() };
-    } else if (typeof value === "bigint") {
-      return { [ExternalService.SERIALIZED_BIGINT]: value.toString() };
-    }
-    return value;
-  };
-
-  private static tailEventsReviver = (_: string, value: any) => {
-    if (value && typeof value === "object") {
-      if (ExternalService.SERIALIZED_DATE in value) {
-        return new Date(value[ExternalService.SERIALIZED_DATE]);
-      } else if (ExternalService.SERIALIZED_BIGINT in value) {
-        return BigInt(value[ExternalService.SERIALIZED_BIGINT]);
-      }
-    }
-    return value;
-  };
 }
 
 /**

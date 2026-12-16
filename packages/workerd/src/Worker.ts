@@ -59,7 +59,7 @@ export const isWorker = <T>(value: T): value is T & Worker => isResourceOfType(v
  * date later than its own build, so this follows the workerd version pools
  * run by default.
  */
-export const DEFAULT_COMPATIBILITY_DATE = "2026-11-17";
+export const DEFAULT_COMPATIBILITY_DATE = "2026-12-10";
 
 export type WorkerEnv = Record<
   string,
@@ -110,7 +110,7 @@ export interface WorkerProps extends PlatformProps {
   compatibility?: {
     /**
      * A date later than the pool's workerd build stops the nodes from starting.
-     * @default "2026-11-17"
+     * @default "2026-12-10"
      */
     date?: string;
     /** @default ["nodejs_compat"] */

@@ -16,8 +16,10 @@
  *
  * This is a **local video store only** (mirroring upstream's fidelity
  * limits): no transcoding or HLS ladder — `hlsPlaybackUrl`/`dashPlaybackUrl`
- * point at a placeholder host — and no signed URLs (`generateToken` returns
- * a base64 JSON stub). `createDirectUpload` is unsupported, matching
+ * point at a placeholder host — no trimming (`clip` copies the whole source),
+ * and no real signatures (`generateToken` validates its options and returns
+ * a JWT-shaped token with a placeholder signature). `createDirectUpload` is
+ * unsupported, matching
  * upstream's exact error message.
  *
  * Upstream's `createTypedSql` statement/transaction helpers (`schemas.ts`,
@@ -81,6 +83,212 @@ export class InvalidURLError extends StreamBindingError {
     super(message, 10010, 400);
     this.name = "InvalidURLError";
   }
+}
+
+const LOCAL_GENERATED_CAPTION_VTT = `WEBVTT
+
+00:00:00.000 --> 00:00:05.000
+Generated captions are not available in local development.
+`;
+
+function validateLanguageTag(language: unknown): asserts language is string {
+  if (typeof language === "string") {
+    try {
+      Intl.getCanonicalLocales(language);
+      return;
+    } catch {}
+  }
+  throw new BadRequestError(`Invalid BCP 47 language tag: ${String(language)}`);
+}
+
+// -----------------------------------------------------------------------------
+// Signed tokens (`workers/stream/token.ts`)
+// -----------------------------------------------------------------------------
+
+const MAX_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60;
+const DEFAULT_TOKEN_WINDOW_SECONDS = 60 * 60;
+const LOCAL_SIGNING_KEY_ID = "local-mode-key";
+// Local tokens are never verified, so they carry a fixed placeholder instead
+// of a real RS256 signature.
+const LOCAL_SIGNATURE = "local-mode-signature";
+
+type AccessRule =
+  | { type: "any"; action: "allow" | "block" }
+  | { type: "ip.src"; action: "allow" | "block"; ip: Array<string> }
+  | {
+      type: "ip.geoip.country" | "ip.src.country";
+      action: "allow" | "block";
+      country: Array<string>;
+    };
+
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+
+const isIp = (value: string): boolean => {
+  const [address, prefix, ...rest] = value.split("/");
+  if (rest.length > 0 || address === undefined) return false;
+  const v4 = IPV4.test(address);
+  // An IPv6 address is whatever URL parsing accepts in brackets.
+  const v6 =
+    !v4 &&
+    address.includes(":") &&
+    (() => {
+      try {
+        new URL(`http://[${address}]/`);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+  if (!v4 && !v6) return false;
+  if (prefix === undefined) return true;
+  const bits = Number(prefix);
+  return /^\d+$/.test(prefix) && bits <= (v4 ? 32 : 128);
+};
+
+const isStringArray = (value: unknown): value is Array<string> =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/**
+ * Mirrors the access rule codecs used by Stream's production token signer:
+ * unknown properties are stripped, `ip` entries must be IPs or CIDRs, and
+ * legacy `ip.src.country` is accepted alongside `ip.geoip.country`. Upstream
+ * validates with zod; the error text after `invalid accessRules:` differs.
+ */
+function parseAccessRules(value: unknown): Array<AccessRule> {
+  const invalid = (reason: string) => new BadRequestError(`invalid accessRules: ${reason}`);
+  if (!Array.isArray(value)) throw invalid("expected an array");
+  return value.map((rule: unknown, index): AccessRule => {
+    const at = `at index ${index}`;
+    if (typeof rule !== "object" || rule === null) throw invalid(`expected an object ${at}`);
+    const { type, action } = rule as Record<string, unknown>;
+    if (action !== "allow" && action !== "block") {
+      throw invalid(`action must be "allow" or "block" ${at}`);
+    }
+    if (type === "any") return { type, action };
+    if (type === "ip.src") {
+      const ip = (rule as { ip?: unknown }).ip;
+      if (!isStringArray(ip) || !ip.every(isIp)) {
+        throw invalid(`ip must be an array of IPs or CIDRs ${at}`);
+      }
+      return { type, action, ip };
+    }
+    if (type === "ip.geoip.country" || type === "ip.src.country") {
+      const country = (rule as { country?: unknown }).country;
+      if (!isStringArray(country)) throw invalid(`country must be an array of strings ${at}`);
+      return { type, action, country };
+    }
+    throw invalid(`unknown rule type ${JSON.stringify(type)} ${at}`);
+  });
+}
+
+function parseTimestamp(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined;
+  const seconds =
+    value instanceof Date ? value.getTime() / 1000 : typeof value === "number" ? value : NaN;
+  if (!Number.isFinite(seconds)) {
+    throw new BadRequestError(`${field} must be a valid Date or Unix timestamp`);
+  }
+  return seconds;
+}
+
+function isValidBase64(value: string): boolean {
+  try {
+    atob(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const base64UrlEncode = (text: string) =>
+  btoa(String.fromCharCode(...new TextEncoder().encode(text)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+
+/**
+ * Builds a Stream signed URL token for local development.
+ *
+ * Validation and claims match the production Stream binding. The token has the
+ * same header and payload shape as production, but its signature is a
+ * placeholder because local playback never verifies it.
+ */
+function buildLocalSignedToken(
+  videoId: string,
+  options: StreamSignedTokenOptions | undefined,
+  nowSeconds: number,
+): string {
+  if (options !== undefined && (typeof options !== "object" || options === null)) {
+    throw new BadRequestError("options must be an object");
+  }
+  const opts = (options ?? {}) as Record<string, unknown>;
+
+  let signingKeyId: string | undefined;
+  if (opts.signingKey !== undefined) {
+    const key = opts.signingKey as { id?: unknown; pem?: unknown } | null;
+    if (
+      typeof key !== "object" ||
+      key === null ||
+      typeof key.id !== "string" ||
+      key.id.length === 0 ||
+      typeof key.pem !== "string" ||
+      key.pem.trim().length === 0
+    ) {
+      throw new BadRequestError("signingKey requires both id and pem");
+    }
+    if (!isValidBase64(key.pem)) {
+      throw new BadRequestError("signingKey.pem must be base64 encoded");
+    }
+    signingKeyId = key.id;
+  }
+  const expiresAt = parseTimestamp(opts.expiresAt, "expiresAt");
+  const notBeforeAt = parseTimestamp(opts.notBefore, "notBefore");
+  if (opts.downloadable !== undefined && typeof opts.downloadable !== "boolean") {
+    throw new BadRequestError("downloadable must be a boolean");
+  }
+  const accessRules =
+    opts.accessRules === undefined ? undefined : parseAccessRules(opts.accessRules);
+  let flags: { original?: boolean } | undefined;
+  if (opts.flags !== undefined) {
+    if (typeof opts.flags !== "object" || opts.flags === null) {
+      throw new BadRequestError("flags must be an object");
+    }
+    const original = (opts.flags as { original?: unknown }).original;
+    if (original !== undefined && typeof original !== "boolean") {
+      throw new BadRequestError("flags.original must be a boolean");
+    }
+    flags = original === undefined ? {} : { original };
+  }
+
+  const expires = Math.floor(expiresAt ?? nowSeconds + DEFAULT_TOKEN_WINDOW_SECONDS);
+  const notBefore = Math.floor(notBeforeAt ?? nowSeconds - DEFAULT_TOKEN_WINDOW_SECONDS);
+
+  if (notBefore >= expires) {
+    throw new BadRequestError("notBefore must be before expiresAt");
+  }
+  if (expires < nowSeconds) {
+    throw new BadRequestError("expiresAt must be in the future");
+  }
+  if (expires > nowSeconds + MAX_TOKEN_LIFETIME_SECONDS) {
+    throw new BadRequestError("expiresAt must be within 24 hours");
+  }
+
+  const keyId = signingKeyId ?? LOCAL_SIGNING_KEY_ID;
+  const payload = {
+    sub: videoId,
+    kid: keyId,
+    exp: expires,
+    nbf: notBefore,
+    ...(accessRules !== undefined && { accessRules }),
+    ...(opts.downloadable === true && { downloadable: true }),
+    ...(flags !== undefined && { flags }),
+  };
+
+  return [
+    base64UrlEncode(JSON.stringify({ alg: "RS256", kid: keyId })),
+    base64UrlEncode(JSON.stringify(payload)),
+    base64UrlEncode(LOCAL_SIGNATURE),
+  ].join(".");
 }
 
 // -----------------------------------------------------------------------------
@@ -218,7 +426,8 @@ export interface DownloadRow extends Record<string, SqlStorageValue> {
 }
 
 function rowToStreamVideo(row: VideoRow, entryUrl: URL): StreamVideo {
-  const placeholderUrl = `https://customer-placeholder.cloudflarestream.com/${row.id}`;
+  const customerCode = "placeholder";
+  const placeholderUrl = `https://customer-${customerCode}.cloudflarestream.com/${row.id}`;
   const videoUrl = `${entryUrl.origin}${PATH_STREAM_VIDEO}/${row.id}/watch`;
   return {
     id: row.id,
@@ -253,6 +462,7 @@ function rowToStreamVideo(row: VideoRow, entryUrl: URL): StreamVideo {
     liveInputId: row.live_input_id,
     clippedFromId: row.clipped_from_id,
     publicDetails: null,
+    customerCode,
   };
 }
 
@@ -403,6 +613,89 @@ export class StreamObject extends DurableObject<Env> {
     return row;
   }
 
+  /**
+   * Creates a new video from a time range of an existing video.
+   *
+   * Local mode cannot trim video, so the clip stores a copy of the full source file.
+   */
+  async clipVideo(videoId: string, params: StreamClipParams | undefined): Promise<VideoRow> {
+    // Params come from user code over RPC, so the declared type isn't guaranteed
+    const start = params?.startTimeSeconds;
+    const end = params?.endTimeSeconds;
+    if (
+      typeof start !== "number" ||
+      typeof end !== "number" ||
+      !Number.isFinite(start) ||
+      !Number.isFinite(end)
+    ) {
+      throw new BadRequestError("startTimeSeconds and endTimeSeconds must be numbers");
+    }
+
+    const source = this.#getVideoRow(videoId);
+    if (source === undefined) throw new NotFoundError(`Video not found: ${videoId}`);
+
+    // Matches the production clipping API's validation order and messages
+    if (source.live_input_id !== null) {
+      throw new BadRequestError(
+        "to clip recordings of live streams, please refer to our live instant clipping documentation https://developers.cloudflare.com/stream/stream-live/live-instant-clipping/",
+      );
+    }
+    if (start < 0 || end < 0) {
+      throw new BadRequestError("negative input ranges failed validation");
+    }
+    if (end === 0) {
+      throw new BadRequestError("end time seconds failed validation for being 0");
+    }
+    if (start >= end) {
+      throw new BadRequestError("start time must be strictly less than the end time");
+    }
+    // Uploads don't record a duration locally (-1), so only clips can be
+    // checked against the end of their source.
+    if (source.duration >= 0 && end > source.duration) {
+      throw new BadRequestError("clip range must not exceed the duration of the parent media");
+    }
+
+    const sourceBlob = source.blob_id === null ? null : await this.#blob.get(source.blob_id);
+    if (sourceBlob === null) {
+      throw new BadRequestError("Video is not ready to be clipped");
+    }
+
+    const blobId = await this.#blob.put(sourceBlob);
+    const id = crypto.randomUUID();
+    const now = this.#now();
+    this.#sql.exec(
+      `INSERT INTO _mf_stream_videos (
+        id, creator, meta, allowed_origins, require_signed_urls,
+        scheduled_deletion, thumbnail_timestamp_pct, created, modified,
+        uploaded, status_state, ready_to_stream, size, duration,
+        input_width, input_height, clipped_from_id, blob_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      null,
+      "{}",
+      "[]",
+      0,
+      null,
+      0,
+      now,
+      now,
+      now,
+      "ready",
+      1,
+      source.size,
+      // Round to ms so float error (0.3 - 0.1 = 0.1999…) can't reject a nested clip ending at 0.2
+      Math.round((end - start) * 1000) / 1000,
+      source.input_width,
+      source.input_height,
+      source.id,
+      blobId,
+    );
+
+    const row = this.#getVideoRow(id);
+    if (row === undefined) throw new NotFoundError(`Video not found: ${id}`);
+    return row;
+  }
+
   async updateVideo(id: string, params: StreamUpdateVideoParams): Promise<VideoRow> {
     return this.ctx.storage.transactionSync(() => {
       const current = this.#getVideoRow(id);
@@ -523,21 +816,16 @@ export class StreamObject extends DurableObject<Env> {
     return this.#sql.exec<VideoRow>(sql, ...values).toArray();
   }
 
-  async generateToken(id: string): Promise<string> {
+  async generateToken(id: string, options?: StreamSignedTokenOptions): Promise<string> {
     const row = this.#getVideoRow(id);
     if (row === undefined) throw new NotFoundError(`Video not found: ${id}`);
-
-    const payload = {
-      sub: id,
-      kid: "local-mode-key",
-      exp: Math.floor(this.timers.now() / 1000) + 6 * 60 * 60,
-    };
-    return btoa(JSON.stringify(payload));
+    return buildLocalSignedToken(id, options, this.timers.now() / 1000);
   }
 
   async generateCaption(videoId: string, language: string): Promise<CaptionRow> {
     const video = this.#getVideoRow(videoId);
     if (video === undefined) throw new NotFoundError(`Video not found: ${videoId}`);
+    validateLanguageTag(language);
 
     const label = new Intl.DisplayNames(["en"], { type: "language" }).of(language) ?? language;
 
@@ -561,6 +849,7 @@ export class StreamObject extends DurableObject<Env> {
   ): Promise<CaptionRow> {
     const video = this.#getVideoRow(videoId);
     if (video === undefined) throw new NotFoundError(`Video not found: ${videoId}`);
+    validateLanguageTag(language);
 
     const label = new Intl.DisplayNames(["en"], { type: "language" }).of(language) ?? language;
 
@@ -608,7 +897,8 @@ export class StreamObject extends DurableObject<Env> {
     const video = this.#getVideoRow(videoId);
     if (video === undefined) throw new NotFoundError(`Video not found: ${videoId}`);
 
-    if (language !== undefined) {
+    if (language) {
+      validateLanguageTag(language);
       const row = this.#getCaptionRow(videoId, language);
       return row !== undefined ? [row] : [];
     }
@@ -617,7 +907,28 @@ export class StreamObject extends DurableObject<Env> {
       .toArray();
   }
 
+  /** Gets the WebVTT file for a caption track. */
+  async getCaptionFile(videoId: string, language: string): Promise<ReadableStream<Uint8Array>> {
+    const video = this.#getVideoRow(videoId);
+    if (video === undefined) throw new NotFoundError(`Video not found: ${videoId}`);
+    validateLanguageTag(language);
+
+    const caption = this.#getCaptionRow(videoId, language);
+    if (caption === undefined) {
+      throw new NotFoundError(`Caption not found: ${videoId}/${language}`);
+    }
+    if (caption.blob_id === null) {
+      return new Blob([LOCAL_GENERATED_CAPTION_VTT]).stream();
+    }
+    const blob = await this.#blob.get(caption.blob_id);
+    if (blob === null) {
+      throw new NotFoundError(`Caption not found: ${videoId}/${language}`);
+    }
+    return blob;
+  }
+
   async deleteCaption(videoId: string, language: string): Promise<void> {
+    validateLanguageTag(language);
     const deleted = this.#sql
       .exec<Pick<CaptionRow, "blob_id"> & Record<string, SqlStorageValue>>(
         "DELETE FROM _mf_stream_captions WHERE video_id = ? AND language = ? RETURNING blob_id",
@@ -911,6 +1222,18 @@ export class StreamBinding extends WorkerEntrypoint<Env, StreamBindingProps> {
     return rowToStreamVideo(row, entryUrl);
   }
 
+  /**
+   * Creates a new video from a time range of an existing video.
+   *
+   * Local mode cannot trim video, so the clip plays back the full source file.
+   */
+  async clip(videoId: string, params: StreamClipParams): Promise<StreamVideo> {
+    const stub = getStub(this.env);
+    const row = await stub.clipVideo(videoId, params);
+    const entryUrl = await this.#entryUrl();
+    return rowToStreamVideo(row, entryUrl);
+  }
+
   // Not supported in local mode yet
   async createDirectUpload(_params: StreamDirectUploadCreateParams): Promise<StreamDirectUpload> {
     throw new BadRequestError("createDirectUpload is not supported in local mode");
@@ -955,6 +1278,11 @@ class StreamScopedCaptionsImpl extends RpcTarget implements StreamScopedCaptions
     const stub = getStub(this.#env);
     const rows = await stub.listCaptions(this.#videoId, language);
     return rows.map(rowToStreamCaption);
+  }
+
+  async get(language: string): Promise<ReadableStream> {
+    const stub = getStub(this.#env);
+    return stub.getCaptionFile(this.#videoId, language);
   }
 
   async delete(language: string): Promise<void> {
@@ -1022,9 +1350,9 @@ class StreamVideoHandleImpl extends RpcTarget implements StreamVideoHandle {
     await stub.deleteVideo(this.id);
   }
 
-  async generateToken(): Promise<string> {
+  async generateToken(options?: StreamSignedTokenOptions): Promise<string> {
     const stub = getStub(this.#env);
-    return stub.generateToken(this.id);
+    return stub.generateToken(this.id, options);
   }
 
   get downloads(): StreamScopedDownloads {

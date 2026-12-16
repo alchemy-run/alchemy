@@ -56,7 +56,8 @@ interface EmailAddress {
 
 interface MessageBuilder {
   from: string | EmailAddress;
-  to: string | EmailAddress | Array<string | EmailAddress>;
+  /** At least one of `to`, `cc`, or `bcc` must be provided. */
+  to?: string | EmailAddress | Array<string | EmailAddress>;
   subject: string;
   replyTo?: string | EmailAddress;
   cc?: string | EmailAddress | Array<string | EmailAddress>;
@@ -102,6 +103,49 @@ function extractEmailAddress(addr: string | EmailAddress): string {
   return match ? match[1].trim() : addr.trim();
 }
 
+/**
+ * Checks that an address given to the MessageBuilder API is either a string or
+ * an `EmailAddress` with string `email` and `name` fields, as production does.
+ *
+ * @throws {TypeError} If the address is an object missing `email` or `name`.
+ */
+function assertEmailAddress(address: string | EmailAddress): void {
+  if (typeof address === "string") {
+    return;
+  }
+  if (address === undefined || address === null) {
+    throw new TypeError(
+      "Cannot initialize EmailAddress with required members from an undefined or null value.",
+    );
+  }
+  if (typeof address !== "object") {
+    throw new TypeError(
+      "Incorrect type: the provided value is not of type 'string or EmailAddress'.",
+    );
+  }
+  // Like production, an array is read as an object, so it fails on `name`.
+  for (const field of ["name", "email"] as const) {
+    if (typeof address[field] !== "string") {
+      throw new TypeError(
+        `Incorrect type for the '${field}' field on 'EmailAddress': the provided value is not of type 'string'.`,
+      );
+    }
+  }
+}
+
+/**
+ * Normalises an optional MessageBuilder recipient field to an array.
+ * Missing fields become `[]` so callers never wrap `undefined` as `[undefined]`.
+ */
+function normalizeRecipients(
+  value: string | EmailAddress | Array<string | EmailAddress> | undefined,
+): Array<string | EmailAddress> {
+  if (value === undefined) {
+    return [];
+  }
+  return Array.isArray(value) ? value : [value];
+}
+
 /** Formats an email address for display. */
 function formatEmailAddress(addr: string | EmailAddress): string {
   if (typeof addr === "string") {
@@ -116,16 +160,18 @@ function formatMessageBuilder(builder: MessageBuilder): string {
 
   lines.push("From: " + formatEmailAddress(builder.from));
 
-  const toArray = Array.isArray(builder.to) ? builder.to : [builder.to];
-  lines.push("To: " + toArray.map(formatEmailAddress).join(", "));
+  const toArray = normalizeRecipients(builder.to);
+  if (toArray.length > 0) {
+    lines.push("To: " + toArray.map(formatEmailAddress).join(", "));
+  }
 
-  if (builder.cc) {
-    const ccArray = Array.isArray(builder.cc) ? builder.cc : [builder.cc];
+  const ccArray = normalizeRecipients(builder.cc);
+  if (ccArray.length > 0) {
     lines.push("Cc: " + ccArray.map(formatEmailAddress).join(", "));
   }
 
-  if (builder.bcc) {
-    const bccArray = Array.isArray(builder.bcc) ? builder.bcc : [builder.bcc];
+  const bccArray = normalizeRecipients(builder.bcc);
+  if (bccArray.length > 0) {
     lines.push("Bcc: " + bccArray.map(formatEmailAddress).join(", "));
   }
 
@@ -221,14 +267,35 @@ export class SendEmailBinding extends WorkerEntrypoint<SendEmailEnv> {
 
   /** Validates a MessageBuilder against the binding configuration. */
   private validateMessageBuilder(builder: MessageBuilder): void {
+    // Reject malformed addresses before anything is sent or captured
+    assertEmailAddress(builder.from);
+    if (builder.replyTo !== undefined) {
+      assertEmailAddress(builder.replyTo);
+    }
+    for (const field of [builder.to, builder.cc, builder.bcc]) {
+      for (const address of normalizeRecipients(field)) {
+        assertEmailAddress(address);
+      }
+    }
+
     // Check sender is allowed
     const fromEmail = extractEmailAddress(builder.from);
     this.checkSenderAllowed(fromEmail);
 
-    // Check "to" recipients are allowed (same as EmailMessage - only validate "to")
-    const toArray = Array.isArray(builder.to) ? builder.to : [builder.to];
-    const toEmails = toArray.map((addr) => extractEmailAddress(addr));
-    this.validateRecipients(toEmails);
+    const toArray = normalizeRecipients(builder.to);
+    const ccArray = normalizeRecipients(builder.cc);
+    const bccArray = normalizeRecipients(builder.bcc);
+
+    if (toArray.length + ccArray.length + bccArray.length === 0) {
+      throw new TypeError('Email must have at least one recipient in "to", "cc", or "bcc".');
+    }
+
+    // Destination limits apply to every recipient field (to/cc/bcc), including
+    // cc-only and bcc-only MessageBuilders that omit `to`.
+    const destinationEmails = [...toArray, ...ccArray, ...bccArray].map((addr) =>
+      extractEmailAddress(addr),
+    );
+    this.validateRecipients(destinationEmails);
   }
 
   async send(emailMessageOrBuilder: LocalEmailMessage | MessageBuilder): Promise<EmailSendResult> {

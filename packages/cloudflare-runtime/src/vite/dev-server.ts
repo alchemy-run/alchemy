@@ -27,6 +27,40 @@ import { PlatformServices } from "../Platform.ts";
 import type { ExportTypes } from "../rolldown/export-types.ts";
 import { EXPORT_TYPES_MODULE_ID } from "../rolldown/export-types.ts";
 import { MODULE_REFERENCE_REGEX } from "../rolldown/plugins/index.ts";
+/**
+ * Serializes the result of a module runner invoke.
+ *
+ * When an invoke fails (a plugin throws while transforming a module), Vite
+ * copies the error's own properties onto the result. If one of them can't be
+ * serialized as JSON (a circular reference), serializing the whole result
+ * throws and the original error never reaches the Worker, so only the error's
+ * serializable properties are kept. Ported from `@cloudflare/vite-plugin`
+ * (cloudflare/workers-sdk#17541).
+ */
+export function serializeInvokeResult(result: unknown): string {
+  try {
+    return JSON.stringify(result);
+  } catch (serializationError) {
+    if (typeof result !== "object" || result === null || !("error" in result)) {
+      throw serializationError;
+    }
+    const error = (result.error ?? {}) as Record<string, unknown>;
+    const serializableError: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(error)) {
+      // JSON drops functions, except `toJSON`, which it calls and which may be
+      // what threw, so skip them all.
+      if (typeof value === "function") continue;
+      try {
+        JSON.stringify(value);
+        serializableError[key] = value;
+      } catch {
+        // Drop properties that can't be serialized.
+      }
+    }
+    return JSON.stringify({ error: serializableError });
+  }
+}
+
 const ModuleRunnerWorker = {
   worker: () =>
     loadInternalWorker("#cloudflare-runtime-vite-worker/module-runner/module-runner.worker"),
@@ -310,7 +344,8 @@ const serve = Effect.fn(function* <B extends BindingHooks = BindingHooks>(
           const result = yield* Effect.promise(
             async () => await devEnvironment.hot.handleInvoke(json),
           );
-          return HttpServerResponse.jsonUnsafe(result);
+          const body = yield* Effect.sync(() => serializeInvokeResult(result));
+          return HttpServerResponse.text(body, { contentType: "application/json" });
         }),
       }),
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- `startServer` runs this with `Effect.runPromise` and provides only RuntimeServices, so user hooks' requirements are erased by `BindingHooks` (`BindingHook<any>`)

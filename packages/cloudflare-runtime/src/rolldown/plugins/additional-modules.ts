@@ -76,7 +76,12 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
           }
 
           const filePath = sanitizePath(resolved.id);
-          additionalModulePaths.add(filePath);
+          // In dev, Vite resolves each environment's `input`, which defaults to
+          // the client's `index.html`; recording an entry would restart the
+          // server whenever `index.html` changes.
+          if (!options.isEntry) {
+            additionalModulePaths.add(filePath);
+          }
 
           return {
             id: moduleReferenceId(type, filePath),

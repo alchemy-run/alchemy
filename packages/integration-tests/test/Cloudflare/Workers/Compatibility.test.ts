@@ -77,7 +77,7 @@ describe(
     test("leaves the new module registry to the date from 2026-11-17", () => {
       for (const isExternal of [false, true]) {
         const { date, flags } = getCompatibility({ isExternal } as WorkerProps);
-        expect(date).toBe("2026-11-17");
+        expect(date).toBe("2026-12-10");
         expect(flags).not.toContain("new_module_registry");
       }
     });
@@ -101,7 +101,7 @@ describe(
     // 2026-08-04, so Alchemy's newer default no longer emits a redundant flag.
     test("uses date-default Node.js compatibility for Effect-native workers", () => {
       const { date, flags } = getCompatibility({} as WorkerProps);
-      expect(date).toBe("2026-11-17");
+      expect(date).toBe("2026-12-10");
       expect(flags).not.toContain("nodejs_compat");
     });
 
