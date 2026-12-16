@@ -44,16 +44,23 @@ export interface ScalingPolicyProps {
    * (e.g. `ECSServiceAverageCPUUtilization`) or a customized CloudWatch
    * metric specification against a target value.
    *
-   * Exactly one of `targetTracking` or `stepScaling` must be provided.
+   * Exactly one of `targetTracking`, `stepScaling` or `predictiveScaling` must be provided.
    */
   targetTracking?: aas.TargetTrackingScalingPolicyConfiguration;
   /**
    * Step scaling configuration — apply step adjustments in response to a
    * CloudWatch alarm you manage.
    *
-   * Exactly one of `targetTracking` or `stepScaling` must be provided.
+   * Exactly one of `targetTracking`, `stepScaling` or `predictiveScaling` must be provided.
    */
   stepScaling?: aas.StepScalingPolicyConfiguration;
+  /**
+   * Predictive scaling configuration — forecast load from metric history and
+   * scale out ahead of it. Never scales in.
+   *
+   * Exactly one of `targetTracking`, `stepScaling` or `predictiveScaling` must be provided.
+   */
+  predictiveScaling?: aas.PredictiveScalingPolicyConfiguration;
 }
 
 export interface ScalingPolicy extends Resource<
@@ -81,7 +88,7 @@ export interface ScalingPolicy extends Resource<
      */
     scalableDimension: aas.ScalableDimension;
     /**
-     * Policy type (`TargetTrackingScaling` or `StepScaling`).
+     * Policy type (`TargetTrackingScaling`, `StepScaling` or `PredictiveScaling`).
      */
     policyType: aas.PolicyType;
     /**
@@ -99,6 +106,11 @@ export interface ScalingPolicy extends Resource<
      * out-of-band changes.
      */
     stepScaling?: unknown;
+    /**
+     * Predictive-scaling configuration, as observed. Lets `alchemy drift`
+     * detect out-of-band changes.
+     */
+    predictiveScaling?: unknown;
   },
   never,
   Providers
@@ -181,7 +193,7 @@ export const ScalingPolicy = Resource<ScalingPolicy>("AWS.ApplicationAutoScaling
 
 /**
  * Raised before any AWS call when a `ScalingPolicy` declares both or neither
- * of `targetTracking` / `stepScaling` — the two configurations are mutually
+ * of `targetTracking` / `stepScaling` / `predictiveScaling` — the configurations are mutually
  * exclusive and exactly one is required.
  */
 export class ScalingPolicyConfigurationConflict extends Data.TaggedError(
@@ -191,11 +203,15 @@ export class ScalingPolicyConfigurationConflict extends Data.TaggedError(
 const validateConfiguration = (props: {
   targetTracking?: aas.TargetTrackingScalingPolicyConfiguration;
   stepScaling?: aas.StepScalingPolicyConfiguration;
+  predictiveScaling?: aas.PredictiveScalingPolicyConfiguration;
 }) =>
-  (props.targetTracking === undefined) === (props.stepScaling === undefined)
+  [props.targetTracking, props.stepScaling, props.predictiveScaling].filter(
+    (config) => config !== undefined,
+  ).length !== 1
     ? Effect.fail(
         new ScalingPolicyConfigurationConflict({
-          message: "Exactly one of targetTracking or stepScaling must be provided.",
+          message:
+            "Exactly one of targetTracking, stepScaling or predictiveScaling must be provided.",
         }),
       )
     : Effect.void;
@@ -250,6 +266,7 @@ export const ScalingPolicyProvider = () =>
         })),
         targetTracking: plainJson(policy.TargetTrackingScalingPolicyConfiguration),
         stepScaling: plainJson(policy.StepScalingPolicyConfiguration),
+        predictiveScaling: plainJson(policy.PredictiveScalingPolicyConfiguration),
       });
 
       return {
@@ -308,7 +325,9 @@ export const ScalingPolicyProvider = () =>
           const policyName = yield* toName(id, news);
           const policyType: aas.PolicyType = news.targetTracking
             ? "TargetTrackingScaling"
-            : "StepScaling";
+            : news.predictiveScaling
+              ? "PredictiveScaling"
+              : "StepScaling";
 
           // Ensure + sync — `putScalingPolicy` is the single
           // create-or-update API, keyed by (name, target triple); it
@@ -325,6 +344,7 @@ export const ScalingPolicyProvider = () =>
               PolicyType: policyType,
               TargetTrackingScalingPolicyConfiguration: news.targetTracking,
               StepScalingPolicyConfiguration: news.stepScaling,
+              PredictiveScalingPolicyConfiguration: news.predictiveScaling,
             }),
           );
 
