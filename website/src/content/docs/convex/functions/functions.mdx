@@ -162,7 +162,11 @@ yield* Audit.run(Append, { action: "page.view", detail: "home" });
 yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
 ```
 
-Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component. Declare external Node.js dependencies in the packages that contain the actions using them. Convex installs each external package by name and version. With `externalPackages: ["*"]`, Alchemy leaves out only dependencies declared with a semantic version or range. Git forks, relative paths, patches, tags and aliases stay in the bundle because the registry copy can contain different code.
+Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component.
+
+Declare external Node.js dependencies in the packages that contain the actions using them. Alchemy resolves pnpm and Bun catalog references such as `catalog:` and `catalog:native`. If the entry specifies a semantic version or range, Convex installs the exact version found in `node_modules`.
+
+Git forks, relative paths, patches, tags and aliases can differ from the registry copy. With `externalPackages: ["*"]`, Alchemy keeps them in the bundle. If you list one by name, folder projects warn and bundle it. Declared apps reject it. Remove the name from `externalPackages` to bundle it.
 
 After a successful deployment, Alchemy saves the names in `components` so the plan can show which mounts a retry will remove. If you upgrade from a preview that didn't save these names, retry warnings become reliable after the first successful deployment with this version.
 

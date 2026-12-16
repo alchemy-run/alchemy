@@ -11,7 +11,6 @@ import {
   isExternalPackage,
   packageNameOf,
   resolveNodeModule,
-  shouldMarkExternal,
 } from "@alchemy.run/convex/internal/bundle/externalPackages";
 import { readProjectConfig } from "@alchemy.run/convex/internal/bundle/projectConfig";
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
@@ -219,23 +218,53 @@ layer(PlatformServices)("convex bundle rules", (it) => {
   it.effect(
     "convex, local packages and dependencies from git or HTTP are always bundled",
     () =>
-      Effect.sync(() => {
-        expect(shouldMarkExternal("ms", "2.1.3", ["ms"])).toBe(true);
-        expect(shouldMarkExternal("ms", "^2.0.0", ["*"])).toBe(true);
-        expect(shouldMarkExternal("ms", "2.1.3", ["other"])).toBe(false);
-        expect(shouldMarkExternal("ms", "2.1.3", [])).toBe(false);
-        expect(shouldMarkExternal("convex", "1.51.2", ["*"])).toBe(false);
-        for (const version of [
-          "file:../local",
-          "git+file:///repo",
-          "https://example.com/pkg.tgz",
-          "git+ssh://git@example.com/pkg.git",
-        ]) {
-          expect(shouldMarkExternal("local", version, ["*"])).toBe(false);
-        }
-        for (const version of ["workspace:*", "link:../local", "portal:../local"]) {
-          expect(shouldMarkExternal("local", version, ["local"])).toBe(false);
-        }
+      Effect.gen(function* () {
+        const dependencies = {
+          convex: "1.51.2",
+          ms: "^2.0.0",
+          file: "file:../local",
+          localGit: "git+file:///repo",
+          tarball: "https://example.com/pkg.tgz",
+          git: "git+ssh://git@example.com/pkg.git",
+          workspace: "workspace:*",
+          link: "link:../local",
+          portal: "portal:../local",
+        };
+        const app = yield* tree({
+          "package.json": JSON.stringify({ dependencies }),
+          ...Object.fromEntries(
+            Object.keys(dependencies).map((name) => [`node_modules/${name}/package.json`, "{}"]),
+          ),
+        });
+        expect([...(yield* findExternalPackages(app, ["*"])).keys()]).toEqual(["ms"]);
+        expect([...(yield* findExternalPackages(app, Object.keys(dependencies))).keys()]).toEqual([
+          "ms",
+        ]);
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "declared Node actions resolve named Bun catalogs without externalizing forks or aliases",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* tree({
+          "package.json": JSON.stringify({
+            catalogs: {
+              native: { socket: "^1", fork: "github:example/fork", alias: "npm:socket@1" },
+            },
+            dependencies: {
+              socket: "catalog:native",
+              fork: "catalog:native",
+              alias: "catalog:native",
+            },
+          }),
+          "node_modules/socket/package.json": "{}",
+          "node_modules/fork/package.json": "{}",
+          "node_modules/alias/package.json": "{}",
+        });
+        expect([...(yield* findExternalPackages([app], ["socket"])).keys()]).toEqual(["socket"]);
+        expect([...(yield* findExternalPackages([app], ["*"])).keys()]).toEqual(["socket"]);
       }),
     { tags },
   );

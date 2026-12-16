@@ -187,6 +187,37 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
+    "a native dependency from a pnpm catalog is external just as in the CLI",
+    () =>
+      Effect.gen(function* () {
+        const appDir = yield* scratchApp("push-request-catalog");
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* addExternalPackage(appDir, "catalog:");
+        yield* fs.writeFileString(
+          path.join(appDir, "pnpm-workspace.yaml"),
+          "catalog:\n  is-number: ^7.0.0\n",
+        );
+        const dir = path.join(appDir, "node_modules/is-number");
+        yield* fs.writeFileString(
+          path.join(dir, "index.js"),
+          'module.exports = require("./addon.node");',
+        );
+        yield* fs.writeFileString(path.join(dir, "addon.node"), "");
+        for (const name of ["is-number", "*"]) {
+          yield* fs.writeFileString(
+            path.join(appDir, "convex.json"),
+            JSON.stringify({ node: { externalPackages: [name] } }),
+          );
+          const { request, text } = yield* build(appDir);
+          expect(request.nodeDependencies).toEqual([{ name: "is-number", version: "7.0.0" }]);
+          expect(firstDifference(text, yield* requestFromCli(appDir))).toBeUndefined();
+        }
+      }),
+    local,
+  );
+
+  it.effect(
     "npm aliases stay bundled and a mismatched registry package stops the build",
     () =>
       Effect.gen(function* () {
