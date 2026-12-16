@@ -359,13 +359,36 @@ const PostgresResource = Resource<Postgres>("Railway.Postgres");
  * ```
  *
  * ### Image
- * Default is Postgres 16 with SSL. Pass `image` to pin another tag.
+ * A new database runs Postgres 16 with SSL. Pass `image` to pin another
+ * tag. Without `image`, an existing or adopted database keeps the image it
+ * runs: the Postgres 16 default applies only when Alchemy creates the
+ * service or its instance, so adopting a `postgres-ssl:18` database never
+ * points it at an older server.
  *
  * **Example:** Postgres 17
  * ```typescript
  * const db = yield* Railway.Postgres("Db", {
  *   project: site,
  *   image: "ghcr.io/railwayapp-templates/postgres-ssl:17",
+ * });
+ * ```
+ *
+ * `imageUpdates` sets which new versions of the image Railway takes
+ * (`source.autoUpdates`): `type` is `disabled`, `patch` or `minor`,
+ * `tagMode` is `semver` or `sha`, and `schedule` lists the weekly UTC
+ * windows (`day` 0 is Sunday, `endHour` is exclusive) in which Railway may
+ * apply an update. Docker Hub and GHCR images only. Omit it to leave the
+ * policy as it is.
+ *
+ * **Example:** Patch updates on Saturday mornings
+ * ```typescript
+ * const db = yield* Railway.Postgres("Db", {
+ *   project: site,
+ *   imageUpdates: {
+ *     type: "patch",
+ *     tagMode: "semver",
+ *     schedule: [{ day: 6, startHour: 2, endHour: 6 }],
+ *   },
  * });
  * ```
  *
@@ -1210,9 +1233,9 @@ export const PostgresProvider = () =>
           }),
         );
       }
-      let createdVolume = false;
       if (volume === undefined) {
-        createdVolume = true;
+        // Only a volume Alchemy creates gets the generated name; an adopted
+        // or pre-existing volume keeps its own.
         const created = yield* volumeCreate({
           projectId,
           environmentId,
@@ -1230,11 +1253,6 @@ export const PostgresProvider = () =>
           resourceName: volumeName,
           serviceId: current.id,
         });
-      }
-      // Stamp the generated volume name only on a volume Alchemy created; keep
-      // the existing name of an adopted or pre-existing volume untouched.
-      if (createdVolume && volume.volume.name !== volumeName) {
-        yield* stampVolumeName(volume.volumeId, volumeName);
       }
       const observedMount = volume.mountPath;
       const observedServiceId = volume.serviceId ?? undefined;

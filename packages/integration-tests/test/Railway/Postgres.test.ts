@@ -2,7 +2,6 @@ import * as Drizzle from "@alchemy.run/drizzle/Postgres";
 import * as Railway from "@alchemy.run/railway";
 import { RailwayAuth } from "@alchemy.run/railway/AuthProvider";
 import { fromAuthProvider } from "@alchemy.run/railway/Credentials";
-import { serviceImageUpdates } from "@alchemy.run/railway/ServiceImageUpdates";
 import { resolveConnectionOptions } from "@alchemy.run/sql/PostgresTls";
 import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -97,6 +96,7 @@ const readServiceInstance = Query.fn((environmentId: string, serviceId: string) 
   return {
     serviceId: instance.serviceId,
     image: instance.source.image,
+    deploymentId: instance.latestDeployment.pipe(Query.map((deployment) => deployment.id)),
     deletedAt: instance.deletedAt,
   };
 });
@@ -120,6 +120,17 @@ const renameForeignVolume = Query.fn((volumeId: string, name: string) => ({
 const readEnvironmentConfig = Query.fn((id: string, projectId: string) => ({
   config: RailwayApi.environment({ id, projectId }).config,
 }));
+
+// The raw `source.autoUpdates` Railway stores, read without the provider's decoder.
+type RawEnvironmentConfig = {
+  services?: Record<string, { source?: { autoUpdates?: unknown } | null } | null>;
+} | null;
+const readRawAutoUpdates = (environmentId: string, projectId: string, serviceId: string) =>
+  readEnvironmentConfig(environmentId, projectId).pipe(
+    Effect.map(
+      ({ config }) => (config as RawEnvironmentConfig)?.services?.[serviceId]?.source?.autoUpdates,
+    ),
+  );
 
 const readTcpProxies = Query.fn((environmentId: string, serviceId: string) =>
   RailwayApi.tcpProxies({ environmentId, serviceId }).pipe(
@@ -507,7 +518,7 @@ test.provider(
 );
 
 test.provider(
-  "preserves adopted postgres image and volume name, and manages imageUpdates",
+  "adopting postgres keeps its image and volume name; imageUpdates applies without a redeploy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -524,12 +535,6 @@ test.provider(
       const customVolumeName = `pg-existing-${environment.environmentId.slice(0, 8)}`;
       yield* renameForeignVolume(foreign.volumeId, customVolumeName);
 
-      const policy = {
-        type: "patch",
-        tagMode: "semver",
-        schedule: [{ day: 6, startHour: 2, endHour: 6 }],
-      } as const;
-
       const program = (imageUpdates?: Railway.ImageUpdates) =>
         Effect.gen(function* () {
           const { project, environment } = yield* suitePartition;
@@ -542,34 +547,37 @@ test.provider(
           }).pipe(adopt(true));
         });
 
-      const first = program(policy);
-      const adopted = yield* stack.deploy(first);
+      // Adopt with neither `image` nor `imageUpdates` (#2742): the database
+      // keeps postgres-ssl:18 and its volume keeps its own name.
+      const bare = program();
+      const adopted = yield* stack.deploy(bare);
       expect(adopted.serviceId).toEqual(foreign.serviceId);
       expect(adopted.volumeId).toEqual(foreign.volumeId);
       expect(adopted.image).toEqual(image18);
-      expect(adopted.imageUpdates).toEqual(policy);
+      const adoptedInstance = yield* readServiceInstance(adopted.environmentId, adopted.serviceId);
+      expect(adoptedInstance.image).toEqual(image18);
+      expect((yield* readVolumeInstance(adopted.volumeInstanceId)).name).toEqual(customVolumeName);
+      expect((yield* stack.plan(bare)).resources.Foreign18?.action).toEqual("noop");
 
-      const liveInstance = yield* readServiceInstance(adopted.environmentId, adopted.serviceId);
-      expect(liveInstance.image).toEqual(image18);
-
-      const liveVolume = yield* readVolumeInstance(adopted.volumeInstanceId);
-      expect(liveVolume.name).toEqual(customVolumeName);
-
-      const observedPolicy = yield* readEnvironmentConfig(
-        adopted.environmentId,
-        adopted.projectId,
-      ).pipe(Effect.flatMap((row) => serviceImageUpdates(row.config, adopted.serviceId)));
-      expect(observedPolicy).toEqual(policy);
-
-      expect((yield* stack.plan(first)).resources.Foreign18?.action).toEqual("noop");
-
-      // Updating imageUpdates keeps the adopted image and volume name intact.
-      const updated = yield* stack.deploy(program({ type: "disabled" }));
+      // Then set a policy: it lands in `source.autoUpdates` without touching
+      // the image, the volume name, or the running deployment.
+      const policy = {
+        type: "patch",
+        tagMode: "semver",
+        schedule: [{ day: 6, startHour: 2, endHour: 6 }],
+      } as const;
+      const withPolicy = program(policy);
+      const updated = yield* stack.deploy(withPolicy);
       expect(updated.serviceId).toEqual(foreign.serviceId);
-      expect(updated.image).toEqual(image18);
-      expect(updated.imageUpdates?.type).toEqual("disabled");
-      const volumeAfterUpdate = yield* readVolumeInstance(updated.volumeInstanceId);
-      expect(volumeAfterUpdate.name).toEqual(customVolumeName);
+      expect(updated.imageUpdates).toEqual(policy);
+      expect(
+        yield* readRawAutoUpdates(updated.environmentId, updated.projectId, updated.serviceId),
+      ).toMatchObject(policy);
+      const updatedInstance = yield* readServiceInstance(updated.environmentId, updated.serviceId);
+      expect(updatedInstance.image).toEqual(image18);
+      expect(updatedInstance.deploymentId).toEqual(adoptedInstance.deploymentId);
+      expect((yield* readVolumeInstance(updated.volumeInstanceId)).name).toEqual(customVolumeName);
+      expect((yield* stack.plan(withPolicy)).resources.Foreign18?.action).toEqual("noop");
 
       yield* stack.destroy();
       expect(yield* waitUntilServiceGone(foreign.serviceId)).toEqual("gone");
