@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
@@ -413,7 +414,9 @@ export const JobProvider = () =>
       //    unique, so there is no AlreadyExists race to tolerate; create
       //    failures are real (e.g. invalid destination).
       if (!observed) {
-        observed = yield* createJob(scope, news.dataset, body);
+        observed = yield* createJob(scope, news.dataset, body).pipe(
+          retryWhileDestinationUnauthorized,
+        );
         justCreated = true;
       }
 
@@ -429,7 +432,7 @@ export const JobProvider = () =>
       //    and `filter` are compared against `olds`; Cloudflare omits
       //    `filter` entirely in get/list responses.
       if (!justCreated && needsUpdate(body, news, olds, observed)) {
-        observed = yield* updateJob(scope, jobId, body);
+        observed = yield* retryWhileDestinationUnauthorized(updateJob(scope, jobId, body));
       }
 
       const attrs = toAttributes({ ...observed, id: jobId }, scope);
@@ -533,6 +536,25 @@ const buildMutableBody = (
   outputOptions: news.outputOptions,
   ownershipChallenge: news.ownershipChallenge,
 });
+
+// A freshly-minted R2 token can take seconds to reach R2, which answers the
+// destination check's test write with 401 until then. Retry only that lag,
+// with a bounded budget.
+const retryWhileDestinationUnauthorized = <A, E extends { readonly _tag: string }, R>(
+  effect: Effect.Effect<A, E, R>,
+) =>
+  effect.pipe(
+    Effect.retry({
+      while: (e) =>
+        e._tag === "BadRequest" &&
+        "message" in e &&
+        typeof e.message === "string" &&
+        e.message.includes("error validating destination") &&
+        e.message.includes("status=401"),
+      schedule: Schedule.exponential("1 second"),
+      times: 6,
+    }),
+  );
 
 const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
   (scope.zoneId !== undefined
