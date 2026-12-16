@@ -66,6 +66,11 @@ export interface SecretProps {
    */
   resourcePolicy?: PolicyDocument | string;
   /**
+   * Refuse a policy that grants broad access to the secret
+   * (`PutResourcePolicy`'s `BlockPublicPolicy`).
+   */
+  blockPublicPolicy?: boolean;
+  /**
    * Number of days (a whole number from 7 to 30) AWS keeps the secret recoverable after Alchemy
    * deletes it (`DeleteSecret`'s `RecoveryWindowInDays`).
    *
@@ -561,6 +566,7 @@ export const SecretProvider = () =>
               yield* secretsmanager.putResourcePolicy({
                 SecretId: secretArn,
                 ResourcePolicy: desiredPolicy,
+                BlockPublicPolicy: news.blockPublicPolicy,
               });
             }
           } else if (observedPolicy !== undefined) {
