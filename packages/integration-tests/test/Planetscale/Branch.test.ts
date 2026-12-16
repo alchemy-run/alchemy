@@ -456,6 +456,13 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
             expect(noopPlan.resources.BranchProtectBranch).toMatchObject({ action: "noop" });
 
             // Omitting the prop leaves live protection alone.
+            yield* stack.deploy(program(undefined));
+            const stillProtected = yield* ps.getBranch({
+              organization,
+              database: dbName,
+              branch: branchName,
+            });
+            expect(stillProtected.deletion_protected).toBe(true);
             const omittedPlan = yield* stack.plan(program(undefined));
             expect(omittedPlan.resources.BranchProtectBranch).toMatchObject({ action: "noop" });
 
