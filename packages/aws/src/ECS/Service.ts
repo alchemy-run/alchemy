@@ -17,6 +17,7 @@ import { Stack } from "alchemy/Stack";
 import { createInternalTags, diffTags } from "alchemy/Tags";
 import { toMillis, toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
@@ -2627,7 +2628,7 @@ const observeServiceConvergence = (input: {
   mode: ServiceConvergenceMode;
 }): Effect.Effect<
   ServiceConvergenceSnapshot,
-  ecs.DescribeServicesError | elbv2.DescribeTargetHealthError,
+  ecs.DescribeServicesError | ecs.ListServiceDeploymentsError | elbv2.DescribeTargetHealthError,
   ServiceConvergenceDependencies
 > =>
   Effect.gen(function* () {
@@ -2722,18 +2723,52 @@ const observeServiceConvergence = (input: {
     const deployments = service.deployments ?? [];
     const primary = deployments.find((deployment) => deployment.status === "PRIMARY");
     const deploymentController = service.deploymentController?.type ?? "ECS";
+    // DEFERRED early success completes the rollout while the source revision's tasks still drain (e.g. under task
+    // scale-in protection). DescribeServices keeps it IN_PROGRESS until they stop; its service deployment says SUCCESSFUL.
+    const deferredCleanup =
+      service.deploymentConfiguration?.earlySuccessCriteria?.enable === true &&
+      service.deploymentConfiguration.earlySuccessCriteria.sourceServiceRevisionCleanup ===
+        "DEFERRED";
+    const earlySucceeded =
+      deferredCleanup && primary !== undefined
+        ? yield* ecs
+            .listServiceDeployments({
+              cluster: input.clusterArn,
+              service: input.serviceName,
+              status: ["SUCCESSFUL"],
+              createdAt: {
+                after: DateTime.toDateUtc(
+                  DateTime.subtract(DateTime.makeUnsafe(primary.createdAt ?? 0), { minutes: 5 }),
+                ),
+              },
+            })
+            .pipe(
+              Effect.map(({ serviceDeployments }) =>
+                // The revision a service deployment targets has the id of its deployment, `ecs-svc/<id>`.
+                (serviceDeployments ?? []).some(
+                  (deployment) =>
+                    deployment.targetServiceRevisionArn?.split("/").pop() ===
+                    primary.id?.split("/").pop(),
+                ),
+              ),
+            )
+        : false;
     const countsConverged =
       service.schedulingStrategy === "DAEMON"
         ? pendingCount === 0
-        : runningCount === desiredCount && pendingCount === 0;
+        : deferredCleanup
+          ? (primary?.runningCount ?? 0) >= desiredCount
+          : runningCount === desiredCount && pendingCount === 0;
     const deploymentConverged =
-      deployments.length === 1 &&
+      (deferredCleanup || deployments.length === 1) &&
       primary !== undefined &&
       (input.expectedDeploymentId === undefined || primary.id === input.expectedDeploymentId) &&
       primary.taskDefinition === input.expectedTaskDefinitionArn &&
-      (deploymentController === "ECS"
-        ? primary.rolloutState === "COMPLETED"
-        : primary.rolloutState === undefined || primary.rolloutState === "COMPLETED");
+      (deferredCleanup
+        ? earlySucceeded
+        : deploymentController === "ECS"
+          ? primary.rolloutState === "COMPLETED"
+          : primary.rolloutState === undefined || primary.rolloutState === "COMPLETED");
     const targetsConverged = targetGroups.every(
       (targetGroup) =>
         !targetGroup.missing &&
@@ -2762,7 +2797,10 @@ const waitForServiceConvergence = (input: {
   timeout?: Duration.Input;
 }): Effect.Effect<
   ServiceConvergenceSnapshot,
-  ecs.DescribeServicesError | elbv2.DescribeTargetHealthError | ServiceDidNotStabilize,
+  | ecs.DescribeServicesError
+  | ecs.ListServiceDeploymentsError
+  | elbv2.DescribeTargetHealthError
+  | ServiceDidNotStabilize,
   ServiceConvergenceDependencies
 > => {
   const pollIntervalMillis = 5_000;
