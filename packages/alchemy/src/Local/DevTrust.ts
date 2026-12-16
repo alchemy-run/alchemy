@@ -1,26 +1,26 @@
 import { delimiter } from "node:path";
-import { DEV_TRUST_ENV, trustedCertificates } from "@alchemy.run/node-utils/trust";
+import { DEV_CA_CERTS_ENV, trustedCertificates } from "@alchemy.run/node-utils/trust";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Contributions from "../Contributions.ts";
 
-export { DEV_TRUST_ENV };
+export { DEV_CA_CERTS_ENV };
 
 /**
- * {@link DEV_TRUST_ENV} naming the CA files providers contribute (see
- * {@link Contributions.LocalDev.trust}), for the environment of a process
+ * {@link DEV_CA_CERTS_ENV} naming the CA files providers contribute (see
+ * {@link Contributions.LocalDev.caCertificateFiles}), for the environment of a process
  * `alchemy dev` spawns. Named even when no file exists yet: providers can
  * create theirs during the first apply, and readers look each time they start.
  */
 export const trustEnv = Effect.fn("DevTrust.trustEnv")(function* () {
   const files = yield* Contributions.localDev().pipe(
-    Effect.map(({ trust }) => trust),
+    Effect.map(({ caCertificateFiles }) => caCertificateFiles),
     Effect.catchTag("ContributionError", (error) =>
       Effect.logWarning(error.message).pipe(Effect.as([] as ReadonlyArray<string>)),
     ),
   );
-  return { [DEV_TRUST_ENV]: files.join(delimiter) };
+  return { [DEV_CA_CERTS_ENV]: files.join(delimiter) };
 });
 
 /**
@@ -32,7 +32,7 @@ export const trustEnv = Effect.fn("DevTrust.trustEnv")(function* () {
 export const env = Effect.fn("DevTrust.env")(function* () {
   const path = yield* Path.Path;
   const trust = yield* trustEnv();
-  const bundle = yield* bundleEnv(trust[DEV_TRUST_ENV]);
+  const bundle = yield* bundleEnv(trust[DEV_CA_CERTS_ENV]);
   // The bundle replaces the caller's NODE_EXTRA_CA_CERTS in the processes
   // spawned here, so name the caller's own file in the list they read fresh:
   // a change to it still reaches the next Worker or `Command.Dev` start.
@@ -40,9 +40,9 @@ export const env = Effect.fn("DevTrust.env")(function* () {
   const caller = yield* Effect.sync(() => process.env.NODE_EXTRA_CA_CERTS);
   const files = [
     ...(caller && bundle.NODE_EXTRA_CA_CERTS ? [path.resolve(caller)] : []),
-    ...(trust[DEV_TRUST_ENV] ? [trust[DEV_TRUST_ENV]] : []),
+    ...(trust[DEV_CA_CERTS_ENV] ? [trust[DEV_CA_CERTS_ENV]] : []),
   ].join(delimiter);
-  return { ...bundle, [DEV_TRUST_ENV]: files };
+  return { ...bundle, [DEV_CA_CERTS_ENV]: files };
 });
 
 const writeBundle = Effect.fn("DevTrust.writeBundle")(function* (
@@ -74,7 +74,7 @@ export const nodeEnv = Effect.fn("DevTrust.nodeEnv")(function* () {
   // (a `.env` file's NODE_EXTRA_CA_CERTS never reaches it), as with the trace
   // parent and the log format.
   // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
-  const trust = yield* Effect.sync(() => process.env[DEV_TRUST_ENV]);
+  const trust = yield* Effect.sync(() => process.env[DEV_CA_CERTS_ENV]);
   return yield* bundleEnv(trust);
 });
 
@@ -82,13 +82,13 @@ const bundleEnv = Effect.fn("DevTrust.bundleEnv")(function* (trust: string | und
   if (!trust) return {};
   // Without a provider's CA there is nothing to add to the caller's, which the
   // process inherits as it is.
-  const contributed = yield* Effect.sync(() => trustedCertificates({ [DEV_TRUST_ENV]: trust }));
+  const contributed = yield* Effect.sync(() => trustedCertificates({ [DEV_CA_CERTS_ENV]: trust }));
   if (contributed.length === 0) return {};
   // The caller's NODE_EXTRA_CA_CERTS, as a child inherits it.
   // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
   const caller = yield* Effect.sync(() => process.env.NODE_EXTRA_CA_CERTS);
   const certificates = yield* Effect.sync(() =>
-    trustedCertificates({ NODE_EXTRA_CA_CERTS: caller, [DEV_TRUST_ENV]: trust }),
+    trustedCertificates({ NODE_EXTRA_CA_CERTS: caller, [DEV_CA_CERTS_ENV]: trust }),
   );
   // Trust is best effort: a child without the bundle is better than no child.
   return yield* writeBundle(certificates).pipe(

@@ -7,4 +7,6 @@ import * as Floci from "./Floci.ts";
  * `Command.Dev` processes accept its TLS certificate. The file is created
  * during the first apply, when `ensureFloci` downloads it.
  */
-export const localDev = Effect.succeed<LocalDev>({ trust: [Floci.FLOCI_CA_PATH] });
+export const localDev = Effect.succeed<LocalDev>({
+  caCertificateFiles: [Floci.FLOCI_CA_PATH],
+});

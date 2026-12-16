@@ -51,7 +51,7 @@ layer(localRuntimeLayer, { excludeTestServices: true })(
     const trusting = (trust: { callerFile?: string; devFiles?: ReadonlyArray<string> }) =>
       Effect.sync(() => {
         vi.stubEnv("NODE_EXTRA_CA_CERTS", trust.callerFile ?? "");
-        vi.stubEnv("ALCHEMY_DEV_TRUST", (trust.devFiles ?? []).join(delimiter));
+        vi.stubEnv("ALCHEMY_DEV_CA_CERTS", (trust.devFiles ?? []).join(delimiter));
       });
 
     const writeCa = (name: string, ca: string) =>
@@ -76,7 +76,7 @@ layer(localRuntimeLayer, { excludeTestServices: true })(
     );
 
     it.effect(
-      "trusts a CA contributed through ALCHEMY_DEV_TRUST",
+      "trusts a CA contributed through ALCHEMY_DEV_CA_CERTS",
       () =>
         Effect.gen(function* () {
           const target = yield* serveHttps(pki.one, "one");

@@ -6,7 +6,7 @@ const bundle = process.env.NODE_EXTRA_CA_CERTS;
 fs.writeFileSync(
   process.env.DEV_TRUST_OUT,
   JSON.stringify({
-    contributed: process.env.ALCHEMY_DEV_TRUST,
+    contributed: process.env.ALCHEMY_DEV_CA_CERTS,
     execContributed: process.env.EXEC_DEV_TRUST,
     bundle,
     certificates: bundle ? fs.readFileSync(bundle, "utf8") : undefined,

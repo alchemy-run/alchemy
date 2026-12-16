@@ -689,7 +689,7 @@ inProcessTest.provider(
         {
           NODE_EXTRA_CA_CERTS: caller,
           // A CA another provider hasn't created yet sits between them.
-          ALCHEMY_DEV_TRUST: [contributed, pathe.join(tmp, "not-yet.pem")].join(delimiter),
+          ALCHEMY_DEV_CA_CERTS: [contributed, pathe.join(tmp, "not-yet.pem")].join(delimiter),
         },
         stack.deploy(
           Command.Dev("Dev", {
@@ -731,7 +731,7 @@ inProcessTest.provider(
         });
 
       yield* withEnv(
-        { NODE_EXTRA_CA_CERTS: caller, ALCHEMY_DEV_TRUST: contributed },
+        { NODE_EXTRA_CA_CERTS: caller, ALCHEMY_DEV_CA_CERTS: contributed },
         Effect.gen(function* () {
           yield* stack.deploy(dev("early"));
           // Nothing to add yet: the process keeps the caller's file as it is.
@@ -764,7 +764,7 @@ inProcessTest.provider(
       const pidFile = pathe.join(tmp, "pid.json");
 
       yield* withEnv(
-        { NODE_EXTRA_CA_CERTS: undefined, ALCHEMY_DEV_TRUST: contributed },
+        { NODE_EXTRA_CA_CERTS: undefined, ALCHEMY_DEV_CA_CERTS: contributed },
         stack.deploy(
           Command.Dev("Dev", {
             command: `node ${trustEnvScript}`,
@@ -793,7 +793,7 @@ inProcessTest.provider(
       const pidFile = pathe.join(tmp, "pid.json");
 
       yield* withEnv(
-        { NODE_EXTRA_CA_CERTS: caller, ALCHEMY_DEV_TRUST: undefined },
+        { NODE_EXTRA_CA_CERTS: caller, ALCHEMY_DEV_CA_CERTS: undefined },
         stack.deploy(
           Command.Dev("Dev", {
             command: `node ${trustEnvScript}`,

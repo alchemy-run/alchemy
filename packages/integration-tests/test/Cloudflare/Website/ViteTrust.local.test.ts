@@ -61,7 +61,7 @@ test.provider(
       });
 
       const site = yield* withEnv(
-        { NODE_EXTRA_CA_CERTS: caller, ALCHEMY_DEV_TRUST: contributed },
+        { NODE_EXTRA_CA_CERTS: caller, ALCHEMY_DEV_CA_CERTS: contributed },
         stack.deploy(
           Cloudflare.Website.Vite("ViteTrust", {
             rootDir,

@@ -124,7 +124,7 @@ describe("Contributions.load", { tags: ["unit", "local"] }, () =>
             contributingPackage(
               name,
               `import * as Effect from "effect/Effect";
-export default { name: ${JSON.stringify(name)}, localDev: Effect.succeed(Effect.succeed({ trust: ${JSON.stringify(files)} })) };`,
+export default { name: ${JSON.stringify(name)}, localDev: Effect.succeed(Effect.succeed({ caCertificateFiles: ${JSON.stringify(files)} })) };`,
             );
           const root = yield* project(
             {
@@ -134,7 +134,7 @@ export default { name: ${JSON.stringify(name)}, localDev: Effect.succeed(Effect.
             },
             { directory: path.resolve(import.meta.dirname, "../.alchemy/test-providers") },
           );
-          const { trust: files } = yield* inDirectory(root, Contributions.localDev());
+          const { caCertificateFiles: files } = yield* inDirectory(root, Contributions.localDev());
           // alchemy's own providers contribute theirs too.
           for (const file of ["/ca/one.pem", "/ca/shared.pem", "/ca/two.pem"]) {
             expect(files).toContain(file);

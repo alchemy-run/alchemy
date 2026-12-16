@@ -13,7 +13,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { DEV_TRUST_ENV } from "@/Local/DevTrust.ts";
+import { DEV_CA_CERTS_ENV } from "@/Local/DevTrust.ts";
 import { unwrapRpcHandlers } from "@/Local/RpcSerialization.ts";
 import type { RpcProxyApi } from "@/Local/RpcServer.ts";
 import { encodeSessionEnvironment, SESSION_ENV_PARAM } from "@/Local/RpcServerEnvironment.ts";
@@ -141,15 +141,15 @@ describe(
           const files = ["/ca/floci.pem", "/ca/portless.pem"].join(delimiter);
           const url = yield* RpcSpawner.useSync((spawner) => spawner.url);
           const wsUrl = yield* post(url, samplePayload(FIXTURE_TS_URL));
-          expect(yield* sidecarEnv(wsUrl, [DEV_TRUST_ENV])).toEqual([files]);
-          expect(process.env[DEV_TRUST_ENV]).not.toBe(files);
+          expect(yield* sidecarEnv(wsUrl, [DEV_CA_CERTS_ENV])).toEqual([files]);
+          expect(process.env[DEV_CA_CERTS_ENV]).not.toBe(files);
         }).pipe(
           Effect.provide(
             Layer.provideMerge(
               layerServer({
                 profile: undefined,
                 envFile: undefined,
-                env: { [DEV_TRUST_ENV]: ["/ca/floci.pem", "/ca/portless.pem"].join(delimiter) },
+                env: { [DEV_CA_CERTS_ENV]: ["/ca/floci.pem", "/ca/portless.pem"].join(delimiter) },
               }),
               Layer.merge(PlatformServices, FetchHttpClient.layer),
             ),

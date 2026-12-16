@@ -70,7 +70,7 @@ export interface Contributions {
 /** What a provider adds to `alchemy dev`'s local runtimes. */
 export interface LocalDev {
   /**
-   * PEM files of certificate authorities to trust, e.g. a local emulator's
+   * Paths of PEM files holding CA certificates to trust, e.g. a local emulator's
    * CA. Local Workers and the processes `Command.Dev` starts trust every
    * provider's files together, plus the caller's `NODE_EXTRA_CA_CERTS`.
    *
@@ -78,7 +78,7 @@ export interface LocalDev {
    * first apply. It is read each time a Worker's runtime starts and each time
    * `Command.Dev` spawns a process.
    */
-  readonly trust?: ReadonlyArray<string>;
+  readonly caCertificateFiles?: ReadonlyArray<string>;
 }
 
 /**
@@ -604,18 +604,18 @@ export const load = Effect.fn("Contributions.load")(function* (cwd?: string) {
 });
 
 /**
- * Every provider's {@link Contributions.localDev}, merged: the trusted CA
+ * Every provider's {@link Contributions.localDev}, merged: the CA certificate
  * files of all of them, each listed once.
  */
 export const localDev = Effect.fn("Contributions.localDev")(function* () {
-  const trust = new Set<string>();
+  const caCertificateFiles = new Set<string>();
   for (const provider of yield* load()) {
     if (provider.localDev === undefined) continue;
     const contribute = yield* resolve(provider, "localDev", provider.localDev);
     const contributed = yield* contribute;
-    for (const file of contributed.trust ?? []) trust.add(file);
+    for (const file of contributed.caCertificateFiles ?? []) caCertificateFiles.add(file);
   }
-  return { trust: [...trust] } satisfies Required<LocalDev>;
+  return { caCertificateFiles: [...caCertificateFiles] } satisfies Required<LocalDev>;
 });
 
 /** Every provider's state stores, by `--backend` name, with their provider. */
