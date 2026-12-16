@@ -1,5 +1,4 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { InferEnv } from "@alchemy.run/cloudflare/Workers/InferEnv";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Data from "effect/Data";
@@ -11,20 +10,19 @@ import * as Schedule from "effect/Schedule";
 import { ApiKey, SECRET_VALUE } from "./fixtures/secret.ts";
 import Stack from "./fixtures/stack.ts";
 
-// Compile-time: a SecretsStore.Secret (direct, Effect-wrapped, or lookup) in
-// `env` is typed as Cloudflare's runtime SecretsStoreSecret (#1616).
-type SecretEnv = InferEnv<{
+// Compile-time: a SecretsStore.Secret on an async Worker's `env` (direct,
+// Effect-wrapped, or a lookup) is Cloudflare's runtime `SecretsStoreSecret`.
+type SecretEnv = Cloudflare.InferEnv<{
   DIRECT: Cloudflare.SecretsStore.Secret;
   EFFECT: typeof ApiKey;
   LOOKUP: ReturnType<typeof Cloudflare.SecretsStore.Secret.lookup>;
 }>;
-type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-const _directSecret: AssertExact<SecretEnv["DIRECT"], SecretsStoreSecret> = true;
-const _effectSecret: AssertExact<SecretEnv["EFFECT"], SecretsStoreSecret> = true;
-const _lookupSecret: AssertExact<SecretEnv["LOOKUP"], SecretsStoreSecret> = true;
-void _directSecret;
-void _effectSecret;
-void _lookupSecret;
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+type Assert<T extends true> = T;
+export type _DirectSecret = Assert<Equal<SecretEnv["DIRECT"], SecretsStoreSecret>>;
+export type _EffectSecret = Assert<Equal<SecretEnv["EFFECT"], SecretsStoreSecret>>;
+export type _LookupSecret = Assert<Equal<SecretEnv["LOOKUP"], SecretsStoreSecret>>;
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -61,7 +59,7 @@ const fetchWhenReady = (url: string) =>
           : Effect.fail(new WorkerNotReady({ status: res.status })),
       ),
       Effect.retry({
-        while: (e): e is WorkerNotReady => e instanceof WorkerNotReady,
+        while: (e) => e._tag === "WorkerNotReady",
         schedule: ready,
       }),
     );
