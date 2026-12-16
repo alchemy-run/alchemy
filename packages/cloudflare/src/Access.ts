@@ -26,13 +26,17 @@ export const AccessLive = Layer.effect(
   Access,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // An application with a login redirects to the team's
+    // `cloudflareaccess.com` page; one that admits only service tokens has no
+    // login and answers 403. Both name the application in `cf-access-aud`.
     const domainUsesAccess = yield* cachedFunction((domain: string) =>
       // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- probe needs redirect: "manual"; the ambient Http1FetchHttpClient overrides RequestInit, so HttpClient would follow the 302
       Effect.promise((signal) => fetch(`https://${domain}`, { redirect: "manual", signal })).pipe(
         Effect.map(
           (response) =>
-            response.status === 302 &&
-            (response.headers.get("location")?.includes("cloudflareaccess.com") ?? false),
+            response.headers.has("cf-access-aud") ||
+            (response.status === 302 &&
+              (response.headers.get("location")?.includes("cloudflareaccess.com") ?? false)),
         ),
         Effect.timeout(1000),
         Effect.orElseSucceed(() => false),

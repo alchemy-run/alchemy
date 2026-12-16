@@ -25,18 +25,21 @@ import { currentProfileName } from "alchemy/Auth/Profile";
 import { checkHttpStateStoreAuth } from "alchemy/State/HttpStateStore";
 import { State } from "alchemy/State/State";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
-/** Run with the given env set on the process. */
-const withEnv = <A, E, R>(vars: Readonly<Record<string, string>>, effect: Effect.Effect<A, E, R>) =>
+/** Run with `CI` and the given env set, as a CI deploy would. */
+const inCI = <A, E, R>(env: Readonly<Record<string, string>>, effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
+      const vars = { CI: "true", ...env };
       const previous = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
       Object.assign(process.env, vars);
       return previous;
@@ -50,10 +53,6 @@ const withEnv = <A, E, R>(vars: Readonly<Record<string, string>>, effect: Effect
         }
       }),
   );
-
-/** Run with `CI` and the given env set, as a CI deploy would. */
-const inCI = <A, E, R>(env: Readonly<Record<string, string>>, effect: Effect.Effect<A, E, R>) =>
-  withEnv({ CI: "true", ...env }, effect);
 
 const scriptExists = (accountId: string, scriptName: string) =>
   workers.getScriptSetting({ accountId, scriptName }).pipe(
@@ -418,13 +417,15 @@ const workerId = (accountId: string, scriptName: string) =>
     Effect.map((script) => (script._tag === "Some" ? script.value.tag : undefined)),
   );
 
-/** Whether Cloudflare Access intercepts `url`, redirecting it to the team's login. */
+/**
+ * Whether Cloudflare Access answers for `url`. An application that admits only
+ * service tokens has no login to redirect to: it answers 403, naming itself in
+ * `cf-access-aud`.
+ */
 const accessIntercepts = (url: string) =>
   Effect.promise((signal) =>
     fetch(url, { redirect: "manual", cache: "no-store", signal }).then(
-      (res) =>
-        res.status === 302 &&
-        (res.headers.get("location")?.includes("cloudflareaccess.com") ?? false),
+      (res) => res.headers.has("cf-access-aud"),
       () => false,
     ),
   );
@@ -456,13 +457,19 @@ test.provider(
       yield* stack.destroy();
       yield* teardownStateStore({ workerName, accountId });
 
-      // Deploy the store in the open, then put an Access application in front
-      // of its Worker that admits only a service token.
-      const open = yield* State.pipe(
-        Effect.flatten,
-        Effect.provide(Cloudflare.state({ workerName, accountId })),
-      );
-      yield* open.set({ stack: "access", stage: "test", fqn: "access/a", value: record });
+      // Deploy the store in the open, in its own memo map: Access remembers,
+      // for the life of a process, that a host had no application in front of
+      // it.
+      yield* Effect.gen(function* () {
+        const open = yield* State.pipe(
+          Effect.flatten,
+          Effect.provide(Cloudflare.state({ workerName, accountId })),
+        );
+        yield* open.set({ stack: "access", stage: "test", fqn: "access/a", value: record });
+      }).pipe(Effect.provideService(Layer.CurrentMemoMap, Layer.makeMemoMapUnsafe()));
+
+      // Then put an Access application in front of its Worker that admits only
+      // a service token.
       const id = yield* workerId(accountId, workerName);
       expect(id).toBeDefined();
       const token = yield* stack.deploy(
@@ -489,11 +496,10 @@ test.provider(
       );
       expect(intercepted).toBe(true);
 
-      yield* withEnv(
-        {
-          CLOUDFLARE_ACCESS_CLIENT_ID: token.clientId,
-          CLOUDFLARE_ACCESS_CLIENT_SECRET: Redacted.value(token.clientSecret!),
-        },
+      // The service token reaches Alchemy as configuration, as it would from
+      // the shell or `.env`.
+      const config = yield* ConfigProvider.ConfigProvider;
+      yield* Effect.provideService(
         Effect.gen(function* () {
           // Opening the store checks its cached credentials through Access.
           const state = yield* State.pipe(
@@ -510,16 +516,24 @@ test.provider(
             yield* redeployed.get({ stack: "access", stage: "test", fqn: "access/a" }),
           ).toEqual(record);
         }),
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.orElse(
+          ConfigProvider.fromEnv({
+            env: {
+              CLOUDFLARE_ACCESS_CLIENT_ID: token.clientId,
+              CLOUDFLARE_ACCESS_CLIENT_SECRET: Redacted.value(token.clientSecret!),
+            },
+          }),
+          config,
+        ),
       );
 
       yield* teardownStateStore({ workerName, accountId });
       expect(yield* scriptExists(accountId, workerName)).toBe(false);
       yield* stack.destroy();
     }),
-  // Exclusive: sets the Access service token on the process.
   {
     tags: ["provider:cloudflare", "provider:cloudflare:statestore", "live"],
     timeout: 300_000,
-    exclusive: true,
   },
 );
