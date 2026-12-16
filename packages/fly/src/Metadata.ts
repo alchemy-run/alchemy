@@ -144,18 +144,22 @@ export const createFlyVolumeName = Effect.fn(function* (id: string) {
 
 /**
  * Sanitize a user-supplied Fly App / Volume / Secret name: lowercase,
- * DNS-compatible (`[a-z0-9-]`), force a leading letter, max 30 chars.
+ * DNS-compatible (`[a-z0-9-]`), force a leading letter, max `maxLength` chars (30 by default).
  */
-export const sanitizeFlyAppName = (name: string): string => {
+export const sanitizeFlyAppName = (name: string, maxLength = 30): string => {
   const lowered = name
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "");
-  const clipped = lowered.length > 30 ? lowered.slice(0, 30).replace(/-+$/g, "") : lowered;
+  const clipped =
+    lowered.length > maxLength ? lowered.slice(0, maxLength).replace(/-+$/g, "") : lowered;
   const raw = clipped.length === 0 ? "f" : clipped;
-  return /^[a-z]/.test(raw) ? raw : `f${raw}`.slice(0, 30);
+  return /^[a-z]/.test(raw) ? raw : `f${raw}`.slice(0, maxLength);
 };
+
+/** An explicit Fly App name is a DNS label (`{name}.fly.dev`, `{name}.flycast`), so Fly accepts up to 63 chars. */
+export const FLY_APP_NAME_MAX_LENGTH = 63;
 
 /**
  * Sanitize a user-supplied Fly Volume name: lowercase alphanumeric and
