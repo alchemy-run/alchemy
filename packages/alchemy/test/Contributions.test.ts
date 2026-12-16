@@ -120,21 +120,21 @@ describe("Contributions.load", { tags: ["unit", "local"] }, () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
           // Imports `effect`, so the project lives under this package.
-          const devTrustProvider = (name: string, files: ReadonlyArray<string>) =>
+          const localDevProvider = (name: string, files: ReadonlyArray<string>) =>
             contributingPackage(
               name,
               `import * as Effect from "effect/Effect";
-export default { name: ${JSON.stringify(name)}, devTrust: Effect.succeed(Effect.succeed(${JSON.stringify(files)})) };`,
+export default { name: ${JSON.stringify(name)}, localDev: Effect.succeed(Effect.succeed({ trust: ${JSON.stringify(files)} })) };`,
             );
           const root = yield* project(
             {
-              "trust-one": devTrustProvider("trust-one", ["/ca/one.pem", "/ca/shared.pem"]),
-              "trust-two": devTrustProvider("trust-two", ["/ca/shared.pem", "/ca/two.pem"]),
+              "trust-one": localDevProvider("trust-one", ["/ca/one.pem", "/ca/shared.pem"]),
+              "trust-two": localDevProvider("trust-two", ["/ca/shared.pem", "/ca/two.pem"]),
               "trust-none": contributingPackage("trust-none", `export default { name: "none" };`),
             },
             { directory: path.resolve(import.meta.dirname, "../.alchemy/test-providers") },
           );
-          const files = yield* inDirectory(root, Contributions.devTrust());
+          const { trust: files } = yield* inDirectory(root, Contributions.localDev());
           // alchemy's own providers contribute theirs too.
           for (const file of ["/ca/one.pem", "/ca/shared.pem", "/ca/two.pem"]) {
             expect(files).toContain(file);

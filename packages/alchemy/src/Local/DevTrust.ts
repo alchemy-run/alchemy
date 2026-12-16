@@ -9,12 +9,13 @@ export { DEV_TRUST_ENV };
 
 /**
  * {@link DEV_TRUST_ENV} naming the CA files providers contribute (see
- * {@link Contributions.devTrust}), for the environment of a process
+ * {@link Contributions.LocalDev.trust}), for the environment of a process
  * `alchemy dev` spawns. Named even when no file exists yet: providers can
  * create theirs during the first apply, and readers look each time they start.
  */
 export const trustEnv = Effect.fn("DevTrust.trustEnv")(function* () {
-  const files = yield* Contributions.devTrust().pipe(
+  const files = yield* Contributions.localDev().pipe(
+    Effect.map(({ trust }) => trust),
     Effect.catchTag("ContributionError", (error) =>
       Effect.logWarning(error.message).pipe(Effect.as([] as ReadonlyArray<string>)),
     ),

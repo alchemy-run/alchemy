@@ -196,25 +196,27 @@ and
 
 ## Trust a local CA
 
-A provider whose local emulator serves TLS with its own certificate
-authority lists the CA's PEM file as `devTrust`:
+A provider adds to `alchemy dev`'s local runtimes through `localDev`. One
+whose local emulator serves TLS with its own certificate authority lists
+the CA's PEM file in `trust`:
 
 ```diff lang="typescript"
  export default Contributions.make({
    name: "emulator",
-+  devTrust: Contributions.lazy(
-+    () => import("./DevTrust.ts"),
-+    (module) => module.devTrust,
++  localDev: Contributions.lazy(
++    () => import("./LocalDev.ts"),
++    (module) => module.localDev,
 +  ),
  });
 ```
 
 ```typescript
-// src/DevTrust.ts
+// src/LocalDev.ts
+import type { LocalDev } from "alchemy/Contributions";
 import * as Effect from "effect/Effect";
 import { EMULATOR_CA_PATH } from "./Emulator.ts";
 
-export const devTrust = Effect.succeed([EMULATOR_CA_PATH]);
+export const localDev = Effect.succeed<LocalDev>({ trust: [EMULATOR_CA_PATH] });
 ```
 
 During `alchemy dev`, local Workers and `Command.Dev` processes trust the

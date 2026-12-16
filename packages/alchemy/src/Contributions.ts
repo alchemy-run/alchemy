@@ -61,17 +61,24 @@ export interface Contributions {
    */
   readonly testServices?: Lazy<TestServices>;
   /**
-   * PEM files of certificate authorities `alchemy dev` trusts, e.g. a local
-   * emulator's CA. Local Workers and the processes `Command.Dev` starts trust
-   * every provider's files together, plus the caller's `NODE_EXTRA_CA_CERTS`.
+   * What the provider adds to `alchemy dev`'s local runtimes (see
+   * {@link LocalDev}). Every provider's contributions are merged.
+   */
+  readonly localDev?: Lazy<Effect.Effect<LocalDev, never, FileSystem.FileSystem | Path.Path>>;
+}
+
+/** What a provider adds to `alchemy dev`'s local runtimes. */
+export interface LocalDev {
+  /**
+   * PEM files of certificate authorities to trust, e.g. a local emulator's
+   * CA. Local Workers and the processes `Command.Dev` starts trust every
+   * provider's files together, plus the caller's `NODE_EXTRA_CA_CERTS`.
    *
    * A file may not exist yet, since a provider can create its CA during the
    * first apply. It is read each time a Worker's runtime starts and each time
    * `Command.Dev` spawns a process.
    */
-  readonly devTrust?: Lazy<
-    Effect.Effect<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path>
-  >;
+  readonly trust?: ReadonlyArray<string>;
 }
 
 /**
@@ -597,17 +604,18 @@ export const load = Effect.fn("Contributions.load")(function* (cwd?: string) {
 });
 
 /**
- * The PEM files every provider contributes to `alchemy dev` (see
- * {@link Contributions.devTrust}), each listed once.
+ * Every provider's {@link Contributions.localDev}, merged: the trusted CA
+ * files of all of them, each listed once.
  */
-export const devTrust = Effect.fn("Contributions.devTrust")(function* () {
-  const files = new Set<string>();
+export const localDev = Effect.fn("Contributions.localDev")(function* () {
+  const trust = new Set<string>();
   for (const provider of yield* load()) {
-    if (provider.devTrust === undefined) continue;
-    const contribute = yield* resolve(provider, "devTrust", provider.devTrust);
-    for (const file of yield* contribute) files.add(file);
+    if (provider.localDev === undefined) continue;
+    const contribute = yield* resolve(provider, "localDev", provider.localDev);
+    const contributed = yield* contribute;
+    for (const file of contributed.trust ?? []) trust.add(file);
   }
-  return [...files];
+  return { trust: [...trust] } satisfies Required<LocalDev>;
 });
 
 /** Every provider's state stores, by `--backend` name, with their provider. */

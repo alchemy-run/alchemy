@@ -174,7 +174,7 @@ export const DEFAULT_CONTAINER_NAME = "alchemy-floci";
  * inside the container, so it changes whenever the container is recreated).
  * Home-anchored (not cwd-relative) so every process in a dev session — test
  * runner, RPC sidecars, workerd children — resolves the same file. The AWS
- * provider contributes it to `alchemy dev` as a trusted CA (`devTrust`), so
+ * provider contributes it to `alchemy dev` as a trusted CA (`localDev.trust`), so
  * local Workers and `Command.Dev` processes trust the emulator.
  */
 export const FLOCI_CA_PATH = path.join(os.homedir(), ".floci", "ca.pem");

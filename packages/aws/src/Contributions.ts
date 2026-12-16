@@ -42,8 +42,8 @@ export default Contributions.make({
     () => import("./Local/TestServices.ts"),
     (module) => module.testServices(),
   ),
-  devTrust: Contributions.lazy(
-    () => import("./Local/DevTrust.ts"),
-    (module) => module.devTrust,
+  localDev: Contributions.lazy(
+    () => import("./Local/LocalDev.ts"),
+    (module) => module.localDev,
   ),
 });
