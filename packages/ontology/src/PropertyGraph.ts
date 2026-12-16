@@ -186,7 +186,7 @@ export const Store = <Name extends string>(
             ).rows.push({ id });
             continue;
           }
-          const property = yield* kept(said(change.property));
+          const property = yield* change.property.pipe(said, kept);
           const edge = named(property.name);
           const subject = yield* checked(`a subject of ${property.name}`, change.subject);
           const functional = property.characteristics.includes("Functional");

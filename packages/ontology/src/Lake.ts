@@ -987,13 +987,13 @@ const over = Effect.fn(function* <Name extends string>(
         }),
         assert: (property, subject, value) =>
           value === undefined
-            ? Effect.fail(noValue(property))
+            ? property.pipe(noValue, Effect.fail)
             : Effect.flatMap(now, (at) => append(lake.stated(property, subject, value, at))),
         retract: (property, subject, value) =>
           Effect.flatMap(now, (at) => append(lake.retracted(property, subject, value, at))),
         declare: (cls, individual) =>
           compiled.declaredIn(cls) === undefined
-            ? Effect.fail(computed(cls))
+            ? cls.pipe(computed, Effect.fail)
             : Effect.flatMap(now, (at) => append(lake.declared(cls, individual, true, at))),
         undeclare: (cls, individual) =>
           Effect.flatMap(now, (at) => append(lake.declared(cls, individual, false, at))),
