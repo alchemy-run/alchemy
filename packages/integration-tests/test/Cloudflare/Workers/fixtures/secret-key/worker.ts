@@ -1,25 +1,17 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Output from "alchemy/Output";
+import { Random } from "alchemy/Random";
 import * as Effect from "effect/Effect";
+import { Base64, Base64Url } from "effect/encoding";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Redacted from "effect/Redacted";
-
-// Fixtures — generated once and checked in as constants (never generate key
-// material at test time).
-// 32 bytes 0x00..0x1f, base64-encoded (raw HMAC-SHA-256 key material).
-const RAW_HMAC_KEY_BASE64 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
-// The same 32 bytes as an HMAC JSON Web Key.
-const HMAC_JWK = {
-  kty: "oct",
-  k: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
-  alg: "HS256",
-};
 
 /**
  * Fixture worker for `SecretKey.local.test.ts`.
  *
  * Uses the `Cloudflare.Workers.SecretKey` capability to attach two
  * `secret_key` bindings carrying the same HMAC key material in different
- * formats — `raw` (Redacted, exercising the unwrap-at-bind path) and `jwk`
+ * formats derived from the same Random — `raw` (redacted) and `jwk`
  * (plain) — so a signature produced with one must verify with the other,
  * proving both format paths decode to the same CryptoKey.
  */
@@ -29,18 +21,22 @@ export default class SecretKeyWorker extends Cloudflare.Worker<SecretKeyWorker>(
     main: import.meta.url,
   },
   Effect.gen(function* () {
-    // Attaches the bindings to this Worker AND returns deferred accessors.
+    const secret = yield* Random("SecretKeySource");
     const rawKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY_RAW", {
       format: "raw",
       algorithm: { name: "HMAC", hash: "SHA-256" },
       usages: ["sign", "verify"],
-      keyBase64: Redacted.make(RAW_HMAC_KEY_BASE64),
+      keyBase64: secret.text.pipe(
+        Output.map((text) => Redacted.make(Base64.encode(Redacted.value(text)))),
+      ),
     });
     const jwkKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY_JWK", {
       format: "jwk",
       algorithm: { name: "HMAC", hash: "SHA-256" },
       usages: ["sign", "verify"],
-      keyJwk: HMAC_JWK,
+      keyJwk: secret.text.pipe(
+        Output.map((text) => ({ kty: "oct", k: Base64Url.encode(Redacted.value(text)) })),
+      ),
     });
     return {
       fetch: Effect.gen(function* () {
