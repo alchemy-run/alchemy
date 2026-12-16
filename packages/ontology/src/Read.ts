@@ -11,7 +11,7 @@
 import * as Effect from "effect/Effect";
 import { dual } from "effect/Function";
 import * as Schema from "effect/Schema";
-import { and, oneOf, or, value as hasValue } from "./Class.ts";
+import { and, oneOf, or, some, value as hasValue } from "./Class.ts";
 import { kindsOf } from "./Evaluate.ts";
 import {
   type ClassExpression,
@@ -24,6 +24,7 @@ import {
   termOf,
   toClass,
 } from "./Expression.ts";
+import { inverse } from "./Property.ts";
 import type { NotListable, StoreError } from "./Store.ts";
 import type { Ontology, StoreKey } from "./Vocabulary.ts";
 
@@ -106,18 +107,22 @@ export const has: {
   Effect.fn(function* <R>(self: ClassInput, individual: unknown, ontology: Ontology<string, R>) {
     const store = yield* ontology.Store;
     const expression = toClass(self);
-    yield* mayRead(ontology, expression, individual);
-    return yield* store.has(expression, individual);
+    const allowed = yield* readableOf(ontology, expression);
+    // One read says yes. A no is then told apart from what may not be read.
+    if (yield* store.has(and(expression, allowed), individual)) return true;
+    yield* readableAs(ontology, expression, allowed, individual);
+    return false;
   }),
 );
 
-const mayRead = Effect.fn(function* <R>(
+/** Fails with `NotReadable` unless the individual is among what the caller may read. */
+const readableAs = Effect.fn(function* <R>(
   ontology: Ontology<string, R>,
   expression: ClassExpression,
+  allowed: ClassExpression,
   individual: unknown,
 ) {
   const store = yield* ontology.Store;
-  const allowed = yield* readableOf(ontology, expression);
   if (!(yield* store.has(allowed, individual))) {
     return yield* NotReadable.make({
       kind: kindsOf(ontology, expression)
@@ -153,22 +158,29 @@ export const values: {
   ) {
     const self = termOf(given);
     const store = yield* ontology.Store;
-    yield* mayRead(ontology, domainOf(self), subject);
+    const domain = domainOf(self);
+    const mayReadSubject = yield* readableOf(ontology, domain);
+    if (isDataProperty(self)) {
+      // Data values are not individuals: only the subject is asked about, alongside the read.
+      const [found] = yield* Effect.all(
+        [store.values(self, subject), readableAs(ontology, domain, mayReadSubject, subject)],
+        { concurrency: 2 },
+      );
+      return found;
+    }
+    const range = rangeOf(self);
+    const allowed = yield* readableOf(ontology, range);
+    // One read: the values the caller may read, of this subject if they may read it.
+    const ofSubject = some(inverse(self), and(oneOf(subject), mayReadSubject));
+    const listed = yield* store
+      .members(and(ofSubject, allowed))
+      .pipe(Effect.catchTag("NotListable", () => Effect.succeed(undefined)));
+    if (listed !== undefined && listed.length > 0) return listed;
+    // Nothing came back: the subject has none the caller may read, or is not theirs to read.
+    yield* readableAs(ontology, domain, mayReadSubject, subject);
+    if (listed !== undefined) return listed;
     const found = yield* store.values(self, subject);
-    if (isDataProperty(self)) return found;
-    if (found.length === 0) return found;
-    const allowed = yield* readableOf(ontology, rangeOf(self));
-    // One read says which of the values may be read, however many there are.
-    const readable = yield* store.members(and(oneOf(...found), allowed)).pipe(
-      Effect.map((listed) => new Set(listed)),
-      Effect.catchTag("NotListable", () =>
-        Effect.map(
-          Effect.filter(found, (value) => store.has(allowed, value)),
-          (kept) => new Set(kept),
-        ),
-      ),
-    );
-    return found.filter((value) => readable.has(value));
+    return yield* Effect.filter(found, (value) => store.has(allowed, value));
   }),
 );
 
@@ -198,17 +210,26 @@ export const subjects: {
   ) {
     const self = termOf(given);
     const store = yield* ontology.Store;
-    if (!isDataProperty(self)) yield* mayRead(ontology, rangeOf(self), value);
     const allowed = yield* readableOf(ontology, domainOf(self));
-    // The rule is part of the one read, so the store never lists what is then left out.
-    return yield* store
-      .members(and(hasValue(self, value), allowed))
-      .pipe(
-        Effect.catchTag("NotListable", () =>
-          Effect.flatMap(store.subjects(self, value), (found) =>
-            Effect.filter(found, (subject) => store.has(allowed, subject)),
-          ),
-        ),
-      );
+    const fallback = Effect.flatMap(store.subjects(self, value), (found) =>
+      Effect.filter(found, (subject) => store.has(allowed, subject)),
+    );
+    if (isDataProperty(self)) {
+      // The rule is part of the one read, so the store never lists what is then left out.
+      return yield* store
+        .members(and(hasValue(self, value), allowed))
+        .pipe(Effect.catchTag("NotListable", () => fallback));
+    }
+    const range = rangeOf(self);
+    const mayReadValue = yield* readableOf(ontology, range);
+    // One read: the subjects the caller may read, with this value if they may read it.
+    const withValue = some(self, and(oneOf(value), mayReadValue));
+    const listed = yield* store
+      .members(and(withValue, allowed))
+      .pipe(Effect.catchTag("NotListable", () => Effect.succeed(undefined)));
+    if (listed !== undefined && listed.length > 0) return listed;
+    // Nothing came back: nothing the caller may read has it, or it is not theirs to read.
+    yield* readableAs(ontology, range, mayReadValue, value);
+    return listed ?? (yield* fallback);
   }),
 );

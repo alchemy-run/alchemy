@@ -145,6 +145,9 @@
       "path": "./packages/1password/tsconfig.json"
     },
     {
+      "path": "./packages/proton-pass/tsconfig.json"
+    },
+    {
       "path": "./packages/turso/tsconfig.json"
     },
     {
@@ -221,6 +224,9 @@
     },
     {
       "path": "./packages/aws/tsconfig.json"
+    },
+    {
+      "path": "./packages/aws/test/types/tsconfig.json"
     },
     {
       "path": "./packages/domain/tsconfig.json"

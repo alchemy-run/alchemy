@@ -115,7 +115,7 @@ const platform = Effect.gen(function* () {
     balancerDns: balancer.dnsName,
     handle: {
       domain: DOMAIN,
-      hostedZoneId: zone.id,
+      hostedZoneId: zone.hostedZoneId,
       vpcId: network.vpcId,
       subnetId: network.privateSubnetIds[0]!,
       clusterArn: cluster.clusterArn,
