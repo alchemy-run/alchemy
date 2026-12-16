@@ -17,7 +17,7 @@ import * as Stream from "effect/Stream";
 import { getCompatibility } from "./Compatibility.ts";
 import type { ModuleRule } from "./Sources/Prebuilt.ts";
 import { isPythonMain } from "./Sources/Python.ts";
-import { WorkerBundle, workerBundleOptions } from "./Sources/Rolldown.ts";
+import { WorkerBundle, type WorkerBundleOptions, workerBundleOptions } from "./Sources/Rolldown.ts";
 import type { Worker, WorkerProps } from "./Worker.ts";
 
 /** Plain data: what `stripEffects` and the sidecar's serialization keep. */
@@ -229,10 +229,9 @@ export const prepareLocalWorker: Effect.Effect<
   });
 
   const start = Effect.fn(function* (
-    id: string,
     fqn: string,
     instanceId: string,
-    props: WorkerProps,
+    options: WorkerBundleOptions,
     key: string,
     stack: { readonly name: string; readonly stage: string },
     slot: string,
@@ -241,11 +240,6 @@ export const prepareLocalWorker: Effect.Effect<
     const entry = path.join(out, ENTRY);
     const ready = yield* Deferred.make<void, Bundle.BundleError>();
     const bundler = yield* WorkerBundle.pipe(Effect.provide(context));
-    const build = {
-      ...props.build,
-      // `file` would take precedence over `entryFileNames`.
-      output: { ...props.build?.output, file: undefined, entryFileNames: ENTRY },
-    };
     const onEvent = Effect.fn(function* (event: Bundle.BundleWatchEvent) {
       if (event._tag === "Success") {
         yield* writeOutput(out, tmp, event.output);
@@ -266,47 +260,38 @@ export const prepareLocalWorker: Effect.Effect<
       }
       yield* Deferred.succeed(ready, undefined);
     });
-    const fiber = yield* bundler
-      .watch(
-        workerBundleOptions({
-          id,
-          props: { ...props, build },
-          compatibility: getCompatibility(props),
-          stack: { name: stack.name, stage: stack.stage },
-        }),
-      )
-      .pipe(
-        Stream.runForEach((event) =>
-          onEvent(event).pipe(
-            Effect.mapError((cause) =>
-              Bundle.BundleError.make({
-                message: `Failed to write the Worker bundle to ${out}`,
-                cause,
-              }),
-            ),
+    const fiber = yield* bundler.watch(options).pipe(
+      Stream.runForEach((event) =>
+        onEvent(event).pipe(
+          Effect.mapError((cause) =>
+            Bundle.BundleError.make({
+              message: `Failed to write the Worker bundle to ${out}`,
+              cause,
+            }),
           ),
         ),
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.void
-            : Deferred.failCause(ready, cause as Cause.Cause<Bundle.BundleError>).pipe(
-                Effect.andThen(Effect.logError(`Worker bundle watcher stopped`, cause)),
-              ),
-        ),
-        // A stopped watcher is never reused, and leaves no caller waiting.
-        Effect.ensuring(
-          Effect.suspend(() => {
-            if (prebuilds.get(slot)?.ready === ready) prebuilds.delete(slot);
-            return Deferred.fail(
-              ready,
-              Bundle.BundleError.make({ message: `Worker bundle watcher for ${fqn} stopped` }),
-            );
-          }),
-        ),
-        Effect.annotateLogs(LogAnnotation.fqn, fqn),
-        Effect.provide(context),
-        Effect.forkIn(scope),
-      );
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Deferred.failCause(ready, cause as Cause.Cause<Bundle.BundleError>).pipe(
+              Effect.andThen(Effect.logError(`Worker bundle watcher stopped`, cause)),
+            ),
+      ),
+      // A stopped watcher is never reused, and leaves no caller waiting.
+      Effect.ensuring(
+        Effect.suspend(() => {
+          if (prebuilds.get(slot)?.ready === ready) prebuilds.delete(slot);
+          return Deferred.fail(
+            ready,
+            Bundle.BundleError.make({ message: `Worker bundle watcher for ${fqn} stopped` }),
+          );
+        }),
+      ),
+      Effect.annotateLogs(LogAnnotation.fqn, fqn),
+      Effect.provide(context),
+      Effect.forkIn(scope),
+    );
     return { key, instanceId, ready, fiber } satisfies Prebuild;
   });
 
@@ -335,16 +320,22 @@ export const prepareLocalWorker: Effect.Effect<
       // those, and reconcile prepares again once they resolve.
       if (!needsPrebuild(props) || !isResolved(stripEffects(props))) return news;
       const { stack, slot } = yield* slotOf(fqn);
-      const key = JSON.stringify(
-        fingerprint({
-          main: props.main,
-          build: props.build,
-          rules: props.rules,
-          compatibility: getCompatibility(props),
-          isExternal: props.isExternal,
-          exports: props.exports,
-        }),
-      );
+      const options = workerBundleOptions({
+        id,
+        props: {
+          ...props,
+          build: {
+            ...props.build,
+            // `file` would take precedence over `entryFileNames`.
+            output: { ...props.build?.output, file: undefined, entryFileNames: ENTRY },
+          },
+        },
+        compatibility: getCompatibility(props),
+        stack: { name: stack.name, stage: stack.stage },
+      });
+      // The options the watcher bundles with, so any change to them starts
+      // a new one.
+      const key = JSON.stringify(fingerprint(options));
       // Uninterruptible: a watcher forked but never registered would keep
       // writing the directory unowned.
       const prebuild = yield* Semaphore.withPermits(
@@ -357,7 +348,7 @@ export const prepareLocalWorker: Effect.Effect<
             existing.instanceId = instanceId;
             return existing;
           }
-          const prebuild = yield* start(id, fqn, instanceId, props, key, stack, slot);
+          const prebuild = yield* start(fqn, instanceId, options, key, stack, slot);
           prebuilds.set(slot, prebuild);
           // Only once its successor is registered, so a plan waiting on it
           // follows the successor instead.

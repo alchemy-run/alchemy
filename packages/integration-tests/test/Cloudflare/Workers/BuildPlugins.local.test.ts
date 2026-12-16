@@ -226,11 +226,12 @@ test.provider(
         fs.writeFileString(path.join(dir, name), content);
       yield* write(
         "worker.mjs",
-        `import query from "./query.graphql";\nimport { platform } from "./platform.mjs";\nexport default { fetch: () => new Response(platform() + ":" + query) };\n`,
+        `import query from "./query.graphql";\nimport notes from "./notes.md?raw";\nimport { platform } from "./platform.mjs";\nexport default { fetch: () => new Response(platform() + ":" + query + ":" + notes) };\n`,
       );
       yield* write("platform.mjs", `export const platform = () => "node";\n`);
       yield* write("platform.worker.mjs", `export const platform = () => "worker-v1";\n`);
       yield* write("query.graphql", "{ one }\n");
+      yield* write("notes.md", "n1");
 
       // A fresh set of plugin objects per plan, as a reloaded stack file makes.
       const program = () =>
@@ -239,22 +240,28 @@ test.provider(
           build: { input: { plugins: [swap("platform.mjs", "platform.worker.mjs"), graphql()] } },
         });
       const worker = yield* stack.deploy(program());
-      expect(yield* expectBody(worker.url!, "worker-v1:{ one }")).toBe("worker-v1:{ one }");
+      expect(yield* expectBody(worker.url!, "worker-v1:{ one }:n1")).toBe("worker-v1:{ one }:n1");
 
       // A file only the plugin's `load` reads.
       yield* write("query.graphql", "{ two }\n");
-      expect(yield* expectBody(worker.url!, "worker-v1:{ two }")).toBe("worker-v1:{ two }");
+      expect(yield* expectBody(worker.url!, "worker-v1:{ two }:n1")).toBe("worker-v1:{ two }:n1");
       // The file the plugin swaps in, which nothing imports by name.
       yield* write("platform.worker.mjs", `export const platform = () => "worker-v2";\n`);
-      expect(yield* expectBody(worker.url!, "worker-v2:{ two }")).toBe("worker-v2:{ two }");
+      expect(yield* expectBody(worker.url!, "worker-v2:{ two }:n1")).toBe("worker-v2:{ two }:n1");
+
+      // A file loaded through a `?raw` query, which its module id carries.
+      yield* write("notes.md", "n2");
+      expect(yield* expectBody(worker.url!, "worker-v2:{ two }:n2")).toBe("worker-v2:{ two }:n2");
 
       // New but equivalent plugin objects restart the watcher, and plan as
       // a noop that keeps serving the latest files.
       expect(actionOf(yield* stack.plan(program()), "EditedPluginWorker")).toBe("noop");
       const again = yield* stack.deploy(program());
-      expect(yield* expectBody(again.url!, "worker-v2:{ two }")).toBe("worker-v2:{ two }");
+      expect(yield* expectBody(again.url!, "worker-v2:{ two }:n2")).toBe("worker-v2:{ two }:n2");
       yield* write("query.graphql", "{ three }\n");
-      expect(yield* expectBody(again.url!, "worker-v2:{ three }")).toBe("worker-v2:{ three }");
+      expect(yield* expectBody(again.url!, "worker-v2:{ three }:n2")).toBe(
+        "worker-v2:{ three }:n2",
+      );
       yield* stack.destroy();
     }).pipe(Effect.scoped, logLevel),
   { tags, timeout: 120_000 },

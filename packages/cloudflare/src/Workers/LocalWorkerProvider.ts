@@ -140,7 +140,6 @@ export const LocalWorkerProvider = () =>
       const storageDirectory = yield* localStorageDirectory;
       const fs = yield* PlatformFileSystem.FileSystem;
       const path = yield* Path.Path;
-      const fileSystem = yield* PlatformFileSystem.FileSystem;
       const localRuntimeState = yield* LocalRuntimeState;
       const workerProxy = yield* WorkerProxy.WorkerProxy;
       const edge = yield* LocalEdge;
@@ -1692,7 +1691,7 @@ export const LocalWorkerProvider = () =>
           const callingStack = Option.getOrElse(yield* Effect.serviceOption(Stack), () => stack);
           yield* removePrebuilt(dotAlchemy, callingStack, fqn).pipe(
             Effect.provideService(Path.Path, path),
-            Effect.provideService(PlatformFileSystem.FileSystem, fileSystem),
+            Effect.provideService(PlatformFileSystem.FileSystem, fs),
           );
         }),
       } satisfies LocalProvider.LocalProviderSpec<
