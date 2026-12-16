@@ -459,7 +459,7 @@ test.provider(
       );
       expect(ticks.length).toBeGreaterThanOrEqual(2);
       expect(ticks.every((row) => row.body === "tick")).toBe(true);
-      // The job `weekly` has not run. The backend read `0 9 * * MON` as
+      // The job `weekly` has not run. The backend read `0 9 * * 1` as
       // Monday at 09:00 UTC: the dashboard's query gives the next time.
       expect(yield* listed(backend, "weekly")).toEqual([]);
       const answer = yield* adminQuery(backend, "_system/frontend/listCronJobs");

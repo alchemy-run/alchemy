@@ -49,16 +49,6 @@ export const cronJob = <F extends FunctionDeclaration<"mutation" | "action">>(
   ...args: CronJobArgs<F>
 ): CronJob<F["path"]> => ({ name, schedule, function: fn, args: args[0] ?? {} });
 
-const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-
-const cronField = (values: ReadonlySet<number>, show: (value: number) => string = String) =>
-  values.size === 0
-    ? "*"
-    : [...values]
-        .toSorted((a, b) => a - b)
-        .map(show)
-        .join(",");
-
 /**
  * The cron expression of Convex for `cron`: minute, hour, day of the month,
  * month, day of the week. Throws for what Convex cannot run.
@@ -83,14 +73,7 @@ const convexCronExpression = (name: string, cron: Cron.Cron): string => {
       "limits both the day of the month and the day of the week. Cron parsers do not agree on what that means. Limit one of them.",
     );
   }
-  return [
-    cronField(cron.minutes),
-    cronField(cron.hours),
-    cronField(cron.days),
-    cronField(cron.months),
-    // By name: parsers do not agree on the number of Sunday.
-    cronField(cron.weekdays, (day) => WEEKDAYS[day] ?? String(day)),
-  ].join(" ");
+  return Cron.format(cron);
 };
 
 /** An interval as `crons.interval` of Convex takes it. */

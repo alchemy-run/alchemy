@@ -41,7 +41,7 @@ import type { ServedHttp } from "./Http.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { byPackageName } from "./internal/bundle/externalPackages.ts";
-import { readProjectConfig } from "./internal/bundle/projectConfig.ts";
+import { type BuildOptions, readProjectConfig } from "./internal/bundle/projectConfig.ts";
 import { buildPushRequest, type PushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import {
@@ -55,12 +55,7 @@ import {
   resolveEnv,
   writeEnv,
 } from "./internal/env.ts";
-import {
-  type AppSpec,
-  type BundlerOptions,
-  describeModules,
-  type NodeOptions,
-} from "./internal/layers/modules.ts";
+import { type AppSpec, describeModules } from "./internal/layers/modules.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
 import { runPush } from "./internal/runPush.ts";
@@ -641,9 +636,9 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
    * The `node` object of `convex.json`, for an app without a `convex/`
    * folder. Convex installs the external packages imported by Node actions.
    */
-  node?: NodeOptions;
+  node?: BuildOptions["node"];
   /** The `bundler` object of `convex.json`, for an app without a `convex/` folder. */
-  bundler?: BundlerOptions;
+  bundler?: BuildOptions["bundler"];
 };
 
 /** Build shared Layers once. Only the explicit list determines what Convex exports. */

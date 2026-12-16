@@ -356,9 +356,6 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         const plain = yield* project({});
         expect(yield* readProjectConfig(plain)).toEqual({
           functions: "convex/",
-          externalPackages: [],
-          nodeVersion: undefined,
-          includeSourcesContent: false,
         });
         const reactScripts = yield* project({
           "package.json": `{"devDependencies":{"react-scripts":"5.0.1","convex":"^1.51.2"}}`,
@@ -373,9 +370,8 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         });
         expect(yield* readProjectConfig(configured)).toEqual({
           functions: "backend/fns/",
-          externalPackages: ["*"],
-          nodeVersion: "22",
-          includeSourcesContent: true,
+          node: { externalPackages: ["*"], nodeVersion: "22" },
+          bundler: { includeSourcesContent: true },
         });
         const invalid: ReadonlyArray<Record<string, string>> = [
           { "convex.json": `{"functions": 5}` },
@@ -451,9 +447,9 @@ layer(PlatformServices)("convex bundle rules", (it) => {
     () =>
       Effect.gen(function* () {
         const set = yield* project({ "convex.json": `{"node":{"defaultMemoryMb":1024}}` });
-        expect((yield* readProjectConfig(set)).nodeDefaultMemoryMb).toBe(1024);
+        expect((yield* readProjectConfig(set)).node?.defaultMemoryMb).toBe(1024);
         const unset = yield* project({ "convex.json": `{"node":{}}` });
-        expect((yield* readProjectConfig(unset)).nodeDefaultMemoryMb).toBeUndefined();
+        expect((yield* readProjectConfig(unset)).node?.defaultMemoryMb).toBeUndefined();
         for (const value of [`"1024"`, `512.5`, `null`]) {
           const wrong = yield* project({ "convex.json": `{"node":{"defaultMemoryMb":${value}}}` });
           expect((yield* readProjectConfig(wrong).pipe(Effect.flip))._tag).toBe(

@@ -15,7 +15,7 @@ import {
   externalPackageVersions,
   findExternalPackages,
 } from "./externalPackages.ts";
-import { readProjectConfig, type ProjectConfig } from "./projectConfig.ts";
+import { DEFAULT_FUNCTIONS, readProjectConfig } from "./projectConfig.ts";
 import { resolveConvexPackage } from "./toolchain.ts";
 
 export type PushRequest = Effect.Success<ReturnType<typeof buildPushRequest>>;
@@ -39,16 +39,12 @@ export const buildPushRequest = Effect.fn(function* (
   // Virtual entries need a working directory for esbuild's output paths only.
   const rootDir = spec ? initialCwd : yield* fs.realPath(path.resolve(initialCwd, input.appDir));
   const { version } = yield* resolveConvexPackage(spec ? import.meta.dirname : rootDir);
-  const config: ProjectConfig =
+  const config =
     spec === undefined
       ? yield* readProjectConfig(rootDir)
-      : {
-          functions: "convex/",
-          nodeVersion: spec.node?.nodeVersion,
-          nodeDefaultMemoryMb: spec.node?.defaultMemoryMb,
-          includeSourcesContent: spec.bundler?.includeSourcesContent ?? false,
-          externalPackages: spec.node?.externalPackages ?? [],
-        };
+      : { functions: DEFAULT_FUNCTIONS, node: spec.node, bundler: spec.bundler };
+  const { externalPackages = [], nodeVersion, defaultMemoryMb } = config.node ?? {};
+  const sourcesContent = config.bundler?.includeSourcesContent ?? false;
   const functionsDir = path.resolve(rootDir, config.functions);
   const pending = new Map<string, ReadonlyArray<Entry> | string>();
   let entries: ReadonlyArray<Entry>;
@@ -72,7 +68,7 @@ export const buildPushRequest = Effect.fn(function* (
           .filter((m) => m.node)
           .flatMap((m) => m.functions.map((fn) => path.dirname(fn.main)))
       : rootDir,
-    config.externalPackages,
+    externalPackages,
   );
   const imported = new Set<string>();
 
@@ -129,13 +125,13 @@ export const buildPushRequest = Effect.fn(function* (
       ...options,
       environment: "isolate",
       entries: functions.filter((m) => !m.node),
-      sourcesContent: config.includeSourcesContent,
+      sourcesContent,
     });
     const node = yield* bundle({
       ...options,
       environment: "node",
       entries: functions.filter((m) => m.node),
-      sourcesContent: config.includeSourcesContent,
+      sourcesContent,
       externals: { allowed, imported },
     });
     return {
@@ -173,10 +169,8 @@ export const buildPushRequest = Effect.fn(function* (
     appDefinition: { ...app, changedModules, unchangedModuleHashes: [], udfServerVersion },
     componentDefinitions,
     nodeDependencies,
-    ...(config.nodeVersion === undefined ? {} : { nodeVersion: config.nodeVersion }),
-    ...(config.nodeDefaultMemoryMb === undefined
-      ? {}
-      : { nodeDefaultMemoryMb: config.nodeDefaultMemoryMb }),
+    ...(nodeVersion === undefined ? {} : { nodeVersion }),
+    ...(defaultMemoryMb === undefined ? {} : { nodeDefaultMemoryMb: defaultMemoryMb }),
     forCodegen: false,
   } satisfies Omit<StartPushRequest, "adminKey">;
 });

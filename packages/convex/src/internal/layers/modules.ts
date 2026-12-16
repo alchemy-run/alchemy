@@ -8,13 +8,14 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import type { AnyComponent } from "../../Component.ts";
-import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
+import type { AnyComponent, LocalComponentProps } from "../../Component.ts";
+import { type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionDeclaration, FunctionKind } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
 import { FunctionSource, type ServedFunction } from "../../Serve.ts";
 import { schema as schemaOf, type Table } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
+import type { BuildOptions } from "../bundle/projectConfig.ts";
 import { type GlueModule, IDENTIFIER, isModuleName, RESERVED_MODULES, splitPath } from "./glue.ts";
 
 /** An exported implementation and the declaration it serves. */
@@ -38,26 +39,6 @@ export interface HttpSpec {
   readonly main: string;
   /** The export of `main` that holds the router. */
   readonly name: string;
-}
-
-/** `node` of `Convex.Functions`: the `node` object of Convex's `convex.json`. */
-export interface NodeOptions {
-  /** The Node.js version of the app's Node.js actions, such as `"22"`. */
-  readonly nodeVersion?: string;
-  /** The memory of a Node.js action, in megabytes. */
-  readonly defaultMemoryMb?: number;
-  /**
-   * The packages that the bundle of a Node.js module leaves out, by name.
-   * Convex installs them on the deployment. `"*"` stands for every
-   * eligible dependency of the packages declaring Node.js actions.
-   */
-  readonly externalPackages?: ReadonlyArray<string>;
-}
-
-/** `bundler` of `Convex.Functions`: the `bundler` object of Convex's `convex.json`. */
-export interface BundlerOptions {
-  /** Whether the source maps hold the source text. */
-  readonly includeSourcesContent?: boolean;
 }
 
 /**
@@ -101,29 +82,21 @@ export const isLocalSpec = (component: ComponentSpec): component is LocalCompone
 export const localDefinitionPath = (name: string) => `../components/${name}`;
 
 /** What a deploy learns about the app. Plain data, so it can be a resource prop. */
-export interface AppSpec extends PartSpec {
+export interface AppSpec extends PartSpec, BuildOptions {
   readonly http?: HttpSpec;
   readonly auth?: AuthConfig;
   readonly components?: ReadonlyArray<ComponentSpec>;
-  readonly node?: NodeOptions;
-  readonly bundler?: BundlerOptions;
 }
 
 /** The functions, tables and jobs of the app or a local component. */
-export interface PartInput {
-  readonly functions: ReadonlyArray<ServedFunction>;
-  readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
-  readonly crons?: ReadonlyArray<CronJob> | undefined;
-}
+type PartInput = LocalComponentProps<ReadonlyArray<ServedFunction>>;
 
 /** The app as `Convex.Functions` gets it. */
-export interface AppInput extends PartInput {
+export interface AppInput extends PartInput, BuildOptions {
   readonly http?: ServedHttp | undefined;
   /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
   readonly auth?: unknown;
   readonly components?: ReadonlyArray<AnyComponent> | undefined;
-  readonly node?: NodeOptions | undefined;
-  readonly bundler?: BundlerOptions | undefined;
 }
 
 /**

@@ -457,7 +457,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
               name: "weekly",
               path: "messages:add",
               args: { channel: "weekly", body: "monday" },
-              schedule: { type: "cron", cron: "0 9 * * MON" },
+              schedule: { type: "cron", cron: "0 9 * * 1" },
             },
           ],
         });

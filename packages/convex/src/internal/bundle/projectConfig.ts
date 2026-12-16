@@ -7,28 +7,23 @@ import * as Schema from "effect/Schema";
 import { InvalidConvexProject } from "./errors.ts";
 import { readAppPackageJson } from "./externalPackages.ts";
 
-/** The `convex.json` options that change the push request. */
-export interface ProjectConfig {
-  /** The functions folder as written in `convex.json`. The request carries it unchanged. */
-  readonly functions: string;
-  readonly externalPackages: ReadonlyArray<string>;
-  readonly nodeVersion: string | undefined;
-  /** `node.defaultMemoryMb`. */
-  readonly nodeDefaultMemoryMb: number | undefined;
-  readonly includeSourcesContent: boolean;
-}
-
-const DEFAULT_FUNCTIONS = "convex/";
+export const DEFAULT_FUNCTIONS = "convex/";
 
 // The keys that the builder reads are the fields below. The key lists are the
 // ones of the CLI's config schema, from convex 1.48.0 to 1.51.1.
 const NODE_FIELDS = {
+  /** Node dependencies to install separately. "*" selects every eligible package. */
   externalPackages: Schema.String.pipe(Schema.Array, Schema.optional),
+  /** The version of Node.js for actions, such as "22". */
   nodeVersion: Schema.optional(Schema.String),
+  /** The memory of a Node.js action, in megabytes. */
   defaultMemoryMb: Schema.optional(Schema.Int),
 };
 
-const BUNDLER_FIELDS = { includeSourcesContent: Schema.optional(Schema.Boolean) };
+const BUNDLER_FIELDS = {
+  /** Include source text in source maps. */
+  includeSourcesContent: Schema.optional(Schema.Boolean),
+};
 
 const FIELDS = {
   functions: Schema.optional(Schema.String),
@@ -37,6 +32,9 @@ const FIELDS = {
 };
 
 const ConvexJson = Schema.Struct(FIELDS);
+
+/** Options shared by convex.json and declared apps. */
+export type BuildOptions = Pick<typeof ConvexJson.Type, "node" | "bundler">;
 
 const SECTION_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
   node: Object.keys(NODE_FIELDS),
@@ -87,10 +85,7 @@ export const unknownConfigKeys = (
 
 const Json = Schema.fromJsonString(Schema.Unknown);
 
-/**
- * Reads `convex.json` in `appDir`, with the CLI's defaults when the file or an
- * option is absent.
- */
+/** Read `convex.json` and apply the CLI's default functions folder. */
 export const readProjectConfig = Effect.fn(function* (appDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -111,14 +106,7 @@ export const readProjectConfig = Effect.fn(function* (appDir: string) {
   if (!(yield* fs.exists(configPath))) {
     // create-react-app refuses imports from outside `src/`.
     const createReactApp = "react-scripts" in dependencies;
-    const config: ProjectConfig = {
-      functions: createReactApp ? `src/${DEFAULT_FUNCTIONS}` : DEFAULT_FUNCTIONS,
-      externalPackages: [],
-      nodeVersion: undefined,
-      nodeDefaultMemoryMb: undefined,
-      includeSourcesContent: false,
-    };
-    return config;
+    return { functions: createReactApp ? `src/${DEFAULT_FUNCTIONS}` : DEFAULT_FUNCTIONS };
   }
 
   const wrongPath = path.join(appDir, "src", "convex.json");
@@ -149,12 +137,5 @@ export const readProjectConfig = Effect.fn(function* (appDir: string) {
       `${configPath} has \`authKit\`, which this push does not act on: it sets up no WorkOS AuthKit environment and none of its variables on the deployment. Set those variables by other means.`,
     );
   }
-  const config: ProjectConfig = {
-    functions: json.functions ?? DEFAULT_FUNCTIONS,
-    externalPackages: json.node?.externalPackages ?? [],
-    nodeVersion: json.node?.nodeVersion,
-    nodeDefaultMemoryMb: json.node?.defaultMemoryMb,
-    includeSourcesContent: json.bundler?.includeSourcesContent ?? false,
-  };
-  return config;
+  return { ...json, functions: json.functions ?? DEFAULT_FUNCTIONS };
 });
