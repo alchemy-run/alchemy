@@ -12,7 +12,7 @@ import { WorkflowEngine } from "effect/workflow";
 import type * as Aggregate from "./Aggregate.ts";
 import { AlreadyCancelled, AlreadyExecuted, NotScheduled } from "./Aggregate.ts";
 import * as Backfill from "./Backfill.ts";
-import { type Routed, targetId } from "./CatchUp.ts";
+import { type Routed, routeLive, targetId } from "./CatchUp.ts";
 import * as InMemoryWorkflows from "./InMemoryWorkflows.ts";
 import { memoryKeys } from "./KeyStore.ts";
 import {
@@ -193,19 +193,34 @@ export const make = (
   // Deferred resumes its waiters inline, so waking them at once would run
   // `quiet` in the middle of the run that changed, before it forks the rest
   // of its fibers (the other calls of an `Effect.forEach`).
-  let changed = Deferred.makeUnsafe<void>();
-  const notifier = new Scheduler.MixedScheduler().makeDispatcher();
+  let changed: Deferred.Deferred<void> | undefined;
+  let waiters = 0;
+  let notifier: Scheduler.SchedulerDispatcher | undefined;
   let notifying = false;
   const notify = () => {
-    if (notifying) return;
+    if (waiters === 0 || notifying) return;
     notifying = true;
+    notifier ??= new Scheduler.MixedScheduler().makeDispatcher();
     notifier.scheduleTask(() => {
       notifying = false;
       const was = changed;
-      changed = Deferred.makeUnsafe<void>();
-      Deferred.doneUnsafe(was, Effect.void);
+      if (was !== undefined) {
+        changed = undefined;
+        Deferred.doneUnsafe(was, Effect.void);
+      }
     }, 0);
   };
+  const awaitChange: Effect.Effect<void> = Effect.suspend(() => {
+    const d = (changed ??= Deferred.makeUnsafe<void>());
+    waiters++;
+    return Deferred.await(d).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          waiters--;
+        }),
+      ),
+    );
+  });
   // This platform's runs, so a run of another platform never counts here.
   const runs = new WeakSet<Run>();
   /** Count `effect` as a run from now until it ends; its waits count once for it. */
@@ -282,7 +297,7 @@ export const make = (
           monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
           monotonicTimeNanos: clock.monotonicTimeNanos,
           sleep: (duration) =>
-            Effect.suspend(() => Effect.raceFirst(clock.sleep(duration), Deferred.await(changed))),
+            Effect.suspend(() => Effect.raceFirst(clock.sleep(duration), awaitChange)),
         }),
       ),
     );
@@ -371,7 +386,7 @@ export const make = (
   /** Wait until every forked run is finished or waiting. */
   const quiet: Effect.Effect<void> = Effect.suspend(function wait(): Effect.Effect<void> {
     if (running === waitingRuns) return Effect.void;
-    return Deferred.await(changed).pipe(Effect.flatMap(wait));
+    return awaitChange.pipe(Effect.flatMap(wait));
   });
   const failures: Array<unknown> = [];
   const deaths: Array<{ saga: string; executionId: string; defect: unknown }> = [];
@@ -380,18 +395,24 @@ export const make = (
   const timers = new Map<string, Timer>();
   /** Fire every timer that is due on the platform's clock; each removes itself. */
   const fireDue: Effect.Effect<void> = Effect.suspend(() => {
-    const due = [...timers.values()].filter((timer) => timer.at <= now());
-    return Effect.forEach(due, (timer) => timer.fire, { discard: true });
+    if (timers.size === 0) return Effect.void;
+    const current = now();
+    let due: Array<Timer> | undefined;
+    for (const timer of timers.values()) {
+      if (timer.at <= current) (due ??= []).push(timer);
+    }
+    return due === undefined
+      ? Effect.void
+      : Effect.forEach(due, (timer) => timer.fire, { discard: true });
   });
 
-  const deliverAll: Effect.Effect<void> = Effect.suspend(function loop(): Effect.Effect<void> {
-    const next = pending.shift();
-    if (!next) {
-      draining = false;
-      return Effect.void;
+  const deliverAll: Effect.Effect<void> = Effect.gen(function* () {
+    while (pending.length > 0) {
+      draining = true;
+      const next = pending.shift()!;
+      yield* next.run;
     }
-    draining = true;
-    return next.run.pipe(Effect.flatMap(loop));
+    draining = false;
   });
 
   /**
@@ -402,51 +423,52 @@ export const make = (
    */
   const startNext: Effect.Effect<string | undefined> = Effect.suspend(() => {
     if (pending.length === 0) return Effect.succeed(undefined);
-    const ready: Array<number> = [];
-    const seen = new Set<string>();
-    for (const [i, work] of pending.entries()) {
-      if (work.lane === undefined) break;
-      if (seen.has(work.lane)) continue;
-      seen.add(work.lane);
-      ready.push(i);
+    let pick = 0;
+    if (pending.length > 1 && options.choose !== undefined && pending[0]!.lane !== undefined) {
+      const ready: Array<number> = [];
+      const seen = new Set<string>();
+      for (let i = 0; i < pending.length; i++) {
+        const work = pending[i]!;
+        if (work.lane === undefined) break;
+        if (seen.has(work.lane)) continue;
+        seen.add(work.lane);
+        ready.push(i);
+      }
+      if (ready.length > 1) {
+        const labels: Array<string> = [];
+        for (let i = 0; i < ready.length; i++) labels.push(pending[ready[i]!]!.label);
+        pick = ready[options.choose(labels)] ?? 0;
+      }
     }
-    const choice =
-      ready.length > 1 && options.choose ? options.choose(ready.map((i) => pending[i]!.label)) : 0;
-    const [work] = pending.splice(ready[choice] ?? 0, 1);
-    return work!.run.pipe(Effect.as(work!.label));
+    const work = pick === 0 ? pending.shift()! : pending.splice(pick, 1)[0]!;
+    return work.run.pipe(Effect.as(work.label));
   });
 
   /** One item at a time, each until every run it started is finished or waiting. */
-  const drainManual: Effect.Effect<void> = Effect.suspend(function loop(): Effect.Effect<void> {
-    return quiet.pipe(
-      Effect.andThen(fireDue),
-      Effect.andThen(quiet),
-      Effect.andThen(
-        Effect.suspend(() => {
-          const from = commits.length;
-          return startNext.pipe(
-            Effect.flatMap((label) =>
-              label === undefined
-                ? Effect.void
-                : quiet.pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        options.ran?.(
-                          label,
-                          commits.slice(from).map(({ aggregate, id }) => `${aggregate}/${id}`),
-                        );
-                        // An item that ran is a change too: a run polling for what it did
-                        // (a view key applying, or settling a rewrite) looks again now.
-                        notify();
-                      }),
-                    ),
-                    Effect.andThen(loop()),
-                  ),
-            ),
-          );
-        }),
-      ),
-    );
+  const drainManual: Effect.Effect<void> = Effect.gen(function* () {
+    for (;;) {
+      if (running !== waitingRuns) yield* quiet;
+      if (timers.size > 0) {
+        yield* fireDue;
+        if (running !== waitingRuns) yield* quiet;
+      }
+      if (pending.length === 0) return;
+      const from = commits.length;
+      const label = yield* startNext;
+      if (label === undefined) return;
+      if (running !== waitingRuns) yield* quiet;
+      if (options.ran !== undefined) {
+        const wrote: Array<string> = [];
+        for (let i = from; i < commits.length; i++) {
+          const c = commits[i]!;
+          wrote.push(`${c.aggregate}/${c.id}`);
+        }
+        options.ran(label, wrote);
+      }
+      // An item that ran is a change too: a run polling for what it did
+      // (a view key applying, or settling a rewrite) looks again now.
+      notify();
+    }
   });
 
   const drain: Effect.Effect<void> = options.manual
@@ -455,8 +477,9 @@ export const make = (
 
   const enqueueWork = (work: ReadonlyArray<Work>) =>
     Effect.suspend(() => {
-      pending.push(...work);
-      if (options.manual || draining || pending.length === 0) return Effect.void;
+      if (work.length === 0) return Effect.void;
+      for (let i = 0; i < work.length; i++) pending.push(work[i]!);
+      if (options.manual || draining) return Effect.void;
       draining = true;
       return Effect.forkDetach(drain).pipe(Effect.asVoid);
     });
@@ -464,18 +487,26 @@ export const make = (
   const enqueue = (
     deliveries: ReadonlyArray<Delivery>,
     deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
-  ) =>
-    enqueueWork(
-      deliveries.map((delivery) => ({
+  ) => {
+    if (deliveries.length === 0) return Effect.void;
+    const manual = options.manual === true;
+    const work: Array<Work> = [];
+    for (let i = 0; i < deliveries.length; i++) {
+      const delivery = deliveries[i]!;
+      work.push({
         run: deliver([delivery]),
-        label: `${delivery.target.kind} ${delivery.target.name} ← ${delivery.tag} (${delivery.source}#${delivery.seq})`,
+        label: manual
+          ? `${delivery.target.kind} ${delivery.target.name} ← ${delivery.tag} (${delivery.source}#${delivery.seq})`
+          : "",
         // Only policies write; views and projections keep their queue order.
         lane:
-          delivery.target.kind === "policy"
+          manual && delivery.target.kind === "policy"
             ? `${delivery.source}→${delivery.target.name}`
             : undefined,
-      })),
-    );
+      });
+    }
+    return enqueueWork(work);
+  };
 
   /**
    * Fire `fire` at `at` while it is still the timer under `key` (not
@@ -766,15 +797,80 @@ export const make = (
       relay: { run: (name, run, items) => Effect.suspend(() => relay.run(name, run, items)) },
       run: {
         begin: (target, plan) => Effect.suspend(() => run(target).begin(target, plan)),
-        phase: (target) => Effect.suspend(() => run(target).phase(target)),
-        whenReady: (target, key) => Effect.suspend(() => run(target).whenReady(target, key)),
+        phase: (target) =>
+          fastComplete.has(target)
+            ? Effect.succeed("complete" as const)
+            : pendingFast.has(target)
+              ? Effect.succeed("discover" as const)
+              : Effect.suspend(() => run(target).phase(target)),
+        whenReady: (target, key) =>
+          fastComplete.has(target)
+            ? Effect.succeed("complete" as const)
+            : Effect.suspend(() => run(target).whenReady(target, key)),
         progress: (target) => Effect.suspend(() => run(target).progress(target)),
       },
     };
     const relay = Backfill.makeRelay(net);
-    /** List an instance in the directory; its first commit waits for it. */
-    const register = (ref: Backfill.SourceRef) =>
-      node(Backfill.leafOf(ref)).register(Backfill.leafOf(ref), ref);
+    // Targets whose backfill started when no instances existed yet: already complete,
+    // keeping their plan so a later redeploy with a different plan still fails.
+    const fastComplete = new Map<string, Backfill.Plan>();
+    // In manual mode, empty-platform backfills stay pending until the first `drain`
+    // so callers checking `history(target)` before draining still see `complete: false`,
+    // and commits made before the first `drain` trigger the real backfill path.
+    const pendingFast = new Map<string, Backfill.Plan>();
+    let hasRegistered = false;
+    let directoryActive = false;
+    const registeredKeys = new Set<string>();
+    const pendingRegistrations: Array<Backfill.SourceRef> = [];
+    /** List an instance in the directory; materialized into nodes only if a backfill runs. */
+    const register = (ref: Backfill.SourceRef): Effect.Effect<void> => {
+      hasRegistered = true;
+      if (directoryActive) {
+        return node(Backfill.leafOf(ref)).register(Backfill.leafOf(ref), ref);
+      }
+      const key = `${ref.source}/${ref.id}#${ref.generation ?? 0}`;
+      if (!registeredKeys.has(key)) {
+        registeredKeys.add(key);
+        pendingRegistrations.push(ref);
+      }
+      return Effect.void;
+    };
+    const flushRegistrations: Effect.Effect<void> = Effect.suspend(() => {
+      if (directoryActive) return Effect.void;
+      directoryActive = true;
+      if (pendingRegistrations.length === 0) return Effect.void;
+      const refs = pendingRegistrations.splice(0, pendingRegistrations.length);
+      return Effect.forEach(
+        refs,
+        (ref) => node(Backfill.leafOf(ref)).register(Backfill.leafOf(ref), ref),
+        { discard: true },
+      );
+    });
+    /** Route a commit live, instantiating the source role only when a target lags. */
+    const routeLiveCommit = (
+      sourceOf: () => Backfill.Source,
+      targets: ReadonlyArray<string>,
+      routed: Routed | undefined,
+      before: number,
+      after: number,
+      deliveries: ReadonlyArray<Delivery>,
+    ): Effect.Effect<{ readonly send: ReadonlyArray<Delivery>; readonly routed: Routed }> => {
+      const live = routeLive(targets, routed, before, after, deliveries);
+      if (routed !== undefined) {
+        let lagging: Array<string> | undefined;
+        for (let i = 0; i < targets.length; i++) {
+          const target = targets[i]!;
+          if ((routed[target] ?? 0) !== before) (lagging ??= []).push(target);
+        }
+        if (lagging !== undefined) {
+          const source = sourceOf();
+          return Effect.forEach(lagging, (target) => source.onCommit(target), {
+            discard: true,
+          }).pipe(Effect.as({ send: live.deliveries, routed: live.routed }));
+        }
+      }
+      return Effect.succeed({ send: live.deliveries, routed: live.routed });
+    };
     return {
       aggregate: (_aggregate, kit) =>
         Effect.sync(() => {
@@ -899,8 +995,8 @@ export const make = (
               });
               if (result._tag === "Rejected") return result satisfies SendResult;
               if (current.version === 0) yield* register({ source: kit.name, id });
-              const live = yield* Backfill.routeCommit(
-                sourceRole(id),
+              const live = yield* routeLiveCommit(
+                () => sourceRole(id),
                 kit.targets,
                 current.routed,
                 current.version,
@@ -994,8 +1090,8 @@ export const make = (
                   routed === undefined ? before : (routed[target] ?? 0),
                 ),
               );
-              const live = yield* Backfill.routeCommit(
-                sourceRole(id),
+              const live = yield* routeLiveCommit(
+                () => sourceRole(id),
                 kit.targets,
                 current.routed,
                 before,
@@ -1121,8 +1217,8 @@ export const make = (
                 ...(at === undefined ? {} : { at }),
               });
               if (current.version === 0) yield* register({ source: kit.name, id });
-              const live = yield* Backfill.routeCommit(
-                sourceRole(id),
+              const live = yield* routeLiveCommit(
+                () => sourceRole(id),
                 kit.targets,
                 current.routed,
                 current.version,
@@ -1351,32 +1447,32 @@ export const make = (
 
       view: (_view, kit) =>
         Effect.sync(() => {
+          interface ViewKeyState {
+            snapshot: StoredViewSnapshot;
+            entries: ReadonlyArray<ViewEntry>;
+            snapshotRef: SubscriptionRef.SubscriptionRef<StoredViewSnapshot> | undefined;
+            entriesRef: SubscriptionRef.SubscriptionRef<ReadonlyArray<ViewEntry>> | undefined;
+            /** The key's input log: every delivery it applied, in order, with what it emitted. */
+            inputs: Array<ViewInput>;
+            /** How far its entries were routed to each view and projection. */
+            routed: Routed | undefined;
+            /** Revisions it holds until their source says it has sent them all. */
+            pending: Map<string, Delivery>;
+            /** The last revision it took from each source. */
+            readonly taken: Record<string, number>;
+            /** The revisions it has sent its own consumers. */
+            revisions: number;
+            /** The keys it sent revisions to, per rewrite and source it has settled. */
+            readonly revised: Map<string, ReadonlyArray<Revised>>;
+            /** The same, for a rewrite it still holds revisions of, for events yet to arrive. */
+            readonly waiting: Map<string, ReadonlyArray<Revised>>;
+            /** Rewrites of events its sources removed, held for those yet to arrive. */
+            recalls: ReadonlyArray<Delivery>;
+          }
           const stash = stored(`view:${kit.name}`, () => ({
             /** The generation the stored keys were built by. */
             generation: 0,
-            keys: new Map<
-              string,
-              {
-                readonly snapshot: SubscriptionRef.SubscriptionRef<StoredViewSnapshot>;
-                readonly entries: SubscriptionRef.SubscriptionRef<ReadonlyArray<ViewEntry>>;
-                /** The key's input log: every delivery it applied, in order, with what it emitted. */
-                inputs: Array<ViewInput>;
-                /** How far its entries were routed to each view and projection. */
-                routed: Routed | undefined;
-                /** Revisions it holds until their source says it has sent them all. */
-                pending: Map<string, Delivery>;
-                /** The last revision it took from each source. */
-                readonly taken: Record<string, number>;
-                /** The revisions it has sent its own consumers. */
-                revisions: number;
-                /** The keys it sent revisions to, per rewrite and source it has settled. */
-                readonly revised: Map<string, ReadonlyArray<Revised>>;
-                /** The same, for a rewrite it still holds revisions of, for events yet to arrive. */
-                readonly waiting: Map<string, ReadonlyArray<Revised>>;
-                /** Rewrites of events its sources removed, held for those yet to arrive. */
-                recalls: ReadonlyArray<Delivery>;
-              }
-            >(),
+            keys: new Map<string, ViewKeyState>(),
             lock: Semaphore.makeUnsafe(1),
           }));
           const { keys, lock } = stash;
@@ -1385,71 +1481,104 @@ export const make = (
             keys.clear();
             stash.generation = kit.generation;
           }
-          const get = (key: string) =>
+          const getSync = (key: string): ViewKeyState => {
+            let found = keys.get(key);
+            if (found === undefined) {
+              found = {
+                snapshot: emptySnapshot,
+                entries: [],
+                snapshotRef: undefined,
+                entriesRef: undefined,
+                inputs: [],
+                routed: undefined,
+                pending: new Map(),
+                taken: {},
+                revisions: 0,
+                revised: new Map(),
+                waiting: new Map(),
+                recalls: [],
+              };
+              keys.set(key, found);
+            }
+            return found;
+          };
+          const snapshotRefOf = (key: string) =>
             Effect.suspend(() => {
-              const found = keys.get(key);
-              if (found) return Effect.succeed(found);
-              return Effect.all({
-                snapshot: SubscriptionRef.make(emptySnapshot),
-                entries: SubscriptionRef.make<ReadonlyArray<ViewEntry>>([]),
-              }).pipe(
-                Effect.map((created) => ({
-                  ...created,
-                  inputs: [] as Array<ViewInput>,
-                  routed: undefined as Routed | undefined,
-                  pending: new Map<string, Delivery>(),
-                  taken: {} as Record<string, number>,
-                  revisions: 0,
-                  revised: new Map<string, ReadonlyArray<Revised>>(),
-                  waiting: new Map<string, ReadonlyArray<Revised>>(),
-                  recalls: [] as ReadonlyArray<Delivery>,
-                })),
-                Effect.tap((created) => Effect.sync(() => keys.set(key, created))),
+              const current = getSync(key);
+              if (current.snapshotRef !== undefined) return Effect.succeed(current.snapshotRef);
+              return SubscriptionRef.make(current.snapshot).pipe(
+                Effect.tap((ref) => Effect.sync(() => (current.snapshotRef = ref))),
               );
             });
+          const entriesRefOf = (key: string) =>
+            Effect.suspend(() => {
+              const current = getSync(key);
+              if (current.entriesRef !== undefined) return Effect.succeed(current.entriesRef);
+              return SubscriptionRef.make(current.entries).pipe(
+                Effect.tap((ref) => Effect.sync(() => (current.entriesRef = ref))),
+              );
+            });
+          const setSnapshot = (current: ViewKeyState, next: StoredViewSnapshot) => {
+            current.snapshot = next;
+            return current.snapshotRef !== undefined
+              ? SubscriptionRef.set(current.snapshotRef, next)
+              : Effect.void;
+          };
+          const setEntries = (current: ViewKeyState, next: ReadonlyArray<ViewEntry>) => {
+            current.entries = next;
+            return current.entriesRef !== undefined
+              ? SubscriptionRef.set(current.entriesRef, next)
+              : Effect.void;
+          };
           const target = kit.target;
           /** Apply deliveries to a key and route what it emits. Callers hold `lock`. */
           const apply = (key: string, arrived: ReadonlyArray<Delivery>) =>
             Effect.gen(function* () {
-              const current = yield* get(key);
-              const before = yield* SubscriptionRef.get(current.snapshot);
-              // An event a rewrite changed before it got here arrives as it is now.
-              const taken: Array<Delivery> = [];
-              let deliveries: ReadonlyArray<Delivery> = arrived.flatMap((delivery) => {
-                const id = revisionKey(delivery.source, delivery.seq);
-                const revised = current.pending.get(id);
-                if (revised === undefined) return [delivery];
-                current.pending.delete(id);
-                taken.push(revised);
-                return revised.revision?.gone ? [] : [withoutRevision(revised)];
-              });
+              const current = getSync(key);
+              const before = current.snapshot;
+              let deliveries: ReadonlyArray<Delivery> = arrived;
+              let taken: Array<Delivery> | undefined;
+              if (current.pending.size > 0) {
+                taken = [];
+                deliveries = arrived.flatMap((delivery) => {
+                  const id = revisionKey(delivery.source, delivery.seq);
+                  const revised = current.pending.get(id);
+                  if (revised === undefined) return [delivery];
+                  current.pending.delete(id);
+                  taken!.push(revised);
+                  return revised.revision?.gone ? [] : [withoutRevision(revised)];
+                });
+              }
               // An event its source removed, rewritten since: it arrives as the rewrite leaves it.
-              for (const recall of current.recalls) {
-                const { rows } = yield* kit.recall(key, recall, deliveries);
-                deliveries = rows.map((row) => viewInputOf(row).delivery);
+              if (current.recalls.length > 0) {
+                for (const recall of current.recalls) {
+                  const { rows } = yield* kit.recall(key, recall, deliveries);
+                  deliveries = rows.map((row) => viewInputOf(row).delivery);
+                }
               }
               const result = yield* kit.apply(key, before, deliveries);
-              current.recalls = keptRecalls(current.recalls, result.snapshot.checkpoints);
+              if (current.recalls.length > 0) {
+                current.recalls = keptRecalls(current.recalls, result.snapshot.checkpoints);
+              }
               // The last event a rewrite was waiting for: the key has now taken all of it.
-              for (const revised of taken) {
-                const root = revised.revision!.root;
-                const id = `${root}|${revised.source}`;
-                const sent = current.waiting.get(id);
-                if (sent === undefined) continue;
-                if (awaitsRevision(current.pending.values(), root, revised.source)) continue;
-                current.waiting.delete(id);
-                current.revised.set(id, mergeRevised(current.revised.get(id) ?? [], sent));
+              if (taken !== undefined) {
+                for (const revised of taken) {
+                  const root = revised.revision!.root;
+                  const id = `${root}|${revised.source}`;
+                  const sent = current.waiting.get(id);
+                  if (sent === undefined) continue;
+                  if (awaitsRevision(current.pending.values(), root, revised.source)) continue;
+                  current.waiting.delete(id);
+                  current.revised.set(id, mergeRevised(current.revised.get(id) ?? [], sent));
+                }
               }
               if (!result.changed) return;
-              current.inputs.push(...result.inputs);
+              for (let i = 0; i < result.inputs.length; i++) current.inputs.push(result.inputs[i]!);
               if (result.entries.length > 0) {
-                yield* SubscriptionRef.update(current.entries, (entries) => [
-                  ...entries,
-                  ...result.entries,
-                ]);
+                yield* setEntries(current, [...current.entries, ...result.entries]);
               }
-              const live = yield* Backfill.routeCommit(
-                sourceRole(key),
+              const live = yield* routeLiveCommit(
+                () => sourceRole(key),
                 kit.targets,
                 current.routed,
                 before.seq,
@@ -1457,7 +1586,7 @@ export const make = (
                 result.downstream,
               );
               current.routed = live.routed;
-              yield* SubscriptionRef.set(current.snapshot, result.snapshot);
+              yield* setSnapshot(current, result.snapshot);
               yield* enqueue(live.send, kit.deliver);
             }).pipe(kit.observe(key, arrived));
           /**
@@ -1467,8 +1596,8 @@ export const make = (
            */
           const settle = (key: string, root: string, source: string) =>
             Effect.gen(function* () {
-              const current = yield* get(key);
-              const before = yield* SubscriptionRef.get(current.snapshot);
+              const current = getSync(key);
+              const before = current.snapshot;
               // The rewrite itself, for what the key kept of events its source no longer holds.
               const recall = recallOf(current.pending, source);
               if (recall !== undefined) {
@@ -1501,14 +1630,11 @@ export const make = (
                 { snapshot: emptySnapshot, top: 0 },
                 taken.rows,
               );
-              const changes = entryChanges(
-                yield* SubscriptionRef.get(current.entries),
-                folded.entries,
-              );
+              const changes = entryChanges(current.entries, folded.entries);
               const snapshot = refolded(before, folded.snapshot, folded.top);
               current.inputs = [...folded.inputs];
-              yield* SubscriptionRef.set(
-                current.entries,
+              yield* setEntries(
+                current,
                 [...folded.entries].sort((a, b) => a.seq - b.seq),
               );
               // An entry it had is revised; one it now emits besides is new to its consumers.
@@ -1529,8 +1655,8 @@ export const make = (
                 root,
                 changes.filter((change) => change.seq > before.seq),
               )).map(withoutRevision);
-              const live = yield* Backfill.routeCommit(
-                sourceRole(key),
+              const live = yield* routeLiveCommit(
+                () => sourceRole(key),
                 kit.targets,
                 current.routed,
                 before.seq,
@@ -1538,14 +1664,14 @@ export const make = (
                 added,
               );
               current.routed = live.routed;
-              yield* SubscriptionRef.set(current.snapshot, snapshot);
+              yield* setSnapshot(current, snapshot);
               yield* enqueue([...stamped.deliveries, ...live.send], kit.deliver);
               note(stamped.sent);
             });
           /** Take revisions from a source: hold each until its source's `done`. Callers hold `lock`. */
           const revise = (key: string, revisions: ReadonlyArray<Delivery>) =>
             Effect.gen(function* () {
-              const current = yield* get(key);
+              const current = getSync(key);
               for (const delivery of revisions) {
                 const revision = delivery.revision!;
                 if (revision.n <= (current.taken[delivery.source] ?? 0)) continue;
@@ -1580,9 +1706,6 @@ export const make = (
           // As a source: other views and projections read its entries.
           const sourceRole = memo((key: string) => {
             const address = `source:${kit.name}/${key}`;
-            const entries = Effect.flatMap(get(key), (current) =>
-              SubscriptionRef.get(current.entries),
-            );
             const role: Backfill.Source = Backfill.makeSource(
               memoryStorage(address, lock),
               memoryJobs(address, () => role.flush),
@@ -1593,18 +1716,17 @@ export const make = (
                 targets: () => kit.targets,
                 singleSource: (target) => planOf(target)?.singleSource === true,
                 log: (after, limit) =>
-                  Effect.map(entries, (all) =>
-                    all.filter((entry) => entry.seq > after).slice(0, limit),
+                  Effect.sync(() =>
+                    getSync(key)
+                      .entries.filter((entry) => entry.seq > after)
+                      .slice(0, limit),
                   ),
-                version: Effect.flatMap(get(key), (current) =>
-                  Effect.map(SubscriptionRef.get(current.snapshot), (snapshot) => snapshot.seq),
-                ),
-                routed: Effect.map(get(key), (current) => current.routed),
+                version: Effect.sync(() => getSync(key).snapshot.seq),
+                routed: Effect.sync(() => getSync(key).routed),
                 markLive: (target) =>
-                  Effect.gen(function* () {
-                    const current = yield* get(key);
-                    const { seq } = yield* SubscriptionRef.get(current.snapshot);
-                    current.routed = { ...current.routed, [target]: seq };
+                  Effect.sync(() => {
+                    const current = getSync(key);
+                    current.routed = { ...current.routed, [target]: current.snapshot.seq };
                   }),
               },
               limits,
@@ -1653,59 +1775,78 @@ export const make = (
                 // A key is listed as a source before it first applies anything.
                 if (!keys.has(key)) yield* register({ source: kit.name, id: key });
                 // A rewrite's revisions are taken apart from the key's other inputs.
-                const revisions = arrived.filter((delivery) => delivery.revision !== undefined);
-                if (revisions.length > 0) yield* lock.withPermits(1)(revise(key, revisions));
-                const deliveries = arrived.filter((delivery) => delivery.revision === undefined);
-                if (deliveries.length === 0) return;
-                if (yield* consumer(key).admit(target, deliveries))
-                  yield* lock.withPermits(1)(apply(key, deliveries));
+                let revisions: Array<Delivery> | undefined;
+                let allOrdinary = true;
+                for (let i = 0; i < arrived.length; i++) {
+                  const delivery = arrived[i]!;
+                  if (delivery.revision !== undefined) {
+                    allOrdinary = false;
+                    (revisions ??= []).push(delivery);
+                  }
+                }
+                if (revisions !== undefined) yield* lock.withPermits(1)(revise(key, revisions));
+                const ordinary = allOrdinary
+                  ? arrived
+                  : arrived.filter((delivery) => delivery.revision === undefined);
+                if (ordinary.length === 0) return;
+                const admitted = fastComplete.has(target)
+                  ? true
+                  : yield* consumer(key).admit(target, ordinary);
+                if (admitted) {
+                  yield* lock
+                    .withPermits(1)(apply(key, ordinary))
+                    .pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.sync(() => failures.push(cause)).pipe(
+                          Effect.andThen(Effect.logError(`view ${kit.name} failed`, cause)),
+                        ),
+                      ),
+                    );
+                }
               }),
             revised: (key, root, source) =>
               Effect.sync(() => keys.get(key)?.revised.get(`${root}|${source}`)),
             read: (key) =>
-              ready(key).pipe(
-                Effect.andThen(get(key)),
-                Effect.flatMap((current) => SubscriptionRef.get(current.snapshot)),
-              ),
+              kit.catchUp === undefined
+                ? Effect.sync(() => keys.get(key)?.snapshot ?? emptySnapshot)
+                : ready(key).pipe(
+                    Effect.andThen(Effect.sync(() => keys.get(key)?.snapshot ?? emptySnapshot)),
+                  ),
             changes: (key) =>
               Stream.unwrap(
                 ready(key).pipe(
-                  Effect.andThen(get(key)),
-                  Effect.map((current) => SubscriptionRef.changes(current.snapshot)),
+                  Effect.andThen(snapshotRefOf(key)),
+                  Effect.map((ref) => SubscriptionRef.changes(ref)),
                 ),
               ),
             // A live read's WebSocket is served here, pushed on every commit.
             connect: (key, subscription) =>
               ready(key).pipe(
-                Effect.andThen(get(key)),
-                Effect.flatMap((current) =>
+                Effect.andThen(snapshotRefOf(key)),
+                Effect.flatMap((ref) =>
                   serveSocket(
                     subscription,
-                    (latest) =>
-                      Effect.flatMap(
-                        Effect.all([
-                          SubscriptionRef.get(current.snapshot),
-                          SubscriptionRef.get(current.entries),
-                        ]),
-                        ([snapshot, entries]) => kit.push(key, latest, snapshot, entries),
-                      ),
-                    SubscriptionRef.changes(current.snapshot).pipe(Stream.drop(1)),
+                    (latest) => {
+                      const current = getSync(key);
+                      return kit.push(key, latest, current.snapshot, current.entries);
+                    },
+                    SubscriptionRef.changes(ref).pipe(Stream.drop(1)),
                   ),
                 ),
               ),
             list: (key, range) =>
-              ready(key).pipe(
-                Effect.andThen(get(key)),
-                Effect.flatMap((current) => SubscriptionRef.get(current.entries)),
-                Effect.map((entries) => inRange(entries, range)),
-              ),
+              kit.catchUp === undefined
+                ? Effect.sync(() => inRange(keys.get(key)?.entries ?? [], range))
+                : ready(key).pipe(
+                    Effect.andThen(Effect.sync(() => inRange(keys.get(key)?.entries ?? [], range))),
+                  ),
             tail: (key, after) =>
               Stream.unwrap(
                 ready(key).pipe(
-                  Effect.andThen(get(key)),
-                  Effect.map((current) => {
+                  Effect.andThen(entriesRefOf(key)),
+                  Effect.map((ref) => {
                     let last = after;
-                    return SubscriptionRef.changes(current.entries).pipe(
+                    return SubscriptionRef.changes(ref).pipe(
                       Stream.flatMap((entries) => {
                         const fresh = entries.filter((entry) => entry.seq > last);
                         if (fresh.length > 0) last = fresh[fresh.length - 1]!.seq;
@@ -1964,8 +2105,10 @@ export const make = (
                   Effect.gen(function* () {
                     // A rewrite's revisions are taken apart from the key's other inputs.
                     if (delivery.revision !== undefined) return yield* intake(delivery);
-                    if (yield* consumer(delivery.key).admit(target, [delivery]))
-                      yield* intake(delivery);
+                    const admitted = fastComplete.has(target)
+                      ? true
+                      : yield* consumer(delivery.key).admit(target, [delivery]);
+                    if (admitted) yield* intake(delivery);
                   }),
                 { discard: true },
               ),
@@ -2161,28 +2304,95 @@ export const make = (
         Effect.suspend(() => {
           model = targets;
           planOf = plans;
-          return Effect.forEach(
-            backfill,
-            (target) => {
-              const plan = plans(target);
-              if (plan === undefined) return Effect.void;
-              // A consumer that reads other sources than its run started with, at the same
-              // version: building the model fails, saying to bump the version.
-              return Effect.flatMap(run(target).begin(target, plan), (begun) =>
-                begun.status === "changed"
-                  ? Effect.die(
-                      new Backfill.PlanChanged({
-                        message: Backfill.planChanged(target, begun.started, plan),
-                      }),
-                    )
-                  : Effect.void,
-              );
-            },
-            { discard: true },
-          );
+          const toRun: Array<{ readonly target: string; readonly plan: Backfill.Plan }> = [];
+          const manualFast: Array<{ readonly target: string; readonly plan: Backfill.Plan }> = [];
+          for (let i = 0; i < backfill.length; i++) {
+            const target = backfill[i]!;
+            const plan = plans(target);
+            if (plan === undefined) continue;
+            const prev = fastComplete.get(target) ?? pendingFast.get(target);
+            if (prev !== undefined) {
+              if (!Backfill.samePlan(prev, plan)) {
+                return Effect.die(
+                  new Backfill.PlanChanged({
+                    message: Backfill.planChanged(target, prev, plan),
+                  }),
+                );
+              }
+              continue;
+            }
+            if (!hasRegistered && !runs.has(target)) {
+              if (options.manual) {
+                pendingFast.set(target, plan);
+                manualFast.push({ target, plan });
+              } else {
+                fastComplete.set(target, plan);
+              }
+              continue;
+            }
+            toRun.push({ target, plan });
+          }
+          const runBackfills = (
+            items: ReadonlyArray<{ readonly target: string; readonly plan: Backfill.Plan }>,
+          ) =>
+            flushRegistrations.pipe(
+              Effect.andThen(
+                Effect.forEach(
+                  items,
+                  ({ target, plan }) =>
+                    // A consumer that reads other sources than its run started with, at the same
+                    // version: building the model fails, saying to bump the version.
+                    Effect.flatMap(run(target).begin(target, plan), (begun) =>
+                      begun.status === "changed"
+                        ? Effect.die(
+                            new Backfill.PlanChanged({
+                              message: Backfill.planChanged(target, begun.started, plan),
+                            }),
+                          )
+                        : Effect.void,
+                    ),
+                  { discard: true },
+                ),
+              ),
+            );
+          const scheduleFast =
+            manualFast.length === 0
+              ? Effect.void
+              : enqueueWork([
+                  {
+                    run: Effect.suspend(() => {
+                      const batch: Array<{
+                        readonly target: string;
+                        readonly plan: Backfill.Plan;
+                      }> = [];
+                      for (let i = 0; i < manualFast.length; i++) {
+                        const item = manualFast[i]!;
+                        if (pendingFast.delete(item.target)) batch.push(item);
+                      }
+                      if (batch.length === 0) return Effect.void;
+                      if (!hasRegistered) {
+                        for (let i = 0; i < batch.length; i++) {
+                          fastComplete.set(batch[i]!.target, batch[i]!.plan);
+                        }
+                        return Effect.void;
+                      }
+                      return runBackfills(batch);
+                    }),
+                    label: "backfill fast",
+                    lane: undefined,
+                  },
+                ]);
+          if (toRun.length === 0) return scheduleFast;
+          return scheduleFast.pipe(Effect.andThen(runBackfills(toRun)));
         }),
       history: (target) =>
-        Effect.map(run(target).phase(target), (phase) => ({ complete: phase === "complete" })),
+        fastComplete.has(target)
+          ? Effect.succeed({ complete: true })
+          : pendingFast.has(target)
+            ? Effect.succeed({ complete: false })
+            : Effect.map(run(target).phase(target), (phase) => ({
+                complete: phase === "complete",
+              })),
     };
   });
   const claim = hostedModels({ release: true });

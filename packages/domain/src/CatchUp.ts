@@ -40,16 +40,30 @@ export const routeLive = (
   after: number,
   deliveries: ReadonlyArray<Delivery>,
 ): { readonly deliveries: ReadonlyArray<Delivery>; readonly routed: Routed } => {
-  const base: Routed = routed ?? Object.fromEntries(targets.map((target) => [target, before]));
-  const live = (target: string) => (base[target] ?? 0) === before;
-  const next: Record<string, number> = { ...base };
-  for (const target of targets) if (live(target)) next[target] = after;
-  return {
-    deliveries: deliveries.filter(
-      (delivery) => delivery.target.kind === "policy" || live(targetId(delivery.target)),
-    ),
-    routed: next,
-  };
+  if (targets.length === 0) {
+    return { deliveries, routed: routed ?? {} };
+  }
+  const next: Record<string, number> = routed === undefined ? {} : { ...routed };
+  let allLive = true;
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i]!;
+    if (routed === undefined || (routed[target] ?? 0) === before) {
+      next[target] = after;
+    } else {
+      allLive = false;
+    }
+  }
+  if (allLive || deliveries.length === 0) {
+    return { deliveries, routed: next };
+  }
+  const filtered: Array<Delivery> = [];
+  for (let i = 0; i < deliveries.length; i++) {
+    const delivery = deliveries[i]!;
+    if (delivery.target.kind === "policy" || (routed![targetId(delivery.target)] ?? 0) === before) {
+      filtered.push(delivery);
+    }
+  }
+  return { deliveries: filtered, routed: next };
 };
 
 /** What a replay needs: stored rows, in order. */

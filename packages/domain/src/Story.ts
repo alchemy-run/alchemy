@@ -995,10 +995,39 @@ const renderReport = (
   return lines.join("\n");
 };
 
+const STORY_EPOCH = Date.parse("2026-01-01T00:00:00.000Z");
+
+const instanceEncoderCache = new WeakMap<object, (value: unknown) => unknown>();
+
 const encodeInstance = (value: { readonly _tag: string }): unknown => {
   const schema = (value as any).constructor as Schema.Top;
-  // oxlint-disable-next-line effecttsgo/schema-sync -- encodes a value for a sync story report
-  return Schema.encodeUnknownSync(Schema.toCodecJson(schema as any) as any)(value);
+  let encode = instanceEncoderCache.get(schema);
+  if (encode === undefined) {
+    // oxlint-disable-next-line effecttsgo/schema-sync -- encodes a value for a sync story report
+    encode = Schema.encodeUnknownSync(Schema.toCodecJson(schema as any) as any);
+    instanceEncoderCache.set(schema, encode);
+  }
+  return encode(value);
+};
+
+interface QueryWireCodec {
+  readonly encode: (value: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
+  readonly decode: (value: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
+}
+
+const queryWireCodecCache = new WeakMap<object, QueryWireCodec>();
+
+const queryWireCodecOf = (schema: Schema.Codec<unknown, unknown>): QueryWireCodec => {
+  let cached = queryWireCodecCache.get(schema);
+  if (cached === undefined) {
+    const codec = Schema.toCodecJson(schema) as Schema.Codec<unknown, unknown>;
+    cached = {
+      encode: Schema.encodeUnknownEffect(codec),
+      decode: Schema.decodeUnknownEffect(codec),
+    };
+    queryWireCodecCache.set(schema, cached);
+  }
+  return cached;
 };
 
 const equal = (a: unknown, b: unknown) => show(a) === show(b);
@@ -1028,15 +1057,32 @@ const exitJson = (
     : { _tag: "Died", defect: String(Cause.squash(exit.cause)) };
 };
 
-const partial = (expected: unknown, actual: unknown): boolean => {
-  const e = normalize(expected);
-  const a = normalize(actual);
+const partialNormalized = (e: unknown, a: unknown): boolean => {
   if (e !== null && typeof e === "object" && !Array.isArray(e)) {
     if (a === null || typeof a !== "object") return false;
-    return Object.keys(e).every((k) => partial((e as any)[k], (a as any)[k]));
+    const keys = Object.keys(e);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i]!;
+      if (!partialNormalized((e as Record<string, unknown>)[k], (a as Record<string, unknown>)[k]))
+        return false;
+    }
+    return true;
+  }
+  if (
+    (e === null || typeof e !== "object") &&
+    (a === null || typeof a !== "object") &&
+    e !== undefined &&
+    a !== undefined &&
+    !(typeof e === "number" && Number.isNaN(e)) &&
+    !(typeof a === "number" && Number.isNaN(a))
+  ) {
+    return e === a;
   }
   return JSON.stringify(e) === JSON.stringify(a);
 };
+
+const partial = (expected: unknown, actual: unknown): boolean =>
+  partialNormalized(normalize(expected), normalize(actual));
 
 interface PendingCall {
   readonly system: string;
@@ -1225,23 +1271,6 @@ const explore = <E, R>(
     }
   });
 
-/** The aggregate instances a command is for, in a model: none when nothing implements it. */
-const instancesOf = (
-  definitions: Model.Any["definitions"],
-  command: { readonly _tag: string },
-): ReadonlyArray<Aggregate.Ref> => {
-  for (const aggregate of definitions.aggregates) {
-    const id = Aggregate.targetOf(aggregate, command);
-    if (id !== undefined) return [Aggregate.makeRef(aggregate, id)];
-  }
-  const decision = definitions.decisions?.find((d) => d.decisionName === command._tag);
-  if (decision === undefined) return [];
-  const ids = decision.definition.keyOf(command);
-  return Object.entries(decision.reads).flatMap(([name, aggregate]) =>
-    [ids[name]!].flat().map((id) => Aggregate.makeRef(aggregate, id)),
-  );
-};
-
 const isStoryFailure = (error: unknown): error is StoryFailure =>
   error !== null &&
   typeof error === "object" &&
@@ -1270,8 +1299,40 @@ const make = <
       ]
 ) => {
   // Where the implementations this story's Layer holds were written, once a
-  // run has built the model: `Verify` reads the code there.
-  const holds: { implemented: Implemented.Sites | undefined } = { implemented: undefined };
+  // run has built the model: `Verify` reads the code there. Kept lazy so
+  // ordinary stories never format stack traces in `Implemented.find`.
+  const holds: { read: (() => Implemented.Sites) | undefined } = { read: undefined };
+  const stubList = options.stub ?? [];
+  const stubbed = new Set(stubList.map((system) => system.systemName));
+  const aggregatesByName = new Map<string, Aggregate.Any>();
+  const aggregateByCommand = new Map<string, Aggregate.Any>();
+  for (let i = 0; i < domain.definitions.aggregates.length; i++) {
+    const aggregate = domain.definitions.aggregates[i]!;
+    aggregatesByName.set(aggregate.aggregateName, aggregate);
+    for (const cmd of aggregate.definition.commands) {
+      aggregateByCommand.set(cmd.tag, aggregate);
+    }
+  }
+  const decisionByCommand = new Map<
+    string,
+    NonNullable<Model.Any["definitions"]["decisions"]>[number]
+  >();
+  for (const decision of domain.definitions.decisions ?? []) {
+    decisionByCommand.set(decision.decisionName, decision);
+  }
+  const fastInstancesOf = (command: { readonly _tag: string }): ReadonlyArray<Aggregate.Ref> => {
+    const aggregate = aggregateByCommand.get(command._tag);
+    if (aggregate !== undefined) {
+      const id = Aggregate.targetOf(aggregate, command);
+      return id !== undefined ? [Aggregate.makeRef(aggregate, id)] : [];
+    }
+    const decision = decisionByCommand.get(command._tag);
+    if (decision === undefined) return [];
+    const ids = decision.definition.keyOf(command);
+    return Object.entries(decision.reads).flatMap(([name, agg]) =>
+      [ids[name]!].flat().map((id) => Aggregate.makeRef(agg, id)),
+    );
+  };
   const story = <const S extends ReadonlyArray<Step>>(
     ...steps: S & Checked<S, Cmds>
   ): Effect.Effect<
@@ -1290,11 +1351,10 @@ const make = <
   > =>
     explore(steps, (scheduler) =>
       Effect.gen(function* () {
-        const clockState = { now: Date.parse("2026-01-01T00:00:00.000Z") };
+        const clockState = { now: STORY_EPOCH };
         const platform = InMemory.make({ manual: true, now: () => clockState.now, ...scheduler });
         const calls: Array<PendingCall> = [];
         const observed: Array<ObservedCall> = [];
-        const stubbed = new Set((options.stub ?? []).map((system) => system.systemName));
         const recorder: ExternalSystem.CallRecorder = {
           record: (system, op, args, call) =>
             Effect.gen(function* () {
@@ -1318,50 +1378,55 @@ const make = <
               );
             }),
         };
-        const systemLayers = (options.stub ?? []).map((system) =>
-          Layer.effect(
-            system as Context.Key<unknown, unknown>,
-            Effect.map(
-              ExternalSystem.compileChecks(system.systemName, system.ops),
-              (checks) =>
-                ExternalSystem.observeOps(
-                  system.systemName,
-                  // The story's answers are checked like an adapter's.
-                  ExternalSystem.validateOps(
-                    checks,
-                    Object.fromEntries(
-                      Object.keys(system.ops).map((op) => [
-                        op,
-                        (args: unknown) =>
-                          platform.control.suspended(
-                            Effect.gen(function* () {
-                              const deferred = yield* Deferred.make<unknown, unknown>();
-                              calls.push({
-                                system: system.systemName,
+        const systemsAndVault =
+          stubList.length === 0
+            ? (VaultTest as unknown as Layer.Layer<unknown>)
+            : Layer.mergeAll(
+                VaultTest,
+                ...stubList.map((system) =>
+                  Layer.effect(
+                    system as Context.Key<unknown, unknown>,
+                    Effect.map(
+                      ExternalSystem.compileChecks(system.systemName, system.ops),
+                      (checks) =>
+                        ExternalSystem.observeOps(
+                          system.systemName,
+                          // The story's answers are checked like an adapter's.
+                          ExternalSystem.validateOps(
+                            checks,
+                            Object.fromEntries(
+                              Object.keys(system.ops).map((op) => [
                                 op,
-                                args,
-                                deferred,
-                                tag: undefined,
-                                expected: false,
-                              });
-                              return yield* Deferred.await(deferred);
-                            }),
+                                (args: unknown) =>
+                                  platform.control.suspended(
+                                    Effect.gen(function* () {
+                                      const deferred = yield* Deferred.make<unknown, unknown>();
+                                      calls.push({
+                                        system: system.systemName,
+                                        op,
+                                        args,
+                                        deferred,
+                                        tag: undefined,
+                                        expected: false,
+                                      });
+                                      return yield* Deferred.await(deferred);
+                                    }),
+                                  ),
+                              ]),
+                            ),
                           ),
-                      ]),
+                        ) as never,
                     ),
                   ),
-                ) as never,
-            ),
-          ),
-        );
-        const systems = Layer.mergeAll(Layer.empty, ...systemLayers);
+                ),
+              );
         const policies = (
           options.layer ?? (Layer.empty as unknown as Layer.Layer<Policies, LE, LR>)
-        ).pipe(Layer.provide(Layer.mergeAll(systems, VaultTest)));
+        ).pipe(Layer.provide(systemsAndVault));
         // A story seals with the test Vault, so what it seals can be expected.
         const model = domain
           .layer(policies)
-          .pipe(Layer.provide(Layer.mergeAll(platform.layer, systems, VaultTest)));
+          .pipe(Layer.provide(Layer.mergeAll(platform.layer, systemsAndVault)));
         const hosted = Layer.mergeAll(
           options.host === undefined
             ? model
@@ -1377,14 +1442,19 @@ const make = <
 
         const run = Effect.gen(function* () {
           const internals = yield* Model.Internals;
-          holds.implemented = internals.implemented;
+          holds.read = () => internals.implemented;
+          // Settle the empty model's initial deploy before step 1 commits anything.
+          yield* platform.control.drain;
           const vault = yield* Vault;
           const cursors = new Map<string, number>();
           // The step that committed each event, by `Aggregate/id#index`.
           const committedAt = new Map<string, number>();
           const attribute = (step: number) => {
-            for (const { aggregate, id, index } of platform.control.commits.slice(committedAt.size))
+            const commits = platform.control.commits;
+            for (let i = committedAt.size; i < commits.length; i++) {
+              const { aggregate, id, index } = commits[i]!;
               committedAt.set(`${aggregate}/${id}#${index}`, step);
+            }
           };
           let last:
             | { readonly _tag: "Accepted"; readonly receipt: Aggregate.Receipt }
@@ -1465,7 +1535,7 @@ const make = <
             // A command touches the instances it is for: the one its aggregate
             // routes it to, or each one its decision reads.
             if (s._tag === "When") {
-              for (const ref of instancesOf(domain.definitions, s.command)) {
+              for (const ref of fastInstancesOf(s.command)) {
                 touched.set(refName(ref), ref);
               }
             }
@@ -1474,7 +1544,13 @@ const make = <
                 const at = clockMillis(s.at);
                 if (Number.isNaN(at)) return yield* fail(`${String(s.at)} is not a time`);
                 // Once a step has run at the current time, the clock only moves forward.
-                const started = steps.slice(0, index).some((earlier) => earlier._tag !== "Provide");
+                let started = false;
+                for (let i = 0; i < index; i++) {
+                  if (steps[i]!._tag !== "Provide") {
+                    started = true;
+                    break;
+                  }
+                }
                 if (started && at < clockState.now) {
                   const now = DateTime.formatIso(DateTime.makeUnsafe(clockState.now));
                   return yield* fail(
@@ -1529,7 +1605,9 @@ const make = <
               }
               case "Rewrite":
               case "Compact": {
-                const client = yield* Aggregate.refClass(s.ref) as unknown as Context.Key<
+                const aggClass =
+                  Aggregate.refClass(s.ref) ?? aggregatesByName.get(s.ref.aggregate)!;
+                const client = yield* aggClass as unknown as Context.Key<
                   never,
                   Aggregate.ClientImpl
                 >;
@@ -1582,17 +1660,20 @@ const make = <
                   return yield* fail(`the model has no command ${s.command._tag}`);
                 }
                 let context = provided;
-                for (const [key, { service, make }] of computed) {
-                  const made = yield* make({
-                    command: s.command,
-                    refs: instancesOf(domain.definitions, s.command),
-                  }).pipe(Effect.exit);
-                  if (Exit.isFailure(made)) {
-                    return yield* fail(
-                      `${key} could not be provided: ${String(Cause.squash(made.cause))}`,
-                    );
+                if (computed.size > 0) {
+                  const refs = fastInstancesOf(s.command);
+                  for (const [key, { service, make }] of computed) {
+                    const made = yield* make({
+                      command: s.command,
+                      refs,
+                    }).pipe(Effect.exit);
+                    if (Exit.isFailure(made)) {
+                      return yield* fail(
+                        `${key} could not be provided: ${String(Cause.squash(made.cause))}`,
+                      );
+                    }
+                    context = Context.add(context, service, made.value);
                   }
-                  context = Context.add(context, service, made.value);
                 }
                 const result = yield* client
                   .send(s.command, { commandId: s.commandId ?? `story:${step}` })
@@ -1614,19 +1695,24 @@ const make = <
                 const events = yield* committed(s.ref);
                 const from = cursors.get(stream) ?? 0;
                 const leaves = leavesOf(s.events);
-                const window = events.slice(from, from + leaves.length);
-                // Decoded, so redacted fields stay redacted in the message.
-                const got = yield* Effect.forEach(events.slice(from), (e) =>
-                  internals.kernel.decodeEvent(e.event),
-                );
-                const compared = {
-                  label: stream,
-                  expected:
-                    s.events.length === 0 ? "nothing new" : clip(briefExpected(s.events), 80),
-                  actual: summarizeAll(got),
-                };
+                const describeMismatch = () =>
+                  Effect.map(
+                    Effect.forEach(events.slice(from), (e) =>
+                      internals.kernel.decodeEvent(e.event),
+                    ),
+                    (got) => ({
+                      got,
+                      compared: {
+                        label: stream,
+                        expected:
+                          s.events.length === 0 ? "nothing new" : clip(briefExpected(s.events), 80),
+                        actual: summarizeAll(got),
+                      },
+                    }),
+                  );
                 if (s.events.length === 0) {
                   if (events.length > from) {
+                    const { got, compared } = yield* describeMismatch();
                     return yield* fail(
                       `expected no new events on ${stream}, got ${show(got)}`,
                       compared,
@@ -1639,8 +1725,10 @@ const make = <
                     "expected events, got only empty anyOrder/inOrder groups; assert nothing new with then(ref)",
                   );
                 }
+                const window = events.slice(from, from + leaves.length);
                 const actual = window.map((e) => e.event);
                 if (!matchesOrder(leaves, actual)) {
+                  const { got, compared } = yield* describeMismatch();
                   // The right events in an order the step rules out: say so when
                   // different commands wrote them in one step, as concurrent
                   // reactions (policies, saga steps) do.
@@ -1708,7 +1796,9 @@ const make = <
                 break;
               }
               case "State": {
-                const client = yield* Aggregate.refClass(s.ref) as unknown as Context.Key<
+                const aggClass =
+                  Aggregate.refClass(s.ref) ?? aggregatesByName.get(s.ref.aggregate)!;
+                const client = yield* aggClass as unknown as Context.Key<
                   never,
                   Aggregate.ClientImpl
                 >;
@@ -1743,13 +1833,14 @@ const make = <
                     );
                   break;
                 }
-                const viewLabel = `${s.view.viewName}(${Aggregate.targetId(s.key)})`;
-                if (Option.isNone(current))
+                if (Option.isNone(current)) {
+                  const viewLabel = `${s.view.viewName}(${Aggregate.targetId(s.key)})`;
                   return yield* fail(`${viewLabel} does not exist`, {
                     label: viewLabel,
                     expected: typeof s.expected === "function" ? "a state" : summarize(s.expected),
                     actual: "none",
                   });
+                }
                 if (typeof s.expected === "function") {
                   const assert = s.expected as (state: unknown) => void;
                   yield* Effect.try({
@@ -1757,6 +1848,7 @@ const make = <
                     catch: (e) => fail(String(e)),
                   });
                 } else if (!partial(s.expected, current.value)) {
+                  const viewLabel = `${s.view.viewName}(${Aggregate.targetId(s.key)})`;
                   return yield* fail(
                     `${viewLabel}\n  expected ${show(s.expected)}\n  actual   ${show(current.value)}`,
                     {
@@ -1835,11 +1927,11 @@ const make = <
                   break;
                 }
                 // Through the wire schema and back: what a client of the query receives.
-                const codec = Schema.toCodecJson(
+                const wireCodec = queryWireCodecOf(
                   (s.query.rpc as Rpc.AnyWithProps).successSchema as Schema.Codec<unknown, unknown>,
-                ) as Schema.Codec<unknown, unknown>;
-                const wire = yield* Schema.encodeUnknownEffect(codec)(exit.value).pipe(
-                  Effect.flatMap(Schema.decodeUnknownEffect(codec)),
+                );
+                const wire = yield* wireCodec.encode(exit.value).pipe(
+                  Effect.flatMap(wireCodec.decode),
                   Effect.mapError((error) =>
                     fail(
                       `${name}'s handler returned a result its schema refuses: ${error.message}`,
@@ -1858,7 +1950,6 @@ const make = <
                   yield* Effect.try({ try: () => assert(wire), catch: (e) => fail(String(e)) });
                   break;
                 }
-                const label = `${name}(${brief(s.input)})`;
                 if (s.query.definition.paged) {
                   const rows = (wire as Query.Page<unknown>).entries;
                   const expected = s.expected as ReadonlyArray<unknown>;
@@ -1866,6 +1957,7 @@ const make = <
                     expected.length === rows.length &&
                     expected.every((e, i) => partial(e, rows[i]));
                   if (!ok) {
+                    const label = `${name}(${brief(s.input)})`;
                     return yield* fail(
                       `${label}\n  expected ${show(expected)}\n  actual   ${show(rows)}`,
                       {
@@ -1876,6 +1968,7 @@ const make = <
                     );
                   }
                 } else if (!partial(s.expected, wire)) {
+                  const label = `${name}(${brief(s.input)})`;
                   return yield* fail(
                     `${label}\n  expected ${show(s.expected)}\n  actual   ${show(wire)}`,
                     {
@@ -2164,7 +2257,7 @@ const make = <
         | Vault
       >
     >;
-  return Object.assign(story, { [Implemented.OfStory]: () => holds.implemented });
+  return Object.assign(story, { [Implemented.OfStory]: () => holds.read?.() });
 };
 
 /**
