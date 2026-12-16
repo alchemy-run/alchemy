@@ -799,13 +799,12 @@ const fromFolder = (id: string, props: Folder) => {
 
 const urlOf = (props: FunctionsTarget) => (props.deployment ?? props.backend).url;
 
-// An ordinary deployment sends the exact request compared in diff. A strategy
-// can generate new code between pushes, so each push builds from scratch.
+// Reuse the planned request only while its inputs match. A cyclic dependency
+// can replace a provisional value (such as an auth issuer) during apply.
 const requestFor = (props: ProviderProps) => {
-  const request = props.app
-    ? buildPushRequest({ spec: props.app })
-    : buildPushRequest({ appDir: props.rootDir });
-  return request.pipe(Artifacts.cached("convex-request"));
+  const input = props.app ? { spec: props.app } : { appDir: props.rootDir };
+  const key = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+  return buildPushRequest(input).pipe(Artifacts.cached("convex-request:" + key));
 };
 
 // A folder strategy can create files that don't exist at plan time. Explicit
@@ -1012,6 +1011,12 @@ export const FunctionsProvider = () =>
           const update = { action: "update" as const, ...(deletes.length ? { deletes } : {}) };
           if (!isResolved<ProviderProps>(news) || !isResolved(newBindings))
             return deletes.length ? update : undefined;
+          if (
+            news.backend &&
+            olds?.backend &&
+            Redacted.value(news.backend.adminKey) !== Redacted.value(olds.backend.adminKey)
+          )
+            return update;
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           if (news.memo === false || deletes.length) return update;
           const workflow = yield* strategyFor(fqn, newBindings, news);
@@ -1055,7 +1060,9 @@ export const FunctionsProvider = () =>
           const remove = Effect.fn(function* (target: PushTarget) {
             const on = Effect.provide(fromDeployment(target));
             const current = yield* on(readEnv());
-            after = yield* checkedRemovals(after, current, expected, salt);
+            after = yield* checkedRemovals(after, current, expected, salt, (message) =>
+              Effect.logWarning(message),
+            );
             if (!after.length) return;
             yield* session.note(`Removing ${after.length} environment variables...`);
             yield* on(writeEnv(after));
@@ -1065,14 +1072,6 @@ export const FunctionsProvider = () =>
           const cleanup = <R>(effect: Effect.Effect<void, Provider.ProviderError, R>) =>
             effect.pipe(
               Effect.catch((error) => {
-                if (error._tag === "ConcurrentPush") {
-                  return Effect.andThen(
-                    Effect.logWarning(
-                      "Convex accepted the push before cleanup detected another writer. Check the live variables before retrying.",
-                    ),
-                    Effect.fail(error),
-                  );
-                }
                 for (const { name } of after) envHashes[name] = expected[name]!;
                 return Effect.logWarning(
                   `Convex accepted the push. Cleanup of ${after.map(({ name }) => name).join(", ")} is pending (${error._tag}). Alchemy will retry removal on the next deploy.`,

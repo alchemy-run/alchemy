@@ -151,6 +151,12 @@ export const pushCode = (input: {
         onTarget,
         Effect.mapError(failed("evaluateSchema")),
       );
+      if (!evaluation?.componentSchemaEvaluations?.[""]) {
+        return yield* failed("evaluateSchema")({
+          _tag: "MissingRootSchemaEvaluation",
+          message: "Convex returned no schema evaluation for the root app.",
+        });
+      }
       if (!input.skipLargeIndexesCheck && !hasValidIndexes(evaluation)) {
         return yield* failed("evaluateSchema")({
           _tag: "InvalidIndexPrediction",

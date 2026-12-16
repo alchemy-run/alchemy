@@ -249,11 +249,12 @@ layer(PlatformServices)("convex bundle rules", (it) => {
             optionalDependencies: { unused: "3.0.0" },
           }),
           "node_modules/socket/package.json": JSON.stringify({
+            name: "socket",
             version: "1.0.5",
             peerDependencies: { native: ">=2", absent: "*" },
             optionalDependencies: { convex: "*" },
           }),
-          "node_modules/native/package.json": JSON.stringify({ version: "2.3.4" }),
+          "node_modules/native/package.json": JSON.stringify({ name: "native", version: "2.3.4" }),
           "node_modules/unused/package.json": JSON.stringify({ version: "3.0.0" }),
           "node_modules/local/package.json": JSON.stringify({ version: "0.0.0" }),
           "node_modules/convex/package.json": JSON.stringify({ version: "1.51.2" }),
@@ -294,12 +295,12 @@ layer(PlatformServices)("convex bundle rules", (it) => {
       Effect.gen(function* () {
         const a = yield* tree({
           "package.json": JSON.stringify({ dependencies: { socket: "1.0.0" } }),
-          "node_modules/socket/package.json": JSON.stringify({ version: "1.0.0" }),
+          "node_modules/socket/package.json": JSON.stringify({ name: "socket", version: "1.0.0" }),
         });
         const b = yield* tree({
           "package.json": JSON.stringify({ dependencies: { socket: "2.0.0", client: "1.0.0" } }),
-          "node_modules/socket/package.json": JSON.stringify({ version: "2.0.0" }),
-          "node_modules/client/package.json": JSON.stringify({ version: "1.0.0" }),
+          "node_modules/socket/package.json": JSON.stringify({ name: "socket", version: "2.0.0" }),
+          "node_modules/client/package.json": JSON.stringify({ name: "client", version: "1.0.0" }),
           "entry.ts": 'import "socket"; import "client"; export const send = () => 1;',
         });
         const allowed = yield* findExternalPackages([a, b], ["client"]);

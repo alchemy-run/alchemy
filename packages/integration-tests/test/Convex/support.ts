@@ -104,10 +104,10 @@ export const scratchApp = Effect.fn(function* (name: string, source: string = FI
 /** A Convex app with components, a schema, HTTP routes, crons, an auth config and convex.json options. */
 export const PUSH_REQUEST_FIXTURE_DIR = NodePath.join(import.meta.dirname, "fixtures/push-request");
 
-const NODE_MODULE = `"use node";
+const nodeModule = (name: string) => `"use node";
 import { createHash } from "node:crypto";
 import { actionGeneric } from "convex/server";
-import isNumber from "is-number";
+import isNumber from "${name}";
 
 export const digest = actionGeneric({
   args: {},
@@ -121,10 +121,14 @@ export const digest = actionGeneric({
  * installs an external package from the npm registry. Only its name and
  * version are read on this machine.
  */
-export const addExternalPackage = Effect.fn(function* (appDir: string, spec = "7.0.0") {
+export const addExternalPackage = Effect.fn(function* (
+  appDir: string,
+  spec = "7.0.0",
+  name = "is-number",
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const packageDir = path.join(appDir, "node_modules/is-number");
+  const packageDir = path.join(appDir, "node_modules", name);
   yield* fs.makeDirectory(packageDir, { recursive: true });
   yield* fs.writeFileString(
     path.join(packageDir, "package.json"),
@@ -140,8 +144,8 @@ export const addExternalPackage = Effect.fn(function* (appDir: string, spec = "7
       name: "convex-push-request-test-fixture",
       private: true,
       type: "module",
-      dependencies: { convex: "1.51.2", "is-number": spec },
+      dependencies: { convex: "1.51.2", [name]: spec },
     }),
   );
-  yield* fs.writeFileString(path.join(appDir, "convex/nodeTools.ts"), NODE_MODULE);
+  yield* fs.writeFileString(path.join(appDir, "convex/nodeTools.ts"), nodeModule(name));
 });

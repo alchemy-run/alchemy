@@ -160,7 +160,7 @@ yield* Audit.run(Append, { action: "page.view", detail: "home" });
 yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
 ```
 
-Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component. Declare external Node.js dependencies in the packages that contain the actions using them.
+Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component. Declare external Node.js dependencies in the packages that contain the actions using them. Convex installs each external package by name and version. With `externalPackages: ["*"]`, Alchemy bundles `npm:` aliases so Convex won't install an unrelated package under the alias.
 
 After a successful deployment, Alchemy saves the names in `components` so the plan can show which mounts a retry will remove. If you upgrade from a preview that didn't save these names, retry warnings become reliable after the first successful deployment with this version.
 
@@ -184,7 +184,7 @@ On Convex Cloud, each push gets its own deploy key, limited to pushing and envir
 
 ## When it pushes
 
-By default, folder projects and explicit declarations compare the built request. This includes bundled imports outside `rootDir`, even when `convex.json` points to a sibling directory. Changing an unrelated file leaves the request unchanged. Ordinary deployments reuse the planned build.
+By default, folder projects and explicit declarations compare the built request. This includes bundled imports outside `rootDir`, even when `convex.json` points to a sibling directory. Changing an unrelated file leaves the request unchanged. Alchemy reuses the planned build while the inputs stay the same. If a dependency supplies a different value during deployment, such as the final auth issuer URL, Alchemy rebuilds with that value.
 
 Both styles track changes to deployment variables and support `memo: false` to always push. When switching between a folder and declarations, check the plan and include all functions you want to keep.
 
@@ -206,6 +206,8 @@ yield* Convex.Functions("Functions", {
 
 The push goes to the URL of the `deployment` or `backend` you pass, and nowhere else. No `convex` command runs, so a `CONVEX_*` variable, a Convex login or a `.env.local` on your machine can't redirect it.
 
+Rotating a self-hosted admin key triggers a push so Alchemy can verify and save the new key for later cleanup.
+
 For a self-hosted backend, the URL path is part of its identity. If you reset the backend at the same address, change `backend.dataRevision`. Alchemy treats it as a fresh backend. Existing variables with different values need [explicit adoption](/convex/functions/environment-variables) again.
 
 If a switch to another backend fails, you can return to the original backend. Alchemy keeps the variables still listed in `env` and removes dropped names after the push. Finish any interrupted switch before upgrading from a version that stored only the URL origin.
@@ -225,7 +227,7 @@ If the last request gets no clear answer, the deploy fails with `PushOutcomeUnkn
 
 **If the push succeeds but cleanup fails**, the deploy succeeds with a warning that lists the outstanding variable names. For example, Convex can refuse to remove `AUTH_DOMAIN` while the new auth config still reads it. Fix the config and deploy again. Alchemy tracks both new and outstanding names, so a revert can also remove variables added by the last push.
 
-Alchemy checks each value again before removal. If someone edited it, the deploy stops with `ConcurrentPush` and leaves it in place. On destroy, Alchemy skips edited values. Errors from variable updates omit the backend's diagnostic because it can contain secrets.
+Alchemy checks each value again before removal. If someone edited a dropped variable after the push, Alchemy warns, leaves that value in place and stops managing it. Cleanup continues for the other names. On destroy, Alchemy also skips edited values. Errors from variable updates omit the backend's diagnostic because it can contain secrets.
 
 If a push strategy fails after Convex accepts a push, Alchemy warns that the code and variables may already be live. **Retry the same revision with the same variables before reverting or changing them.** Alchemy records which variables it manages when the deployment finishes. Reverting first can leave a new variable on the deployment.
 

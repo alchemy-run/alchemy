@@ -11,6 +11,8 @@ import * as deployments from "@distilled.cloud/convex/deployment";
 import * as Push from "@distilled.cloud/convex/unstable/functions";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
 import { State } from "alchemy/State/State";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
@@ -170,6 +172,7 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
       commitAnswer?: () => Response;
       changeVariableBeforeStart?: boolean;
       changeVariableBeforeCommit?: boolean;
+      changeVariableAfterCommit?: boolean;
       refuseSchemaEvaluation?: boolean;
     } = {};
     const server = yield* Effect.acquireRelease(
@@ -205,6 +208,8 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
               body: request.method === "GET" ? undefined : await request.arrayBuffer(),
             });
             const body = await answer.arrayBuffer();
+            if (state.changeVariableAfterCommit && pathname === FINISH_PUSH && answer.ok)
+              await Effect.runPromise(editMode);
             if (state.nullWait && path === "/api/deploy2/wait_for_schema")
               return Response.json(null);
             if (
@@ -1212,6 +1217,109 @@ test.provider(
       const failure = yield* stack.deploy(program("two")).pipe(Effect.flip);
       expect(failure).toMatchObject({ _tag: "CodePushFailed", step: "waitForSchema" });
       expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+interface Issuer extends Resource<"Test.Issuer", {}, { domain: string }, { backendUrl: string }> {}
+const Issuer = Resource<Issuer>("Test.Issuer");
+
+const cyclic = Test.make({
+  providers: Layer.mergeAll(
+    Convex.providers(),
+    Docker.providers(),
+    Provider.succeed(Issuer, {
+      list: () => Effect.succeed([]),
+      diff: () => Effect.void,
+      precreate: () => Effect.succeed({ domain: "https://placeholder.example.org" }),
+      reconcile: () => Effect.succeed({ domain: "https://actual.example.org" }),
+      delete: () => Effect.void,
+    }),
+  ),
+});
+
+cyclic.test.provider(
+  "a cyclic dependency pushes the resolved auth issuer",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* startBackend(stack, "auth-cycle", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = Effect.gen(function* () {
+        yield* app("auth-cycle", backend);
+        const issuer = yield* Issuer("Issuer", {});
+        const functions = yield* Convex.Functions("Functions", {
+          backend: { url: proxy.url, adminKey: backend.adminKey },
+          auth: { providers: [{ domain: issuer.domain, applicationID: "convex" }] },
+        });
+        yield* issuer.bind("backend", { backendUrl: functions.url });
+      });
+      yield* stack.deploy(program);
+      const lastPush = proxy.state.startBody;
+      expect(lastPush?.includes("https://actual.example.org")).toBe(true);
+      expect(lastPush?.includes("https://placeholder.example.org")).toBe(false);
+      expect((yield* stack.plan(program)).resources.Functions?.action).toBe("noop");
+      yield* stack.deploy(app("auth-cycle", backend));
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a post-commit edit must not orphan a new variable",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("postcommit-edit");
+      yield* startBackend(stack, "postcommit", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = (env: Record<string, string>) =>
+        app("postcommit", backend, { rootDir, env, url: proxy.url });
+      yield* stack.deploy(program({ MODE: "old", UNTOUCHED: "old" }));
+      proxy.state.changeVariableAfterCommit = true;
+      const update = program({ ADDED: "new" });
+      yield* stack.deploy(update);
+      proxy.state.changeVariableAfterCommit = false;
+      const live = yield* variables(backend);
+      expect(live).toMatchObject({ MODE: "theirs", ADDED: "new" });
+      expect(live).not.toHaveProperty("UNTOUCHED");
+      expect((yield* stack.plan(update)).resources.Functions?.action).toBe("noop");
+      yield* stack.deploy(update);
+      // Remove Functions while the backend remains reachable.
+      yield* stack.deploy(app("postcommit", backend));
+      const remaining = yield* variables(backend);
+      expect(remaining.MODE).toBe("theirs");
+      expect(remaining).not.toHaveProperty("ADDED");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a rotated backend key is persisted for later cleanup",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("rotated-key");
+      yield* startBackend(stack, "rotated", backend);
+      const program = (key: Backend["adminKey"]) =>
+        app("rotated", { ...backend, adminKey: key }, { rootDir, env: { MODE: "one" } });
+      yield* stack.deploy(program(backend.adminKey));
+      const rotated = yield* mintAdminKey({
+        instanceName: INSTANCE_NAME,
+        instanceSecret: INSTANCE_SECRET,
+      });
+      yield* stack.deploy(program(rotated));
+      expect((yield* stack.plan(program(rotated))).resources.Functions?.action).toBe("noop");
+      const state = yield* yield* State;
+      const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn: "Functions" });
+      if (row?.status !== "created" && row?.status !== "updated")
+        return yield* Effect.die("Missing Functions state");
+      expect(Redacted.value(row.props.backend.adminKey) === Redacted.value(rotated)).toBe(true);
       yield* stack.destroy();
     }),
   options,

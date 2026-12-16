@@ -198,3 +198,28 @@ it.effect(
     }),
   { tags },
 );
+
+it.effect(
+  "a strategy cannot ignore an invalid concurrent push after a successful push",
+  () =>
+    Effect.gen(function* () {
+      let commits = 0;
+      const failure = yield* runPush(
+        "Backend",
+        () =>
+          Effect.sync(() => {
+            commits++;
+          }),
+        (push) =>
+          Effect.gen(function* () {
+            yield* push;
+            yield* Effect.all([push, push], { concurrency: "unbounded", discard: true }).pipe(
+              Effect.ignore,
+            );
+          }),
+      ).pipe(Effect.flip);
+      expect(commits).toBe(1);
+      expect(failure).toMatchObject({ _tag: "InvalidConvexProject" });
+    }),
+  { tags },
+);

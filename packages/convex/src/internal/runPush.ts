@@ -1,5 +1,5 @@
 import type { ProviderError } from "alchemy/Provider";
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { InvalidConvexProject } from "./bundle/errors.ts";
@@ -19,7 +19,7 @@ export const runPush = <R, R2>(
     let failure: Cause.Cause<ProviderError> | undefined;
     const push = Effect.gen(function* () {
       if (closed || (yield* Effect.fiberId) !== owner)
-        return yield* invalid("Run push directly in the push strategy.");
+        failure ??= Cause.fail(invalid("Run push directly in the push strategy."));
       if (failure) return yield* Effect.failCause(failure);
       const exit = yield* Effect.exit(commit(!committed).pipe(Effect.provideContext(services)));
       if (Exit.isFailure(exit)) {

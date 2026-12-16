@@ -29,6 +29,7 @@ const AppPackageJson = Schema.fromJsonString(
 
 const InstalledPackageJson = Schema.fromJsonString(
   Schema.Struct({
+    name: Schema.String,
     version: Schema.String,
     peerDependencies: Versions,
     optionalDependencies: Versions,
@@ -43,6 +44,8 @@ export const packageNameOf = (importPath: string): string =>
     .join("/");
 
 const BUNDLED_VERSION_PREFIXES = [
+  // Convex installs name@version. That would install the alias as a different package.
+  "npm:",
   "workspace:",
   "link:",
   "portal:",
@@ -58,7 +61,7 @@ const BUNDLED_VERSION_PREFIXES = [
 
 /**
  * Whether the server installs the package. `convex` is always bundled, and so
- * are local packages and dependencies installed from git or HTTP.
+ * are npm aliases, local packages and dependencies installed from git or HTTP.
  */
 export const shouldMarkExternal = (
   packageName: string,
@@ -201,10 +204,16 @@ export const externalPackageVersions = Effect.fn(function* (
         () =>
           new InvalidConvexProject({
             path: packageJsonPath,
-            message: `${packageJsonPath} is missing or has no version. Convex needs it to install the external package "${name}".`,
+            message: `${packageJsonPath} must contain a package name and version. Convex needs it to install the external package "${name}".`,
           }),
       ),
     );
+    if (packageJson.name !== name) {
+      return yield* new InvalidConvexProject({
+        path: packageJsonPath,
+        message: `The installed package is "${packageJson.name}", but Convex would install "${name}". Bundle it or install it under its own name.`,
+      });
+    }
     dependencies.push({ name, version: packageJson.version });
     for (const dependency of [
       ...Object.keys(packageJson.peerDependencies ?? {}),

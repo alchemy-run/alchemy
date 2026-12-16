@@ -45,11 +45,17 @@ layer(PlatformServices)("convex push request", (it) => {
           },
           newComponentDefinitions: [],
         });
-        for (const body of [
-          {},
-          prediction({ name: "messages.by_user", change: "dropped", needsBackfill: false }),
-          prediction({ name: "messages.by_user", change: "added", numDocs: 200000 }),
-        ]) {
+        const noRoot = { componentSchemaEvaluations: {}, newComponentDefinitions: [] };
+        for (const [body, skipLargeIndexesCheck] of [
+          [{}, false],
+          [noRoot, false],
+          [noRoot, true],
+          [
+            prediction({ name: "messages.by_user", change: "dropped", needsBackfill: false }),
+            false,
+          ],
+          [prediction({ name: "messages.by_user", change: "added", numDocs: 200000 }), false],
+        ] as const) {
           const calls: string[] = [];
           const client = HttpClient.make((req, url) =>
             Effect.sync(() => {
@@ -66,13 +72,15 @@ layer(PlatformServices)("convex push request", (it) => {
           const failure = yield* pushCode({
             request,
             target: { url: "http://localhost:3210", token: Redacted.make(ADMIN_KEY) },
-            skipLargeIndexesCheck: false,
+            skipLargeIndexesCheck,
             allowUnstagingSchema: false,
             observed: { MODE: "old" },
             desired: { MODE: "new" },
             plan: planEnvSync({ MODE: "old" }, { MODE: "new" }, ["MODE"]),
           }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
           expect(failure).toMatchObject({ _tag: "CodePushFailed", step: "evaluateSchema" });
+          if (body === noRoot)
+            expect(failure).toMatchObject({ code: "MissingRootSchemaEvaluation" });
           expect(calls).toEqual([
             "/api/v1/update_environment_variables",
             "/api/deploy2/evaluate_schema",
@@ -174,6 +182,34 @@ layer(PlatformServices)("convex push request", (it) => {
         const { request, text } = yield* build(appDir);
         expect(request.appDefinition.schema).toBeNull();
         expect(firstDifference(text, yield* requestFromCli(appDir))).toBeUndefined();
+      }),
+    local,
+  );
+
+  it.effect(
+    "npm aliases stay bundled and a mismatched registry package stops the build",
+    () =>
+      Effect.gen(function* () {
+        const appDir = yield* scratchApp("push-request-alias");
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.writeFileString(
+          path.join(appDir, "convex.json"),
+          '{"node":{"externalPackages":["*"]}}',
+        );
+        yield* addExternalPackage(appDir, "npm:is-number@7.0.0", "my-number");
+        const { request } = yield* build(appDir);
+        expect(request.nodeDependencies).toEqual([]);
+        const action = request.appDefinition.changedModules.find(
+          (mod) => mod.path === "nodeTools.js",
+        );
+        expect(action?.sourceMap).toContain("node_modules/my-number/index.js");
+
+        // A package manager override can also rename the install without an npm: spec.
+        yield* addExternalPackage(appDir, "7.0.0", "my-number");
+        const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
+        expect(error._tag).toBe("InvalidConvexProject");
+        expect(error.message).toContain('Convex would install "my-number"');
       }),
     local,
   );

@@ -88,7 +88,7 @@ export const checkedRemovals = Effect.fn(function* (
   current: Record<string, string | undefined>,
   expected: Record<string, string>,
   salt: Redacted.Redacted<string>,
-  onDestroy?: (message: string) => Effect.Effect<void>,
+  onConflict?: (message: string) => Effect.Effect<void>,
 ) {
   const safe: EnvChange[] = [];
   for (const change of changes) {
@@ -97,8 +97,8 @@ export const checkedRemovals = Effect.fn(function* (
     if (value === undefined) continue;
     if (envHash({ [name]: value }, Redacted.value(salt)) !== expected[name]) {
       const message = `Environment variable ${name} changed outside this deployment. Left it in place.`;
-      if (!onDestroy) return yield* new ConcurrentPush({ message });
-      yield* onDestroy(message);
+      if (!onConflict) return yield* new ConcurrentPush({ message });
+      yield* onConflict(message);
       continue;
     }
     safe.push(change);

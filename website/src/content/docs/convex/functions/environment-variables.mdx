@@ -72,7 +72,7 @@ Remove its name from `env`. Alchemy deletes it after the push succeeds, so one d
 
 If the new `auth.config.ts` still needs a variable, Convex can refuse to remove it. The code is already live, so the deploy succeeds with a warning. Alchemy remembers the name and retries removal on the next deploy. Remove the reference from the auth config and deploy again.
 
-If someone changes a variable before cleanup, Alchemy leaves it in place and reports `ConcurrentPush`. Check its value before retrying.
+If Alchemy detects an edit to a dropped variable before the push commits, it stops with `ConcurrentPush`. If it detects the edit during cleanup after the last push, the new code is already live. Alchemy warns, leaves the edited variable in place and stops managing it. It still removes the other dropped variables.
 
 ## Take over a variable set by hand
 
