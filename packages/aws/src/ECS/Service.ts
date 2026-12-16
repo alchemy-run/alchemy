@@ -835,6 +835,16 @@ export interface ImageOwningServicePropsBase
    * the primary container with transit encryption enabled.
    */
   volumes?: (ecs.Volume | ServiceEfsVolume)[];
+  /**
+   * Registered task definition revision to run instead of the one each reconcile registers, for a revision
+   * something outside the stack promotes. The image is still built and its revision registered.
+   */
+  taskDefinitionArn?: string;
+  /**
+   * Whether every update starts a new deployment that replaces the tasks even when the service already runs
+   * the requested task definition revision. Defaults to true.
+   */
+  forceNewDeployment?: boolean;
 }
 
 /** Bundle an inline Effect program (`main`) into the service's image. */
@@ -3471,7 +3481,8 @@ export const ServiceProvider = () =>
                 })
               : undefined;
           const task = byoTask ?? {
-            taskDefinitionArn: owned!.taskDefinitionArn,
+            taskDefinitionArn:
+              (news as ImageOwningServicePropsBase).taskDefinitionArn ?? owned!.taskDefinitionArn,
             containerName: owned!.containerName,
             port: owned!.port,
           };
@@ -3583,7 +3594,8 @@ export const ServiceProvider = () =>
             // Synthesizing registered a NEW revision; reap the superseded
             // one so revisions don't accumulate ACTIVE forever (same-family
             // guarded — a prior BYO `task:` reference is left untouched).
-            if (owned !== undefined) {
+            // The revision the service still runs (a pinned `taskDefinitionArn`) is never reaped.
+            if (owned !== undefined && output?.taskDefinitionArn !== stableService.taskDefinition) {
               yield* reapSupersededTaskDefinitionRevision({
                 previousArn: output?.taskDefinitionArn,
                 nextArn: owned.taskDefinitionArn,
@@ -3605,6 +3617,7 @@ export const ServiceProvider = () =>
           // Sync — apply in-place mutable fields via updateService. Force a new
           // deployment so a changed task definition (same revision-less ARN) or
           // load-balancer wiring rolls out.
+          // `forceNewDeployment: false` skips that when the service already runs the requested revision.
           const updated = yield* ecs
             .updateService({
               ...mutableInput(news, task, network, securityGroups),
@@ -3627,7 +3640,9 @@ export const ServiceProvider = () =>
                 news.serviceRegistries ??
                 ((olds?.serviceRegistries?.length ?? 0) > 0 ? [] : undefined),
               enableExecuteCommand: news.enableExecuteCommand,
-              forceNewDeployment: true,
+              forceNewDeployment:
+                (news as Partial<ImageOwningServicePropsBase>).forceNewDeployment !== false ||
+                observed.taskDefinition !== task.taskDefinitionArn,
             })
             .pipe(
               // The service may still be transitioning (e.g. a prior
@@ -3690,7 +3705,8 @@ export const ServiceProvider = () =>
           // rolled the service onto it — reap the superseded revision so
           // revisions don't accumulate ACTIVE forever (same-family guarded —
           // a prior BYO `task:` reference is left untouched).
-          if (owned !== undefined) {
+          // The revision the service still runs (a pinned `taskDefinitionArn`) is never reaped.
+          if (owned !== undefined && output?.taskDefinitionArn !== stableService.taskDefinition) {
             yield* reapSupersededTaskDefinitionRevision({
               previousArn: output?.taskDefinitionArn,
               nextArn: owned.taskDefinitionArn,
