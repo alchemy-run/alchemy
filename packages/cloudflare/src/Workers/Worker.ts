@@ -1163,7 +1163,9 @@ export interface WorkerProps<
    * `input` and `output` overrides. Input plugins run before Alchemy's
    * plugins; `input.resolve.alias` takes precedence over Node compatibility
    * shims. The entry remains {@link main}. Ignored when {@link bundle} is
-   * `false`. See {@link WorkerBuildOptions}.
+   * `false`. In `alchemy dev`, a `build` holding functions or RegExps
+   * (plugins, filters) is bundled in the CLI process, so plugins run there
+   * as they do on deploy. See {@link WorkerBuildOptions}.
    *
    * By default the bundle is minified and its source maps are uploaded with
    * it, so exception stack traces in Workers Logs and tails point at the

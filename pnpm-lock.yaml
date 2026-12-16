@@ -12745,6 +12745,9 @@ importers:
       '@alchemy.run/workerd':
         specifier: workspace:*
         version: link:../workerd
+      '@aws-sdk/client-sqs':
+        specifier: 3.984.0
+        version: 3.984.0
       '@cloudflare/containers':
         specifier: 'catalog:'
         version: 0.3.7
