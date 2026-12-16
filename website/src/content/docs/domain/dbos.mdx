@@ -13,31 +13,31 @@ Install the Domain and DBOS packages alongside Alchemy and Effect.
 
 <PackageManagers add="@alchemy.run/domain @alchemy.run/dbos @dbos-inc/dbos-sdk" />
 
-Provide `DomainDbos.layerDurableObjects()` to the model, then give it the application's object host.
+Provide `DomainDBOS.layerDurableObjects()` to the model, then give it the application's object host.
 
 ```typescript title="src/BankLive.ts"
-import * as Dbos from "@alchemy.run/dbos";
-import * as DomainDbos from "@alchemy.run/domain/DBOS";
+import * as DBOS from "@alchemy.run/dbos";
+import * as DomainDBOS from "@alchemy.run/domain/DBOS";
 import { Bank, BankHandlers } from "@bank/domain/Bank.model";
 import * as Layer from "effect/Layer";
 
 export const BankLive = Bank.layer(BankHandlers).pipe(
-  Layer.provide(DomainDbos.layerDurableObjects()),
-  Layer.provide(Dbos.layerObjectHost("App")),
+  Layer.provide(DomainDBOS.layerDurableObjects()),
+  Layer.provide(DBOS.layerObjectHost("App")),
 );
 ```
 
 ## Start the application
 
-Provide `BankLive` to the program that handles commands and queries. Building the Layer registers the model's classes. Call [`DBOS.launch()`](/dbos#call-it-by-name) after registration and before the first command. Each worker must load the same model and connect to the same database.
+Provide `BankLive` to the program that handles commands and queries. Building the Layer registers the model's classes. Call [`DBOS.launch`](/dbos#call-it-by-name) after registration and before the first command. Each worker must load the same model and connect to the same database.
 
-If the application hosts several models, merge their Layers and provide `Dbos.layerObjectHost("App")` once to the merged Layer. Give each model a distinct name so its classes have distinct names on the host.
+If the application hosts several models, merge their Layers and provide `DBOS.layerObjectHost("App")` once to the merged Layer. Give each model a distinct name so its classes have distinct names on the host.
 
 ## Live reads and database connections
 
 With `Domain.protocolWebSocket`, the HTTP server holds the socket and polls the object that owns the view or stream. Each poll checks access and continues from the last cursor. An open subscription uses database queries even while the key is idle.
 
-Calls between objects also poll Postgres while waiting for results. If a burst of events slows down projections, check whether those queries leave enough connections for state writes. Set `systemDatabasePoolSize` in `DBOS.setConfig` for each worker and budget for the total across workers.
+Calls between objects also poll Postgres while waiting for results. If a burst of events slows down projections, check whether those queries leave enough connections for state writes. Use `systemDatabasePollingConcurrency` in `DBOS.launch` to limit simultaneous polling queries. Set `systemDatabasePoolSize` for each worker and budget for the total across workers.
 
 An object asking for the outcome of a decision or the phase of a backfill can be holding up the very delivery it needs. After two seconds it yields its turn and checks again later. If those reads routinely take longer, pass a larger `statusTimeout` to `layerDurableObjects`. Keep it below the backfill's 20-second call timeout.
 
@@ -46,7 +46,7 @@ An object asking for the outcome of a decision or the phase of a backfill can be
 The model keeps receipts for accepted commands and committed decisions for 30 days by default. After that window, retrying a command can run it again. Set the window to cover the longest period in which your clients retry.
 
 ```typescript
-DomainDbos.layerDurableObjects({
+DomainDBOS.layerDurableObjects({
   retention: { receipts: "90 days" },
 });
 ```

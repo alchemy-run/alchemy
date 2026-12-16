@@ -1,28 +1,29 @@
 # @alchemy.run/dbos
 
-Run Alchemy objects on [DBOS Durable Objects](https://docs.dbos.dev/typescript/tutorials/durable-objects).
-DBOS keeps each object's state and workflow history in Postgres.
+Run [Durable Objects](https://alchemy.run/dbos) and [native workflows](https://alchemy.run/dbos/compute/native-workflows)
+on Postgres. Manage [queues, schedules and workers](https://alchemy.run/dbos/compute/workers)
+in an Alchemy stack.
 
 ```sh
 pnpm add alchemy @alchemy.run/dbos @dbos-inc/dbos-sdk effect
 ```
 
+## Durable Objects
+
 Build the host and declare the same classes on every worker before starting
 DBOS. Let one worker finish the initial DBOS database migrations before
-starting the others. The application owns the DBOS configuration and lifetime.
+starting the others. If the application already launches DBOS, keep its lifecycle and omit the call to `DBOS.launch`.
 
 ```ts
-import * as Dbos from "@alchemy.run/dbos";
-import { DBOS } from "@dbos-inc/dbos-sdk";
+import * as DBOS from "@alchemy.run/dbos";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 
-class Counter extends Dbos.DurableObject<Counter>()(
+class Counter extends DBOS.DurableObject<Counter>()(
   "Counter",
   Effect.gen(function* () {
-    const { storage } = yield* Dbos.DurableObjectState;
+    const { storage } = yield* DBOS.DurableObjectState;
     const read = () => storage.get<number>("count").pipe(Effect.map((n) => n ?? 0));
 
     return {
@@ -38,35 +39,23 @@ class Counter extends Dbos.DurableObject<Counter>()(
 
 const main = Effect.gen(function* () {
   const counters = yield* Counter;
-  yield* launch;
+  yield* DBOS.launch(
+    { name: "counters", systemDatabaseUrl: yield* Config.Redacted("DATABASE_URL") },
+    { applicationVersion: "counters-v1" },
+  );
 
   const visits = counters.getByName("visits");
   yield* Effect.all([visits.increment(), visits.increment()], { concurrency: 2 });
   yield* Console.log(yield* visits.read());
 });
 
-const launch = Effect.gen(function* () {
-  const url = yield* Config.Redacted("DATABASE_URL");
-  yield* Effect.sync(() =>
-    DBOS.setConfig({
-      name: "counters",
-      applicationVersion: "counters-v1",
-      systemDatabaseUrl: Redacted.value(url),
-    }),
-  );
-  yield* Effect.acquireRelease(
-    Effect.promise(() => DBOS.launch()),
-    () => Effect.promise(() => DBOS.shutdown({ workflowCompletionTimeoutMS: 5_000 })),
-  );
-});
-
-await main.pipe(Effect.provide(Dbos.layerObjectHost("App")), Effect.scoped, Effect.runPromise);
+await main.pipe(Effect.provide(DBOS.layerObjectHost("App")), Effect.scoped, Effect.runPromise);
 ```
 
 With an empty database the two increments print `2`. Run the program again
 against the same database and it prints `4`.
 
-`Dbos.layerObjectHost` provides the same [`ObjectHost`](https://github.com/alchemy-run/alchemy/blob/main/packages/alchemy/src/Workers/ObjectHost.ts)
+`DBOS.layerObjectHost` provides the same [`ObjectHost`](https://github.com/alchemy-run/alchemy/blob/main/packages/alchemy/src/Workers/ObjectHost.ts)
 that Domain and AI use. The host name is the DBOS object type. Use distinct
 host names and application versions for applications sharing a DBOS schema.
 Each class and key pair, such as
@@ -82,7 +71,7 @@ in-flight workflows to finish with `workflowCompletionTimeoutMS`.
 Each call builds a fresh instance. Keep durable data in `DurableObjectState.storage`.
 An AI harness must persist its own session history across calls.
 
-Use [`Dbos.layerDurableObjectEngine()`](https://alchemy.run/dbos/compute/effect-workflows)
+Use [`DBOS.layerDurableObjectEngine()`](https://alchemy.run/dbos/compute/effect-workflows)
 to run Effect workflows. Each execution keeps its journal in a separate
 object. [`@alchemy.run/domain/DBOS`](https://alchemy.run/domain/dbos) provides
 `layerDurableObjects()` for Domain models, including their sagas.
@@ -96,6 +85,32 @@ Calls replay as DBOS workflows. DBOS records storage operations, wall-clock
 reads and sleeps. Use DBOS steps for external I/O and change
 `applicationVersion` when the implementation changes. A scheduled callback
 can run on a later version, so keep its name and payload compatible.
+
+## Native workflows
+
+Declare the contract once. Register the implementation on the worker before
+launch and submit it from another process using `DBOS.Client.layer(application)`.
+The [orders example](https://github.com/alchemy-run/alchemy/tree/main/examples/dbos-orders)
+provisions the queue and a daily schedule, sends an approval and streams progress.
+
+```ts
+const Double = DBOS.Workflow("Double", {
+  payload: Schema.Number,
+  success: Schema.Number,
+});
+
+const worker = Double.register((n) => DBOS.step("Multiply", Effect.succeed(n * 2)));
+
+const producer = Effect.gen(function* () {
+  const run = yield* DBOS.enqueue(Double, 21, { queueName: "jobs" });
+  return yield* run.result;
+});
+```
+
+Set an explicit application version on each release. Keep old workers available
+while their workflows finish. For multiple stages use separate system schemas.
+
+## Tests
 
 Run `pnpm test:integration test/DBOS` from the repo root. The suite starts
 its own Postgres database in Docker.

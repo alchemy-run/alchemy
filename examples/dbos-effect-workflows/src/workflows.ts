@@ -1,4 +1,4 @@
-import * as Dbos from "@alchemy.run/dbos";
+import * as DBOS from "@alchemy.run/dbos";
 import * as Workflows from "alchemy/Workflows";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -12,10 +12,10 @@ export const Order = Workflow.make("Order", {
 
 export const Approval = DurableDeferred.make("approval", { success: Schema.String });
 
-class Receipt extends Dbos.DurableObject<Receipt>()(
+class Receipt extends DBOS.DurableObject<Receipt>()(
   "Receipt",
   Effect.gen(function* () {
-    const { storage } = yield* Dbos.DurableObjectState;
+    const { storage } = yield* DBOS.DurableObjectState;
     return {
       record: (by: string) => storage.put("approvedBy", by),
     };

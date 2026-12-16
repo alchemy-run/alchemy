@@ -837,9 +837,14 @@ const SECTIONS: Section[] = [
   {
     heading: "DBOS",
     intro:
-      "Run Durable Objects and Effect workflows in a DBOS application. Postgres stores each object's state and execution history.",
+      "Run Durable Objects, native DBOS workflows and Effect workflows on Postgres. Deploy workers and manage queues and schedules.",
     pages: {
-      slugs: ["dbos/index", "dbos/compute/effect-workflows"],
+      slugs: [
+        "dbos/index",
+        "dbos/compute/native-workflows",
+        "dbos/compute/workers",
+        "dbos/compute/effect-workflows",
+      ],
     },
   },
   {

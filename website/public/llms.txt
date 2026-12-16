@@ -1080,9 +1080,11 @@ Boat sandboxes: what Boat is, accounts and scoped API keys, sandboxes from any W
 
 ## DBOS
 
-Run Durable Objects and Effect workflows in a DBOS application. Postgres stores each object's state and execution history.
+Run Durable Objects, native DBOS workflows and Effect workflows on Postgres. Deploy workers and manage queues and schedules.
 
-- [DBOS](https://alchemy.run/dbos) — Run Alchemy Durable Objects in a Node.js application with DBOS. Store state in Postgres and serialize calls to each object across workers.
+- [DBOS](https://alchemy.run/dbos) — Run Durable Objects and native workflows on Postgres. Manage DBOS queues, schedules and worker pools with Alchemy.
+- [Native workflows](https://alchemy.run/dbos/compute/native-workflows) — Run an Effect as a named DBOS workflow, send it a message and follow its progress from another process.
+- [Queues, schedules and workers](https://alchemy.run/dbos/compute/workers) — Provision DBOS queues and schedules in Postgres, then deploy a worker pool with stable executor IDs.
 - [Effect Workflows](https://alchemy.run/dbos/compute/effect-workflows) — Run Effect workflows on DBOS Durable Objects. Keep a journal in Postgres, sleep durably, and resume from a signal sent by another process.
 
 ## Rivet
@@ -1625,4 +1627,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~364 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~365 KB) — only fetch it when you need to locate a specific resource's reference page.

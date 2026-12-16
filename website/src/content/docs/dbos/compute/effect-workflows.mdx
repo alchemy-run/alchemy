@@ -48,19 +48,17 @@ On replay, the handler starts at the top and a recorded activity returns its sto
 Provide the engine to the handler and keep it available to callers with `Layer.provideMerge`. The object host registers the workflow's class before the application launches DBOS.
 
 ```typescript title="src/index.ts"
-import * as Dbos from "@alchemy.run/dbos";
-import { DBOS } from "@dbos-inc/dbos-sdk";
+import * as DBOS from "@alchemy.run/dbos";
 import * as Workflows from "alchemy/Workflows";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import { Order, OrderLive } from "./workflows.ts";
 
 const Live = OrderLive.pipe(
-  Layer.provideMerge(Dbos.layerDurableObjectEngine()),
-  Layer.provide(Dbos.layerObjectHost("Orders")),
+  Layer.provideMerge(DBOS.layerDurableObjectEngine()),
+  Layer.provide(DBOS.layerObjectHost("Orders")),
 );
 ```
 
@@ -71,17 +69,9 @@ Set `DATABASE_URL` as in the [counter example](/dbos#restart-the-process). Add t
 ```typescript title="src/index.ts"
 const main = Effect.gen(function* () {
   const orders = yield* Workflows.RunWorkflow(Order);
-  const url = yield* Config.Redacted("DATABASE_URL");
-  yield* Effect.sync(() =>
-    DBOS.setConfig({
-      name: "orders",
-      applicationVersion: "orders-v1",
-      systemDatabaseUrl: Redacted.value(url),
-    }),
-  );
-  yield* Effect.acquireRelease(
-    Effect.promise(() => DBOS.launch()),
-    () => Effect.promise(() => DBOS.shutdown({ workflowCompletionTimeoutMS: 5_000 })),
+  yield* DBOS.launch(
+    { name: "orders", systemDatabaseUrl: yield* Config.Redacted("DATABASE_URL") },
+    { applicationVersion: "orders-v1" },
   );
 
   const run = yield* orders.start({ id: "o-1" });

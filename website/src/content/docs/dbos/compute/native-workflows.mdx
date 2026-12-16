@@ -1,0 +1,106 @@
+---
+title: Native workflows
+description: Run an Effect as a named DBOS workflow, send it a message and follow its progress from another process.
+---
+
+A native workflow has its own name, execution ID and step history in DBOS. Use it when a DBOS client or operator needs to see individual steps. For an existing `effect/workflow` definition, use the [Effect workflow engine](/dbos/compute/effect-workflows).
+
+The [orders example](https://github.com/alchemy-run/alchemy/tree/main/examples/dbos-orders) runs a producer and a worker against the same Postgres database. Only the worker loads the implementation.
+
+## Share a contract
+
+```typescript title="src/contracts.ts"
+import * as DBOS from "@alchemy.run/dbos";
+import * as Schema from "effect/Schema";
+
+export const FulfillOrder = DBOS.Workflow("FulfillOrder", {
+  payload: Schema.Struct({ id: Schema.String }),
+  success: Schema.String,
+  idempotencyKey: ({ id }) => id,
+});
+
+export const Approval = DBOS.Topic("approval", Schema.Boolean);
+export const Progress = DBOS.DurableStream("progress", Schema.String);
+```
+
+An explicit `workflowID` wins over the idempotency key. Otherwise the workflow name and key identify the execution. A second submission with the same ID returns the first run, even if its input differs. Use a separate system schema per stage.
+
+## Register the handler
+
+```typescript title="src/worker.ts"
+import * as DBOS from "@alchemy.run/dbos";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { Approval, FulfillOrder, Progress } from "./contracts.ts";
+
+await DBOS.runWorker(
+  FulfillOrder.register(
+    Effect.fn(function* ({ id }) {
+      yield* Progress.write("Waiting for approval");
+      const decision = yield* Approval.receive({ timeoutSeconds: 300 });
+      const status = Option.isNone(decision) ? "Expired" : decision.value ? "Approved" : "Declined";
+      yield* DBOS.step("RecordDecision", Console.log(id, status));
+      yield* Progress.write(status);
+      yield* Progress.close;
+      return status;
+    }),
+  ),
+);
+```
+
+`runWorker` reads the [worker environment](/dbos/compute/workers), registers handlers, starts DBOS and waits for shutdown. For dependencies with a lifetime, pass a Layer built with `Layer.effectDiscard` and `Layer.provide`. The worker keeps those services alive through the shutdown drain. In a server you manage, register the handlers and then `yield* DBOS.launch(application, options)` in its scope. If you already launch the official SDK, keep that single lifecycle owner.
+
+Registration returns a local client. Calling its `start` inside another workflow starts a child. Wait for `run.result` to join it. For typed failures declare the workflow's `error` schema. DBOS records a failed execution and the client decodes the failure on read.
+
+## Start from a producer
+
+Deploy the [queue](/dbos/compute/workers) first. The producer needs the same application name, database and schema. It can submit work while workers are offline.
+
+```typescript title="src/order.ts"
+import * as DBOS from "@alchemy.run/dbos";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { Approval, FulfillOrder, Progress } from "./contracts.ts";
+
+await Effect.runPromise(Effect.gen(function* () {
+  const application = yield* DBOS.applicationFromEnv;
+  yield* Effect.gen(function* () {
+    const run = yield* DBOS.enqueue(FulfillOrder, { id: "order-1" }, { queueName: "orders" });
+    yield* Approval.send(run.workflowID, true, "approve-order-1");
+    yield* Progress.read(run.workflowID, { offset: 0, timeoutSeconds: 30 }).pipe(
+      Stream.runForEach((line) => Console.log(line)),
+    );
+    yield* Console.log(yield* run.result);
+  }).pipe(Effect.provide(DBOS.Client.layer(application)));
+}));
+```
+
+In an HTTP handler return `run.workflowID` and reopen it later with `DBOS.getRun(FulfillOrder, id)`. Keep the client layer open while reading status or results. The underlying SDK client is available as `yield* DBOS.Client` for operations like listing steps, cancelling or resuming a run.
+
+- A `Topic` delivers one message per receive. An `Event` stores the latest value for any number of readers. Both encode payloads as `{ value }` so a timeout returns `Option.none()` even when a valid payload can be null.
+- A stream stores each encoded item in order. The read offset is inclusive. Save the next offset after processing an item. Close the stream to end readers.
+- For an object client, provide `DBOS.layerRemoteObjectHost("App")` with `DBOS.Client.layer(application)`. Use the same class and host name as the worker. The worker must have registered its object queue before the first call.
+
+## Replay and transactions
+
+Use `DBOS.sleep`, `DBOS.now` and `DBOS.randomUUID` for durable waits and values. Keep calls in deterministic order. Before parallel steps, allocate a reservation for each with `yield* DBOS.reserveStep` in a fixed order and pass it to `DBOS.step` as `{ reservation }`. Use `DBOS.patch` to introduce a branch while earlier executions can replay.
+
+A step can retry with `{ retriesAllowed: true, maxAttempts: 3 }`. External writes still need idempotency keys. The process may stop after the write but before DBOS checkpoints its result.
+
+For an API writing an order in Postgres, pass the open `pg` transaction client to `DBOS.enqueueInTransaction(tx, FulfillOrder, { id }, { queueName: "orders" })` or `Approval.sendInTransaction(tx, workflowID, true)`. The transaction must run on the system database. Commit before waiting for a result. A rollback removes both the write and the submission.
+
+On the worker, a [registered DBOS datasource](https://docs.dbos.dev/typescript/reference/datasource) can commit a SQL mutation and its result checkpoint together. Access the transaction client inside the Effect.
+
+```typescript
+yield* DBOS.transaction(inventory, { name: "Reserve" },
+  Effect.tryPromise(async () => {
+    const result = await inventory.client.query(
+      "UPDATE stock SET available = available - 1 WHERE sku = $1 AND available > 0",
+      [sku],
+    );
+    return result.rowCount;
+  }),
+);
+```
