@@ -529,15 +529,15 @@ describe
         "deletionProtection protects a development branch until it is turned off",
         (stack) =>
           Effect.gen(function* () {
-            const dbName = `${stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}-mysql-branch-protect`;
             const branchName = "protected-dev";
+            // Set once the database is deployed, for the cleanup below.
+            let dbName: string | undefined;
             const { organization } = yield* yield* Planetscale.Credentials;
 
             const deploy = (deletionProtection: boolean) =>
               stack.deploy(
                 Effect.gen(function* () {
                   const database = yield* Planetscale.MySQLDatabase("ProtectDatabase", {
-                    name: dbName,
                     clusterSize: "PS_10",
                   });
                   const branch = yield* Planetscale.MySQLBranch("ProtectBranch", {
@@ -547,14 +547,15 @@ describe
                     isProduction: false,
                     deletionProtection,
                   });
-                  return { branch };
+                  return { database, branch };
                 }),
               );
 
             yield* Effect.gen(function* () {
               yield* stack.destroy();
 
-              const { branch } = yield* deploy(true);
+              const { database, branch } = yield* deploy(true);
+              dbName = database.name;
               expect(branch.production).toBe(false);
               expect(branch.deletionProtection).toBe(true);
               const live = yield* ps.getBranch({
@@ -574,24 +575,26 @@ describe
               expect(unprotected.deletionProtection).toBe(false);
 
               yield* stack.destroy();
-              yield* waitForDatabaseToBeDeleted(dbName, organization);
+              yield* waitForDatabaseToBeDeleted(database.name, organization);
             }).pipe(
               // A failed run must not leave a protected branch behind.
               Effect.ensuring(
                 Effect.gen(function* () {
+                  const database = dbName;
+                  if (!database) return;
                   yield* ps
                     .updateBranch({
                       organization,
-                      database: dbName,
+                      database,
                       branch: branchName,
                       deletion_protected: false,
                     })
                     .pipe(Effect.catchTag("NotFound", () => Effect.void));
-                  yield* deleteBranchIfExists(organization, dbName, branchName);
+                  yield* deleteBranchIfExists(organization, database, branchName);
                   yield* ps
-                    .deleteDatabase({ organization, database: dbName })
+                    .deleteDatabase({ organization, database })
                     .pipe(Effect.catchTag("NotFound", () => Effect.void));
-                  yield* waitForDatabaseToBeDeleted(dbName, organization);
+                  yield* waitForDatabaseToBeDeleted(database, organization);
                 }).pipe(Effect.orDie),
               ),
             );
