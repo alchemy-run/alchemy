@@ -21,7 +21,6 @@ import { Stack } from "alchemy/Stack";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -48,11 +47,11 @@ import { RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { Service, type ServicePublicDomain } from "./Service.ts";
 import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
 import {
+  AdoptedServiceDomainNotFound,
   deleteOwnedServiceDomain,
   ensureServiceDomain,
-  findServiceDomainByHostname,
   findServiceDomainById,
-  resolveAdoptedServiceDomain,
+  listServiceDomains,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
 import {
@@ -168,6 +167,15 @@ class ServiceDeployPending extends Data.TaggedError("Railway.ServiceDeployPendin
 
 const adoptDomainName = (publicDomain: ServicePublicDomain | undefined): string | undefined =>
   typeof publicDomain === "object" && publicDomain !== null ? publicDomain.adopt : undefined;
+
+/** The live generated domain named by hostname, compared case-insensitively. */
+const matchDomainHostname = <T extends { readonly domain: string }>(
+  rows: ReadonlyArray<T>,
+  hostname: string,
+): T | undefined => {
+  const normalized = hostname.trim().toLowerCase();
+  return rows.find((row) => row.domain.toLowerCase() === normalized);
+};
 
 const projectIdOf = (value: unknown): string | undefined => {
   if (value === null || typeof value !== "object") return undefined;
@@ -1023,13 +1031,19 @@ export const ServiceProvider = () =>
                 domainId: output.domainId,
               });
             } else if (adoptDomain !== undefined) {
-              const foundByHost = yield* findServiceDomainByHostname({
-                projectId: resolvedProjectId,
-                environmentId: resolvedEnvId,
-                serviceId: found.id,
-                domain: adoptDomain,
-              });
-              domain = Option.getOrUndefined(foundByHost);
+              const named = matchDomainHostname(
+                yield* listServiceDomains(resolvedProjectId, resolvedEnvId, found.id),
+                adoptDomain,
+              );
+              domain =
+                named === undefined
+                  ? undefined
+                  : yield* findServiceDomainById({
+                      projectId: resolvedProjectId,
+                      environmentId: resolvedEnvId,
+                      serviceId: found.id,
+                      domainId: named.id,
+                    });
             }
           }
           const placement =
@@ -1309,18 +1323,27 @@ export const ServiceProvider = () =>
             : yield* waitForInstance(environmentId, current.id);
 
           const publicDomain = props.publicDomain !== false;
+          // `publicDomain: { adopt }` names the domain to take over only while
+          // this resource tracks none: once a tracked domain is live it is
+          // owned, and handled exactly as `publicDomain: true` handles it.
+          let domainId = output?.domainId;
           const adoptDomain = adoptDomainName(props.publicDomain);
-          let domain: ServiceDomainRecord | undefined;
           if (adoptDomain !== undefined) {
-            domain = yield* resolveAdoptedServiceDomain({
-              projectId,
-              environmentId,
-              serviceId: current.id,
-              adoptDomain,
-              domainId: output?.domainId,
-              subdomain: props.subdomain,
-            });
-          } else if (publicDomain) {
+            const live = yield* listServiceDomains(projectId, environmentId, current.id);
+            if (!live.some((row) => row.id === domainId)) {
+              const named = matchDomainHostname(live, adoptDomain);
+              if (named === undefined) {
+                return yield* new AdoptedServiceDomainNotFound({
+                  serviceId: current.id,
+                  environmentId,
+                  domain: adoptDomain,
+                });
+              }
+              domainId = named.id;
+            }
+          }
+          let domain: ServiceDomainRecord | undefined;
+          if (publicDomain) {
             // Railway's generated-domain API refuses a service that already
             // has PORT (or other env) set — it returns "please try again"
             // forever. Create the hostname on a bare service, then sync env.
@@ -1331,7 +1354,7 @@ export const ServiceProvider = () =>
               projectId,
               environmentId,
               serviceId: current.id,
-              domainId: output?.domainId ?? null,
+              domainId: domainId ?? null,
             });
           } else {
             // Only the recorded generated domain belongs to this resource.

@@ -52,7 +52,9 @@ export type ServiceEnvironment = {
  * - `{ adopt }`: explicitly take over an existing generated domain on the
  *   service by hostname instead of creating a second one. Fails with
  *   `Railway.AdoptedServiceDomainNotFound` if that hostname is not on the
- *   service.
+ *   service. The hostname is only read while this resource tracks no live
+ *   domain: once taken over, the domain is owned like one it created, so
+ *   `publicDomain: false` or destroying the Service deletes it.
  */
 export type ServicePublicDomain = boolean | { readonly adopt: string };
 
@@ -504,6 +506,19 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *     return { url: api.url };
  *   }),
  * );
+ * ```
+ *
+ * **Example:** Keep an adopted service's existing domain
+ * ```typescript
+ * // The service already exists on Railway with this generated domain.
+ * // Take it over instead of minting a second `*.up.railway.app` hostname.
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   name: "api",
+ *   image: "hashicorp/http-echo",
+ *   port: 5678,
+ *   publicDomain: { adopt: "api-production.up.railway.app" },
+ * }).pipe(Alchemy.adopt(true));
  * ```
  *
  * ### Private service

@@ -1496,6 +1496,19 @@ test.provider(
       expect(kept.domainId).toEqual(foreignDomain.id);
       expect((yield* liveDomains()).map((row) => row.id)).toEqual([foreignDomain.id]);
 
+      // The adopted domain is now owned, so `publicDomain: false` deletes it.
+      const removed = yield* stack.deploy(adoptedProgram(false));
+      expect(removed.serviceId).toEqual(foreign.id);
+      expect(removed.domainId).toBeUndefined();
+      const afterRemove = yield* liveDomains().pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (rows) => rows.length === 0,
+          times: 10,
+        }),
+      );
+      expect(afterRemove).toEqual([]);
+
       yield* stack.destroy();
       expect(yield* waitUntilGone(foreign.id)).toEqual("gone");
     }).pipe(logLevel),
