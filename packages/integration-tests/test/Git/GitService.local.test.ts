@@ -772,6 +772,52 @@ test(
 );
 
 test(
+  "git: a push that fails in ingest reports the reason as git's unpack status",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const { client: admin, remote } = yield* createRepo(url, "acme", "wire-unpack-failure");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+    const params = { owner: "acme", repo: "wire-unpack-failure" };
+
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", remote, "work");
+    const work = path.join(tmp, "work");
+    yield* fs.writeFileString(path.join(work, "f.txt"), "one\n");
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c1");
+    yield* mustGit(work, "push", "origin", "main");
+    const base = yield* revParse(work, "HEAD");
+
+    // git stores and pushes a commit with no author header; ingest refuses it
+    // after the commands were read, so the failure must reach the client in
+    // the side-band framing git negotiated.
+    const tree = yield* revParse(work, "HEAD^{tree}");
+    const raw = path.join(tmp, "authorless-commit");
+    yield* fs.writeFileString(raw, `tree ${tree}\nparent ${base}\n\nno author\n`);
+    const commit = (yield* mustGit(work, "hash-object", "-t", "commit", "--literally", "-w", raw))
+      .stdout;
+    yield* mustGit(work, "update-ref", "refs/heads/main", commit);
+
+    const failed = yield* mustFailGit(work, "push", "origin", "main");
+    expect(failed.stderr).toContain("remote unpack failed");
+    expect(failed.stderr).toContain("commit has no author header");
+    expect(failed.stderr).toContain("main (unpacker error)");
+    expect(failed.stderr).not.toContain("bad band");
+
+    const mainRef = yield* admin.refs.get({
+      params,
+      query: { name: "refs/heads/main" },
+    });
+    expect(mainRef.oid).toBe(base);
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+test(
   "git: wire auth matrix — garbage token 401s, read token clones but cannot push",
   Effect.gen(function* () {
     const { url } = yield* stack;
