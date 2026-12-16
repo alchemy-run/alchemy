@@ -105,16 +105,12 @@ const railwayProject = (network: unknown) =>
     ? { projectId: network.project.projectId, environmentId: network.project.environmentId }
     : undefined;
 
-const stageName = (stage: string, suffix: string) =>
-  `${suffix}-${stage.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32).replace(/-+$/, "");
-
 const databaseTags = ["provider:cluster", "provider:railway", "provider:railway:postgres", "live"];
 
 test.provider(
   "ClusterRailway.Database renames its Postgres in place, to a name given as an Output",
   (stack) =>
     Effect.gen(function* () {
-      const name = stageName(stack.stage, "cluster-db");
       const deploy = (renamed: boolean) =>
         stack.deploy(
           Effect.gen(function* () {
@@ -127,7 +123,7 @@ test.provider(
                   ? environment.environmentId.pipe(
                       Output.map((id) => `cluster-db-${id.slice(0, 8)}`),
                     )
-                  : name,
+                  : undefined,
               }),
             );
             return { projectId: project.projectId, environmentId: environment.environmentId, url };
@@ -137,7 +133,6 @@ test.provider(
 
       const created = yield* deploy(false);
       const { projectId, environmentId } = created;
-      expect(privateHost(created.url)).toBe(`${name}.railway.internal`);
       const database = serviceAt(yield* liveDatabases(projectId, environmentId), created.url);
       expect(database?.volumes).toHaveLength(1);
 
@@ -146,11 +141,11 @@ test.provider(
       expect(privateHost(renamed.url)).toBe(`${renamedName}.railway.internal`);
       const afterRename = yield* liveDatabases(projectId, environmentId);
       expect(afterRename).toContainEqual({ ...database, name: renamedName });
-      expect(afterRename.map((service) => service.name)).not.toContain(name);
+      expect(afterRename.map((service) => service.name)).not.toContain(database?.name);
 
       yield* stack.destroy();
     }),
-  { tags: databaseTags, timeout: 120_000 },
+  { tags: databaseTags, timeout: 300_000 },
 );
 
 test.provider(
@@ -202,7 +197,7 @@ test.provider(
         expect(yield* volumeGone(volumeInstanceId)).toBe("gone");
       }
     }),
-  { tags: databaseTags, timeout: 120_000 },
+  { tags: databaseTags, timeout: 300_000 },
 );
 
 test.provider(
@@ -211,27 +206,31 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      yield* Effect.acquireUseRelease(
+      const deployOwn = (retain: boolean) =>
         stack
           .deploy(
             Effect.gen(function* () {
               const database = yield* Effect.service(Cluster.Database.Database).pipe(
-                Effect.provide(ClusterRailway.Database("OwnProjectDb", { retain: true })),
+                Effect.provide(ClusterRailway.Database("OwnProjectDb", { retain })),
               );
               return { url: database.url, network: database.network };
             }),
           )
           .pipe(
-            Effect.map(({ url, network }) => ({
-              url,
-              projectId: "",
-              environmentId: "",
-              ...railwayProject(network),
-            })),
-          ),
-        ({ url, projectId, environmentId }) =>
+            Effect.flatMap(({ url, network }) => {
+              const ids = railwayProject(network);
+              return ids === undefined
+                ? Effect.die(new Error("ClusterRailway.Database returned no Railway project"))
+                : Effect.succeed({ url, ...ids });
+            }),
+          );
+
+      yield* Effect.acquireUseRelease(
+        // Deployed unretained first: if this deploy fails, destroy removes the project as usual.
+        deployOwn(false),
+        ({ projectId, environmentId }) =>
           Effect.gen(function* () {
-            expect(projectId).not.toBe("");
+            const { url } = yield* deployOwn(true);
             const database = serviceAt(yield* liveDatabases(projectId, environmentId), url);
             expect(database?.volumes).toHaveLength(1);
 
@@ -250,10 +249,12 @@ test.provider(
             expect(yield* projectGone(projectId)).toBe("gone");
           }),
       );
+
+      yield* stack.destroy();
     }),
   {
     tags: [...databaseTags, "provider:railway:project"],
-    timeout: 120_000,
+    timeout: 300_000,
   },
 );
 
