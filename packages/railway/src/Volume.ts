@@ -11,6 +11,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -440,7 +441,15 @@ export class VolumeIdChanged extends Data.TaggedError("Railway.VolumeIdChanged")
   readonly desired: string;
 }> {
   override get message() {
-    return `Railway.Volume tracks volume '${this.tracked}', but volumeId is now '${this.desired}'. Swapping volumes would delete the tracked one; set volumeId back, or adopt '${this.desired}' under a new logical ID.`;
+    return `Railway.Volume tracks volume '${this.tracked}', but volumeId is now '${this.desired}'. Swapping volumes would delete the tracked one; set volumeId back. To adopt '${this.desired}' as well, declare a second Railway.Volume for it (renaming or removing this one deletes '${this.tracked}').`;
+  }
+}
+
+export class PinnedVolumeReplacement extends Data.TaggedError("Railway.PinnedVolumeReplacement")<{
+  readonly volumeId: string;
+}> {
+  override get message() {
+    return `A replacement of Railway volume '${this.volumeId}' is still pending from an earlier deploy, and finishing it would delete the volume volumeId pins. Remove volumeId to let the replacement finish with a new volume.`;
   }
 }
 
@@ -754,11 +763,18 @@ const readVolumeAttributes = Effect.fn(function* ({
       : undefined);
 
   // A volume named by `volumeId` is adopted on purpose: the ID is the consent.
-  // `diff` never replaces while `volumeId` is set. Should a replacement come
-  // through anyway, a pin naming the generation being replaced must not be
-  // adopted: that generation is deleted after it.
-  const adopting =
-    output === undefined && olds?.volumeId !== undefined && olds.volumeId !== previous?.volumeId;
+  // `diff` never replaces while `volumeId` is set, but a replacement left
+  // pending by an earlier deploy resumes regardless. If the pin names the
+  // generation being replaced, creating a new one would get it deleted, so
+  // refuse instead.
+  if (
+    output === undefined &&
+    olds?.volumeId !== undefined &&
+    olds.volumeId === previous?.volumeId
+  ) {
+    return yield* new PinnedVolumeReplacement({ volumeId: olds.volumeId });
+  }
+  const adopting = output === undefined && olds?.volumeId !== undefined;
   if (adopting) {
     if (projectId === undefined || environmentId === undefined) return undefined;
     const adopted = yield* findInEnvironment(
@@ -821,18 +837,17 @@ export const VolumeProvider = () =>
     nuke: { dependsOn: ["Railway.Project"] },
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      // Swapping a tracked volume for another would delete the tracked one,
-      // and a failed swap leaves a half-applied replacement whose recovery
-      // deletes it too. Refuse it; another volume is adopted under a new id.
-      if (
-        news.volumeId !== undefined &&
-        output.volumeId !== undefined &&
-        news.volumeId !== output.volumeId
-      ) {
-        return yield* new VolumeIdChanged({ tracked: output.volumeId, desired: news.volumeId });
+      if (news === undefined || output === undefined) return undefined;
+      // Checked before the resolved guard: an unresolved neighbouring prop
+      // must not let a volumeId change through as an update.
+      const pinned =
+        Predicate.hasProperty(news, "volumeId") && Predicate.isString(news.volumeId)
+          ? news.volumeId
+          : undefined;
+      if (pinned !== undefined && output.volumeId !== undefined && pinned !== output.volumeId) {
+        return yield* new VolumeIdChanged({ tracked: output.volumeId, desired: pinned });
       }
+      if (!isResolved(news)) return undefined;
       const nextProject = projectIdOf(news.project);
       const nextEnv = environmentIdOf(news.environment);
       const moved =

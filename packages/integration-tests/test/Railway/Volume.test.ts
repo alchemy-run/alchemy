@@ -431,6 +431,27 @@ test.provider(
         foreign.id,
       );
 
+      // Changing the pin to another volume fails at plan instead of swapping
+      // (and deleting) the adopted volume.
+      const swapped = yield* Effect.result(
+        stack.plan(
+          Effect.gen(function* () {
+            const { project, environment } = yield* suitePartition;
+            const volume = yield* Railway.Volume("Adopted", {
+              project,
+              environment,
+              volumeId: "00000000-0000-0000-0000-000000000000",
+              mountPath: "/app/data",
+            });
+            return { volume };
+          }),
+        ),
+      );
+      expect(Result.isFailure(swapped)).toEqual(true);
+      if (Result.isFailure(swapped)) {
+        expect(swapped.failure._tag).toEqual("Railway.VolumeIdChanged");
+      }
+
       // Adopting a volumeId that does not exist fails instead of creating one.
       const missing = yield* Effect.result(
         stack.deploy(
