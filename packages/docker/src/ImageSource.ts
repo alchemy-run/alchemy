@@ -898,16 +898,23 @@ export const makeContainerImageSource = Effect.gen(function* () {
     },
   ) {
     const credentials = yield* target.credentials;
-    yield* docker.image.build({
-      tag: options.imageUri,
-      context: options.context,
-      file: options.dockerfile,
-      platform: options.platform,
-      "build-arg": options.build?.args,
-      secrets: options.build?.secrets,
-      ...imageBuildCacheOptions(options.build, options.imageUri, credentials),
-    });
-    yield* push(options.imageUri, credentials, options.platform);
+    yield* docker.image.build(
+      {
+        tag: options.imageUri,
+        context: options.context,
+        file: options.dockerfile,
+        platform: options.platform,
+        "build-arg": options.build?.args,
+        secrets: options.build?.secrets,
+        ...imageBuildCacheOptions(options.build, options.imageUri, credentials),
+      },
+      undefined,
+      credentials,
+    );
+    // With credentials the build publishes the image itself, as Cloudflare containers do; a remote builder keeps no local copy to push.
+    if (credentials === undefined) {
+      yield* push(options.imageUri, credentials, options.platform);
+    }
     return options.imageUri;
   });
 
