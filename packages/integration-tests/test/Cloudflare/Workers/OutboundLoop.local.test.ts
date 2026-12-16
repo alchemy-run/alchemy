@@ -11,21 +11,24 @@ const { test } = Test.make({
 });
 
 /**
- * An Effect Worker module deployed through the props-only API gets no
- * bridges, so workerd has no handler for it and sends the request out
- * through the outbound service to its own localhost URL. That used to loop
- * until the machine ran out of ports (#1232); it now answers 508 naming the
- * fix.
+ * #1232: an Effect Worker + Workflow module deployed through the props-only
+ * API gets no bridges, so workerd has no handler for the request that would
+ * start the Workflow and sends it out through the outbound service to the
+ * Worker's own localhost URL. That looped until the machine ran out of
+ * ephemeral ports; it now answers 508 naming the fix.
  */
 test.provider(
-  "an unbridged Effect Worker module answers 508 instead of looping",
+  "an unbridged Effect Worker + Workflow module answers 508 instead of looping",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
       const worker = yield* stack.deploy(
-        Cloudflare.Worker("UnbridgedWorker", {
-          main: new URL("./fixtures/fetch-binding/fetch-target.ts", import.meta.url).pathname,
+        Cloudflare.Worker("AppWorker", {
+          main: new URL("./fixtures/unbridged-workflow/worker.ts", import.meta.url).pathname,
+          env: {
+            GuideWorkflow: Cloudflare.Workflow("GuideWorkflow", { className: "GuideWorkflow" }),
+          },
         }),
       );
       expect(worker.url).toMatch(/^http:\/\/localhost:\d+$/);
