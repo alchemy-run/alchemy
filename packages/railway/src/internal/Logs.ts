@@ -296,7 +296,7 @@ export const serviceTail = (target: ServiceLogTarget) => {
         yield* Ref.set(cursor, next.cursor);
         if (next.skipped) {
           yield* Effect.logWarning(
-            `Railway service ${target.serviceId}: more than ${TAIL_PAGE_LIMIT} log lines share timestamp ${current.anchor}; some were skipped`,
+            `Railway service ${target.serviceId}: log paging could not advance past ${current.anchor}, so the tail moved on to ${next.cursor.anchor}; some log lines may have been skipped`,
           );
         }
         return next.lines;
