@@ -28,7 +28,7 @@ interface Env {
   WORKER_NAME: string;
 }
 
-const HEADER_LOOPBACK_HOPS = "x-alchemy-loopback-hops";
+const HEADER_LOOPBACK_HOPS = "Alchemy-Runtime-Loopback-Hops";
 const MAX_LOOPBACK_HOPS = 16;
 
 // URL parsing normalizes `[::ffff:127.0.0.1]` to `[::ffff:7f00:1]`.

@@ -237,7 +237,7 @@ layer(localRuntimeLayer, { excludeTestServices: true })("Runtime", (it) => {
             seen.push({
               cfWorker: req.headers["cf-worker"] as string | undefined,
               connectingIp: req.headers["cf-connecting-ip"] as string | undefined,
-              hops: req.headers["x-alchemy-loopback-hops"] as string | undefined,
+              hops: req.headers["alchemy-runtime-loopback-hops"] as string | undefined,
             });
           }
           res.end("ok");
