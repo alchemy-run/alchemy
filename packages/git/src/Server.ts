@@ -444,6 +444,11 @@ const makeCore = Effect.gen(function* () {
         Effect.catchTag("PushDenied", (error) =>
           Effect.succeed(ReceivePackHttp.reject(push, error.reason)),
         ),
+        Effect.catchTags({
+          StoreError: (error) => Effect.succeed(ReceivePackHttp.unpackFailure(push, error.reason)),
+          PackIngestError: (error) =>
+            Effect.succeed(ReceivePackHttp.unpackFailure(push, error.reason)),
+        }),
       );
     }),
   ).pipe(
@@ -451,7 +456,6 @@ const makeCore = Effect.gen(function* () {
       RepoNotFound: () => Effect.succeed(notFound),
       StoreError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
       WireProtocolError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
-      PackIngestError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
     }),
   );
 
