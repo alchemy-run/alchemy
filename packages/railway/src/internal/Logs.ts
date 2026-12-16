@@ -218,7 +218,10 @@ export const startTail = (seedRows: ReadonlyArray<RawLogRow>, nowMs: number): Ta
  * so a burst is drained page by page (the overlap is skipped for that poll).
  * If every line of a full page shares the anchor's timestamp the cursor can't
  * move, so it steps 1 ns past it and reports `skipped`: lines beyond the page
- * at that exact nanosecond are lost.
+ * at that exact nanosecond are lost. Should Railway compare `anchorDate` at a
+ * coarser precision, that step returns a full page entirely behind the anchor;
+ * the cursor then moves to the next millisecond and reports `skipped`, so the
+ * tail keeps going instead of rereading that page forever.
  */
 export const advanceTail = (
   cursor: TailCursor,
@@ -242,7 +245,11 @@ export const advanceTail = (
   let anchor = cursor.anchor;
   let anchorNs = cursor.anchorNs;
   let skipped = false;
-  if (rows.length >= pageLimit && pageNewest !== undefined) {
+  if (rows.length >= pageLimit && pageNewest === undefined) {
+    anchorNs = (cursor.anchorNs / NS_PER_MS + 1n) * NS_PER_MS;
+    anchor = formatNanos(anchorNs);
+    skipped = true;
+  } else if (rows.length >= pageLimit && pageNewest !== undefined) {
     if (pageNewest.ns === cursor.anchorNs) {
       anchorNs = pageNewest.ns + 1n;
       anchor = formatNanos(anchorNs);

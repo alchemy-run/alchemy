@@ -162,4 +162,22 @@ describe("Railway service logs", { tags: ["unit", "provider:railway", "local"] }
     const next = advanceTail(stuck.cursor, [row(frac("123200000"), "d")], 3);
     expect(messages(next.lines)).toEqual(["d"]);
   });
+
+  it("moves to the next millisecond when a full page is entirely behind the anchor", () => {
+    const cursor = startTail([row(-1, "seed")], at(-1).getTime());
+    const same = frac("123100000");
+    const full = [row(same, "a"), row(same, "b"), row(same, "c")];
+    const stuck = advanceTail(advanceTail(cursor, full, 3).cursor, full, 3);
+    expect(stuck.cursor.anchor).toBe(frac("123100001"));
+
+    // A server comparing the anchor to the millisecond returns the same page,
+    // now entirely behind it: the tail must still move on, not loop forever.
+    const truncated = advanceTail(stuck.cursor, full, 3);
+    expect(truncated.lines).toEqual([]);
+    expect(truncated.skipped).toBe(true);
+    expect(truncated.cursor.anchor).toBe(frac("124000000"));
+
+    const next = advanceTail(truncated.cursor, [row(frac("124500000"), "d")], 3);
+    expect(messages(next.lines)).toEqual(["d"]);
+  });
 });
