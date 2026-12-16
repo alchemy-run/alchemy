@@ -105,7 +105,7 @@ export const createGcpHostRuntimeContext =
           base.env[RPC_METHODS_ENV] = "1";
         }
         return base.serve(
-          Object.keys(methods).length > 0 ? serveRpc(methods, routed) : routed,
+          Object.keys(methods).length > 0 ? serveRpc(methods, routed, { service: id }) : routed,
           serveOptions,
         );
       }) as HostRuntimeContext["serve"],

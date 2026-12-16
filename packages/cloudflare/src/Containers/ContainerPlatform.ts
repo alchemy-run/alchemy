@@ -130,7 +130,9 @@ export const ContainerPlatform: Platform<
           // dispatched to the matching shape method, everything else falls
           // through to the user's `fetch` handler. The DO side talks to this
           // via `makeFetchRpcStub` over the container's TCP port.
-          const finalHandler = options?.shape ? serveRpc(options.shape, handler) : handler;
+          const finalHandler = options?.shape
+            ? serveRpc(options.shape, handler, { service: id })
+            : handler;
           runners.push(
             Effect.gen(function* () {
               const httpServer = yield* Effect.serviceOption(HttpServer).pipe(

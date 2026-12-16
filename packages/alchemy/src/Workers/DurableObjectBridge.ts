@@ -21,7 +21,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as Tracer from "effect/Tracer";
 import type { HttpEffect } from "../Http.ts";
-import { rpcMethodOf, serveRpc } from "../Rpc.ts";
+import { rpcMethodOf, serveRpc, withRpcServerSpan } from "../Rpc.ts";
 import { RuntimeContext } from "../RuntimeContext.ts";
 import {
   buildEventTelemetry,
@@ -110,6 +110,11 @@ export interface DurableObjectInstanceOptions {
    * a migration — runs INSIDE it. Default: run immediately.
    */
   readonly gate?: (run: () => Promise<BuiltDurableObject>) => Promise<BuiltDurableObject>;
+  /**
+   * The class's name: each RPC method runs in a server span named
+   * `<service>/<method>`, or `<method>` without it.
+   */
+  readonly service?: string | undefined;
 }
 
 export interface DurableObjectInstance {
@@ -161,6 +166,7 @@ export const makeDurableObjectInstance = ({
   gate,
   runtimeContext,
   initialize,
+  service,
 }: DurableObjectInstanceOptions): DurableObjectInstance => {
   const instance: Promise<BuiltDurableObject> = (gate ?? ((run) => run()))(() =>
     build(waitUntil).then(({ context, runtimeContext: runtime, export: exported, telemetry }) => {
@@ -323,7 +329,7 @@ export const makeDurableObjectInstance = ({
             return Effect.die(
               new Error(`Durable Object RPC member "${method}" must return an Effect or a Stream`),
             );
-          }).pipe(withEventContext, (effect) =>
+          }).pipe(withRpcServerSpan({ service, method }), withEventContext, (effect) =>
             parent === undefined ? effect : Effect.withParentSpan(effect, parent),
           ),
         handleRpcExit,
@@ -362,7 +368,7 @@ export const makeDurableObjectInstance = ({
         const member = shape[name];
         rpcShape[name] = typeof member === "function" ? member : () => member;
       }
-      return serveRpc(rpcShape, own) as HttpEffect<any>;
+      return serveRpc(rpcShape, own, { service }) as HttpEffect<any>;
     }
     return own as HttpEffect<any>;
   };

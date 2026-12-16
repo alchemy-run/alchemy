@@ -264,7 +264,9 @@ export function bindContainer<Req>(
     if (options !== undefined && "api" in options) {
       return Object.assign(yield* makeHttpApiClient(options.api, httpClient), transport);
     }
+    const id = (target as { readonly LogicalId?: unknown }).LogicalId;
     return makeFetchRpcStub<ContainerClient<{}>>({
+      service: typeof id === "string" ? id : undefined,
       // Relative RPC paths, resolved against the container's localhost port.
       baseUrl: "",
       fetch: send as (

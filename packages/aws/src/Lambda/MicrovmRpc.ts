@@ -67,7 +67,9 @@ export const connectMicrovm = <S>(
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
     const headers = microvmAuthHeaders(connection.authToken);
+    const id = (_image as { readonly LogicalId?: unknown }).LogicalId;
     return makeFetchRpcStub<S>({
+      service: typeof id === "string" ? id : undefined,
       baseUrl: `https://${connection.endpoint}`,
       fetch: (request) => client.execute(request.pipe(HttpClientRequest.setHeaders(headers))),
     });

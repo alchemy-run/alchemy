@@ -16,6 +16,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { withRpcServerSpan } from "../Rpc.ts";
 import { buildEventTelemetry } from "../TelemetryRuntime.ts";
 import { EventLifetime, makeEventLifetime } from "./EventLifetime.ts";
 import type { Pin, WorkerBuild } from "./Worker.ts";
@@ -133,12 +134,15 @@ export const toRpcEffect = (result: unknown): Effect.Effect<unknown, unknown, an
 
 /**
  * Dispatch an RPC method call against a shape: a missing method is a
- * defect (the caller named something the worker never exported).
+ * defect (the caller named something the worker never exported). The method
+ * runs in a server span named `<service>/<method>`, or `<method>` without a
+ * `service`.
  */
 export const dispatchRpcMethod = (
   shape: Record<string, unknown> | undefined,
   method: string,
   args: readonly unknown[],
+  service?: string,
 ): Effect.Effect<unknown, unknown, any> => {
   // Never `Object.prototype` members (`constructor`, `__proto__`, ...).
   const dispatcher = method in Object.prototype ? undefined : shape?.[method];
@@ -150,7 +154,10 @@ export const dispatchRpcMethod = (
       ),
     );
   }
-  return withEventContext(toRpcEffect(dispatcher(...args)));
+  return toRpcEffect(dispatcher(...args)).pipe(
+    withRpcServerSpan({ service, method }),
+    withEventContext,
+  );
 };
 
 /**

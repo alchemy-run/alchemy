@@ -320,6 +320,7 @@ const durableObjectActors = (
             waitUntil: (promise) => c.waitUntil(promise),
             // RPC arrives as fetch-RPC over the actor's `fetch`.
             dispatch: "static",
+            service: name,
           });
           c.vars.instance = instance;
         }

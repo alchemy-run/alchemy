@@ -26,6 +26,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 
 class MyError extends Data.TaggedError("MyError")<{ readonly message: string }> {}
 
@@ -703,6 +704,118 @@ describe(
         const chunks = yield* Stream.runCollect(stream);
         expect(chunks).toEqual([{ n: 42 }]);
       }),
+    );
+
+    it.effect("sends one ~alchemy/rpc/<method> call to a host that serves it", () =>
+      Effect.gen(function* () {
+        const calls: Array<string> = [];
+        const host = {
+          "~alchemy/rpc/greet": async (request: { method: string; args: unknown[] }) => {
+            calls.push(`envelope:${request.method}`);
+            return `hello ${request.args[0]}`;
+          },
+          greet: async (name: string) => {
+            calls.push("direct:greet");
+            return `hello ${name}`;
+          },
+        };
+        const stub = makeRpcStub<{ greet: (name: string) => Effect.Effect<string> }>(host, {
+          protocol: "envelope",
+        });
+
+        expect(yield* stub.greet("world")).toBe("hello world");
+        expect(calls).toEqual(["envelope:greet"]);
+      }),
+    );
+
+    it.effect(
+      "runs each call in a client span named Service/method, which the envelope names",
+      () =>
+        Effect.gen(function* () {
+          const spans: Tracer.NativeSpan[] = [];
+          const tracer = Tracer.make({
+            span: (options) => {
+              const span = new Tracer.NativeSpan(options);
+              spans.push(span);
+              return span;
+            },
+          });
+          const sent: Array<{ meta: Record<string, string> }> = [];
+          const host = {
+            "~alchemy/rpc/greet": async (request: {
+              args: unknown[];
+              meta: Record<string, string>;
+            }) => {
+              sent.push(request);
+              return `hello ${request.args[0]}`;
+            },
+          };
+          const stub = makeRpcStub<{ greet: (name: string) => Effect.Effect<string> }>(host, {
+            protocol: "envelope",
+            service: "Greeter",
+          });
+
+          yield* stub.greet("world").pipe(Effect.withSpan("caller"), Effect.withTracer(tracer));
+          const client = spans.find((span) => span.name === "Greeter/greet")!;
+          expect(client.kind).toBe("client");
+          expect(Object.fromEntries(client.attributes)).toEqual({
+            "rpc.system": "alchemy",
+            "rpc.service": "Greeter",
+            "rpc.method": "greet",
+          });
+          expect(sent[0]!.meta.traceparent).toBe(`00-${client.traceId}-${client.spanId}-01`);
+          expect(spans.some((span) => span.name.includes("~alchemy"))).toBe(false);
+        }),
+    );
+
+    // A host on an older alchemy (mid-deploy, or the old side of a gradual
+    // rollout) has no `~alchemy/rpc/<method>`; its bridge answers with this message
+    // before running anything.
+    it.effect("calls an older host's method directly, with exactly the caller's arguments", () =>
+      Effect.gen(function* () {
+        const calls: Array<unknown> = [];
+        const olderHost = {
+          "~alchemy/rpc/greet": async () => {
+            calls.push("envelope");
+            throw new Error('Method "~alchemy/rpc/greet" not found on Durable Object');
+          },
+          greet: async (...args: unknown[]) => {
+            calls.push(args);
+            return `hello ${args[0]}`;
+          },
+        };
+        const stub = makeRpcStub<{ greet: (name: string) => Effect.Effect<string> }>(olderHost, {
+          protocol: "envelope",
+        });
+
+        expect(yield* stub.greet("world")).toBe("hello world");
+        expect(calls).toEqual(["envelope", ["world"]]);
+      }),
+    );
+
+    it.effect(
+      "does not call the method directly when ~alchemy/rpc/<method> fails for another reason",
+      () =>
+        Effect.gen(function* () {
+          const calls: Array<string> = [];
+          const host = {
+            "~alchemy/rpc/greet": async () => {
+              calls.push("envelope");
+              throw new Error("kaboom");
+            },
+            greet: async () => {
+              calls.push("direct");
+              return "hello";
+            },
+          };
+          const stub = makeRpcStub<{ greet: () => Effect.Effect<string, RpcCallError> }>(host, {
+            protocol: "envelope",
+          });
+
+          const exit = yield* Effect.exit(stub.greet());
+          expect(Exit.isFailure(exit)).toBe(true);
+          expect(calls).toEqual(["envelope"]);
+        }),
     );
   },
 );

@@ -1,9 +1,11 @@
 import * as functions from "@distilled.cloud/modal/functions";
 import {
   asEffectOrStream,
+  currentRpcMeta,
   decodeRpcResponseStream,
   decodeRpcResult,
   RpcCallError,
+  withRpcClientSpan,
 } from "alchemy/Rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,7 +15,7 @@ import { decodeCbor, encodeCbor } from "./Cbor.ts";
 import { isFunctionRef, makeFunctionBinding, type ResolvedFunction } from "./FunctionTarget.ts";
 import { operations, seconds } from "./internal.ts";
 import { RPC_STREAM_KEY } from "./internal/Entrypoint.ts";
-import { RPC_KEY_KWARG, RpcCaller } from "./internal/RpcAuth.ts";
+import { RPC_KEY_KWARG, RPC_META_KWARG, RpcCaller } from "./internal/RpcAuth.ts";
 import {
   FunctionCallFailed,
   FunctionCallTimeout,
@@ -226,17 +228,34 @@ export const makeRpcClient = (
   ops: InvokeOps,
   methods: Effect.Effect<ReadonlyArray<string> | undefined>,
   key: Effect.Effect<string | undefined>,
+  /** The Function's logical id, which each call's client span is named after. */
+  service?: string,
 ): Record<string, unknown> => {
   const client = makeFunctionClient(resolved, ops);
   const callMethod = (name: string, args: ReadonlyArray<unknown>) =>
-    key.pipe(
-      Effect.flatMap((value) =>
-        makeFunctionClient({ ...resolved, method: name }, ops).call(
-          args,
-          // The binding's key: the program serves only callers it issued keys to.
-          value === undefined ? {} : { [RPC_KEY_KWARG]: value },
-        ),
-      ),
+    Effect.all([key, currentRpcMeta]).pipe(
+      Effect.flatMap(([value, meta]) => {
+        const send = (withMeta: boolean) =>
+          makeFunctionClient({ ...resolved, method: name }, ops).call(args, {
+            // The binding's key: the program serves only callers it issued keys to.
+            ...(value === undefined ? {} : { [RPC_KEY_KWARG]: value }),
+            // The call's metadata (the caller's trace context), which the
+            // entrypoint forwards to the program as headers.
+            ...(withMeta ? { [RPC_META_KWARG]: meta } : {}),
+          });
+        if (Object.keys(meta).length === 0) return send(false);
+        return send(true).pipe(
+          // An entrypoint on an older alchemy refuses keyword arguments it
+          // doesn't know, before it reaches the program. Send the call the
+          // way that entrypoint reads it: the call succeeds, untraced.
+          Effect.catchIf(
+            (error) =>
+              error._tag === "Modal.FunctionCallFailed" &&
+              error.message.includes(`RPC method ${name} takes positional arguments only`),
+            () => send(false),
+          ),
+        );
+      }),
       Effect.flatMap((value) =>
         isStreamResult(value)
           ? // The stream's values, re-encoded as the NDJSON the RPC codec
@@ -251,6 +270,7 @@ export const makeRpcClient = (
           : // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- RPC stub: the wire result is untyped; the stub's declared method types carry the program's errors
             decodeRpcResult(value),
       ),
+      withRpcClientSpan({ service, method: name }),
     );
   return new Proxy(
     {},
@@ -304,6 +324,7 @@ export const InvokeFunctionHttp = Layer.effect(
       make: Effect.fn(function* (resolved, ops, target: FunctionTarget) {
         if (isFunctionRef(target)) return makeFunctionClient(resolved, ops);
         // This host's key for the Function's RPC methods (minted at deploy).
+        const { LogicalId } = target as unknown as { readonly LogicalId: string };
         const key = yield* caller(target as unknown as { readonly LogicalId: string });
         // The program's methods, recorded at deploy (an attribute of the Function).
         const methods = yield* (
@@ -312,7 +333,7 @@ export const InvokeFunctionHttp = Layer.effect(
           }
         ).methods;
         // Typed by `InvokeFunction`'s call signatures from the target's program.
-        return makeRpcClient(resolved, ops, methods, key) as unknown as FunctionClient;
+        return makeRpcClient(resolved, ops, methods, key, LogicalId) as unknown as FunctionClient;
       }),
     });
   }),

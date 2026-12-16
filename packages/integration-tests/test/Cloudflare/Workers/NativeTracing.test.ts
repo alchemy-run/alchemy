@@ -781,10 +781,14 @@ test.provider(
       }
 
       // Durable Object RPC: spans opened inside the DO method nest under
-      // the DO invocation's platform span.
+      // the call's server span, named for the method (never its wire name),
+      // within the DO invocation's platform span.
       {
         const trace = traceOf(spans, "do.operation", ids.rpc)!;
         expect(trace.root.parentSpanId).toBeTruthy();
+        expect(trace.spans.find((s) => s.spanId === trace.root.parentSpanId)?.spanName).toBe(
+          "TracingTarget/work",
+        );
         expect(trace.span("do.inner").parentSpanId).toBe(trace.root.spanId);
         expect(trace.root.exit).toBe("success");
       }

@@ -7,11 +7,16 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { isRailwayHost } from "./MountVolume.ts";
 import {
+  currentTraceparent,
   DEFAULT_RPC_PORT,
   RPC_ERROR_TAG,
   RPC_PATH_PREFIX,
+  RPC_PROTOCOL_HEADER,
+  RPC_PROTOCOL_VERSION,
   RPC_TOKEN_HEADER,
+  RPC_TRACEPARENT_HEADER,
   rpcEnvKeys,
+  withRpcSpan,
 } from "./rpc-token.ts";
 
 export class RpcCallError extends Data.TaggedError("Railway.RpcCallError")<{
@@ -57,8 +62,13 @@ const logicalIdOf = (target: unknown): string => {
   return "";
 };
 
-const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: string }): Shape => {
-  const { baseUrl, token } = options;
+const makeStub = <Shape>(options: {
+  readonly baseUrl: string;
+  readonly token: string;
+  /** The target's logical id, which each call's client span is named after. */
+  readonly service: string | undefined;
+}): Shape => {
+  const { baseUrl, token, service } = options;
   return new Proxy(
     {},
     {
@@ -72,6 +82,7 @@ const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: st
                 cause: !baseUrl ? "missing host" : "missing token",
               });
             }
+            const traceparent = yield* currentTraceparent;
             const response = yield* Effect.tryPromise({
               try: () =>
                 // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- untyped Proxy RPC stub; an HttpClient requirement would be invisible to callers' Shape and unsatisfied at runtime
@@ -80,6 +91,8 @@ const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: st
                   headers: {
                     "content-type": "application/json",
                     [RPC_TOKEN_HEADER]: token,
+                    [RPC_PROTOCOL_HEADER]: String(RPC_PROTOCOL_VERSION),
+                    ...(traceparent === undefined ? {} : { [RPC_TRACEPARENT_HEADER]: traceparent }),
                   },
                   body: encodeRpcArgs(args),
                   signal: AbortSignal.timeout(25_000),
@@ -103,7 +116,7 @@ const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: st
               return yield* Effect.fail((value as { error: unknown }).error);
             }
             return value;
-          });
+          }).pipe(withRpcSpan("client", service, prop));
       },
     },
   ) as Shape;
@@ -137,7 +150,7 @@ const bindRpc = <Shape, Req = never>(
         ? `http://${hostName}:${port.length > 0 ? port : String(DEFAULT_RPC_PORT)}`
         : "";
 
-    return makeStub<Shape>({ baseUrl, token });
+    return makeStub<Shape>({ baseUrl, token, service: logicalIdOf(targetEff) || undefined });
   });
 
 /**

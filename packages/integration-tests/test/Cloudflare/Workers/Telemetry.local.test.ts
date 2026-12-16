@@ -134,14 +134,22 @@ test.provider(
         }),
       );
       const batches = yield* own;
-      // The DO RPC event continues the caller's trace, parented on the
-      // Worker span that made the call, as the DO fetch event does.
+      // The DO RPC event continues the caller's trace: the method's span
+      // sits under the call's server span, under the caller's client span of
+      // the same name, under the Worker span that made the call.
       const spans = batches.flatMap(({ records }) => records);
       const rpcSpan = spans.find((span) => span.name === "otel-event-flush.rpc");
       expect(rpcSpan?.traceId).toBe(trace.traceId);
-      expect(spans.find((span) => span.spanId === rpcSpan?.parentSpanId)?.name).toBe(
+      const ancestors: Array<string | undefined> = [];
+      for (let span = rpcSpan; ancestors.length < 3;) {
+        span = spans.find((candidate) => candidate.spanId === span?.parentSpanId);
+        ancestors.push(span?.name);
+      }
+      expect(ancestors).toEqual([
+        "OtelEventFlushTarget/ping",
+        "OtelEventFlushTarget/ping",
         "otel-event-flush.worker",
-      );
+      ]);
       expect(batches).toHaveLength(4);
       expect(batches.every(({ batch }) => batch.completed && !batch.aborted)).toBe(true);
       for (const [name, count] of [
@@ -538,7 +546,14 @@ for (const scenario of [
         });
         expect(batches).toHaveLength(2);
         const names = batches.flatMap(({ spans }) => spans).sort();
-        expect(names).toEqual(["GET", "otel-event-flush.rpc", "otel-event-flush.worker"]);
+        // The call's client span (the Worker's) and server span (the object's).
+        expect(names).toEqual([
+          "GET",
+          "OtelEventFlushTarget/ping",
+          "OtelEventFlushTarget/ping",
+          "otel-event-flush.rpc",
+          "otel-event-flush.worker",
+        ]);
         expect(rpcBatch.closedAt).toBeTypeOf("number");
         expect(response.receivedAt).toBeLessThan(rpcBatch.closedAt!);
         expect(rpcBatch.completed).toBe(scenario.delivered);

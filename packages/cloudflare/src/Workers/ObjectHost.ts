@@ -131,14 +131,19 @@ export const placeObjects = (
   return placement.locationHint === undefined ? inside : hinted(inside, placement.locationHint);
 };
 
-/** A Durable Object namespace from a Worker's bindings, placed. */
+/**
+ * A Durable Object namespace from a Worker's bindings, placed. `service`
+ * names its methods' spans (see `makeRpcStub`).
+ */
 export const namespaceFromBinding = (
   native: any,
   placement: ObjectPlacement,
+  service?: string,
 ): DurableObjectHostNamespace => {
   const wrap = (namespace: any): DurableObjectHostNamespace => ({
     getByName: (name, options) =>
       makeRpcStub(namespace.getByName(name, options), {
+        service,
         renew: () => namespace.getByName(name, options),
       }) as never,
     jurisdiction: (inside) => wrap(namespace.jurisdiction(inside)),
@@ -237,7 +242,7 @@ export const layerObjectHost = (
         lookup: (name) => {
           const namespace = (env as Record<string, any> | undefined)?.[name];
           return namespace !== undefined && typeof namespace.getByName === "function"
-            ? namespaceFromBinding(namespace, options)
+            ? namespaceFromBinding(namespace, options, name)
             : undefined;
         },
         connect: connectObject,

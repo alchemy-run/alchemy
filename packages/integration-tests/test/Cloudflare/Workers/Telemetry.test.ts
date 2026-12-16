@@ -14,6 +14,8 @@ import { expectUrlContains } from "../Utils/Http.ts";
 import type { OtelSink } from "./fixtures/otel-collector-worker.ts";
 import OtelCustomWorker from "./fixtures/otel-custom-worker.ts";
 import OtelEventFlushWorker from "./fixtures/otel-event-flush-worker.ts";
+import OtelRpcCaller from "./fixtures/otel-rpc/caller.ts";
+import OtelRpcHostLive, { OtelRpcHost } from "./fixtures/otel-rpc/host.ts";
 import OtelTracedWorker from "./fixtures/otel-traced-worker.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -37,6 +39,45 @@ const collectorWorker = () =>
     compatibility: { date: "2024-09-23" },
   });
 
+interface CollectedSpan {
+  readonly name: string;
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly parentSpanId?: string | undefined;
+  readonly kind?: number | undefined;
+}
+
+/**
+ * Each span named `name`, with the `depth` spans above it: each ancestor's
+ * name, followed by its kind for a server (`2`) or client (`3`) span, or
+ * `undefined` past a parent not (yet) collected.
+ */
+const ancestorsOf = (all: ReadonlyArray<CollectedSpan>, name: string, depth: number) =>
+  all
+    .filter((span) => span.name === name)
+    .map((span) => {
+      const chain: Array<string | undefined> = [];
+      let current: CollectedSpan | undefined = span;
+      for (let i = 0; i < depth; i++) {
+        const parentSpanId: string | undefined = current?.parentSpanId;
+        current =
+          current === undefined
+            ? undefined
+            : all.find(
+                (candidate) =>
+                  candidate.traceId === span.traceId && candidate.spanId === parentSpanId,
+              );
+        chain.push(
+          current === undefined
+            ? undefined
+            : current.kind === 2 || current.kind === 3
+              ? `${current.name} ${current.kind}`
+              : current.name,
+        );
+      }
+      return chain;
+    });
+
 /** The trace spans in the collector's `/collected` dump; other fields are stripped. */
 const Collected = Schema.Struct({
   items: Schema.Array(
@@ -53,6 +94,8 @@ const Collected = Schema.Struct({
                       spanId: Schema.String,
                       parentSpanId: Schema.optional(Schema.String),
                       name: Schema.String,
+                      /** OTLP span kind: 2 server, 3 client. */
+                      kind: Schema.optional(Schema.Number),
                     }),
                   ),
                 }),
@@ -100,14 +143,16 @@ describe(
           // test body runs, so layer the just-learned collector URL on top of
           // the current provider for this deploy only.
           const currentConfig = yield* ConfigProvider.ConfigProvider;
-          const { traced, custom, flush } = yield* stack
+          const { traced, custom, flush, rpcCaller } = yield* stack
             .deploy(
               Effect.gen(function* () {
                 yield* collectorWorker();
                 const traced = yield* OtelTracedWorker;
                 const custom = yield* OtelCustomWorker;
                 const flush = yield* OtelEventFlushWorker;
-                return { traced, custom, flush };
+                yield* OtelRpcHost.pipe(Effect.provide(OtelRpcHostLive));
+                const rpcCaller = yield* OtelRpcCaller;
+                return { traced, custom, flush, rpcCaller };
               }),
             )
             .pipe(
@@ -202,9 +247,10 @@ describe(
             timeout: "120 seconds",
             label: "deployed DO instance-phase span",
           });
-          // The DO RPC event continues the caller's trace, parented on the
-          // Worker span that made the call, as the DO fetch event does. The
-          // Worker's own batch can land after the DO's, so poll for it.
+          // The DO RPC event continues the caller's trace: the method's spans
+          // sit under a server span named for the method, under the caller's
+          // client span of the same name, under the Worker span that made the
+          // call. The Worker's own batch can land after the DO's, so poll.
           const client = yield* HttpClient.HttpClient;
           const spans = client.get(collected).pipe(
             Effect.flatMap((response) => response.json),
@@ -217,26 +263,65 @@ describe(
               ),
             ),
           );
+          const complete = (chains: ReadonlyArray<ReadonlyArray<string | undefined>>) =>
+            chains.length > 0 && chains.every((chain) => chain.every((name) => name !== undefined));
           const rpcCallers = yield* spans.pipe(
-            Effect.map((all) =>
-              all
-                .filter((span) => span.name === "otel-event-flush.rpc")
-                .map(
-                  (span) =>
-                    all.find(
-                      (caller) =>
-                        caller.traceId === span.traceId && caller.spanId === span.parentSpanId,
-                    )?.name,
-                ),
-            ),
+            Effect.map((all) => ancestorsOf(all, "otel-event-flush.rpc", 3)),
             Effect.repeat({
               schedule: Schedule.spaced("2 seconds"),
-              until: (callers) => callers.length > 0 && callers.every((name) => name !== undefined),
+              until: complete,
               times: 30,
             }),
           );
-          expect(rpcCallers.length).toBeGreaterThan(0);
-          expect(rpcCallers.every((name) => name === "otel-event-flush.worker")).toBe(true);
+          for (const chain of rpcCallers) {
+            expect(chain).toEqual([
+              "OtelEventFlushTarget/ping 2",
+              "OtelEventFlushTarget/ping 3",
+              "otel-event-flush.worker",
+            ]);
+          }
+          // No span carries a method's wire name.
+          expect((yield* spans).some((span) => span.name.includes("~alchemy"))).toBe(false);
+
+          // Across scripts: a Durable Object another Worker hosts
+          // (`.from(OtelRpcHost)`) and that Worker's RPC method
+          // (`bindWorker(OtelRpcHost)`) both run as children of the calling
+          // span, carried in the protocol envelope.
+          const rpcCallerUrl = rpcCaller.url as string;
+          yield* expectUrlContains(`${rpcCallerUrl}/object`, "caller-saw:pong", {
+            timeout: "180 seconds",
+            label: "cross-script Durable Object RPC",
+          });
+          yield* expectUrlContains(`${rpcCallerUrl}/service`, "caller-saw:hello rpc", {
+            timeout: "120 seconds",
+            label: "service-binding RPC",
+          });
+          const crossScript = yield* spans.pipe(
+            Effect.map((all) => ({
+              object: ancestorsOf(all, "otel-rpc.object.ping", 3),
+              service: ancestorsOf(all, "otel-rpc.host.greet", 3),
+            })),
+            Effect.repeat({
+              schedule: Schedule.spaced("2 seconds"),
+              until: ({ object, service }) => complete(object) && complete(service),
+              times: 30,
+            }),
+          );
+          for (const chain of crossScript.object) {
+            expect(chain).toEqual([
+              "OtelRpcObject/ping 2",
+              "OtelRpcObject/ping 3",
+              "otel-rpc.caller.object",
+            ]);
+          }
+          for (const chain of crossScript.service) {
+            expect(chain).toEqual([
+              "OtelRpcHost/greet 2",
+              "OtelRpcHost/greet 3",
+              "otel-rpc.caller.service",
+            ]);
+          }
+          expect((yield* spans).some((span) => span.name.includes("~alchemy"))).toBe(false);
 
           // A streamed body's span ends after the handler returned; it still
           // reaches the collector because the body owns the event's

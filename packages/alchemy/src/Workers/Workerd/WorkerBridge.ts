@@ -21,6 +21,15 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import {
+  isRpcRequest,
+  methodOfRpcRequestMethod,
+  rpcRequestMethod,
+  rpcParentOf,
+  RpcUnsupportedVersion,
+  SUPPORTED_RPC_VERSIONS,
+} from "../../Rpc.ts";
 import {
   prewarmExport,
   getWorkerExport,
@@ -98,6 +107,9 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
     },
     options.buildOptions,
   );
+  // The Worker's logical id, which callers name its methods' spans after.
+  const serviceOf = (built: WorkerBuild<any, Runtime>): string | undefined =>
+    built.runtimeContext?.id;
   if (options.prewarm) prewarmExport("default", build);
 
   class WorkerBridge extends Base {
@@ -106,12 +118,52 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
       public readonly env: any,
     ) {
       super(ctx, env);
+      // The protocol's envelope methods: `~alchemy/rpc/<method>` carries the
+      // method's arguments and the call's metadata, so the caller's trace
+      // context never mixes into the arguments.
+      const request = (method: string) => (envelope: unknown) => {
+        if (!isRpcRequest(envelope) || envelope.method !== method) {
+          return Promise.reject(
+            new Error(`"${rpcRequestMethod(method)}" takes one RpcRequest for "${method}"`),
+          );
+        }
+        if (!SUPPORTED_RPC_VERSIONS.includes(envelope.v)) {
+          return Promise.reject(
+            new RpcUnsupportedVersion({ version: envelope.v, supported: SUPPORTED_RPC_VERSIONS }),
+          );
+        }
+        // The caller's span parents the method outright: any span the
+        // event already has is this callee's own, not one derived from it.
+        const parent = rpcParentOf(envelope.meta);
+        return this.event(
+          (built) =>
+            [
+              Option.match(parent, {
+                onNone: () =>
+                  dispatchRpcMethod(built.shape(), method, envelope.args, serviceOf(built)),
+                onSome: (span) =>
+                  Effect.withParentSpan(
+                    dispatchRpcMethod(built.shape(), method, envelope.args, serviceOf(built)),
+                    span,
+                  ),
+              }),
+              Context.empty(),
+            ] as const,
+          handleRpcExit,
+        );
+      };
       return new Proxy(this, {
         get: (target, prop) => {
+          const requested = methodOfRpcRequestMethod(prop);
+          if (requested !== undefined) return request(requested);
           if (typeof prop !== "string" || prop in target) return (target as any)[prop];
           return (...args: unknown[]) =>
             target.event(
-              (built) => [dispatchRpcMethod(built.shape(), prop, args), Context.empty()] as const,
+              (built) =>
+                [
+                  dispatchRpcMethod(built.shape(), prop, args, serviceOf(built)),
+                  Context.empty(),
+                ] as const,
               handleRpcExit,
             );
         },
@@ -195,14 +247,38 @@ export const makeEntrypointBridge =
         public readonly env: any,
       ) {
         super(ctx, env);
+        // The protocol's envelope methods, as the default entrypoint serves
+        // them (see `makeWorkerBridge`). Spans are named after the entrypoint.
+        const request = (method: string) => (envelope: unknown) => {
+          if (!isRpcRequest(envelope) || envelope.method !== method) {
+            return Promise.reject(
+              new Error(`"${rpcRequestMethod(method)}" takes one RpcRequest for "${method}"`),
+            );
+          }
+          if (!SUPPORTED_RPC_VERSIONS.includes(envelope.v)) {
+            return Promise.reject(
+              new RpcUnsupportedVersion({ version: envelope.v, supported: SUPPORTED_RPC_VERSIONS }),
+            );
+          }
+          const parent = rpcParentOf(envelope.meta);
+          return this.event((built) => {
+            const call = dispatchRpcMethod(built.export.shape, method, envelope.args, exportName);
+            return [
+              Option.isSome(parent) ? Effect.withParentSpan(call, parent.value) : call,
+              built.export.services,
+            ] as const;
+          }, handleRpcExit);
+        };
         return new Proxy(this, {
           get: (target, prop) => {
+            const requested = methodOfRpcRequestMethod(prop);
+            if (requested !== undefined) return request(requested);
             if (typeof prop !== "string" || prop in target) return (target as any)[prop];
             return (...args: unknown[]) =>
               target.event(
                 (built) =>
                   [
-                    dispatchRpcMethod(built.export.shape, prop, args),
+                    dispatchRpcMethod(built.export.shape, prop, args, exportName),
                     built.export.services,
                   ] as const,
                 handleRpcExit,

@@ -94,6 +94,7 @@ export const FetchServerHttp = Layer.effect(
       } satisfies ServerClient;
       // Every other member is an RPC method of the Server's program.
       return makeFetchRpcStub<ServerClient>({
+        service: server.LogicalId,
         // RPC calls carry the key; the Server serves only callers it issued keys to.
         fetch: (request) =>
           Effect.flatMap(key, (value) =>
