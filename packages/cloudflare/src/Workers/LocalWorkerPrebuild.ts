@@ -17,7 +17,12 @@ import * as Stream from "effect/Stream";
 import { getCompatibility } from "./Compatibility.ts";
 import type { ModuleRule } from "./Sources/Prebuilt.ts";
 import { isPythonMain } from "./Sources/Python.ts";
-import { WorkerBundle, type WorkerBundleOptions, workerBundleOptions } from "./Sources/Rolldown.ts";
+import {
+  makeEffectVirtualEntry,
+  WorkerBundle,
+  type WorkerBundleOptions,
+  workerBundleOptions,
+} from "./Sources/Rolldown.ts";
 import type { Worker, WorkerProps } from "./Worker.ts";
 
 /** Plain data: what `stripEffects` and the sidecar's serialization keep. */
@@ -334,8 +339,20 @@ export const prepareLocalWorker: Effect.Effect<
         stack: { name: stack.name, stage: stack.stage },
       });
       // The options the watcher bundles with, so any change to them starts
-      // a new one.
-      const key = JSON.stringify(fingerprint(options));
+      // a new one. An Effect Worker's `exports` hold functions made anew on
+      // every plan, and reach the bundle only as the entry code they
+      // generate, so that code stands in for them.
+      const key = JSON.stringify(
+        fingerprint({
+          ...options,
+          entry:
+            options.entry.kind === "effect"
+              ? makeEffectVirtualEntry(options.entry.exports, options.stack, {
+                  prewarm: options.entry.prewarm,
+                })("")
+              : options.entry,
+        }),
+      );
       // Uninterruptible: a watcher forked but never registered would keep
       // writing the directory unowned.
       const prebuild = yield* Semaphore.withPermits(

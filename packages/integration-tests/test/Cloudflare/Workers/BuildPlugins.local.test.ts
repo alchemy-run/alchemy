@@ -13,7 +13,7 @@ import * as Schedule from "effect/Schedule";
 import pathe from "pathe";
 import BuildPluginAppWorker from "./fixtures/build-plugin/app/worker.ts";
 import BuildPluginEffectWorker from "./fixtures/build-plugin/effect-worker.ts";
-import { buildInfo, graphql, swap } from "./fixtures/build-plugin/plugins.ts";
+import { buildInfo, builds, graphql, swap } from "./fixtures/build-plugin/plugins.ts";
 
 // Dev-mode tests run local providers behind the RPC sidecar, the topology
 // `alchemy dev` uses: functions in props never cross it as data (#3362).
@@ -205,10 +205,14 @@ test.provider(
       expect(String(first.query).replace(/\s+/g, " ")).toBe("query Visits { visits }");
       // State lives in the Durable Object, not the bundle.
       expect((yield* get).hits).toBe(Number(first.hits) + 1);
-      // The class's plugins are the same objects on every plan.
+      // The class's plugins are the same objects on every plan, and its
+      // exports' functions are made anew: replans keep the running watcher.
+      const started = builds.started;
       expect(actionOf(yield* stack.plan(BuildPluginAppWorker), "BuildPluginAppWorker")).toBe(
         "noop",
       );
+      yield* stack.plan(BuildPluginAppWorker);
+      expect(builds.started).toBe(started);
       yield* stack.destroy();
     }).pipe(logLevel),
   { tags, timeout: 120_000 },

@@ -485,7 +485,7 @@ const watchLoadedFiles: rolldown.Plugin = {
     filter: { id: { exclude: [/^\0/, /[\\/]node_modules[\\/]/] } },
     handler(_code, id) {
       // `./schema.sql?raw` is the file `./schema.sql`.
-      const file = id.replace(/[?#].*$/, "");
+      const file = id.replace(/\?.*$/s, "");
       if (pathe.isAbsolute(file)) this.addWatchFile(file);
       return null;
     },

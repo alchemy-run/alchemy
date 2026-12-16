@@ -37,9 +37,15 @@ export const swap = (from: string, to: string): rolldown.Plugin => ({
   },
 });
 
+/** How many builds every `buildInfo` plugin has started, in this process. */
+export const builds = { started: 0 };
+
 /** Replaces `__BUILD_INFO__` with a value only known when the plugin is made. */
 export const buildInfo = (info: string, id?: RegExp): rolldown.Plugin => ({
   name: "build-info",
+  buildStart: () => {
+    builds.started++;
+  },
   transform: {
     filter: { id, code: "__BUILD_INFO__" },
     handler: (code) => code.replaceAll("__BUILD_INFO__", JSON.stringify(info)),
