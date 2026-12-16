@@ -1,4 +1,5 @@
 import {
+  applyAlchemyFormat,
   makeStatementExecutor,
   MigrationError,
   migrationError,
@@ -50,6 +51,47 @@ describe("makeStatementExecutor", () => {
         ]);
         expect(mysql.sent).toEqual(["START TRANSACTION;\nCREATE TABLE a (id int);\nCOMMIT;"]);
         expect(atomic.sent).toEqual(["SELECT 1;\nSELECT 2;"]);
+      }),
+    tags,
+  );
+});
+
+describe("duckdb dialect", () => {
+  it.effect(
+    "introspects only the current database and keys history rows by uuid",
+    () =>
+      Effect.gen(function* () {
+        const sent: string[] = [];
+        const executor = makeStatementExecutor({
+          dialect: "duckdb",
+          batch: "transaction",
+          execute: (sql) => Effect.sync(() => (sent.push(sql), [])),
+        });
+        yield* applyAlchemyFormat({
+          executor,
+          table: "__alchemy_migrations",
+          records: [
+            {
+              name: "0001.sql",
+              hash: "h",
+              createdAtMillis: undefined,
+              sql: "CREATE TABLE a (id int)",
+              statements: ["CREATE TABLE a (id int)"],
+            },
+          ],
+        });
+        // DuckDB's information_schema spans every attached database.
+        const introspection = sent.filter((sql) => sql.includes("information_schema.columns"));
+        expect(introspection.length).toBeGreaterThan(0);
+        for (const sql of introspection) {
+          expect(sql).toContain("table_catalog = current_database()");
+        }
+        // No SERIAL in DuckDB.
+        expect(sent.some((sql) => sql.includes("id uuid DEFAULT gen_random_uuid()"))).toBe(true);
+        expect(sent.some((sql) => sql.includes("SERIAL"))).toBe(false);
+        expect(sent.at(-1)).toEqual(
+          `BEGIN;\nCREATE TABLE a (id int);\nINSERT INTO "__alchemy_migrations" (hash, created_at, name) VALUES ('h', NULL, '0001.sql');\nCOMMIT;`,
+        );
       }),
     tags,
   );

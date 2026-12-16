@@ -1,0 +1,180 @@
+---
+title: Dives
+description: Publish MotherDuck Dives from your Stack, version them, share them, and decide what a destroy does.
+---
+
+A Dive is a data app that lives in MotherDuck. You write it as a React component with a default export, MotherDuck renders it, and its queries run live against the warehouse as whoever opens it.
+
+A Dive belongs to the user whose token deployed it.
+
+## Publish a Dive
+
+```typescript
+const dive = yield* MotherDuck.Dive("Revenue", {
+  title: "Revenue by month",
+  description: "Monthly revenue from the orders table",
+  content: `
+    export default function Dive() {
+      return <h1>Revenue by month</h1>;
+    }
+  `,
+});
+```
+
+`dive.url` opens the Dive in the MotherDuck app.
+
+## Keep the source in a file
+
+```typescript
+const fs = yield* FileSystem.FileSystem;
+const dive = yield* MotherDuck.Dive("Revenue", {
+  title: "Revenue by month",
+  content: yield* fs.readFileString("./dives/revenue.jsx"),
+});
+```
+
+## Query a database
+
+A Dive runs SQL with the `useSQLQuery` hook. Name tables in full, as `"database"."schema"."table"`:
+
+```typescript
+// src/dive.ts
+export const ordersDive = (database: string) => `import { useSQLQuery } from "@motherduck/react-sql-query";
+
+export const REQUIRED_DATABASES = [
+  { type: "database", path: "md:${database}", alias: "${database}" },
+];
+
+export default function Dive() {
+  const { data, isLoading } = useSQLQuery(\`
+    SELECT placed_on, count(*) AS orders, sum(amount) AS revenue
+    FROM "${database}"."main"."orders"
+    GROUP BY ALL
+    ORDER BY placed_on
+  \`);
+
+  if (isLoading) return <div>Loading...</div>;
+
+  const rows = Array.isArray(data) ? data : [];
+
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>Day</th>
+          <th>Orders</th>
+          <th>Revenue</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={String(row.placed_on)}>
+            <td>{String(row.placed_on)}</td>
+            <td>{Number(row.orders)}</td>
+            <td>{Number(row.revenue).toFixed(2)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+`;
+```
+
+Pass the database's name to it:
+
+```typescript
+const dive = yield* MotherDuck.Dive("Orders", {
+  title: `Orders by day (${stage})`,
+  description: "Orders and revenue per day",
+  content: db.name.pipe(Output.map(ordersDive)),
+}).pipe(RemovalPolicy.destroy());
+```
+
+`stage` is the Stack's stage, so each stage gets a Dive of its own. `RemovalPolicy.destroy()` is covered [below](#a-destroy-keeps-a-dive).
+
+## `REQUIRED_DATABASES`
+
+`REQUIRED_DATABASES` lists the databases a Dive attaches. When a Dive queries a database and its source leaves the list out, MotherDuck adds it to the source it stores.
+
+Alchemy remembers what MotherDuck stored for the content you declared, so a source MotherDuck completed this way is not published again. Writing the list yourself, as above, keeps the stored source identical to yours.
+
+## Versions
+
+Each change to `content` publishes a new version, and `dive.currentVersion` is its number. Versions start at 1.
+
+A `title` change renames the same Dive. Nothing replaces a Dive: Alchemy tracks it by its id.
+
+## Share a Dive
+
+```typescript
+yield* MotherDuck.Dive("Revenue", {
+  title: "Revenue by month",
+  content,
+  grants: [{ type: "organization" }],
+});
+```
+
+`grants` is the exact list of who may open the Dive, besides you. Anyone MotherDuck reports who isn't on the list is revoked, and `[]` revokes everyone. Leave `grants` out and Alchemy leaves access alone.
+
+```typescript
+yield* MotherDuck.Dive("Revenue", {
+  title: "Revenue by month",
+  content,
+  grants: [
+    { type: "role", name: "admin" },
+    { type: "user", name: "ada" },
+  ],
+});
+```
+
+Opening a Dive doesn't give access to the data it queries. Give its readers a [share](/motherduck/shares) too.
+
+## Mark a version as reviewed
+
+```typescript
+yield* MotherDuck.Dive("Revenue", {
+  title: "Revenue by month",
+  content,
+  status: "endorsed",
+});
+```
+
+A status is `draft`, `ready`, `endorsed` or `archived`. A new Dive is a `draft`. Publishing new content moves the status to the new version.
+
+## A destroy keeps a Dive
+
+`alchemy destroy`, and removing the resource from your Stack, stop tracking a Dive and leave it in MotherDuck.
+
+Delete it with the Stack by opting in:
+
+```typescript
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+
+yield* MotherDuck.Dive("Preview", {
+  title: "Preview",
+  content,
+}).pipe(RemovalPolicy.destroy());
+```
+
+See [Removal policy](/infrastructure-as-code/resource-lifecycle#removal-policy).
+
+## Declare a Dive that already exists
+
+MotherDuck has no tags, and Dive titles aren't unique, so Alchemy can't tell who created a Dive. When you already own one Dive with the declared `title`, the deploy stops with `OwnedBySomeoneElse`. That includes a Dive an earlier destroy kept.
+
+Take it over with `--adopt` or `adopt(true)`:
+
+```typescript
+yield* MotherDuck.Dive("Revenue", {
+  title: "Revenue by month",
+  content,
+}).pipe(adopt(true));
+```
+
+Adopting continues with that Dive: its id and its versions stay, and your `content` becomes the next version if it differs. If you own several Dives with that title, the deploy fails until you rename or delete the others.
+
+## Where next
+
+- [Dive reference](/providers/motherduck/reference/dive)
+- [`examples/motherduck-dives`](https://github.com/alchemy-run/alchemy/tree/main/examples/motherduck-dives)

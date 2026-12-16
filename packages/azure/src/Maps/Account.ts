@@ -252,6 +252,9 @@ const normLocation = (value: string | undefined) => value?.toLowerCase().replace
 
 const physicalName = (id: string) => createPhysicalName({ id, maxLength: 98 });
 
+const redacted = (key: string | Redacted.Redacted<string> | undefined) =>
+  typeof key === "string" ? Redacted.make(key) : key;
+
 const listKeys = (
   subscriptionId: string,
   resourceGroupName: string,
@@ -262,8 +265,8 @@ const listKeys = (
     ? Effect.succeed({ primary: undefined, secondary: undefined })
     : maps.ListAccountKeys({ subscriptionId, resourceGroupName, accountName }).pipe(
         Effect.map((keys) => ({
-          primary: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
-          secondary: keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+          primary: redacted(keys.primaryKey),
+          secondary: redacted(keys.secondaryKey),
         })),
       );
 

@@ -51,6 +51,26 @@ export const tableColumns = (
             })),
           ),
         );
+    case "duckdb":
+      // `information_schema` lists every attached database, so the catalog
+      // is matched too: another database's table of this name is not ours.
+      return executor
+        .query(
+          `SELECT column_name AS name, data_type AS type
+             FROM information_schema.columns
+            WHERE table_name = ${sqlLiteral(table)}
+              AND table_catalog = current_database()
+              AND table_schema = ${schema ? sqlLiteral(schema) : "current_schema()"}
+            ORDER BY ordinal_position;`,
+        )
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              name: String(row.name),
+              type: scalarText(row.type ?? "").toUpperCase(),
+            })),
+          ),
+        );
     case "mysql":
       return executor
         .query(
