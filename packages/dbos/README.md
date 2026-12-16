@@ -56,7 +56,7 @@ const launch = Effect.gen(function* () {
   );
   yield* Effect.acquireRelease(
     Effect.promise(() => DBOS.launch()),
-    () => Effect.promise(() => DBOS.shutdown()),
+    () => Effect.promise(() => DBOS.shutdown({ workflowCompletionTimeoutMS: 5_000 })),
   );
 });
 
@@ -74,6 +74,10 @@ Each class and key pair, such as
 runs one call or callback at a time in a partition. Keep calls between
 objects acyclic. A call waits for its `waitUntil` work before releasing
 the partition.
+
+A worker can still be executing another worker's calls at shutdown. Give
+self-managed workers distinct, stable `executorID` values and allow time for
+in-flight workflows to finish with `workflowCompletionTimeoutMS`.
 
 Each call builds a fresh instance. Keep durable data in `DurableObjectState.storage`.
 An AI harness must persist its own session history across calls.

@@ -53,7 +53,7 @@ export interface DurableObjectNamespace<Shape> {
  *   const counters = yield* Counter;
  *   yield* Effect.acquireRelease(
  *     Effect.promise(() => DBOS.launch()),
- *     () => Effect.promise(() => DBOS.shutdown()),
+ *     () => Effect.promise(() => DBOS.shutdown({ workflowCompletionTimeoutMS: 5_000 })),
  *   );
  *   return yield* counters.getByName("visits").add(1);
  * });

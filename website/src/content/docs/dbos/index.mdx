@@ -70,7 +70,7 @@ const launch = Effect.gen(function* () {
   );
   yield* Effect.acquireRelease(
     Effect.promise(() => DBOS.launch()),
-    () => Effect.promise(() => DBOS.shutdown()),
+    () => Effect.promise(() => DBOS.shutdown({ workflowCompletionTimeoutMS: 5_000 })),
   );
 });
 
@@ -93,6 +93,8 @@ The first process prints `2` and the second prints `4`. The complete project is 
 ## Run multiple workers
 
 Let one worker finish the initial DBOS migrations before starting the others. Workers for the same application share a host name. Give independent applications sharing a DBOS schema distinct host names. Keep calls between objects acyclic, since a call holds its partition until it and its `waitUntil` work finish.
+
+When managing workers yourself, give each one a distinct `executorID` in `DBOS.setConfig` and reuse it on restart. One worker can still be serving another's calls when its own calls finish. The example gives those workflows five seconds to finish before shutdown. Set `workflowCompletionTimeoutMS` to fit your shutdown window.
 
 DBOS may replay a workflow after a crash. Put external I/O in DBOS steps, use idempotency keys for writes to other systems, and change `applicationVersion` when you change the implementation. Keep callback names and payloads compatible across versions.
 
