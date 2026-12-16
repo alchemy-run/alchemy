@@ -29,6 +29,7 @@ import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import { FLOCI_ENDPOINT } from "../Local/fixtures/raw.ts";
 
 const main = fileURLToPath(new URL("./fixtures/web/async-server.ts", import.meta.url));
+const sdkMain = fileURLToPath(new URL("./fixtures/web/sdk-web.ts", import.meta.url));
 const devFixtureDir = fileURLToPath(new URL("./fixtures/floci-web-dev", import.meta.url));
 const prebuiltDir = fileURLToPath(new URL("./fixtures/web/prebuilt", import.meta.url));
 
@@ -112,6 +113,25 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* webFunctionExists(fn.functionName)).toBe(false);
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:lambda", "local"],
+    timeout: 240_000,
+  },
+);
+
+test.provider(
+  "a Web Function that imports the AWS SDK bundles it and starts",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      // The runtime has no SDK, so an externalized import fails to load and
+      // the endpoint answers 502 (#3753).
+      const fn = yield* stack.deploy(
+        AWS.Lambda.WebFunction("LocalSdkWeb", { main: sdkMain, authType: "ApplicationManaged" }),
+      );
+      expect(yield* getText(fn.url)).toBe("sdk=function");
+      yield* stack.destroy();
     }),
   {
     tags: ["provider:aws", "provider:aws:lambda", "local"],

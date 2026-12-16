@@ -683,7 +683,18 @@ export const Harness = <
               section(key, () => text),
             ),
             ...Object.entries(impl?.sections ?? {}).map(([key, render]) =>
-              section(key, (input) => runHook(render({ conversationId: input.conversationId }))),
+              section(key, ({ conversationId, read }, context) =>
+                runHook(
+                  render({
+                    conversationId,
+                    snapshot: (token) =>
+                      Effect.tryPromise({
+                        try: () => read.snapshot(token, conversationId, context),
+                        catch: (cause) => new PiError({ message: messageOf(cause), cause }),
+                      }),
+                  }),
+                ),
+              ),
             ),
           ];
           const hooks: HookRegistration[] = [];

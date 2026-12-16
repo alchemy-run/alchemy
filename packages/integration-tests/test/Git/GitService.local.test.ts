@@ -656,6 +656,55 @@ test(
 );
 
 test(
+  "git: one push of a 20,000-commit linear history",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const { remote } = yield* createRepo(url, "acme", "wire-long-history");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+
+    // Each commit's generation depends on its parent's, so the push walks
+    // the whole chain in one go (vite's 10k-commit history overflowed it).
+    const count = 20_000;
+    const stream: Array<string> = [];
+    for (let i = 1; i <= count; i++) {
+      stream.push(
+        "commit refs/heads/main",
+        `mark :${i}`,
+        `committer Test User <test@example.com> ${1_700_000_000 + i} +0000`,
+        `data ${`c${i}`.length}`,
+        `c${i}`,
+      );
+      if (i === 1) stream.push("M 644 inline file.txt", "data 5", "seed");
+      else stream.push(`from :${i - 1}`);
+      stream.push("");
+    }
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", remote, "a");
+    const a = path.join(tmp, "a");
+    const streamFile = path.join(tmp, "history.fi");
+    yield* fs.writeFileString(streamFile, `${stream.join("\n")}\n`);
+    const imported = yield* ChildProcess.make(
+      "sh",
+      ["-ec", `git fast-import --quiet < "${streamFile}"`],
+      { cwd: a },
+    ).pipe(Effect.flatMap((handle) => handle.exitCode));
+    expect(imported).toBe(0);
+    yield* mustGit(a, "reset", "--hard", "main");
+    yield* mustGit(a, "push", "origin", "main");
+
+    yield* mustGit(tmp, "clone", remote, "b");
+    const b = path.join(tmp, "b");
+    expect((yield* mustGit(b, "rev-parse", "HEAD")).stdout).toBe(yield* revParse(a, "HEAD"));
+    expect((yield* mustGit(b, "rev-list", "--count", "HEAD")).stdout).toBe(String(count));
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+test(
   "git: force-push CAS, branch + annotated tag lifecycle",
   Effect.gen(function* () {
     const { url } = yield* stack;
@@ -764,6 +813,52 @@ test(
       query: { name: "refs/heads/main" },
     });
     expect(mainRef.oid).toBe(head);
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+test(
+  "git: a push that fails in ingest reports the reason as git's unpack status",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const { client: admin, remote } = yield* createRepo(url, "acme", "wire-unpack-failure");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+    const params = { owner: "acme", repo: "wire-unpack-failure" };
+
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", remote, "work");
+    const work = path.join(tmp, "work");
+    yield* fs.writeFileString(path.join(work, "f.txt"), "one\n");
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c1");
+    yield* mustGit(work, "push", "origin", "main");
+    const base = yield* revParse(work, "HEAD");
+
+    // git stores and pushes a commit with no author header; ingest refuses it
+    // after the commands were read, so the failure must reach the client in
+    // the side-band framing git negotiated.
+    const tree = yield* revParse(work, "HEAD^{tree}");
+    const raw = path.join(tmp, "authorless-commit");
+    yield* fs.writeFileString(raw, `tree ${tree}\nparent ${base}\n\nno author\n`);
+    const commit = (yield* mustGit(work, "hash-object", "-t", "commit", "--literally", "-w", raw))
+      .stdout;
+    yield* mustGit(work, "update-ref", "refs/heads/main", commit);
+
+    const failed = yield* mustFailGit(work, "push", "origin", "main");
+    expect(failed.stderr).toContain("remote unpack failed");
+    expect(failed.stderr).toContain("commit has no author header");
+    expect(failed.stderr).toContain("main (unpacker error)");
+    expect(failed.stderr).not.toContain("bad band");
+
+    const mainRef = yield* admin.refs.get({
+      params,
+      query: { name: "refs/heads/main" },
+    });
+    expect(mainRef.oid).toBe(base);
   }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
