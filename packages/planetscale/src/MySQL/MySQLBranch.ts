@@ -85,6 +85,18 @@ export interface MySQLBranchAttributes extends BaseBranchAttributes {}
  *   importFiles: ["./seed.sql"],
  * });
  * ```
+ *
+ * ### Deletion protection
+ * **Example:** Refuse deletes of a branch
+ * ```typescript
+ * const branch = yield* Planetscale.MySQLBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   isProduction: true,
+ *   clusterSize: "PS_10",
+ *   deletionProtection: true,
+ * });
+ * ```
  */
 export type MySQLBranch = Resource<
   "Planetscale.MySQLBranch",
@@ -108,6 +120,18 @@ export interface MySQLBranchLookup {
 
 /**
  * A branch of a PlanetScale MySQL database.
+ *
+ * ### Deletion protection
+ * **Example:** Refuse deletes of a branch
+ * ```typescript
+ * const branch = yield* Planetscale.MySQLBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   isProduction: true,
+ *   clusterSize: "PS_10",
+ *   deletionProtection: true,
+ * });
+ * ```
  *
  * ### Looking up an existing MySQL branch
  * `MySQLBranch.lookup` references a MySQL branch Alchemy doesn't manage (created in
