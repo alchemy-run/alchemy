@@ -5,6 +5,7 @@ import * as ResponseValidation from "@distilled.cloud/core/response-validation";
 import { unwrapRedacted } from "alchemy/Util/data";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import { InvalidConvexProject } from "./bundle/errors.ts";
 import { createPolicy } from "./retry.ts";
@@ -29,6 +30,14 @@ export const resolveEnv = Effect.fn(function* (env: Env = {}, boundEnv: Env = {}
   return unwrapRedacted({ ...env, ...boundEnv });
 });
 
+const changedValues = (
+  observed: Readonly<Record<string, string | undefined>>,
+  desired: Readonly<Record<string, string>>,
+) =>
+  Object.entries(desired)
+    .filter(([name, value]) => observed[name] !== value)
+    .map(([name, value]) => ({ name, value }));
+
 /**
  * What to send to `update_environment_variables`. Only names in `managed` are
  * ever deleted, so a variable set by hand survives.
@@ -37,13 +46,11 @@ export const envChanges = (
   observed: Readonly<Record<string, string | undefined>>,
   desired: Readonly<Record<string, string>>,
   managed: ReadonlyArray<string>,
-) => [
-  ...Object.entries(desired)
-    .filter(([name, value]) => observed[name] !== value)
-    .map(([name, value]) => ({ name, value: value as string | null })),
+): EnvChange[] => [
+  ...changedValues(observed, desired),
   ...managed
     .filter((name) => !(name in desired) && name in observed)
-    .map((name) => ({ name, value: null as string | null })),
+    .map((name) => ({ name, value: null })),
 ];
 
 /**
@@ -54,6 +61,10 @@ export const envHash = (env: Readonly<Record<string, string>>, key: string) =>
   createHmac("sha256", key)
     .update(JSON.stringify(Object.entries(env).toSorted(([a], [b]) => a.localeCompare(b))))
     .digest("hex");
+
+/** Keep the last written hash of each name so cleanup can recognize later edits. */
+export const hashEnvValues = (values: Record<string, string>, salt: Redacted.Redacted<string>) =>
+  Record.map(values, (value, name) => envHash({ [name]: value }, Redacted.value(salt)));
 
 export interface EnvChange {
   readonly name: string;
@@ -152,22 +163,22 @@ export const planEnvSync = (
   /** The project's default values for this deployment's type. */
   inherited: Readonly<Record<string, string>> = {},
 ): EnvSyncPlan => {
-  const changed = Object.entries(desired).filter(([name, value]) => observed[name] !== value);
+  const before = changedValues(observed, desired).sort(byName);
   return {
-    before: changed.map(([name, value]) => ({ name, value })).toSorted(byName),
+    before,
     after: removedEnvNames(managed, desired)
       .filter((name) => observed[name] !== undefined)
       .map((name) => ({ name, value: null }))
       .toSorted(byName),
-    restore: changed.map(([name]) => ({ name, value: observed[name] ?? null })).toSorted(byName),
-    foreign: changed
+    restore: before.map(({ name }) => ({ name, value: observed[name] ?? null })),
+    foreign: before
       .filter(
-        ([name]) =>
+        ({ name }) =>
           !managed.includes(name) &&
           observed[name] !== undefined &&
           observed[name] !== inherited[name],
       )
-      .map(([name]) => name)
+      .map(({ name }) => name)
       .toSorted(),
   };
 };

@@ -1,6 +1,6 @@
-import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { unwrapRedacted } from "alchemy/Util/data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { fromDeployment } from "./Credentials.ts";
@@ -39,8 +39,8 @@ export type EnvironmentVariables = Resource<
 
 /**
  * Environment variables on a Convex deployment. Serves both Convex Cloud and
- * self-hosted backends. `Convex.Functions` creates one of these, so most stacks
- * never use it directly.
+ * self-hosted backends. `Convex.Functions` manages its own variables
+ * around the code push. Use this resource for variables managed separately.
  *
  * Values go through the Deployment API rather than `convex env set`, which
  * would put them in `argv`.
@@ -53,26 +53,15 @@ export const EnvironmentVariables = Resource<EnvironmentVariables>("Convex.Envir
 const on = (url: string, token: Redacted.Redacted<string>) =>
   Effect.provide(fromDeployment({ url, token }));
 
-const plain = (env: EnvironmentVariablesProps["env"]) =>
-  Object.fromEntries(
-    Object.entries(env).map(([name, value]) => [
-      name,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
-
 export const EnvironmentVariablesProvider = () =>
   Provider.effect(
     EnvironmentVariables,
     Effect.succeed({
-      diff: Effect.fn(function* ({ news }) {
-        if (!isResolved(news)) return undefined;
-      }),
       read: Effect.fn(function* ({ output }) {
         return output;
       }),
       reconcile: Effect.fn(function* ({ news, output, session }) {
-        const desired = plain(news.env);
+        const desired = unwrapRedacted({ ...news.env });
 
         // Observe the deployment, never `olds`: someone may have changed a value.
         const observed = yield* readEnv().pipe(on(news.url, news.token));

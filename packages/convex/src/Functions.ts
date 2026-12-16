@@ -2,11 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import * as management from "@distilled.cloud/convex/management";
 import * as Artifacts from "alchemy/Artifacts";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
+import { resolveDeclarations } from "alchemy/Declared";
 import { isResolved } from "alchemy/Diff";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
-import { isResource, Resource, type ResourceClass } from "alchemy/Resource";
+import { Resource, type ResourceClass } from "alchemy/Resource";
 import {
   type BaseRuntimeContext,
   packEnvValueKeepRedacted,
@@ -15,14 +16,13 @@ import {
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { State } from "alchemy/State/State";
-import { isPlainData, unwrapRedacted } from "alchemy/Util/data";
-import { isEffectOf } from "alchemy/Util/effect";
+import { unwrapRedacted } from "alchemy/Util/data";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { initialCwd } from "alchemy/Util/Node";
 import type { AuthConfig } from "convex/server";
 import { isArray } from "effect/Array";
 import * as Clock from "effect/Clock";
-import { type ConfigError, isConfig } from "effect/Config";
+import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -31,7 +31,6 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import type { AnyComponent } from "./Component.ts";
@@ -42,13 +41,14 @@ import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { byPackageName } from "./internal/bundle/externalPackages.ts";
 import { type BuildOptions, readProjectConfig } from "./internal/bundle/projectConfig.ts";
-import { buildPushRequest, type PushRequest } from "./internal/bundle/pushRequest.ts";
+import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import {
   checkedRemovals,
   ConcurrentPush,
   type EnvChange,
   envHash,
+  hashEnvValues,
   planEnvSync,
   readEnv,
   removedEnvNames,
@@ -553,24 +553,12 @@ export const Functions = Object.assign(
         const prepared: InputProps<ProviderProps> = yield* props.rootDir === undefined
           ? fromFunctions(id, props)
           : fromFolder(id, props);
-        return yield* resolveInputs(prepared);
+        // Resolve declaration Effects only after removing live handlers and Layers.
+        return (yield* resolveDeclarations(prepared)) as typeof prepared;
       }),
     ),
   FunctionsResource,
 ) as FunctionsClass;
-
-// Walk the serialized props once, after removing the live Layers and handlers.
-// Alchemy resolves resource references, Outputs and Config during planning.
-function resolveInputs(value: InputProps<ProviderProps>): Effect.Effect<InputProps<ProviderProps>>;
-function resolveInputs(value: unknown): Effect.Effect<unknown>;
-function resolveInputs(value: unknown): Effect.Effect<unknown> {
-  if (isResource(value) || Output.isOutput(value) || isConfig(value)) return Effect.succeed(value);
-  if (isEffectOf(value)) return value;
-  if (!isPlainData(value)) return Effect.succeed(value);
-  return Array.isArray(value)
-    ? Effect.forEach(value, resolveInputs)
-    : Effect.all(Record.map(value, resolveInputs));
-}
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
@@ -807,13 +795,8 @@ const requestFor = (props: ProviderProps) => {
   return buildPushRequest(input).pipe(Artifacts.cached("convex-request:" + key));
 };
 
-// A folder strategy can create files that don't exist at plan time. Explicit
-// file patterns also opt into watching files instead of comparing bundles.
-const tracksRequest = (props: ProviderProps, strategy: PushStrategy | undefined) =>
-  !strategy && typeof props.memo !== "object";
-
-/** Capture file inputs before a strategy runs, and hash the request actually sent. */
-const contentHash = Effect.fn(function* (
+/** Plan and apply compare the same inputs. Strategies rebuild after generating files. */
+const prepareDeployment = Effect.fn(function* (
   props: ProviderProps,
   desired: Record<string, string>,
   salt: Redacted.Redacted<string>,
@@ -823,8 +806,14 @@ const contentHash = Effect.fn(function* (
     workflow && props.memo !== false
       ? yield* workflow.strategy.inputKey(workflow.target)
       : undefined;
+  // Only an ordinary push can reuse a request built during planning.
+  const build = workflow
+    ? buildPushRequest({ appDir: workflow.target.rootDir })
+    : requestFor(props);
+  const watchFiles = workflow !== undefined || typeof props.memo === "object";
+  const app = watchFiles ? undefined : yield* build;
   let files: string | undefined;
-  if (!props.app && props.memo !== false && !tracksRequest(props, workflow?.strategy)) {
+  if (watchFiles && !props.app && props.memo !== false) {
     const cwd = props.rootDir;
     const memo = typeof props.memo === "object" ? props.memo : {};
     files = yield* hashDirectory({ cwd, memo });
@@ -838,24 +827,23 @@ const contentHash = Effect.fn(function* (
     }
   }
   const { version } = yield* Effect.promise(() => import("esbuild"));
-  return (app?: PushRequest) =>
-    createHash("sha256")
-      .update(
-        JSON.stringify({
-          files,
-          strategy:
-            inputKey === undefined ? undefined : envHash({ inputKey }, Redacted.value(salt)),
-          url: urlOf(props),
-          revision: props.backend?.dataRevision,
-          env: envHash(desired, Redacted.value(salt)),
-          app:
-            app && !props.app
-              ? { ...app, nodeDependencies: app.nodeDependencies.toSorted(byPackageName) }
-              : app,
-          esbuild: version,
-        }),
-      )
-      .digest("hex");
+  const hash = createHash("sha256")
+    .update(
+      JSON.stringify({
+        files,
+        strategy: inputKey === undefined ? undefined : envHash({ inputKey }, Redacted.value(salt)),
+        url: urlOf(props),
+        revision: props.backend?.dataRevision,
+        env: envHash(desired, Redacted.value(salt)),
+        app:
+          app && !props.app
+            ? { ...app, nodeDependencies: app.nodeDependencies.toSorted(byPackageName) }
+            : app,
+        esbuild: version,
+      }),
+    )
+    .digest("hex");
+  return { hash, build: app ? Effect.succeed(app) : build };
 });
 
 // A reverse proxy can serve independent backends under different path prefixes.
@@ -916,9 +904,7 @@ const inheritedOf = Effect.fn(function* (deploymentName: string) {
 // Keep the hashes with the last successful output. Only older state needs olds.
 const managedHashes = (output: FunctionsState, olds: ProviderProps | undefined) =>
   output.envHashes ??
-  Record.map(unwrapRedacted({ ...olds?.env, ...olds?.boundEnv }), (value, name) =>
-    envHash({ [name]: value }, Redacted.value(output.salt)),
-  );
+  hashEnvValues(unwrapRedacted({ ...olds?.env, ...olds?.boundEnv }), output.salt);
 
 export const FunctionsProvider = () =>
   Provider.effect(
@@ -1020,13 +1006,10 @@ export const FunctionsProvider = () =>
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           if (!savedState.envHashes || news.memo === false || deletes.length) return update;
           const workflow = yield* strategyFor(fqn, newBindings, news);
-          const hash = yield* contentHash(news, desired, output.salt, workflow).pipe(
+          const { hash } = yield* prepareDeployment(news, desired, output.salt, workflow).pipe(
             Effect.provide(services),
           );
-          const request = tracksRequest(news, workflow?.strategy)
-            ? yield* requestFor(news).pipe(Effect.provide(services))
-            : undefined;
-          return { action: hash(request) === output.hash ? "noop" : "update" } as const;
+          return { action: hash === output.hash ? "noop" : "update" } as const;
         }),
         read: Effect.fn(function* ({ output, previous, olds }) {
           // Replacement admission passes the new target and the last successful
@@ -1044,7 +1027,7 @@ export const FunctionsProvider = () =>
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           // Hashed before the push: a file that changes while the push runs
           // makes the next plan push again.
-          const hash = yield* contentHash(news, desired, salt, workflow).pipe(
+          const { hash, build } = yield* prepareDeployment(news, desired, salt, workflow).pipe(
             Effect.provide(services),
           );
 
@@ -1054,9 +1037,7 @@ export const FunctionsProvider = () =>
           const managed = previous?.envNames ?? [];
           let after: ReadonlyArray<EnvChange> = [];
           const expected = previous ? managedHashes(previous, olds) : {};
-          const envHashes = Record.map(desired, (value, name) =>
-            envHash({ [name]: value }, Redacted.value(salt)),
-          );
+          const envHashes = hashEnvValues(desired, salt);
           const remove = Effect.fn(function* (target: PushTarget) {
             const on = Effect.provide(fromDeployment(target));
             const current = yield* on(readEnv());
@@ -1076,8 +1057,9 @@ export const FunctionsProvider = () =>
                 );
               }),
             );
-          const send = (first: boolean, request: PushRequest) =>
-            withTarget(news, (target) =>
+          const commit = Effect.fn(function* (first: boolean) {
+            const request = yield* build.pipe(Effect.provide(services));
+            yield* withTarget(news, (target) =>
               Effect.gen(function* () {
                 const on = Effect.provide(fromDeployment(target));
 
@@ -1134,23 +1116,14 @@ export const FunctionsProvider = () =>
                 if (!workflow && after.length) yield* cleanup(remove(target));
               }),
             );
-
-          let deployed: PushRequest | undefined;
+          });
           if (workflow) {
             const { strategy, target } = workflow;
-            const commit = Effect.fn(function* (first: boolean) {
-              const request = yield* buildPushRequest({ appDir: target.rootDir }).pipe(
-                Effect.provide(services),
-              );
-              yield* send(first, request);
-            });
             yield* runPush(fqn, commit, (push) => strategy.run(push, target)).pipe(Effect.scoped);
             // Intermediate code can still need these names. Wait for the entire strategy.
             if (after.length) yield* cleanup(withTarget(news, remove));
           } else {
-            const request = yield* requestFor(news).pipe(Effect.provide(services));
-            yield* send(true, request);
-            if (typeof news.memo !== "object") deployed = request;
+            yield* commit(true);
           }
 
           return {
@@ -1159,7 +1132,7 @@ export const FunctionsProvider = () =>
             envNames: Object.keys(envHashes).toSorted(),
             envHashes,
             componentNames: componentNames(news.app),
-            hash: hash(deployed),
+            hash,
             salt,
           } satisfies FunctionsState;
         }),

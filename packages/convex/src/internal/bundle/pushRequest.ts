@@ -5,6 +5,7 @@ import type {
 import { initialCwd } from "alchemy/Util/Node";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import { type AppSpec, glueOf, localDefinitionPath } from "../layers/modules.ts";
 import { directoryEntries } from "./components.ts";
@@ -157,9 +158,7 @@ export const buildPushRequest = Effect.fn(function* (
       ...(yield* buildPart(part, path.resolve(functionsDir, definitionPath))),
     });
   }
-  componentDefinitions.sort((a, b) =>
-    a.definitionPath < b.definitionPath ? -1 : a.definitionPath > b.definitionPath ? 1 : 0,
-  );
+  componentDefinitions.sort((a, b) => Order.String(a.definitionPath, b.definitionPath));
   const nodeDependencies = yield* externalPackageVersions(allowed, imported);
   // Folder projects preserve the CLI's order on the wire.
   if (spec) nodeDependencies.sort(byPackageName);

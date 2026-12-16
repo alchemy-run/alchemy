@@ -3,6 +3,7 @@
 import type { NodeDependency } from "@distilled.cloud/convex/unstable/functions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -10,8 +11,7 @@ import * as SemVerRange from "effect/SemVerRange";
 import { InvalidConvexProject } from "./errors.ts";
 
 // esbuild resolves external imports concurrently.
-export const byPackageName = (a: NodeDependency, b: NodeDependency) =>
-  a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+export const byPackageName = (a: NodeDependency, b: NodeDependency) => Order.String(a.name, b.name);
 
 const Versions = Schema.optional(Schema.Record(Schema.String, Schema.String));
 

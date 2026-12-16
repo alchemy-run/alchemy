@@ -1,7 +1,9 @@
 // Ported from convex 1.48.0, src/bundler/index.ts (walkDir, entryPoints, determineEnvironment).
 // Directive parsing follows convex 1.51.2, src/bundler/index.ts (hasUseNodeDirective).
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import { InvalidConvexProject } from "./errors.ts";
@@ -78,9 +80,7 @@ const walk: (
     const path = yield* Path.Path;
     const entries = yield* fs.readDirectoryEntries(dir);
     const files: Array<string> = [];
-    for (const entry of entries.toSorted((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    )) {
+    for (const entry of entries.toSorted((a, b) => Order.String(a.name, b.name))) {
       const child = path.join(dir, entry.name);
       if (entry.type === "File") {
         files.push(child);

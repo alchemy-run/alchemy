@@ -1,6 +1,5 @@
 import * as Convex from "@alchemy.run/convex";
 import { fromDeployment } from "@alchemy.run/convex/Credentials";
-import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { blockingIndexes, droppedIndexes } from "@alchemy.run/convex/internal/schemaChecks";
 import * as Docker from "@alchemy.run/docker";
@@ -19,13 +18,19 @@ import { anyApi } from "convex/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { findAvailablePort } from "../Docker/Runtime.ts";
-import { BACKEND_IMAGE } from "./aws/support.ts";
+import {
+  mintTestKey,
+  type Backend,
+  containerFor,
+  makeBackend,
+  options,
+  ready,
+  startBackend,
+} from "./selfhosted.ts";
 import {
   addExternalPackage,
   convexCli,
@@ -39,32 +44,6 @@ import {
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Convex.providers(), Docker.providers()),
-});
-
-const options = {
-  tags: ["local", "provider:convex", "provider:convex:functions"],
-  timeout: 120_000,
-};
-
-const INSTANCE_NAME = "alchemy-push-test";
-/** A fixed test secret: 32 bytes, hex. */
-const INSTANCE_SECRET = Redacted.make(
-  "4361726c4d6172784361726c4d6172784361726c4d6172784361726c4d617278",
-);
-
-interface Backend {
-  readonly url: string;
-  readonly adminKey: Redacted.Redacted<string>;
-  readonly port: number;
-}
-
-const makeBackend = Effect.gen(function* () {
-  const port = yield* findAvailablePort();
-  const adminKey = yield* mintAdminKey({
-    instanceName: INSTANCE_NAME,
-    instanceSecret: INSTANCE_SECRET,
-  });
-  return { url: `http://127.0.0.1:${port}`, adminKey, port } satisfies Backend;
 });
 
 const app = (
@@ -82,12 +61,7 @@ const app = (
   },
 ) =>
   Effect.gen(function* () {
-    const container = yield* Docker.Container(`Backend-${suffix}`, {
-      image: BACKEND_IMAGE,
-      environment: { INSTANCE_NAME, INSTANCE_SECRET },
-      ports: [{ external: backend.port, internal: 3210 }],
-      start: true,
-    });
+    const container = yield* containerFor(`Backend-${suffix}`, backend);
     if (functions !== undefined) {
       const resource = Convex.Functions("Functions", {
         // Through the container, so the push waits for it and destroy removes
@@ -105,25 +79,6 @@ const app = (
         ? resource.pipe(Convex.withPushStrategy(functions.strategy))
         : resource;
     }
-  });
-
-const ready = (backend: Backend) =>
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    yield* HttpClient.filterStatusOk(client)
-      .get(`${backend.url}/version`)
-      .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }));
-  });
-
-/** Deploys the container alone, and waits for the backend to answer. */
-const startBackend = (
-  stack: { deploy: (program: ReturnType<typeof app>) => Effect.Effect<unknown, unknown> },
-  suffix: string,
-  backend: Backend,
-) =>
-  Effect.gen(function* () {
-    yield* stack.deploy(app(suffix, backend));
-    yield* ready(backend);
   });
 
 const variables = (backend: Backend) =>
@@ -801,18 +756,8 @@ test.provider(
       const proxy = yield* lossyProxy(viaResource);
       const both = (push: boolean) =>
         Effect.gen(function* () {
-          yield* Docker.Container("BackendA", {
-            image: BACKEND_IMAGE,
-            environment: { INSTANCE_NAME, INSTANCE_SECRET },
-            ports: [{ external: viaCli.port, internal: 3210 }],
-            start: true,
-          });
-          const container = yield* Docker.Container("BackendB", {
-            image: BACKEND_IMAGE,
-            environment: { INSTANCE_NAME, INSTANCE_SECRET },
-            ports: [{ external: viaResource.port, internal: 3210 }],
-            start: true,
-          });
+          yield* containerFor("BackendA", viaCli);
+          const container = yield* containerFor("BackendB", viaResource);
           if (!push) return;
           yield* Convex.Functions("Functions", {
             backend: {
@@ -989,18 +934,8 @@ test.provider(
       const rootDir = yield* scratchApp("selfhosted-switch");
       const both = (target: Backend, env?: Record<string, string>, adopting?: boolean) =>
         Effect.gen(function* () {
-          const a = yield* Docker.Container("BackendA", {
-            image: BACKEND_IMAGE,
-            environment: { INSTANCE_NAME, INSTANCE_SECRET },
-            ports: [{ external: first.port, internal: 3210 }],
-            start: true,
-          });
-          const b = yield* Docker.Container("BackendB", {
-            image: BACKEND_IMAGE,
-            environment: { INSTANCE_NAME, INSTANCE_SECRET },
-            ports: [{ external: second.port, internal: 3210 }],
-            start: true,
-          });
+          const a = yield* containerFor("BackendA", first);
+          const b = yield* containerFor("BackendB", second);
           if (env === undefined) return;
           const container = target === first ? a : b;
           yield* Convex.Functions("Functions", {
@@ -1013,12 +948,8 @@ test.provider(
           }).pipe(adopt(adopting ?? false));
         });
       yield* stack.deploy(both(first));
-      for (const backend of [first, second]) {
-        const client = yield* HttpClient.HttpClient;
-        yield* HttpClient.filterStatusOk(client)
-          .get(`${backend.url}/version`)
-          .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }));
-      }
+      yield* ready(first);
+      yield* ready(second);
       yield* stack.deploy(both(first, { SHARED: "mine", ONLY_A: "a" }));
       yield* deployments
         .updateEnvironmentVariables({ changes: [{ name: "SHARED", value: "theirs" }] })
@@ -1330,10 +1261,7 @@ test.provider(
       const program = (key: Backend["adminKey"]) =>
         app("rotated", { ...backend, adminKey: key }, { rootDir, env: { MODE: "one" } });
       yield* stack.deploy(program(backend.adminKey));
-      const rotated = yield* mintAdminKey({
-        instanceName: INSTANCE_NAME,
-        instanceSecret: INSTANCE_SECRET,
-      });
+      const rotated = yield* mintTestKey;
       yield* stack.deploy(program(rotated));
       expect((yield* stack.plan(program(rotated))).resources.Functions?.action).toBe("noop");
       const state = yield* yield* State;

@@ -7,8 +7,9 @@ import type { AuthConfig } from "convex/server";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
-import type { AnyComponent, LocalComponentProps } from "../../Component.ts";
+import type { AnyComponent, ComponentProps, LocalComponentProps } from "../../Component.ts";
 import { type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionDeclaration, FunctionKind } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
@@ -18,12 +19,15 @@ import { InvalidConvexProject } from "../bundle/errors.ts";
 import type { BuildOptions } from "../bundle/projectConfig.ts";
 import { type GlueModule, IDENTIFIER, isModuleName, RESERVED_MODULES, splitPath } from "./glue.ts";
 
-/** An exported implementation and the declaration it serves. */
-export interface FunctionSpec {
-  readonly path: string;
-  readonly kind: FunctionKind;
+/** The source file and the export of a served function or HTTP router. */
+interface SourceExport {
   readonly main: string;
   readonly name: string;
+}
+
+export interface FunctionSpec extends SourceExport {
+  readonly path: string;
+  readonly kind: FunctionKind;
 }
 
 export interface ModuleSpec {
@@ -31,14 +35,6 @@ export interface ModuleSpec {
   readonly module: string;
   readonly node: boolean;
   readonly functions: ReadonlyArray<FunctionSpec>;
-}
-
-/** Source of the HTTP router. */
-export interface HttpSpec {
-  /** The file that exports the router, as an absolute real path. */
-  readonly main: string;
-  /** The export of `main` that holds the router. */
-  readonly name: string;
 }
 
 /**
@@ -56,10 +52,8 @@ export interface PartSpec {
 }
 
 /** A component from a package: its name and the import specifier of its definition. */
-export interface PackageComponentSpec {
+export interface PackageComponentSpec extends ComponentProps {
   readonly name: string;
-  readonly from: string;
-  readonly main: string;
 }
 
 /** A component that the app defines: its name and what it holds. */
@@ -83,7 +77,7 @@ export const localDefinitionPath = (name: string) => `../components/${name}`;
 
 /** What a deploy learns about the app. Plain data, so it can be a resource prop. */
 export interface AppSpec extends PartSpec, BuildOptions {
-  readonly http?: HttpSpec;
+  readonly http?: SourceExport;
   readonly auth?: AuthConfig;
   readonly components?: ReadonlyArray<ComponentSpec>;
 }
@@ -212,7 +206,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     const at = (prop: string) =>
       component === undefined ? prop : `components.${component}.${prop}`;
     const declarations = new Map<string, FunctionDeclaration>();
-    const groups = new Map<string, { node: boolean; functions: Array<FunctionSpec> }>();
+    const groups = new Map<string, { module: string; node: boolean; functions: FunctionSpec[] }>();
     for (const served of part.functions) {
       const { main, fn, runtime } = served[FunctionSource];
       const { module, name } = splitPath(fn.path);
@@ -249,7 +243,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
           `"${fn.path}" is a ${fn.kind}. Convex runs only actions in Node.js.`,
         );
       }
-      const group = groups.get(module) ?? { node, functions: [] };
+      const group = groups.get(module) ?? { module, node, functions: [] };
       if (group.node !== node) {
         return yield* invalid(
           main,
@@ -260,13 +254,8 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       group.functions.push({ path: fn.path, kind: fn.kind, ...where });
       groups.set(module, group);
     }
-    const modules: Array<ModuleSpec> = [];
-    for (const [module, { node, functions }] of groups) {
-      functions.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-      modules.push({ module, node, functions });
-    }
-
-    modules.sort((a, b) => (a.module < b.module ? -1 : a.module > b.module ? 1 : 0));
+    const modules = [...groups.values()].sort((a, b) => Order.String(a.module, b.module));
+    for (const { functions } of modules) functions.sort((a, b) => Order.String(a.path, b.path));
     let schema: PartSpec["schema"];
     if (part.schema !== undefined) {
       const tables = part.schema;
@@ -375,7 +364,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   }
 
   // The mount name determines identity. Keep list order out of the deployment hash.
-  components.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  components.sort((a, b) => Order.String(a.name, b.name));
   const spec: AppSpec = {
     ...part,
     ...(http === undefined ? {} : { http }),
@@ -522,7 +511,7 @@ const partGlue = (spec: PartSpec): ReadonlyArray<GlueModule> => {
 
 /** The modules of the functions folder of the app for `spec`. */
 function moduleGlue(spec: AppSpec): ReadonlyArray<GlueModule> {
-  const http = ({ name, main }: HttpSpec): GlueModule => ({
+  const http = ({ name, main }: SourceExport): GlueModule => ({
     module: "http",
     node: false,
     text: `export { ${name} as default } from ${JSON.stringify(main)};\n`,

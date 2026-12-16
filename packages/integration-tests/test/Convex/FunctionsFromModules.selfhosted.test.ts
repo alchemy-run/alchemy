@@ -2,7 +2,6 @@
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import * as Convex from "@alchemy.run/convex";
-import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -14,13 +13,10 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { findAvailablePort } from "../Docker/Runtime.ts";
-import { BACKEND_IMAGE } from "./aws/support.ts";
 import { Audit, AuditWithJob } from "./fixtures/effect-modules/src/audit/component.ts";
 import { auditFunctions } from "./fixtures/effect-modules/src/audited.ts";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
@@ -40,23 +36,19 @@ import {
   DeclaredMessages,
   declaredFunctions,
 } from "./fixtures/effect-modules/src/variants/declared.ts";
+import {
+  type SiteBackend as Backend,
+  containerFor,
+  makeSiteBackend,
+  options,
+  startBackend,
+} from "./selfhosted.ts";
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Convex.providers(), Docker.providers()),
 });
 
-const options = {
-  tags: ["local", "provider:convex", "provider:convex:functions"],
-  timeout: 120_000,
-};
-
 const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
-
-const INSTANCE_NAME = "alchemy-push-test";
-/** A fixed test secret: 32 bytes, hex. */
-const INSTANCE_SECRET = Redacted.make(
-  "4361726c4d6172784361726c4d6172784361726c4d6172784361726c4d617278",
-);
 
 type WithoutTarget<T> = T extends unknown ? Omit<T, "backend" | "deployment"> : never;
 type Push = WithoutTarget<Convex.FunctionsDeclaration>;
@@ -69,70 +61,21 @@ const APP = {
 
 const REVISIONS = ["first", "second"] as const;
 
-interface Backend {
-  readonly url: string;
-  /** Where the backend serves HTTP actions. */
-  readonly siteUrl: string;
-  readonly adminKey: Redacted.Redacted<string>;
-  readonly port: number;
-  readonly sitePort: number;
-}
-
-const makeBackend = Effect.gen(function* () {
-  const port = yield* findAvailablePort();
-  const sitePort = yield* findAvailablePort();
-  const adminKey = yield* mintAdminKey({
-    instanceName: INSTANCE_NAME,
-    instanceSecret: INSTANCE_SECRET,
-  });
-  return {
-    url: `http://127.0.0.1:${port}`,
-    siteUrl: `http://127.0.0.1:${sitePort}`,
-    adminKey,
-    port,
-    sitePort,
-  } satisfies Backend;
-});
-
 /** `push` can be made from the id of the container, an output that is known only at deploy. */
 const app = (
   suffix: string,
   backend: Backend,
-  push?: Push | ((containerId: Output.Output<string>) => Push),
+  push: Push | ((containerId: Output.Output<string>) => Push),
 ) =>
   Effect.gen(function* () {
-    const container = yield* Docker.Container(`Backend-${suffix}`, {
-      image: BACKEND_IMAGE,
-      environment: {
-        INSTANCE_NAME,
-        INSTANCE_SECRET,
-        // A Node.js action calls the backend at this address, from inside the container.
-        CONVEX_CLOUD_ORIGIN: "http://127.0.0.1:3210",
-        CONVEX_SITE_ORIGIN: "http://127.0.0.1:3211",
-      },
-      ports: [
-        { external: backend.port, internal: 3210 },
-        { external: backend.sitePort, internal: 3211 },
-      ],
-      start: true,
+    const container = yield* containerFor(`Backend-${suffix}`, backend);
+
+    yield* Convex.Functions(`Functions-${suffix}`, {
+      backend: { url: Output.map(container.id, () => backend.url), adminKey: backend.adminKey },
+      ...(typeof push === "function" ? push(container.id) : push),
     });
-    if (push !== undefined) {
-      yield* Convex.Functions(`Functions-${suffix}`, {
-        backend: { url: Output.map(container.id, () => backend.url), adminKey: backend.adminKey },
-        ...(typeof push === "function" ? push(container.id) : push),
-      });
-    }
   });
 
-const ready = (backend: Backend) =>
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    yield* HttpClient.filterStatusOk(client)
-      .get(`${backend.url}/version`)
-      .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }));
-  });
-
-/** The answer of a query of the dashboard, which only the admin key may call. */
 const adminQuery = (backend: Backend, path: string) =>
   Effect.tryPromise(async (): Promise<unknown> => {
     const response = await fetch(`${backend.url}/api/query`, {
@@ -175,9 +118,8 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("both", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "both", backend);
 
       yield* stack.deploy(app("both", backend, APP));
       const messages = yield* exercise(backend, "messages");
@@ -211,7 +153,7 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
+      const backend = yield* makeSiteBackend;
       const fs = yield* FileSystem.FileSystem;
       const directory = MODULES_DIR + "/.alchemy";
       yield* fs.makeDirectory(directory, { recursive: true });
@@ -240,8 +182,7 @@ test.provider(
       );
       const query = () =>
         Effect.tryPromise(() => new ConvexHttpClient(backend.url).query(anyApi.info!.read!));
-      yield* stack.deploy(app("imports", backend));
-      yield* ready(backend);
+      yield* startBackend(stack, "imports", backend);
       const program = app("imports", backend, { functions: [read] });
       const action = () =>
         stack.plan(program).pipe(Effect.map((plan) => plan.resources["Functions-imports"]?.action));
@@ -271,9 +212,8 @@ test.provider(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("declared", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "declared", backend);
       const client = new ConvexHttpClient(backend.url);
       const list = (channel: string) =>
         Effect.tryPromise((): Promise<ReadonlyArray<DeclaredRow>> =>
@@ -380,9 +320,8 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("schema", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "schema", backend);
       expect(yield* activeSchema(backend)).toBe(null);
 
       const withRaw = { ...APP, functions: [...APP.functions, rawMutation] };
@@ -444,9 +383,8 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("special", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "special", backend);
       yield* stack.deploy(app("special", backend, { ...APP, crons: AppCrons, http: AppHttp }));
 
       // The job `tick` adds a message to the channel `cron` each second.
@@ -611,9 +549,8 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("auth", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "auth", backend);
       const keys = makeKeys("test-key");
       const stranger = makeKeys("test-key");
       const push =
@@ -672,9 +609,8 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("external", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "external", backend);
       const camelCase = Effect.tryPromise((): Promise<string> =>
         new ConvexHttpClient(backend.url).action(anyApi.names!.camelCase!, {
           text: "external packages-work",
@@ -701,9 +637,8 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("components", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "components", backend);
 
       yield* stack.deploy(
         app("components", backend, {
@@ -775,9 +710,8 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("local-component", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "local-component", backend);
       const calls = audited(backend);
       const keys = makeKeys("test-key");
       const issuer = "https://tokens.example.com";
@@ -850,9 +784,8 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("mixed-components", backend));
-      yield* ready(backend);
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "mixed-components", backend);
       yield* stack.deploy(
         app("mixed-components", backend, {
           schema: [Messages],
