@@ -57,7 +57,7 @@ import { findPublicHostedZoneId } from "../Route53/HostedZoneLookup.ts";
 import type { ClusterArn } from "./Cluster.ts";
 import {
   attachTaskBindings,
-  createContainerRuntimeContext,
+  createEcsRuntimeContext,
   createTaskRoleIfNotExists,
   deleteTaskDefinitionInfrastructure,
   ensureTaskExecutionRole,
@@ -66,6 +66,8 @@ import {
   registerTaskDefinitionRevision,
   syncEnvironmentFilesPolicy,
   syncTaskDefinitionTags,
+  syncTaskSecretEnv,
+  syncTaskSecretsPolicy,
   taskImagePlatform,
   type TaskBindingContract,
   type TaskDefinitionConfig,
@@ -1407,7 +1409,7 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  */
 export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> &
   LookupMethod<Service> = Platform("AWS.ECS.Service", {
-  createRuntimeContext: createContainerRuntimeContext("AWS.ECS.Service") as (
+  createRuntimeContext: createEcsRuntimeContext("AWS.ECS.Service") as (
     id: string,
   ) => ServiceRuntimeContext,
   // Compose the managed load balancer (owned ALB/listeners or shared-listener
@@ -2505,69 +2507,6 @@ const composeServiceScaling = (service: Service, props: ServiceProps | undefined
 // Task-definition sugar (secrets / logging / volumes) — helpers
 // ───────────────────────────────────────────────────────────────────────────
 
-const SECRETS_POLICY_NAME = "alchemy-secrets";
-
-/**
- * Sync the execution role's inline secrets-read policy to exactly the
- * SSM parameter / Secrets Manager ARNs referenced by the `secrets` prop
- * (deleted when no secrets remain).
- */
-const syncTaskSecretsPolicy = Effect.fn(function* ({
-  roleName,
-  secretArns,
-}: {
-  roleName: string;
-  secretArns: string[];
-}) {
-  if (secretArns.length === 0) {
-    yield* iam
-      .deleteRolePolicy({
-        RoleName: roleName,
-        PolicyName: SECRETS_POLICY_NAME,
-      })
-      .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-    return;
-  }
-  const serviceOf = (arn: string) => arn.split(":")[2];
-  const ssmArns = secretArns.filter((arn) => serviceOf(arn) === "ssm");
-  // A reference may carry `:json-key:version-stage:version-id`; the grant
-  // is on the secret itself.
-  const secretsManagerArns = [
-    ...new Set(
-      secretArns
-        .filter((arn) => serviceOf(arn) === "secretsmanager")
-        .map((arn) => arn.split(":").slice(0, 7).join(":")),
-    ),
-  ];
-  yield* iam.putRolePolicy({
-    RoleName: roleName,
-    PolicyName: SECRETS_POLICY_NAME,
-    PolicyDocument: JSON.stringify({
-      Version: "2012-10-17",
-      Statement: [
-        ...(ssmArns.length > 0
-          ? [
-              {
-                Effect: "Allow",
-                Action: ["ssm:GetParameters"],
-                Resource: ssmArns,
-              },
-            ]
-          : []),
-        ...(secretsManagerArns.length > 0
-          ? [
-              {
-                Effect: "Allow",
-                Action: ["secretsmanager:GetSecretValue"],
-                Resource: secretsManagerArns,
-              },
-            ]
-          : []),
-      ],
-    }),
-  });
-});
-
 /**
  * Desugar the `volumes` prop: raw {@link ecs.Volume} entries pass through;
  * `{ efs, path }` entries become an EFS task volume (transit encryption
@@ -3083,9 +3022,19 @@ export const ServiceProvider = () =>
           bindings,
         });
 
+        // The env's `Redacted` values move to the task's own secret.
+        const secretEnv = yield* syncTaskSecretEnv({
+          family,
+          env: { ...bindingEnv, ...alchemyEnv, ...news.env },
+          tags,
+        });
+
         // Secrets: container `secrets` (valueFrom) + the execution role's
         // read permissions on exactly the referenced ARNs.
-        const secretEntries = Object.entries(news.secrets ?? {});
+        const secretEntries = [
+          ...Object.entries(news.secrets ?? {}),
+          ...secretEnv.secrets.map((s): [string, string] => [s.name!, s.valueFrom!]),
+        ];
         yield* syncTaskSecretsPolicy({
           roleName: executionRoleName,
           secretArns: secretEntries.map(([, arn]) => arn),
@@ -3160,11 +3109,7 @@ export const ServiceProvider = () =>
             placementConstraints: news.taskPlacementConstraints,
             volumes: resolvedVolumes.length > 0 ? resolvedVolumes : undefined,
             container: containerOverrides,
-            env: {
-              ...bindingEnv,
-              ...alchemyEnv,
-              ...news.env,
-            },
+            env: secretEnv.env,
           },
           family,
           imageUri: resolved.imageUri,

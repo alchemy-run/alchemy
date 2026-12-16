@@ -8,7 +8,7 @@ import * as Alchemy from "alchemy";
 import * as State from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { expectedEnv } from "../../EnvValues.ts";
+import { expectedBound, expectedEnv } from "../../EnvValues.ts";
 import { getDefaultVpcNetwork } from "../DefaultVpc.ts";
 import EnvTaskLive, { ENV_MARKER, EnvTask } from "./fixtures/env-task.ts";
 
@@ -25,6 +25,7 @@ const Stack = Alchemy.Stack(
     return {
       clusterArn: cluster.clusterArn,
       taskDefinitionArn: task.taskDefinitionArn,
+      taskFamily: task.taskFamily,
       logGroupName: task.logGroupName,
     };
   }).pipe(Effect.provide(EnvTaskLive)),
@@ -90,7 +91,50 @@ test.provider.skipIf(!!process.env.FAST)(
         ),
         Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 12 }),
       );
-      expect(JSON.parse(line.slice(ENV_MARKER.length))).toEqual(expectedEnv);
+      expect(JSON.parse(line.slice(ENV_MARKER.length))).toEqual({
+        values: expectedEnv,
+        bound: expectedBound,
+      });
     }),
   { tags: ["provider:aws", "provider:aws:ecs", "live"], timeout: 420_000 },
+);
+
+test.provider(
+  "a task definition names its secret env values, never holds them (#4453)",
+  () =>
+    Effect.gen(function* () {
+      const { taskDefinitionArn, taskFamily } = yield* stack;
+      const { taskDefinition } = yield* ecs.describeTaskDefinition({
+        taskDefinition: taskDefinitionArn!,
+      });
+      const container = taskDefinition?.containerDefinitions?.[0];
+      const environment = Object.fromEntries(
+        (container?.environment ?? []).map((e) => [e.name, e.value]),
+      );
+
+      // The `env` prop's `Redacted`s, and one bound in Construction.
+      for (const key of ["ENV_SECRET", "ENV_SECRET_OBJECT", "ENV_BOUND_SECRET"]) {
+        expect(environment[key]).toBeUndefined();
+      }
+      // Nor under another key: a bound secret is packed with a Redacted marker.
+      const text = JSON.stringify(container);
+      expect(text).not.toContain("s3cret");
+      expect(text).not.toContain("123456");
+      expect(text).not.toContain("Redacted");
+      expect(environment.ENV_PLAIN).toBe("hello");
+      expect(environment.ENV_BOUND_PLAIN).toBe("my-queue");
+
+      // Each secret reads one key of the family's secret, pinned to a version.
+      const secrets = Object.fromEntries(
+        (container?.secrets ?? []).map((s) => [s.name, s.valueFrom]),
+      );
+      const reference = new RegExp(
+        `^arn:aws:secretsmanager:[a-z0-9-]+:\\d+:secret:alchemy/ecs/${taskFamily}-\\w+:(\\w+)::[\\w-]+$`,
+      );
+      for (const key of ["ENV_SECRET", "ENV_SECRET_OBJECT", "ENV_BOUND_SECRET"]) {
+        expect(secrets[key]).toMatch(reference);
+        expect(secrets[key]!.match(reference)![1]).toBe(key);
+      }
+    }),
+  { tags: ["provider:aws", "provider:aws:ecs", "live"], timeout: 120_000 },
 );

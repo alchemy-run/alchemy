@@ -3,6 +3,7 @@ import * as ecr from "@distilled.cloud/aws/ecr";
 import * as ecs from "@distilled.cloud/aws/ecs";
 import * as iam from "@distilled.cloud/aws/iam";
 import { Region } from "@distilled.cloud/aws/Region";
+import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import { isResolved, stripEffects } from "alchemy/Diff";
 import {
   checkMountSupport,
@@ -11,6 +12,7 @@ import {
   MountUnsupported,
   type MountCapability,
 } from "alchemy/Mount";
+import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -18,13 +20,15 @@ import { Resource, type ResourceBinding } from "alchemy/Resource";
 import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { envStrings } from "alchemy/RuntimeContext";
+import { envStrings, packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, diffTags, hasTags } from "alchemy/Tags";
 import { moduleExtension } from "alchemy/Util/Node";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import type { Scope } from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { Credentials } from "../Credentials.ts";
@@ -40,6 +44,7 @@ import {
 } from "../ECR/ImageSource.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { splitSecretEnv } from "../Lambda/SecretEnv.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -346,6 +351,25 @@ export interface TaskRuntimeContext extends HostRuntimeContext {
 export { createContainerRuntimeContext } from "alchemy/Runtime/Process";
 
 /**
+ * The container runtime context of `Task` and `Service`, keeping a bound
+ * `Redacted` value `Redacted` so the provider moves it to the task's secret
+ * environment instead of the task definition's plain `environment`.
+ */
+export const createEcsRuntimeContext =
+  (type: string) =>
+  (id: string): HostRuntimeContext => {
+    const context = createContainerRuntimeContext(type)(id);
+    return Object.assign(context, {
+      set: (bindingId: string, output: Output.Output) =>
+        Effect.sync(() => {
+          const key = bindingId.replaceAll(/[^a-zA-Z0-9]/g, "_");
+          context.env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
+          return key;
+        }),
+    });
+  };
+
+/**
  * A Fargate task definition with a container image from one of three
  * sources, declared flat on the props:
  *
@@ -582,7 +606,7 @@ export { createContainerRuntimeContext } from "alchemy/Runtime/Process";
 export const Task: Platform<Task, TaskServices, TaskShape, TaskRuntimeContext> = Platform(
   "AWS.ECS.Task",
   {
-    createRuntimeContext: createContainerRuntimeContext("AWS.ECS.Task") as (
+    createRuntimeContext: createEcsRuntimeContext("AWS.ECS.Task") as (
       id: string,
     ) => TaskRuntimeContext,
   },
@@ -1133,6 +1157,193 @@ export const syncTaskDefinitionTags = Effect.fn(function* ({
   }
 });
 
+const SECRETS_POLICY_NAME = "alchemy-secrets";
+
+/**
+ * Sync the execution role's inline secrets-read policy to exactly the
+ * SSM parameter / Secrets Manager ARNs the container's `secrets` reference
+ * (deleted when no secrets remain).
+ */
+export const syncTaskSecretsPolicy = Effect.fn(function* ({
+  roleName,
+  secretArns,
+}: {
+  roleName: string;
+  secretArns: string[];
+}) {
+  if (secretArns.length === 0) {
+    yield* iam
+      .deleteRolePolicy({
+        RoleName: roleName,
+        PolicyName: SECRETS_POLICY_NAME,
+      })
+      .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+    return;
+  }
+  const serviceOf = (arn: string) => arn.split(":")[2];
+  const ssmArns = secretArns.filter((arn) => serviceOf(arn) === "ssm");
+  // A reference may carry `:json-key:version-stage:version-id`; the grant
+  // is on the secret itself.
+  const secretsManagerArns = [
+    ...new Set(
+      secretArns
+        .filter((arn) => serviceOf(arn) === "secretsmanager")
+        .map((arn) => arn.split(":").slice(0, 7).join(":")),
+    ),
+  ];
+  yield* iam.putRolePolicy({
+    RoleName: roleName,
+    PolicyName: SECRETS_POLICY_NAME,
+    PolicyDocument: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        ...(ssmArns.length > 0
+          ? [
+              {
+                Effect: "Allow",
+                Action: ["ssm:GetParameters"],
+                Resource: ssmArns,
+              },
+            ]
+          : []),
+        ...(secretsManagerArns.length > 0
+          ? [
+              {
+                Effect: "Allow",
+                Action: ["secretsmanager:GetSecretValue"],
+                Resource: secretsManagerArns,
+              },
+            ]
+          : []),
+      ],
+    }),
+  });
+});
+
+/** The Secrets Manager secret holding a task family's secret environment. */
+const secretEnvName = (family: string) => `alchemy/ecs/${family}`;
+
+const isSecretDeletionInProgress = (message: string | undefined) =>
+  /scheduled for deletion|marked for deletion/i.test(message ?? "");
+
+/**
+ * Bounded retry through the async `ForceDeleteWithoutRecovery` window: a name
+ * deleted seconds ago can't be reused until the deletion completes.
+ *
+ * Explicitly typed: inlining `Effect.retry` widens the provider layer's R to
+ * `unknown` (see `retryThroughDeletionWindow` in `SecretsManager/Secret.ts`).
+ */
+const retryThroughSecretDeletion = <A, E extends { _tag: string }, R>(
+  self: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.retry(self, {
+    while: (e) =>
+      e._tag === "InvalidRequestException" &&
+      isSecretDeletionInProgress((e as { message?: string }).message),
+    schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(10)]),
+  });
+
+/** Remove a task family's secret environment; absent is fine. */
+const deleteTaskSecretEnv = (family: string) =>
+  secretsmanager
+    .deleteSecret({ SecretId: secretEnvName(family), ForceDeleteWithoutRecovery: true })
+    .pipe(
+      Effect.asVoid,
+      Effect.catchTags({
+        ResourceNotFoundException: () => Effect.void,
+        InvalidRequestException: (error) =>
+          isSecretDeletionInProgress(error.message) ? Effect.void : Effect.fail(error),
+      }),
+    );
+
+/**
+ * Keep the env's `Redacted` values out of the task definition, where
+ * `ecs:DescribeTaskDefinition` returns them in plain text. They go into one
+ * Secrets Manager secret of the task family's own, as JSON, and the container
+ * reads each through `secrets`, pinned to the secret's version: a new value is
+ * a new task definition, so tasks restart with it. Without secrets, the secret
+ * is removed.
+ */
+export const syncTaskSecretEnv = Effect.fn(function* ({
+  family,
+  env,
+  tags,
+}: {
+  family: string;
+  env: Record<string, unknown>;
+  tags: Record<string, string>;
+}) {
+  const { plain, secret } = splitSecretEnv(env);
+  const keys = Object.keys(secret).sort();
+  if (keys.length === 0) {
+    yield* deleteTaskSecretEnv(family);
+    return { env: plain, secrets: [] as ecs.Secret[] };
+  }
+  const name = secretEnvName(family);
+  const value = JSON.stringify(Object.fromEntries(keys.map((key) => [key, secret[key]])));
+
+  const observed = yield* secretsmanager
+    .describeSecret({ SecretId: name })
+    .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
+  // A secret pending its force deletion is about to disappear: create anew.
+  const live =
+    observed?.ARN !== undefined && observed.DeletedDate === undefined ? observed : undefined;
+  const current =
+    live === undefined
+      ? undefined
+      : yield* secretsmanager
+          .getSecretValue({ SecretId: live.ARN! })
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
+  const currentValue =
+    current?.SecretString === undefined || !Redacted.isRedacted(current.SecretString)
+      ? current?.SecretString
+      : Redacted.value(current.SecretString);
+
+  const put = (secretId: string) =>
+    secretsmanager.putSecretValue({ SecretId: secretId, SecretString: Redacted.make(value) });
+  const written =
+    live === undefined
+      ? yield* retryThroughSecretDeletion(
+          secretsmanager
+            .createSecret({
+              Name: name,
+              Description: `Secret environment of the ECS task family ${family}`,
+              SecretString: Redacted.make(value),
+              Tags: Object.entries(tags).map(([Key, Value]) => ({ Key, Value })),
+            })
+            .pipe(Effect.catchTag("ResourceExistsException", () => put(name))),
+        )
+      : currentValue === value && current?.VersionId !== undefined
+        ? { ARN: live.ARN, VersionId: current.VersionId }
+        : yield* put(live.ARN!);
+  if (written.ARN === undefined || written.VersionId === undefined) {
+    return yield* Effect.die(new Error(`Secrets Manager returned no version for '${name}'`));
+  }
+
+  if (live !== undefined) {
+    const observedTags = Object.fromEntries(
+      (live.Tags ?? []).flatMap((tag) =>
+        tag.Key === undefined || tag.Value === undefined ? [] : [[tag.Key, tag.Value]],
+      ),
+    );
+    const { removed, upsert } = diffTags(observedTags, tags);
+    if (upsert.length > 0) {
+      yield* secretsmanager.tagResource({ SecretId: written.ARN, Tags: upsert });
+    }
+    if (removed.length > 0) {
+      yield* secretsmanager.untagResource({ SecretId: written.ARN, TagKeys: removed });
+    }
+  }
+
+  return {
+    env: plain,
+    secrets: keys.map((key): ecs.Secret => ({
+      name: key,
+      valueFrom: `${written.ARN}:${key}::${written.VersionId}`,
+    })),
+  };
+});
+
 /** The family segment of a task definition revision ARN (`…:task-definition/<family>:<revision>`). */
 const taskFamilyOfArn = (arn: string) => arn.split("/").pop()?.split(":")[0];
 
@@ -1228,6 +1439,10 @@ export const deleteTaskDefinitionInfrastructure = Effect.fn(function* (output: {
         taskDefinitions: revisionArns.slice(i, i + 10),
       })
       .pipe(Effect.catchTag("ClientException", () => Effect.void));
+  }
+
+  if (output.taskFamily) {
+    yield* deleteTaskSecretEnv(output.taskFamily);
   }
 
   yield* ecr
@@ -1525,6 +1740,16 @@ export const TaskProvider = () =>
             bindings,
           });
 
+          const secretEnv = yield* syncTaskSecretEnv({
+            family,
+            env: { ...bindingEnv, ...alchemyEnv, ...news.env },
+            tags,
+          });
+          yield* syncTaskSecretsPolicy({
+            roleName: executionRoleName,
+            secretArns: secretEnv.secrets.map((s) => s.valueFrom!),
+          });
+
           const logGroupArn =
             output?.logGroupArn ??
             (yield* ensureTaskLogGroup({
@@ -1557,11 +1782,14 @@ export const TaskProvider = () =>
           const taskDefinition = yield* registerTaskDefinitionRevision({
             props: {
               ...news,
-              env: {
-                ...bindingEnv,
-                ...alchemyEnv,
-                ...news.env,
-              },
+              env: secretEnv.env,
+              container:
+                secretEnv.secrets.length > 0
+                  ? {
+                      ...news.container,
+                      secrets: [...(news.container?.secrets ?? []), ...secretEnv.secrets],
+                    }
+                  : news.container,
             },
             family,
             imageUri: resolved.imageUri,
