@@ -6,7 +6,14 @@
  *
  * @internal
  */
+import { envStrings } from "alchemy/RuntimeContext";
+import * as Redacted from "effect/Redacted";
+
 export const SECRET_ENV = "CLUSTER_SECRET_ENV";
+
+/** Unwrap the packed values only inside the secret that carries them together. */
+export const secretEnvironment = (env: Record<string, unknown>) =>
+  Redacted.make(JSON.stringify(envStrings(env)));
 
 /**
  * Load {@link SECRET_ENV} into `process.env`, and drop it. It writes the

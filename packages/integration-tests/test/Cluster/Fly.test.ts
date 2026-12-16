@@ -5,7 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { conformanceTests, waitForReady } from "./conformance.ts";
+import { checkRunnerState, conformanceTests, hostedConfig, waitForReady } from "./conformance.ts";
 import Front from "./fixtures/fly/front.ts";
 import { Lives } from "./fixtures/fly/index.ts";
 import { scheduledConformanceTests } from "./scheduled-conformance.ts";
@@ -31,7 +31,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.gen(function* () {
             const front = yield* Front;
             return { url: front.url };
-          }).pipe(Effect.provide(Lives)),
+          }).pipe(Effect.provide(Lives), Effect.provide(hostedConfig)),
         );
         expect(url).toBeTruthy();
         baseUrl = String(url).replace(/\/+$/, "");
@@ -42,7 +42,12 @@ describe.skipIf(!!process.env.FAST)(
 
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 1_200_000 });
 
-    conformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
+    test(
+      "runner inputs keep hosted configuration and cluster credentials redacted",
+      checkRunnerState(sharedStack, ["DefaultPool"]),
+    );
+
+    conformanceTests(test as never, { stack: sharedStack, baseUrl: () => baseUrl, kind: "live" });
     workflowConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
     scheduledConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
   },
