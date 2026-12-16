@@ -1,3 +1,7 @@
+import type {
+  ComponentDefinitionConfig,
+  StartPushRequest,
+} from "@distilled.cloud/convex/unstable/functions";
 import { initialCwd } from "alchemy/Util/Node";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,42 +14,11 @@ import {
   byPackageName,
   externalPackageVersions,
   findExternalPackages,
-  type NodeDependency,
 } from "./externalPackages.ts";
-import type { Module } from "./modules.ts";
 import { readProjectConfig, type ProjectConfig } from "./projectConfig.ts";
 import { resolveConvexPackage } from "./toolchain.ts";
 
-export interface AppDefinition {
-  readonly definition: Module;
-  readonly dependencies: ReadonlyArray<string>;
-  readonly schema: Module | null;
-  readonly changedModules: ReadonlyArray<Module>;
-  readonly unchangedModuleHashes: ReadonlyArray<never>;
-  readonly udfServerVersion: string;
-}
-
-export interface ComponentDefinition {
-  readonly definitionPath: string;
-  readonly definition: Module;
-  readonly dependencies: ReadonlyArray<string>;
-  readonly schema: Module | null;
-  readonly functions: ReadonlyArray<Module>;
-  readonly udfServerVersion: string;
-}
-
-/** The deploy2 request before the deployment credential is attached. */
-export interface PushRequest {
-  readonly dryRun: false;
-  readonly functions: string;
-  readonly appDefinition: AppDefinition;
-  readonly componentDefinitions: ReadonlyArray<ComponentDefinition>;
-  readonly nodeDependencies: ReadonlyArray<NodeDependency>;
-  readonly nodeVersion?: string;
-  /** `node.defaultMemoryMb` of `convex.json`. */
-  readonly nodeDefaultMemoryMb?: number;
-  readonly forCodegen: boolean;
-}
+export type PushRequest = Effect.Success<ReturnType<typeof buildPushRequest>>;
 
 const defaultDefinition: Entry = {
   module: "convex.config",
@@ -179,7 +152,7 @@ export const buildPushRequest = Effect.fn(function* (
     udfServerVersion,
     ...app
   } = yield* buildPart(entries, functionsDir);
-  const componentDefinitions: ComponentDefinition[] = [];
+  const componentDefinitions: ComponentDefinitionConfig[] = [];
   // Map iteration includes new components discovered while building parents.
   for (const [definitionPath, source] of pending) {
     const part = typeof source === "string" ? yield* directoryEntries(source, false) : source;
@@ -194,7 +167,7 @@ export const buildPushRequest = Effect.fn(function* (
   const nodeDependencies = yield* externalPackageVersions(allowed, imported);
   // Folder projects preserve the CLI's order on the wire.
   if (spec) nodeDependencies.sort(byPackageName);
-  const request: PushRequest = {
+  return {
     dryRun: false,
     functions: config.functions,
     appDefinition: { ...app, changedModules, unchangedModuleHashes: [], udfServerVersion },
@@ -205,6 +178,5 @@ export const buildPushRequest = Effect.fn(function* (
       ? {}
       : { nodeDefaultMemoryMb: config.nodeDefaultMemoryMb }),
     forCodegen: false,
-  };
-  return request;
+  } satisfies Omit<StartPushRequest, "adminKey">;
 });

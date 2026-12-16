@@ -1,5 +1,6 @@
 // Ported from convex 1.48.0, src/bundler/external.ts and src/bundler/index.ts (externalPackageVersions),
 // with real-path comparisons from 1.51.1 and local package protocols from 1.51.2.
+import type { NodeDependency } from "@distilled.cloud/convex/unstable/functions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -7,12 +8,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SemVerRange from "effect/SemVerRange";
 import { InvalidConvexProject } from "./errors.ts";
-
-/** A package that the Node.js bundle leaves out, and that the server installs. */
-export interface NodeDependency {
-  readonly name: string;
-  readonly version: string;
-}
 
 // esbuild resolves external imports concurrently.
 export const byPackageName = (a: NodeDependency, b: NodeDependency) =>
@@ -154,17 +149,18 @@ export const findExternalPackages = Effect.fn(function* (
 });
 
 /**
- * The folder that Node.js loads `packageName` from for a file in `resolveDir`:
+ * Find an installed package or a file within it from `resolveDir`:
  * the first `node_modules/<name>` on the way up. Symbolic links are not
  * resolved, so the result can be compared with {@link findExternalPackages}.
  */
 export const resolveNodeModule = Effect.fn(function* (packageName: string, resolveDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  let current = resolveDir;
+  let current = path.resolve(resolveDir);
   while (true) {
     const candidate = path.join(current, "node_modules", packageName);
-    if (yield* fs.exists(candidate)) return candidate;
+    if (path.basename(current) !== "node_modules" && (yield* fs.exists(candidate)))
+      return candidate;
     const parent = path.dirname(current);
     if (parent === current) return undefined;
     current = parent;
@@ -187,12 +183,11 @@ export const externalPackageVersions = Effect.fn(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const queue = [...imported];
+  const queue = new Set(imported);
   const dependencies: Array<NodeDependency> = [];
-  for (let index = 0; index < queue.length; index += 1) {
-    const name = queue[index];
-    const packagePath = name === undefined ? undefined : externalPackages.get(name);
-    if (name === undefined || packagePath === undefined) continue;
+  for (const name of queue) {
+    const packagePath = externalPackages.get(name);
+    if (packagePath === undefined) continue;
     const packageJsonPath = path.join(packagePath, "package.json");
     const packageJson = yield* fs.readFileString(packageJsonPath).pipe(
       Effect.flatMap(Schema.decodeEffect(InstalledPackageJson)),
@@ -215,7 +210,7 @@ export const externalPackageVersions = Effect.fn(function* (
       ...Object.keys(packageJson.peerDependencies ?? {}),
       ...Object.keys(packageJson.optionalDependencies ?? {}),
     ]) {
-      if (externalPackages.has(dependency) && !queue.includes(dependency)) queue.push(dependency);
+      if (externalPackages.has(dependency)) queue.add(dependency);
     }
   }
   return dependencies;

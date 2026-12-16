@@ -64,33 +64,6 @@ const REFUSALS: ReadonlySet<Push.FinishPushError["_tag"]> = new Set([
   "InvalidInput",
 ]);
 
-/** The body of `startPush` and `evaluateSchema`. */
-export const pushBody = (
-  adminKey: Redacted.Redacted<string>,
-  request: PushRequest,
-): Push.StartPushRequest => ({
-  adminKey,
-  dryRun: request.dryRun,
-  functions: request.functions,
-  appDefinition: {
-    ...request.appDefinition,
-    dependencies: [...request.appDefinition.dependencies],
-    changedModules: [...request.appDefinition.changedModules],
-    unchangedModuleHashes: [],
-  },
-  componentDefinitions: request.componentDefinitions.map((component) => ({
-    ...component,
-    dependencies: [...component.dependencies],
-    functions: [...component.functions],
-  })),
-  nodeDependencies: [...request.nodeDependencies],
-  ...(request.nodeVersion === undefined ? {} : { nodeVersion: request.nodeVersion }),
-  ...(request.nodeDefaultMemoryMb === undefined
-    ? {}
-    : { nodeDefaultMemoryMb: request.nodeDefaultMemoryMb }),
-  forCodegen: request.forCodegen,
-});
-
 /** Write variables and push code under the same rollback rules. */
 export const pushCode = (input: {
   readonly request: PushRequest;
@@ -144,7 +117,7 @@ export const pushCode = (input: {
   // No code is committed yet. Even a failed write may have reached Convex.
   const prepare = Effect.gen(function* () {
     if (plan.before.length) yield* onEnv(writeEnv(plan.before));
-    const body = pushBody(adminKey, input.request);
+    const body = { ...input.request, adminKey };
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
       const evaluation = yield* Push.evaluateSchema(body).pipe(
         Effect.provide(ResponseValidation.additionalProperties),
@@ -244,10 +217,12 @@ export const pushCode = (input: {
       Retry.policy(createPolicy),
       Effect.provide(ResponseValidation.additionalProperties),
       onTarget,
+      // A missing commit reply has an unknown outcome. Never retry or undo it.
+      Effect.timeout("5 minutes"),
       Effect.mapError((error) =>
         error._tag === "SchemaAlreadyOverwritten" || error._tag === "RaceDetected"
           ? concurrent(error.message)
-          : REFUSALS.has(error._tag)
+          : error._tag !== "TimeoutError" && REFUSALS.has(error._tag)
             ? failed("finishPush")(error)
             : new PushOutcomeUnknown({
                 url,

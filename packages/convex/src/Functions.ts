@@ -365,6 +365,10 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * If the push succeeds but Convex refuses to remove a variable, the deploy
  * succeeds with a warning. Alchemy retries cleanup on the next deploy.
  *
+ * When upgrading from the CLI provider, deploy once before removing Functions.
+ * Until that deploy succeeds, destroy leaves old variables in place because
+ * older state lacks the per-variable hashes needed to verify them.
+ *
  * ### Checks Before the Push
  * As `convex deploy` without a terminal, the deploy stops before the push
  * when the push drops an index of a table with 100,000 documents or more
@@ -1019,7 +1023,7 @@ export const FunctionsProvider = () =>
           )
             return update;
           const desired = yield* resolveEnv(news.env, news.boundEnv);
-          if (news.memo === false || deletes.length) return update;
+          if (!savedState.envHashes || news.memo === false || deletes.length) return update;
           const workflow = yield* strategyFor(fqn, newBindings, news);
           const hash = yield* contentHash(news, desired, output.salt, workflow).pipe(
             Effect.provide(services),
@@ -1036,29 +1040,8 @@ export const FunctionsProvider = () =>
           if (prior?.envHashes && sameTarget(prior, olds)) return prior;
           return output;
         }),
-        reconcile: Effect.fn(function* ({
-          fqn,
-          instanceId,
-          news,
-          olds,
-          output,
-          session,
-          bindings,
-        }) {
+        reconcile: Effect.fn(function* ({ fqn, news, olds, output, session, bindings }) {
           const saved = output && previousState(output, olds);
-          // A failed first upgrade leaves the attempted props in the row. Save
-          // the old values' hashes before destroy loses access to the old props.
-          if (saved && !saved.envHashes && saved.envNames.length && olds) {
-            const stack = yield* Stack;
-            const state = yield* yield* State;
-            const key = { stack: stack.name, stage: stack.stage, fqn };
-            const row = yield* state.get(key);
-            if (row?.status === "updating" && row.instanceId === instanceId) {
-              const attr = { ...saved, envHashes: managedHashes(saved, olds) };
-              yield* state.set({ ...key, value: { ...row, attr } });
-            }
-          }
-
           const salt =
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
@@ -1082,9 +1065,7 @@ export const FunctionsProvider = () =>
           const remove = Effect.fn(function* (target: PushTarget) {
             const on = Effect.provide(fromDeployment(target));
             const current = yield* on(readEnv());
-            after = yield* checkedRemovals(after, current, expected, salt, (message) =>
-              Effect.logWarning(message),
-            );
+            after = yield* checkedRemovals(after, current, expected, salt, Effect.logWarning);
             if (!after.length) return;
             yield* session.note(`Removing ${after.length} environment variables...`);
             yield* on(writeEnv(after));
@@ -1111,8 +1092,12 @@ export const FunctionsProvider = () =>
                 // Prior edits hand a dropped name back to its owner. An edit
                 // between pushes conflicts with this deployment.
                 if (first) {
-                  after = yield* checkedRemovals(plan.after, observed, expected, salt, (message) =>
-                    Effect.logWarning(message),
+                  after = yield* checkedRemovals(
+                    plan.after,
+                    observed,
+                    expected,
+                    salt,
+                    Effect.logWarning,
                   );
                 } else if (after.length) {
                   yield* checkedRemovals(after, observed, expected, salt);
@@ -1187,8 +1172,14 @@ export const FunctionsProvider = () =>
         list: () => Effect.succeed([]),
         delete: Effect.fn(function* ({ fqn, instanceId, olds, output, session }) {
           if (!output.envNames.length) return;
-          // A failed retarget can leave the attempted props alongside the prior output.
-          const saved = previousState(output, olds);
+          // After an interrupted update, olds can be the attempted inputs.
+          const saved: FunctionsState = output;
+          const { envHashes } = saved;
+          if (!envHashes)
+            return yield* session.note(
+              "Left environment variables in place because older state cannot verify their values: " +
+                saved.envNames.join(", "),
+            );
           if (!sameTarget(saved, olds)) return;
 
           const names = yield* namesToDelete(fqn, instanceId, saved);
@@ -1198,7 +1189,7 @@ export const FunctionsProvider = () =>
             const safe = yield* checkedRemovals(
               changes,
               yield* readEnv(),
-              managedHashes(output, olds),
+              envHashes,
               output.salt,
               (message) => session.note(message),
             );

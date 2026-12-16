@@ -1,15 +1,14 @@
 // Ported from convex 1.48.0, src/bundler/index.ts, src/bundler/debugBundle.ts
 // and src/cli/lib/components/definition/bundle.ts.
 import { dirname } from "node:path";
+import type { ModuleConfig, ModuleEnvironment } from "@distilled.cloud/convex/unstable/functions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { BuildOptions, Plugin } from "esbuild";
 import type { GlueModule } from "../layers/glue.ts";
 import { componentAddress, type ComponentSpec } from "../layers/modules.ts";
-import type { Environment } from "./entryPoints.ts";
 import { BundleFailed, GeneratedCodeMissing } from "./errors.ts";
-import type { Module } from "./modules.ts";
 import {
   asyncHooksShimPlugin,
   externalPackagesPlugin,
@@ -31,7 +30,7 @@ interface Options {
   readonly dir: string;
   readonly defaultConfig?: boolean;
   readonly entries: ReadonlyArray<Entry>;
-  readonly environment: Environment;
+  readonly environment: ModuleEnvironment;
   readonly sourcesContent: boolean;
   readonly externals?: {
     readonly allowed: ReadonlyMap<string, string>;
@@ -184,7 +183,7 @@ export const bundle = Effect.fn(function* (input: Options) {
     catch: failure,
   });
   const files = new Map(outputFiles.map((file) => [file.path, file.text]));
-  const modules: Module[] = [];
+  const modules: ModuleConfig[] = [];
   for (const [file, source] of files) {
     if (file.endsWith(".map")) continue;
     const sourceMap = files.get(file + ".map");

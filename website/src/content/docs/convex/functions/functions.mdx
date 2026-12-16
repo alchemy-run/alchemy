@@ -231,7 +231,7 @@ If validation fails or the initial variable write loses its reply, Alchemy reads
 - `SchemaValidationFailed`: existing documents don't match the new schema. The error names the table.
 - `ConcurrentPush`: another push or a variable update ran at the same time. Restoring the previous values could overwrite another writer's changes. Alchemy leaves the variables in place. Check them before deploying again.
 
-If the last request gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Retry the same revision with the same variables before reverting. Reverting immediately can leave newly added variables unmanaged.
+If the last request times out after five minutes or gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Retry the same revision with the same variables before reverting. Reverting immediately can leave newly added variables unmanaged.
 
 **If the push succeeds but cleanup fails**, the deploy succeeds with a warning that lists the outstanding variable names. For example, Convex can refuse to remove `AUTH_DOMAIN` while the new auth config still reads it. Fix the config and deploy again. Alchemy tracks both new and outstanding names, so a revert can also remove variables added by the last push.
 

@@ -1,3 +1,4 @@
+import { safeHttpEffect } from "alchemy/HttpEffect";
 import {
   type HttpRouter as ConvexHttpRouter,
   httpActionGeneric,
@@ -56,7 +57,8 @@ export function http(routes: HttpRoutes, options?: { main: string }): ConvexHttp
     Layer.provide(HttpServer.layerServices),
   );
   // Made at the first request: Convex evaluates the module to list its routes.
-  const makeHandler = () => HttpRouter.toWebHandler(app, { disableLogger: true }).handler;
+  const makeHandler = () =>
+    HttpRouter.toWebHandler(app, { disableLogger: true, middleware: safeHttpEffect }).handler;
   let handler: ReturnType<typeof makeHandler> | undefined;
   const action = httpActionGeneric((ctx, request) => {
     // Bindings check this to skip their deploy-time wiring.

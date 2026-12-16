@@ -152,7 +152,7 @@ layer(PlatformServices)("convex push request", (it) => {
           },
         });
         // `bundler.includeSourcesContent` reaches the functions, but not the schema or the auth config.
-        const withSources = (sourceMap: string | undefined) =>
+        const withSources = (sourceMap: string | null | undefined) =>
           sourceMap?.includes('"sourcesContent"') ?? false;
         const sourceMapOf = (modulePath: string) =>
           request.appDefinition.changedModules.find((module) => module.path === modulePath)

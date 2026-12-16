@@ -76,6 +76,8 @@ If you change a variable in the dashboard and remove it from `env`, Alchemy warn
 
 An edit during a push or between pushes can stop the deploy with `ConcurrentPush`. Check the edit and retry. If Alchemy first sees the edit during cleanup, the code is already live. It warns and leaves the edited variable under dashboard control.
 
+When upgrading from the CLI provider, complete one successful deploy before removing `Functions`. Older state lacks per-variable hashes. If you remove the resource first, Alchemy lists the variables it cannot verify and leaves them on the deployment.
+
 ## Take over a variable set by hand
 
 A name in `env` that already holds a different value, set in the dashboard or by another tool, fails the deploy with `VariablesOwnedBySomeoneElse`. A value the deployment took from the project defaults doesn't count. Adopt it to overwrite it:

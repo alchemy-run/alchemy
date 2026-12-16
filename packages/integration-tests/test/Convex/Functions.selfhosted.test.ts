@@ -2,7 +2,6 @@ import * as Convex from "@alchemy.run/convex";
 import { fromDeployment } from "@alchemy.run/convex/Credentials";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
-import { pushBody } from "@alchemy.run/convex/internal/push";
 import { blockingIndexes, droppedIndexes } from "@alchemy.run/convex/internal/schemaChecks";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
@@ -582,9 +581,8 @@ test.provider(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       yield* fs.writeFileString(path.join(other, "convex/schema.ts"), schemaOf(MESSAGES));
-      const competing = Push.startPush(
-        pushBody(backend.adminKey, yield* buildPushRequest({ appDir: other })),
-      ).pipe(
+      const request = yield* buildPushRequest({ appDir: other });
+      const competing = Push.startPush({ ...request, adminKey: backend.adminKey }).pipe(
         Effect.provide(fromDeployment({ url: backend.url })),
         Effect.provide(FetchHttpClient.layer),
       );
@@ -617,9 +615,11 @@ test.provider(
       );
 
       yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_tag", ["tag"])`));
-      const evaluation = yield* Push.evaluateSchema(
-        pushBody(backend.adminKey, yield* buildPushRequest({ appDir: rootDir })),
-      ).pipe(Effect.provide(fromDeployment({ url: backend.url })));
+      const request = yield* buildPushRequest({ appDir: rootDir });
+      const evaluation = yield* Push.evaluateSchema({
+        ...request,
+        adminKey: backend.adminKey,
+      }).pipe(Effect.provide(fromDeployment({ url: backend.url })));
       // The table has one document, so the size of a large table is 1 here.
       expect(droppedIndexes(evaluation, 1)).toEqual([
         { componentPath: "", name: "messages.by_body", documents: 1 },
@@ -1166,7 +1166,7 @@ test.provider(
 );
 
 test.provider(
-  "removing Functions after an upgrade uses the previous backend path and revision",
+  "the first upgraded deploy records ownership even when the app is unchanged",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -1175,22 +1175,22 @@ test.provider(
       yield* startBackend(stack, "legacy", backend);
       const containers = app("legacy", backend);
       const proxy = yield* lossyProxy(backend);
-      yield* stack.deploy(
-        Effect.gen(function* () {
-          yield* containers;
-          yield* Convex.Functions("Functions", {
-            rootDir: Effect.succeed(rootDir),
-            backend: {
-              url: proxy.url + "/instance-1",
-              adminKey: backend.adminKey,
-              dataRevision: "first",
-            },
-            env: { MODE: "mine" },
-          });
-        }),
-      );
+      const program = Effect.gen(function* () {
+        yield* containers;
+        yield* Convex.Functions("Functions", {
+          rootDir: Effect.succeed(rootDir),
+          backend: {
+            url: proxy.url + "/instance-1",
+            adminKey: backend.adminKey,
+            dataRevision: "first",
+          },
+          env: { MODE: "mine" },
+        });
+      });
+      yield* stack.deploy(program);
       expect((yield* variables(backend)).MODE).toBe("mine");
       yield* useLegacyState(stack, proxy.url);
+      yield* stack.deploy(program);
       yield* stack.deploy(containers);
       expect((yield* variables(backend)).MODE).toBeUndefined();
       yield* stack.destroy();
@@ -1372,7 +1372,7 @@ test.provider(
 );
 
 test.provider(
-  "destroy after the first failed upgrade checks the original variable values",
+  "destroy after a failed first upgrade preserves variables it cannot verify",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -1383,7 +1383,9 @@ test.provider(
       yield* stack.deploy(program({ MODE: "x", DROPPED: "old", EDITED: "original" }));
       yield* useLegacyState(stack, backend.url);
       yield* breakApp(rootDir);
-      const failed = yield* stack.deploy(program({ TOKEN: "test", MODE: "y" })).pipe(Effect.flip);
+      const failed = yield* stack
+        .deploy(program({ TOKEN: "test", EDITED: "theirs", MODE: "y" }))
+        .pipe(Effect.flip);
       const restored = yield* variables(backend);
       yield* deployments
         .updateEnvironmentVariables({ changes: [{ name: "EDITED", value: "theirs" }] })
@@ -1391,10 +1393,8 @@ test.provider(
       yield* stack.deploy(app("legacy", backend));
       const removed = yield* variables(backend);
       expect(failed).toMatchObject({ _tag: "CodePushFailed" });
-      expect(restored).toMatchObject({ MODE: "x", DROPPED: "old" });
-      expect(removed.MODE).toBeUndefined();
-      expect(removed.DROPPED).toBeUndefined();
-      expect(removed.EDITED).toBe("theirs");
+      expect(restored).toMatchObject({ MODE: "x", DROPPED: "old", EDITED: "original" });
+      expect(removed).toMatchObject({ MODE: "x", DROPPED: "old", EDITED: "theirs" });
       yield* stack.destroy();
     }),
   options,

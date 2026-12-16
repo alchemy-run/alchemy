@@ -6,9 +6,6 @@ import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import { InvalidConvexProject } from "./errors.ts";
 
-/** Where a Convex module runs. */
-export type Environment = "isolate" | "node";
-
 export interface EntryPoints {
   /** Absolute paths, in the CLI's order. */
   readonly isolate: ReadonlyArray<string>;
