@@ -1,7 +1,10 @@
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Core from "@alchemy.run/test/Core";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
+import type { ProviderCollectionLike } from "@/Provider.ts";
 import { Stack, type StackServices, type StackProps } from "@/Stack.ts";
+import type { Stage } from "@/Stage.ts";
 import type { State } from "@/State/State.ts";
 
 // Pins https://github.com/alchemy-run/alchemy/issues/1384: the Stack factory
@@ -94,3 +97,16 @@ type _InlineStageReturnsSelf = Expect<
 >;
 NamedStack.stage[anyStage];
 InlineStack.stage[anyStage];
+
+declare const providerLayer: Layer.Layer<ProviderCollectionLike, never, StackServices>;
+declare const program: Effect.Effect<{ value: string }, never, ProviderCollectionLike | Stage>;
+
+const withProviders = Stack("WithProviders", { providers: providerLayer, state }, program);
+const madeWithProviders = NamedStack.make({ providers: providerLayer, state }, program);
+
+type _StackProviders = Expect<Equal<typeof withProviders.providers, typeof providerLayer>>;
+type _MakeProviders = Expect<Equal<typeof madeWithProviders.providers, typeof providerLayer>>;
+Core.deploy({ providers: withProviders.providers, state }, withProviders);
+Core.deploy({ providers: madeWithProviders.providers, state }, madeWithProviders);
+Test.make(withProviders);
+Test.make(madeWithProviders);
