@@ -414,7 +414,13 @@ export const deleteApp = Effect.fn(function* (appName: string) {
     // Bun can replay DELETE on a reused socket below the SDK retry policy.
     Effect.provideService(
       HttpClient.HttpClient,
-      HttpClient.mapRequest(http, HttpClientRequest.setHeader("connection", "close")),
+      HttpClient.mapRequest(http, (request) =>
+        request.pipe(
+          HttpClientRequest.setHeader("connection", "close"),
+          // Stops the App's Machines first; without it Fly expects them stopped.
+          HttpClientRequest.setUrlParam("force", "true"),
+        ),
+      ),
     ),
     Effect.provideService(FetchHttpClient.RequestInit, {
       ...Option.getOrUndefined(fetchOptions),
