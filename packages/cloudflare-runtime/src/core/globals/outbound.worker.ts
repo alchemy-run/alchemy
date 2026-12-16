@@ -14,17 +14,56 @@
  *    fetches the origin image and transforms it locally with Sharp,
  *    mirroring "transform via Workers". If Sharp can't transform it, the
  *    origin image is returned as is.
+ * 3. A fetch back to a loopback address counts its hops in a header and is
+ *    answered with 508 past {@link MAX_LOOPBACK_HOPS}. A module workerd can't
+ *    dispatch to (an Effect Worker deployed through the props-only
+ *    `Cloudflare.Worker(id, { main })`) falls through to this service with
+ *    its own localhost URL, which would otherwise loop until the machine
+ *    runs out of ports (alchemy-run/alchemy#1232).
  */
 interface Env {
   /** Node-side Sharp transform (`globals/CfImage.ts`). */
   CF_IMAGE: Fetcher;
+  /** Name of the Worker this outbound belongs to, for the loop error. */
+  WORKER_NAME: string;
 }
+
+const HEADER_LOOPBACK_HOPS = "x-alchemy-loopback-hops";
+const MAX_LOOPBACK_HOPS = 16;
+
+const isLoopback = (url: string) => {
+  const { hostname } = new URL(url);
+  return (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "[::1]" ||
+    hostname.startsWith("127.")
+  );
+};
+
+const loopbackHops = (request: Request) =>
+  Number.parseInt(request.headers.get(HEADER_LOOPBACK_HOPS) ?? "0", 10) || 0;
+
+const loopDetected = (request: Request, env: Env) =>
+  new Response(
+    `Worker "${env.WORKER_NAME}" forwarded ${request.method} ${request.url} back to localhost ${MAX_LOOPBACK_HOPS} times. ` +
+      "workerd found no handler for it and sent it out through the outbound service, which looped. " +
+      "This happens when the module is an Alchemy Effect Worker (or exports Effect Workflow / Durable Object classes) " +
+      "deployed through Cloudflare.Worker(id, { main }), which installs no Effect bridges. " +
+      "`yield*` the Effect Worker class in your stack instead, or export a native fetch handler.",
+    { status: 508, statusText: "Loop Detected" },
+  );
 
 const RESIZING_VIA_TOKEN = "image-resizing";
 
 const outboundHeaders = (request: Request) => {
   const headers = new Headers(request.headers);
   headers.delete("CF-Connecting-IP");
+  if (isLoopback(request.url)) {
+    headers.set(HEADER_LOOPBACK_HOPS, String(loopbackHops(request) + 1));
+  } else {
+    headers.delete(HEADER_LOOPBACK_HOPS);
+  }
   return headers;
 };
 
@@ -55,6 +94,9 @@ const resizeImage = async (request: Request, env: Env, image: Record<string, unk
 
 export default {
   fetch(request: Request, env: Env) {
+    if (loopbackHops(request) >= MAX_LOOPBACK_HOPS && isLoopback(request.url)) {
+      return loopDetected(request, env);
+    }
     const image = (request.cf as { image?: unknown } | undefined)?.image;
     if (typeof image === "object" && image !== null && Object.keys(image).length > 0) {
       return resizeImage(request, env, image as Record<string, unknown>);
