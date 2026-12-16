@@ -1,265 +1,106 @@
 import {
-  fetchServiceLogs,
-  streamServiceLogs,
-  type EnvironmentLogsArgs,
+  advanceTail,
+  linesSince,
+  newestLines,
+  startTail,
+  TAIL_OVERLAP_MS,
   type RawLogRow,
 } from "@alchemy.run/railway/internal/Logs";
 import { describe, expect, it } from "@alchemy.run/test";
-import { GraphQLFailure, type GraphQLIssue } from "@distilled.cloud/railway";
-import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
+
+const at = (seconds: number) => new Date(Date.UTC(2026, 11, 15, 23, 0, 0) + seconds * 1000);
+// Railway timestamps carry nanoseconds.
+const ts = (seconds: number) => at(seconds).toISOString().replace("Z", "000000Z");
+const row = (seconds: number, message: string, replica = "inst-1"): RawLogRow => ({
+  timestamp: ts(seconds),
+  message,
+  deploymentInstanceId: replica,
+});
+const messages = (lines: ReadonlyArray<{ readonly message: string }>) =>
+  lines.map((line) => line.message);
 
 describe("Railway service logs", { tags: ["unit", "provider:railway", "local"] }, () => {
-  it.effect("fetches the most recent limit entries oldest-first and filters by since", () =>
-    Effect.gen(function* () {
-      const calls: Array<EnvironmentLogsArgs> = [];
-      const rows: ReadonlyArray<RawLogRow> = [
-        { timestamp: "2026-12-15T22:58:00.000000001Z", message: "too old\n" },
-        { timestamp: "2026-12-15T23:00:00.100000000Z", message: "  line 1\r\n" },
-        { timestamp: "2026-12-15T23:00:01.200000000Z", message: "line 2\n" },
-        { timestamp: "2026-12-15T23:00:02.300000000Z", message: "line 3" },
-      ];
-      const query = (args: EnvironmentLogsArgs) =>
-        Effect.sync(() => {
-          calls.push(args);
-          return rows;
-        });
+  it("returns the newest lines oldest first, trimming only trailing whitespace", () => {
+    const rows = [row(2, "line 3"), row(0, "  line 1\r\n"), row(1, "line 2\n")];
+    expect(messages(newestLines(rows, 2))).toEqual(["line 2", "line 3"]);
+    expect(messages(newestLines(rows, 10))).toEqual(["  line 1", "line 2", "line 3"]);
+  });
 
-      const result = yield* fetchServiceLogs(
-        query,
-        { environmentId: "env-1", serviceId: "svc-1" },
-        { limit: 2, since: new Date("2026-12-15T22:59:00.000Z") },
-      );
+  it("returns the first lines at or after since", () => {
+    const rows = [row(-1, "too old"), row(0, "first"), row(1, "second"), row(2, "third")];
+    const lines = linesSince(rows, at(0).getTime(), 2);
+    expect(messages(lines)).toEqual(["first", "second"]);
+    expect(lines[0]!.timestamp).toEqual(at(0));
+  });
 
-      expect(calls).toEqual([
-        {
-          environmentId: "env-1",
-          filter: "@service:svc-1",
-          beforeLimit: 2,
-        },
-      ]);
-      expect(result.map((r) => [r.timestamp.toISOString(), r.message])).toEqual([
-        ["2026-12-15T23:00:01.200Z", "line 2"],
-        ["2026-12-15T23:00:02.300Z", "line 3"],
-      ]);
-    }),
-  );
+  it("starts at the newest line and does not replay history", () => {
+    const cursor = startTail([row(10, "seed")], at(99).getTime());
+    expect(cursor.startMs).toBe(at(10).getTime());
+    expect(cursor.anchorMs).toBe(at(10).getTime() - TAIL_OVERLAP_MS);
 
-  it.effect(
-    "preserves leading indentation and skips API calls on empty identity or zero limit",
-    () =>
-      Effect.gen(function* () {
-        let called = 0;
-        const query = (_args: EnvironmentLogsArgs) =>
-          Effect.sync(() => {
-            called++;
-            return [{ timestamp: "2026-12-15T23:00:00.000Z", message: "  indented\n" }];
-          });
+    const { lines } = advanceTail(
+      cursor,
+      [row(6, "history"), row(10, "seed"), row(10, "seed", "inst-2"), row(11, "live")],
+      500,
+    );
+    // The seed line is not repeated; another replica's line at the same instant is.
+    expect(messages(lines)).toEqual(["seed", "live"]);
+  });
 
-        expect(
-          yield* fetchServiceLogs(query, { environmentId: "", serviceId: "svc-1" }, { limit: 10 }),
-        ).toEqual([]);
-        expect(
-          yield* fetchServiceLogs(query, { environmentId: "env-1", serviceId: "" }, { limit: 10 }),
-        ).toEqual([]);
-        expect(
-          yield* fetchServiceLogs(
-            query,
-            { environmentId: "env-1", serviceId: "svc-1" },
-            { limit: 0 },
-          ),
-        ).toEqual([]);
-        expect(called).toBe(0);
+  it("starts a little before now when the service has no logs yet", () => {
+    const now = at(0).getTime();
+    const cursor = startTail([], now);
+    expect(cursor.startMs).toBe(now - TAIL_OVERLAP_MS);
+    const { lines } = advanceTail(cursor, [row(-2, "first ever")], 500);
+    expect(messages(lines)).toEqual(["first ever"]);
+  });
 
-        const lines = yield* fetchServiceLogs(
-          query,
-          { environmentId: "env-1", serviceId: "svc-1" },
-          { limit: 10 },
-        );
-        expect(lines.map((l) => l.message)).toEqual(["  indented"]);
-      }),
-  );
+  it("picks up a line indexed after a newer one, inside the overlap", () => {
+    let cursor = startTail([row(0, "seed")], at(0).getTime());
+    let step = advanceTail(cursor, [row(0, "seed"), row(10, "replica 1")], 500);
+    expect(messages(step.lines)).toEqual(["replica 1"]);
+    cursor = step.cursor;
+    expect(cursor.anchorMs).toBe(at(10).getTime() - TAIL_OVERLAP_MS);
+    expect(cursor.anchor).toBe(at(5).toISOString());
 
-  it.effect(
-    "tails new rows by advancing anchorDate, deduplicating anchor echoes, and distinguishing replicas",
-    () =>
-      Effect.gen(function* () {
-        const calls: Array<EnvironmentLogsArgs> = [];
-        const responses: Array<ReadonlyArray<RawLogRow>> = [
-          [
-            {
-              timestamp: "2026-12-15T22:50:00.123456789Z",
-              message: "old boot log",
-              deploymentInstanceId: "inst-1",
-            },
-          ],
-          [
-            {
-              timestamp: "2026-12-15T22:50:00.123456789Z",
-              message: "old boot log",
-              deploymentInstanceId: "inst-1",
-            },
-            {
-              timestamp: "2026-12-15T23:00:01.000000100Z",
-              message: "first live\n",
-              deploymentInstanceId: "inst-1",
-            },
-          ],
-          [
-            {
-              timestamp: "2026-12-15T23:00:01.000000100Z",
-              message: "first live\n",
-              deploymentInstanceId: "inst-1",
-            },
-            {
-              timestamp: "2026-12-15T23:00:03.500000001Z",
-              message: "ready",
-              deploymentInstanceId: "inst-1",
-            },
-            {
-              timestamp: "2026-12-15T23:00:03.500000001Z",
-              message: "ready",
-              deploymentInstanceId: "inst-2",
-            },
-          ],
-        ];
+    step = advanceTail(
+      cursor,
+      [row(8, "replica 2, late", "inst-2"), row(10, "replica 1"), row(12, "next")],
+      500,
+    );
+    expect(messages(step.lines)).toEqual(["replica 2, late", "next"]);
+    expect(step.cursor.anchorMs).toBe(at(7).getTime());
+    // Keys behind the new anchor are dropped; ones it can still read stay.
+    expect([...step.cursor.seen.values()].every((ms) => ms >= at(7).getTime())).toBe(true);
+    expect(step.cursor.seen.size).toBe(3);
+  });
 
-        const query = (args: EnvironmentLogsArgs) =>
-          Effect.sync(() => {
-            calls.push(args);
-            return responses.shift() ?? [];
-          });
+  it("never moves the anchor back", () => {
+    const cursor = startTail([row(20, "seed")], at(0).getTime());
+    const step = advanceTail(cursor, [], 500);
+    expect(step.cursor.anchorMs).toBe(cursor.anchorMs);
+    expect(step.cursor.anchor).toBe(cursor.anchor);
+  });
 
-        yield* TestClock.setTime(Date.parse("2026-12-15T23:00:00.000Z"));
-        const fiber = yield* streamServiceLogs(
-          query,
-          { environmentId: "env-1", serviceId: "svc-1" },
-          { pollInterval: "2 seconds" },
-        ).pipe(Stream.take(3), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+  it("drains a full page from its newest line instead of trailing it", () => {
+    const cursor = startTail([row(0, "seed")], at(0).getTime());
+    const full = [row(1, "a"), row(2, "b"), row(3, "c")];
+    const step = advanceTail(cursor, full, 3);
+    expect(messages(step.lines)).toEqual(["a", "b", "c"]);
+    expect(step.skipped).toBe(false);
+    expect(step.cursor.anchor).toBe(ts(3));
 
-        yield* TestClock.adjust("4 seconds");
-        const emitted = Array.from(yield* Fiber.join(fiber));
+    const next = advanceTail(step.cursor, [row(3, "c"), row(4, "d")], 3);
+    expect(messages(next.lines)).toEqual(["d"]);
+  });
 
-        expect(emitted.map((l) => l.message)).toEqual(["first live", "ready", "ready"]);
-        expect(calls).toEqual([
-          {
-            environmentId: "env-1",
-            filter: "@service:svc-1",
-            beforeLimit: 1,
-          },
-          {
-            environmentId: "env-1",
-            filter: "@service:svc-1",
-            anchorDate: "2026-12-15T22:50:00.123456789Z",
-            afterLimit: 500,
-            beforeLimit: 0,
-          },
-          {
-            environmentId: "env-1",
-            filter: "@service:svc-1",
-            anchorDate: "2026-12-15T23:00:01.000000100Z",
-            afterLimit: 500,
-            beforeLimit: 0,
-          },
-        ]);
-      }),
-  );
-
-  it.effect("tails from a short lookback when a service has no prior logs yet", () =>
-    Effect.gen(function* () {
-      const calls: Array<EnvironmentLogsArgs> = [];
-      const responses: Array<ReadonlyArray<RawLogRow>> = [
-        [],
-        [{ timestamp: "2026-12-15T22:59:58.000000000Z", message: "first ever line" }],
-      ];
-      const query = (args: EnvironmentLogsArgs) =>
-        Effect.sync(() => {
-          calls.push(args);
-          return responses.shift() ?? [];
-        });
-
-      yield* TestClock.setTime(Date.parse("2026-12-15T23:00:00.000Z"));
-      const fiber = yield* streamServiceLogs(
-        query,
-        { environmentId: "env-1", serviceId: "svc-1" },
-        { pollInterval: "2 seconds" },
-      ).pipe(Stream.take(1), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
-
-      yield* TestClock.adjust("2 seconds");
-      const emitted = Array.from(yield* Fiber.join(fiber));
-
-      expect(emitted.map((l) => l.message)).toEqual(["first ever line"]);
-      expect(calls[1]?.anchorDate).toBe("2026-12-15T22:59:55.000Z");
-    }),
-  );
-
-  it.effect("retries transient Railway errors during seed and poll without ending the tail", () =>
-    Effect.gen(function* () {
-      const transientIssue: GraphQLIssue = {
-        _tag: "RailwayRateLimited",
-        message: "Too Many Requests",
-        path: ["environmentLogs"],
-      };
-      const steps: Array<
-        Effect.Effect<
-          ReadonlyArray<RawLogRow>,
-          { readonly _tag: string; readonly message: string } | GraphQLFailure
-        >
-      > = [
-        Effect.fail({ _tag: "RailwayInternalError", message: "temporary 500" }),
-        Effect.succeed([{ timestamp: "2026-12-15T22:59:00.000000000Z", message: "seed" }]),
-        Effect.fail(
-          new GraphQLFailure({
-            errors: [transientIssue],
-            data: null,
-            status: 429,
-          }),
-        ),
-        Effect.succeed([{ timestamp: "2026-12-15T23:00:01.000000000Z", message: "recovered" }]),
-      ];
-
-      let attempts = 0;
-      const query = (_args: EnvironmentLogsArgs) =>
-        Effect.suspend(() => {
-          attempts++;
-          return steps.shift() ?? Effect.succeed([]);
-        });
-
-      yield* TestClock.setTime(Date.parse("2026-12-15T23:00:00.000Z"));
-      const fiber = yield* streamServiceLogs(
-        query,
-        { environmentId: "env-1", serviceId: "svc-1" },
-        { pollInterval: "2 seconds" },
-      ).pipe(Stream.take(1), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
-
-      yield* TestClock.adjust("5 seconds");
-      const emitted = Array.from(yield* Fiber.join(fiber));
-
-      expect(attempts).toBe(4);
-      expect(emitted.map((l) => l.message)).toEqual(["recovered"]);
-    }),
-  );
-
-  it.effect("fails immediately on non-transient errors such as RailwayForbidden", () =>
-    Effect.gen(function* () {
-      let attempts = 0;
-      const denied = { _tag: "RailwayForbidden", message: "Not Authorized" } as const;
-      const query = (_args: EnvironmentLogsArgs) =>
-        Effect.suspend(() => {
-          attempts++;
-          return Effect.fail(denied);
-        });
-
-      const error = yield* streamServiceLogs(
-        query,
-        { environmentId: "env-1", serviceId: "svc-1" },
-        { pollInterval: "2 seconds" },
-      ).pipe(Stream.runCollect, Effect.flip);
-
-      expect(error).toBe(denied);
-      expect(attempts).toBe(1);
-    }),
-  );
+  it("steps past a full page that all shares the anchor's timestamp", () => {
+    const cursor = startTail([row(0, "seed")], at(0).getTime());
+    const first = advanceTail(cursor, [row(1, "a"), row(1, "b"), row(1, "c")], 3);
+    expect(first.cursor.anchor).toBe(ts(1));
+    const stuck = advanceTail(first.cursor, [row(1, "a"), row(1, "b"), row(1, "c")], 3);
+    expect(stuck.lines).toEqual([]);
+    expect(stuck.skipped).toBe(true);
+    expect(stuck.cursor.anchorMs).toBe(at(1).getTime() + 1);
+  });
 });
