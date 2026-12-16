@@ -284,6 +284,9 @@
       "path": "./examples/dbos-effect-workflows/tsconfig.json"
     },
     {
+      "path": "./examples/dbos-orders/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-git-service/tsconfig.json"
     },
     {

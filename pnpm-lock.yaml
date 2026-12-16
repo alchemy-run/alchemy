@@ -229,6 +229,9 @@ catalogs:
     '@dbos-inc/dbos-sdk':
       specifier: ^5.8.0
       version: 5.8.0
+    '@dbos-inc/node-pg-datasource':
+      specifier: ^5.8.0
+      version: 5.8.0
     '@effect/ai-anthropic':
       specifier: ~4.2.0
       version: 4.2.0
@@ -5958,6 +5961,21 @@ importers:
         version: 4.2.0
 
   examples/dbos-effect-workflows:
+    dependencies:
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../../packages/dbos
+      '@dbos-inc/dbos-sdk':
+        specifier: 'catalog:'
+        version: 5.8.0
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
+  examples/dbos-orders:
     dependencies:
       '@alchemy.run/dbos':
         specifier: workspace:*
@@ -12817,6 +12835,9 @@ importers:
       '@dbos-inc/dbos-sdk':
         specifier: 'catalog:'
         version: 5.8.0
+      '@dbos-inc/node-pg-datasource':
+        specifier: 'catalog:'
+        version: 5.8.0(@dbos-inc/dbos-sdk@5.8.0)
       '@distilled.cloud/acme':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/acme
@@ -18333,6 +18354,11 @@ packages:
     peerDependenciesMeta:
       '@dbos-inc/dbos-enterprise':
         optional: true
+
+  '@dbos-inc/node-pg-datasource@5.8.0':
+    resolution: {integrity: sha512-Vu5/5RGimV8jlsG2yjjtq8u5Ii4DtZxzfb1hVrjvvIDA9JvmIRTQk1h/cyyRvBeJvQaByjCiHmPEQ6CIbVksXA==}
+    peerDependencies:
+      '@dbos-inc/dbos-sdk': '*'
 
   '@distilled.cloud/aws@1.0.0-rc.6':
     resolution: {integrity: sha512-WI0KK4mCdIvclKH7kbK/geY9iIRiSN6v067OdvuLUOEHA19GdQj88lUBSbtwdmIG0sm61zm2JKHwXO+RKseuIg==}
@@ -36931,6 +36957,14 @@ snapshots:
       serialize-error: 8.1.0
       superjson: 1.13.3
       yaml: 2.9.1
+    transitivePeerDependencies:
+      - pg-native
+
+  '@dbos-inc/node-pg-datasource@5.8.0(@dbos-inc/dbos-sdk@5.8.0)':
+    dependencies:
+      '@dbos-inc/dbos-sdk': 5.8.0
+      pg: 8.23.1
+      superjson: 1.13.3
     transitivePeerDependencies:
       - pg-native
 

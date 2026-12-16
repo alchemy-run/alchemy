@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   test:
-    name: Durable Objects, workflows and Domain
+    name: Durable Objects, workflows, Domain and deployment
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
@@ -61,4 +61,4 @@ jobs:
 
       # Each suite starts a Postgres container on the runner.
       - name: Run DBOS tests
-        run: pnpm test:integration test/DBOS --retry 0
+        run: pnpm test:integration test/DBOS --retry 0 --concurrency 1

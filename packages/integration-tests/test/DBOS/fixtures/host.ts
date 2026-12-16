@@ -11,8 +11,14 @@ import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+
+// The test runner loads files concurrently in one process. Hold the SDK
+// registry from the first registration through shutdown and deregistration.
+const registry = Semaphore.makeUnsafe(1);
+export const acquireRegistry = registry.takeScoped(1);
 
 export const postgres = Effect.fn(function* (stack: Core.ScratchStack) {
   if (!process.env.NO_DESTROY) yield* stack.destroy();

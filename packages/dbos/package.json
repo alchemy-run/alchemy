@@ -1,13 +1,14 @@
 {
   "name": "@alchemy.run/dbos",
   "version": "2.0.0-beta.88",
-  "description": "Run Alchemy objects on DBOS Durable Objects backed by Postgres.",
+  "description": "Run Durable Objects and workflows on DBOS. Deploy workers and manage queues and schedules in Postgres.",
   "keywords": [
     "alchemy",
     "dbos",
     "durable-objects",
     "effect",
-    "postgres"
+    "postgres",
+    "workflows"
   ],
   "homepage": "https://alchemy.run",
   "bugs": {

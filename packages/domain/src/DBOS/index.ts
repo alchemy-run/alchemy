@@ -24,14 +24,14 @@ export interface DurableObjectsOptions {
  *
  * **Example:** Host a bank model on DBOS
  * ```typescript
- * import * as Dbos from "@alchemy.run/dbos";
- * import * as DomainDbos from "@alchemy.run/domain/DBOS";
+ * import * as DBOS from "@alchemy.run/dbos";
+ * import * as DomainDBOS from "@alchemy.run/domain/DBOS";
  * import * as Layer from "effect/Layer";
  * import { Bank, BankHandlers } from "./Bank.model.ts";
  *
  * export const BankLive = Bank.layer(BankHandlers).pipe(
- *   Layer.provide(DomainDbos.layerDurableObjects()),
- *   Layer.provide(Dbos.layerObjectHost("Bank")),
+ *   Layer.provide(DomainDBOS.layerDurableObjects()),
+ *   Layer.provide(DBOS.layerObjectHost("Bank")),
  * );
  * ```
  *

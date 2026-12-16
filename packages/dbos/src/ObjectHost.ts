@@ -1,4 +1,4 @@
-import { DBOS, DurableObject } from "@dbos-inc/dbos-sdk";
+import { DBOS, DurableObject, type WorkflowHandle } from "@dbos-inc/dbos-sdk";
 import { ALCHEMY_PHASE } from "alchemy/Phase";
 import { createHostRuntimeContext } from "alchemy/Runtime/Process";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
+import { Client } from "./Client.ts";
 import { makeCallbacks, type Wake } from "./internal/Callbacks.ts";
 import { makeStorage } from "./internal/ObjectStorage.ts";
 
@@ -100,6 +101,58 @@ const stub = <E>(
     },
   );
 
+const addressOf = (host: string, id: string) => objectName(encodeURIComponent(host), id);
+
+// Producers and workers must agree on the object, partition and cycle-detection keys.
+const makeNamespace =
+  (host: string, dispatch: (id: string, call: Call) => Promise<WorkflowHandle<unknown>>) =>
+  (cls: string): Namespace => ({
+    getByName: (key) => {
+      // Postgres text cannot contain NUL. Escape backslashes too so names stay distinct.
+      const id = objectName(cls, JSON.stringify(key).slice(1, -1));
+      const address = addressOf(host, id);
+      return stub(
+        Effect.fn(function* (method, args) {
+          const callers = yield* Callers;
+          if (callers.includes(address))
+            return yield* Effect.die(new Error(`Cyclic call to '${address}'`));
+          const handle = yield* Effect.tryPromise(() =>
+            dispatch(id, { method, args, callers: [...callers, address] }),
+          );
+          return yield* Effect.tryPromise(() => handle.getResult({ pollingIntervalMs: POLL_MS }));
+        }),
+      );
+    },
+  });
+
+/**
+ * Use the same object classes in a producer process without launching DBOS.
+ * Only the remote worker builds their implementations.
+ */
+export const layerRemoteObjectHost = (name: string) =>
+  Layer.effect(
+    ObjectHost,
+    Effect.gen(function* () {
+      const client = yield* Client;
+      const namespace = makeNamespace(name, (id, call) =>
+        client.enqueue(
+          {
+            queueName: `alchemy/${name}`,
+            queuePartitionKey: id,
+            objectName: name,
+            objectID: id,
+            workflowName: "dispatch",
+          },
+          call,
+        ),
+      );
+      return ObjectHost.of({
+        name,
+        declare: (cls) => Effect.succeed(namespace(encodeURIComponent(cls))),
+      });
+    }),
+  );
+
 /**
  * Host Alchemy objects in a DBOS application. Build this Layer and declare
  * its classes before `DBOS.launch()`. The application owns DBOS startup and
@@ -134,7 +187,6 @@ export const layerObjectHost = (name: string): Layer.Layer<ObjectHost> =>
       const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
       const classes = new Map<string, ObjectImpl>();
       const queueName = `alchemy/${name}`;
-      const addressOf = (id: string) => objectName(encodeURIComponent(name), id);
 
       class Hosted extends DurableObject {
         dispatch(event: Call | Wake): Promise<unknown> {
@@ -145,7 +197,7 @@ export const layerObjectHost = (name: string): Layer.Layer<ObjectHost> =>
           return runObject(this, impl, event, queueName).pipe(
             Effect.provideService(
               Callers,
-              "callers" in event ? event.callers : [addressOf(this.objectID)],
+              "callers" in event ? event.callers : [addressOf(name, this.objectID)],
             ),
             Effect.updateService(Clock.Clock, workflowClock),
             Random.withSeed(DBOS.workflowID!),
@@ -168,29 +220,12 @@ export const layerObjectHost = (name: string): Layer.Layer<ObjectHost> =>
         });
       }
 
-      const namespace = (cls: string): Namespace => ({
-        getByName: (key) => {
-          // Postgres text cannot contain NUL. Escape backslashes too so names stay distinct.
-          const id = objectName(cls, JSON.stringify(key).slice(1, -1));
-          const address = addressOf(id);
-          return stub(
-            Effect.fn(function* (method, args) {
-              const callers = yield* Callers;
-              if (callers.includes(address))
-                return yield* Effect.die(new Error(`Cyclic call to '${address}'`));
-              const handle = yield* Effect.tryPromise(() =>
-                DBOS.startWorkflow(Hosted.ref(id), {
-                  queueName,
-                  enqueueOptions: { queuePartitionKey: id },
-                }).dispatch({ method, args, callers: [...callers, address] }),
-              );
-              return yield* Effect.tryPromise(() =>
-                handle.getResult({ pollingIntervalMs: POLL_MS }),
-              );
-            }),
-          );
-        },
-      });
+      const namespace = makeNamespace(name, (id, call) =>
+        DBOS.startWorkflow(Hosted.ref(id), {
+          queueName,
+          enqueueOptions: { queuePartitionKey: id },
+        }).dispatch(call),
+      );
 
       return ObjectHost.of({
         name,

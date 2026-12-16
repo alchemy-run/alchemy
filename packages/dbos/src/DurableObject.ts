@@ -24,20 +24,20 @@ export interface DurableObjectNamespace<Shape> {
 
 /**
  * Declare a Durable Object on the current DBOS host. Yield the class before
- * `DBOS.launch()` on every worker to register it and get its namespace.
+ * `DBOS.launch` on every worker to register it and get its namespace.
  * The implementation runs once per workflow. Keep durable state in
  * `DurableObjectState.storage`. Failed workflows surface as `Cause.UnknownError`.
  *
  * **Example:** A counter that survives restarts
  * ```typescript
- * import * as Dbos from "@alchemy.run/dbos";
- * import { DBOS } from "@dbos-inc/dbos-sdk";
+ * import * as DBOS from "@alchemy.run/dbos";
+ * import * as Config from "effect/Config";
  * import * as Effect from "effect/Effect";
  *
- * class Counter extends Dbos.DurableObject<Counter>()(
+ * class Counter extends DBOS.DurableObject<Counter>()(
  *   "Counter",
  *   Effect.gen(function* () {
- *     const { storage } = yield* Dbos.DurableObjectState;
+ *     const { storage } = yield* DBOS.DurableObjectState;
  *     return {
  *       add: Effect.fn(function* (by: number) {
  *         const count = ((yield* storage.get<number>("count")) ?? 0) + by;
@@ -48,17 +48,16 @@ export interface DurableObjectNamespace<Shape> {
  *   }),
  * ) {}
  *
- * // Configure DBOS with a Postgres URL before running the program.
  * const program = Effect.gen(function* () {
  *   const counters = yield* Counter;
- *   yield* Effect.acquireRelease(
- *     Effect.promise(() => DBOS.launch()),
- *     () => Effect.promise(() => DBOS.shutdown({ workflowCompletionTimeoutMS: 5_000 })),
+ *   yield* DBOS.launch(
+ *     { name: "counters", systemDatabaseUrl: yield* Config.Redacted("DATABASE_URL") },
+ *     { applicationVersion: "v1" },
  *   );
  *   return yield* counters.getByName("visits").add(1);
  * });
  *
- * await program.pipe(Effect.provide(Dbos.layerObjectHost("App")), Effect.scoped, Effect.runPromise);
+ * await program.pipe(Effect.provide(DBOS.layerObjectHost("App")), Effect.scoped, Effect.runPromise);
  * ```
  *
  * @primitive

@@ -1,9 +1,9 @@
-import * as Dbos from "@alchemy.run/dbos";
+import * as DBOS from "@alchemy.run/dbos";
 import * as Docker from "@alchemy.run/docker";
 import { describe, expect, it, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
-import { DBOS } from "@dbos-inc/dbos-sdk";
+import { DBOS as SDK } from "@dbos-inc/dbos-sdk";
 import { makeCallback } from "alchemy/Callback";
 import { Stack } from "alchemy/Stack";
 import { type Namespace, ObjectHost } from "alchemy/Workers/ObjectHost";
@@ -13,10 +13,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { postgres } from "./fixtures/host.ts";
+import { acquireRegistry, postgres } from "./fixtures/host.ts";
 
 const counter = Effect.gen(function* () {
-  const { storage, waitUntil, exclusive } = yield* Dbos.DurableObjectState;
+  const { storage, waitUntil, exclusive } = yield* DBOS.DurableObjectState;
   const read = storage.get<number>("count").pipe(Effect.map((n) => n ?? 0));
   const add = Effect.fn(function* (n: number) {
     const next = (yield* read) + n;
@@ -108,9 +108,9 @@ const counter = Effect.gen(function* () {
   };
 });
 
-class Counter extends Dbos.DurableObject<Counter>()("Counter", counter) {}
+class Counter extends DBOS.DurableObject<Counter>()("Counter", counter) {}
 
-const plan = Dbos.layerObjectHost("Plan").pipe(
+const plan = DBOS.layerObjectHost("Plan").pipe(
   Layer.provide(
     Layer.succeed(Stack, {
       name: "App",
@@ -136,7 +136,7 @@ it.effect(
   "allows multiple consumers of a class but rejects a conflicting definition",
   () =>
     Effect.gen(function* () {
-      class Conflict extends Dbos.DurableObject<Conflict>()("Counter", Effect.succeed({})) {}
+      class Conflict extends DBOS.DurableObject<Conflict>()("Counter", Effect.succeed({})) {}
       yield* Effect.all([Counter, Counter], { concurrency: 2 });
       const exit = yield* Effect.exit(Conflict);
       expect(exit._tag).toBe("Failure");
@@ -148,7 +148,7 @@ it.effect(
 
 class Counters extends Context.Service<
   Counters,
-  { first: Dbos.DurableObjectNamespace<Counter>; second: Namespace }
+  { first: DBOS.DurableObjectNamespace<Counter>; second: Namespace }
 >()("Counters") {}
 
 const fresh = Effect.sync(() => crypto.randomUUID());
@@ -160,14 +160,14 @@ let url: Redacted.Redacted<string>;
 const launch = Effect.gen(function* () {
   const applicationVersion = yield* fresh;
   yield* Effect.sync(() =>
-    DBOS.setConfig({
+    SDK.setConfig({
       name: "alchemy-test",
       applicationVersion,
       systemDatabaseUrl: Redacted.value(url),
       logLevel: "error",
     }),
   );
-  yield* Effect.promise(() => DBOS.launch());
+  yield* Effect.promise(() => SDK.launch());
 });
 
 const live = Layer.effect(
@@ -185,11 +185,11 @@ const live = Layer.effect(
       })),
     );
     yield* Effect.acquireRelease(launch, () =>
-      Effect.promise(() => DBOS.shutdown({ deregister: true })),
+      Effect.promise(() => SDK.shutdown({ deregister: true })),
     );
     return { first, second };
   }),
-).pipe(Layer.provide(Dbos.layerObjectHost("Counters")));
+).pipe(Layer.provide(DBOS.layerObjectHost("Counters")));
 
 // DBOS owns the process-wide registry. The restart test needs the worker to itself.
 describe.sequential(
@@ -198,6 +198,7 @@ describe.sequential(
   () => {
     beforeAll(
       Effect.gen(function* () {
+        yield* acquireRegistry;
         url = yield* postgres(stack);
       }),
       { timeout: 180_000 },
@@ -284,7 +285,7 @@ describe.sequential(
             const key = yield* fresh;
             yield* first.getByName(key).scheduleRetired();
             const runs = yield* Effect.promise(() =>
-              DBOS.listWorkflows({ objectID: `Counter/${key}` }),
+              SDK.listWorkflows({ objectID: `Counter/${key}` }),
             ).pipe(
               Effect.repeat({
                 while: (rows) => rows.filter((row) => row.status === "SUCCESS").length < 2,
@@ -346,19 +347,19 @@ describe.sequential(
             const stub = first.getByName(key);
             const id = yield* fresh;
             const add = Effect.promise(() =>
-              DBOS.withNextWorkflowID(id, () => Effect.runPromise(stub.delayedAdd(2))),
+              SDK.withNextWorkflowID(id, () => Effect.runPromise(stub.delayedAdd(2))),
             );
             expect(yield* add).toBe(2);
             yield* stub.background();
             expect(yield* add).toBe(2);
             expect(yield* stub.read()).toBe(3);
-            const steps = yield* Effect.promise(() => DBOS.listWorkflowSteps(id));
+            const steps = yield* Effect.promise(() => SDK.listWorkflowSteps(id));
             expect(steps?.map((step) => step.name)).toEqual([
               "DBOS.sleep",
               "DBOS.objectState.get",
               "DBOS.objectState.set",
             ]);
-            const status = yield* Effect.promise(() => DBOS.getWorkflowStatus(id));
+            const status = yield* Effect.promise(() => SDK.getWorkflowStatus(id));
             expect(status).toMatchObject({
               objectName: "Counters",
               objectID: `Counter/${key}`,
@@ -400,7 +401,7 @@ describe.sequential(
             const stub = first.getByName(yield* fresh);
             const call = yield* Effect.exit(
               Effect.tryPromise(() =>
-                DBOS.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.scheduleAndWait())),
+                SDK.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.scheduleAndWait())),
               ),
             );
             expect(call._tag).toBe("Failure");
@@ -424,9 +425,9 @@ describe.sequential(
             const stub = first.getByName(yield* fresh);
             yield* stub.add(4);
             yield* Effect.promise(() =>
-              DBOS.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.schedule())),
+              SDK.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.schedule())),
             );
-            yield* Effect.promise(() => DBOS.shutdown());
+            yield* Effect.promise(() => SDK.shutdown());
             yield* launch;
             const count = yield* stub.read().pipe(
               Effect.repeat({

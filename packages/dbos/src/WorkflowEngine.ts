@@ -11,13 +11,13 @@ import type { WorkflowEngine } from "effect/workflow";
  *
  * **Example:** Register order workflows on a DBOS host
  * ```typescript
- * import * as Dbos from "@alchemy.run/dbos";
+ * import * as DBOS from "@alchemy.run/dbos";
  * import * as Layer from "effect/Layer";
  * import { OrdersLive } from "./Orders.ts";
  *
  * const Live = OrdersLive.pipe(
- *   Layer.provideMerge(Dbos.layerDurableObjectEngine()),
- *   Layer.provide(Dbos.layerObjectHost("Orders")),
+ *   Layer.provideMerge(DBOS.layerDurableObjectEngine()),
+ *   Layer.provide(DBOS.layerObjectHost("Orders")),
  * );
  * ```
  *

@@ -1,4 +1,4 @@
-import * as Dbos from "@alchemy.run/dbos";
+import * as DBOS from "@alchemy.run/dbos";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { app } from "../../Workflows/conformance/app.ts";
@@ -7,10 +7,10 @@ import { WorkflowsLive } from "../../Workflows/conformance/workflows.ts";
 import { serve } from "./serve.ts";
 
 // Record what actually ran outside the workflow's replay journal.
-class Log extends Dbos.DurableObject<Log>()(
+class Log extends DBOS.DurableObject<Log>()(
   "Log",
   Effect.gen(function* () {
-    const { storage } = yield* Dbos.DurableObjectState;
+    const { storage } = yield* DBOS.DurableObjectState;
     const list = () => Effect.map(storage.get<string[]>("entries"), (entries) => entries ?? []);
     return {
       list,
@@ -33,7 +33,7 @@ const JournalLive = Layer.effect(
 );
 
 const Live = WorkflowsLive.pipe(
-  Layer.provideMerge(Layer.merge(Dbos.layerDurableObjectEngine(), JournalLive)),
+  Layer.provideMerge(Layer.merge(DBOS.layerDurableObjectEngine(), JournalLive)),
 );
 
 serve(() =>
