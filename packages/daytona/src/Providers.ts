@@ -1,13 +1,12 @@
-import { DockerLive } from "@alchemy.run/docker/Docker";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Provider from "alchemy/Provider";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import { ApiKey, ApiKeyProvider } from "./ApiKey.ts";
 import { DaytonaAuth } from "./AuthProvider.ts";
 import * as Credentials from "./Credentials.ts";
-import { IdentityProvider, IdentityProviderProvider } from "./IdentityProvider.ts";
+import { Image, ImageProvider } from "./Image.ts";
+import { v0Providers, v0Resources } from "./internal/V0State.ts";
 import { Organization, OrganizationProvider } from "./Organization.ts";
 import {
   OrganizationInvitation,
@@ -19,15 +18,24 @@ import {
   OrganizationOtelConfigProvider,
 } from "./OrganizationOtelConfig.ts";
 import { OrganizationRole, OrganizationRoleProvider } from "./OrganizationRole.ts";
-import { OrganizationSettings, OrganizationSettingsProvider } from "./OrganizationSettings.ts";
+import { OrgApiKey, OrgApiKeyProvider } from "./OrgApiKey.ts";
+import { Project, ProjectProvider } from "./Project.ts";
+import { ProjectApiKey, ProjectApiKeyProvider } from "./ProjectApiKey.ts";
+import { ProjectMember, ProjectMemberProvider } from "./ProjectMember.ts";
+import { ProjectServiceAccount, ProjectServiceAccountProvider } from "./ProjectServiceAccount.ts";
 import { Region, RegionProvider } from "./Region.ts";
+import { RegionProxyToken, RegionProxyTokenProvider } from "./RegionProxyToken.ts";
+import {
+  RegionRegistrationToken,
+  RegionRegistrationTokenProvider,
+} from "./RegionRegistrationToken.ts";
 import { Registry, RegistryProvider } from "./Registry.ts";
-import { Runner, RunnerProvider } from "./Runner.ts";
 import { Sandbox, SandboxProvider } from "./Sandbox.ts";
+import { SandboxPort, SandboxPortProvider } from "./SandboxPort.ts";
 import { Secret, SecretProvider } from "./Secret.ts";
+import { ServiceAccount, ServiceAccountProvider } from "./ServiceAccount.ts";
 import { Snapshot, SnapshotProvider } from "./Snapshot.ts";
 import { Volume, VolumeProvider } from "./Volume.ts";
-import { WarmPool, WarmPoolProvider } from "./WarmPool.ts";
 import { Webhooks, WebhooksProvider } from "./Webhooks.ts";
 
 export class Providers extends Provider.ProviderCollection<Providers>()("Daytona") {}
@@ -35,55 +43,66 @@ export class Providers extends Provider.ProviderCollection<Providers>()("Daytona
 export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
 
 /**
- * Daytona providers and credentials: every Daytona resource, and the
- * Daytona AuthProvider so `alchemy profile edit` can configure it.
+ * Daytona providers and credentials: every Daytona resource and the
+ * `Daytona` AuthProvider so `alchemy profile edit` can configure it.
  */
 export const providers = () =>
   Layer.effect(
     Providers,
     Provider.collection([
-      ApiKey,
-      IdentityProvider,
+      Image,
+      OrgApiKey,
       Organization,
       OrganizationInvitation,
       OrganizationMember,
       OrganizationOtelConfig,
       OrganizationRole,
-      OrganizationSettings,
+      Project,
+      ProjectApiKey,
+      ProjectMember,
+      ProjectServiceAccount,
       Region,
+      RegionProxyToken,
+      RegionRegistrationToken,
       Registry,
-      Runner,
       Sandbox,
+      SandboxPort,
       Secret,
+      ServiceAccount,
       Snapshot,
       Volume,
-      WarmPool,
       Webhooks,
+      // State the v0 provider wrote under its own type ids: refused, never misread.
+      ...v0Resources,
     ]),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
-        ApiKeyProvider(),
-        IdentityProviderProvider(),
+        ImageProvider(),
+        OrgApiKeyProvider(),
         OrganizationProvider(),
         OrganizationInvitationProvider(),
         OrganizationMemberProvider(),
         OrganizationOtelConfigProvider(),
         OrganizationRoleProvider(),
-        OrganizationSettingsProvider(),
+        ProjectProvider(),
+        ProjectApiKeyProvider(),
+        ProjectMemberProvider(),
+        ProjectServiceAccountProvider(),
         RegionProvider(),
+        RegionProxyTokenProvider(),
+        RegionRegistrationTokenProvider(),
         RegistryProvider(),
-        RunnerProvider(),
         SandboxProvider(),
+        SandboxPortProvider(),
         SecretProvider(),
+        ServiceAccountProvider(),
         SnapshotProvider(),
         VolumeProvider(),
-        WarmPoolProvider(),
         WebhooksProvider(),
+        v0Providers(),
       ),
     ),
-    // Snapshots Daytona can't build are built with local Docker.
-    Layer.provideMerge(DockerLive),
     Layer.provideMerge(Credentials.fromAuthProvider()),
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(DaytonaAuth),

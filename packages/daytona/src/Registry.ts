@@ -1,49 +1,55 @@
-import * as registries from "@distilled.cloud/daytona/docker_registry";
-import { Unowned } from "alchemy/AdoptPolicy";
+import * as registries from "@distilled.cloud/daytona/v2/registries";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import { isOwnedName, resolveName } from "./internal/Names.ts";
+import * as Stream from "effect/Stream";
 import type { Providers } from "./Providers.ts";
+
+export type RegistryKind = registries.RegistryKind;
 
 export interface RegistryProps {
   /**
-   * Registry name in Daytona. If omitted, a unique name is generated from
-   * the stack, stage and logical ID.
+   * Registry host, e.g. `ghcr.io`, `index.docker.io`, or an ECR host.
+   * Changing it replaces the registry entry.
    */
-  name?: string;
-  /** Registry host, e.g. `ghcr.io`, `docker.io` or an ECR host. */
-  url: string;
-  /** User name for the registry. */
+  host: string;
+  /**
+   * Authentication kind: `"basic"`, `"ghcr"`, `"gcr"`, `"ecr"`, or `"ecr_role"`.
+   * For `"ecr_role"`, set `username` to the IAM role ARN and omit `password`.
+   * @default "basic"
+   */
+  kind?: RegistryKind;
+  /** Registry username (or IAM role ARN when `kind` is `"ecr_role"`). Updated in place. */
   username: string;
-  /** Password or access token for the registry. Updated in place. */
-  password: string | Redacted.Redacted<string>;
-  /** Project or namespace within the registry, if it has them. */
-  project?: string;
-  /** IAM role Daytona assumes for mTLS to the registry (ECR). */
-  mtlsRoleArn?: string;
-  /** Secrets Manager ARN holding the mTLS client certificate. */
-  mtlsSecretArn?: string;
+  /**
+   * Registry password or access token (write-only). Required for every kind
+   * except `"ecr_role"`. Updated in place.
+   */
+  password?: string | Redacted.Redacted<string>;
+  /** Optional user-facing description. Updated in place. */
+  description?: string;
 }
 
 export interface RegistryAttributes {
-  /** Registry ID. */
-  registryId: string;
-  /** Registry name. */
-  name: string;
-  /** Registry host. */
-  url: string;
-  /** User name. */
+  /** Normalized registry host (Docker Hub aliases collapse to `index.docker.io`). */
+  host: string;
+  /** Authentication kind. */
+  kind: RegistryKind;
+  /** Registry username (or IAM role ARN for `ecr_role`). */
   username: string;
-  /** Project or namespace. */
-  project: string;
-  /** `organization`, `internal`, … */
-  registryType: string;
+  /** Optional description. */
+  description: string | undefined;
+  /** When the registry credentials were created. */
+  createdAt: string;
+  /** When the registry credentials were last updated. */
+  updatedAt: string;
 }
 
 export type Registry = Resource<
-  "Daytona.Registry",
+  "Daytona.Registries.Registry",
   RegistryProps,
   RegistryAttributes,
   never,
@@ -51,114 +57,176 @@ export type Registry = Resource<
   RegistryLookup
 >;
 
-/**
- * Props for {@link Registry.lookup}: find a container registry this
- * stack doesn't manage by its name.
- */
+/** Props for {@link Registry.lookup}: find registry credentials by host. */
 export interface RegistryLookup {
-  /** Registry name. */
-  name: string;
+  /** Registry host. */
+  host: string;
 }
 
 /**
- * Credentials for a private container registry, so Daytona can pull
- * private images into a {@link Snapshot}. Daytona picks the registry whose
- * `url` matches the image's host.
- * @see https://www.daytona.io/docs/en/snapshots/#images-from-private-registries
+ * Private container registry credentials in a Daytona project, keyed by
+ * `host`. Daytona matches the image's registry host automatically when
+ * pulling private images into {@link Image} or {@link Sandbox}, so nothing
+ * references the registry directly; declare it before the images that pull
+ * from it.
  *
- * ### Pulling a Private Image
- * **Example:** GitHub Container Registry
+ * :::caution
+ * A project holds one set of credentials per host, and changing `host`
+ * replaces them. Docker Hub aliases (`docker.io`, `registry-1.docker.io`,
+ * `registry.hub.docker.com`) are the same host, `index.docker.io`.
+ * `username`, `password`, `kind` and `description` update in place; the
+ * password is written on every deploy, since Daytona never returns it.
+ * :::
+ *
+ * ### Docker Hub
+ * **Example:** Pull private Docker Hub images with an access token
  * ```typescript
- * export const Ghcr = Daytona.Registry("Ghcr", {
- *   url: "ghcr.io",
- *   username: "alchemy-run",
- *   password: Config.Redacted("GHCR_TOKEN"),
- * });
- *
- * export const Base = Daytona.Snapshot("Base", {
- *   image: "ghcr.io/alchemy-run/base:1.0.0",
- *   registry: Ghcr,
+ * export const DockerHub = Daytona.Registry("DockerHub", {
+ *   host: "docker.io",
+ *   username: "acme",
+ *   password: Config.Redacted("DOCKERHUB_TOKEN"),
  * });
  * ```
  *
- * ### Looking up an existing registry
- * `Registry.lookup` references a registry Alchemy doesn't manage (created in
- * the Daytona dashboard or by another stack). It is read during plan/deploy,
- * never created, updated or deleted.
- *
- * **Example:** Reference an existing registry
+ * ### GitHub Container Registry
+ * **Example:** Authenticate to GHCR with a personal access token
  * ```typescript
- * const ghcr = Daytona.Registry.lookup({ name: "ghcr" });
+ * export const Ghcr = Daytona.Registry("Ghcr", {
+ *   host: "ghcr.io",
+ *   kind: "ghcr",
+ *   username: "acme-org",
+ *   password: Config.Redacted("GHCR_TOKEN"),
+ * });
+ * ```
+ *
+ * ### Amazon ECR
+ * **Example:** Let Daytona assume an IAM role without storing static keys
+ * ```typescript
+ * export const Ecr = Daytona.Registry("Ecr", {
+ *   host: "123456789012.dkr.ecr.us-east-1.amazonaws.com",
+ *   kind: "ecr_role",
+ *   username: "arn:aws:iam::123456789012:role/daytona-ecr-pull",
+ * });
+ * ```
+ *
+ * ### Rotating Credentials
+ * **Example:** Read the token from config and redeploy to rotate it
+ * ```typescript
+ * // Changing the token updates the credentials in place.
+ * export const Ghcr = Daytona.Registry("Ghcr", {
+ *   host: "ghcr.io",
+ *   kind: "ghcr",
+ *   username: "acme-bot",
+ *   password: Config.Redacted("GHCR_TOKEN_2026_12"),
+ *   description: "acme-bot read:packages token",
+ * });
+ * ```
+ *
+ * ### Pulling a Private Image
+ * **Example:** Boot a sandbox from an image on GHCR
+ * ```typescript
+ * import * as Output from "alchemy/Output";
+ *
+ * // In the Stack: build the reference from the registry's `host`, so the
+ * // pull waits until the credentials exist.
+ * const ghcr = yield* Daytona.Registry("Ghcr", {
+ *   host: "ghcr.io",
+ *   kind: "ghcr",
+ *   username: "acme-org",
+ *   password: Config.Redacted("GHCR_TOKEN"),
+ * });
+ * const agent = yield* Daytona.Image("Agent", {
+ *   image: Output.interpolate`${ghcr.host}/acme-org/agent:1.4.2`,
+ * });
+ * const runner = yield* Daytona.Sandbox("Runner", { image: agent });
+ * ```
+ *
+ * ### Looking up an Existing Registry
+ * **Example:** Reference registry credentials managed outside this stack
+ * ```typescript
+ * const ghcr = Daytona.Registry.lookup({ host: "ghcr.io" });
  * ```
  *
  * @resource
  * @product Registry
  */
-export const Registry = Resource<Registry>("Daytona.Registry");
+export const Registry = Resource<Registry>("Daytona.Registries.Registry");
 
-const toAttributes = (r: registries.DockerRegistry2): RegistryAttributes => ({
-  registryId: r.id,
-  name: r.name,
-  url: r.url,
+const toAttributes = (r: registries.Registry): RegistryAttributes => ({
+  host: r.host,
+  kind: r.kind,
   username: r.username,
-  project: r.project,
-  registryType: r.registryType,
+  description: r.description ?? undefined,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
 });
 
-const getById = (id: string) =>
-  registries.getRegistry({ id }).pipe(Effect.catchTag("RegistryNotFound", () => Effect.undefined));
+const DOCKER_HUB_ALIASES = new Set([
+  "docker.io",
+  "registry-1.docker.io",
+  "registry.hub.docker.com",
+]);
 
-const findByName = (name: string) =>
-  registries.listRegistries({}).pipe(Effect.map((all) => all.find((r) => r.name === name)));
+const normalizeRegistryHost = (host: string): string => {
+  const lower = host.trim().toLowerCase();
+  return DOCKER_HUB_ALIASES.has(lower) ? "index.docker.io" : lower;
+};
+
+// The live API answers `GET /registries/{host}` with 404 even for a registry
+// it just stored (seen 2026-12-02, again 2026-12-07), so observe through the
+// list instead.
+const getRegistryByHost = (host: string) => {
+  const wanted = normalizeRegistryHost(host);
+  return registries.listRegistries.items({}).pipe(
+    Stream.filter((r) => r.host === wanted),
+    Stream.runHead,
+    Effect.map((found) => (found._tag === "Some" ? found.value : undefined)),
+  );
+};
 
 export const RegistryProvider = () =>
   Provider.effect(
     Registry,
     Effect.succeed({
-      stables: ["registryId"],
+      stables: ["host", "createdAt"],
       list: Effect.fn(function* () {
-        const all = yield* registries.listRegistries({});
-        return all.filter((r) => r.registryType === "organization").map(toAttributes);
+        const all = yield* registries.listRegistries.items({}).pipe(Stream.runCollect);
+        return Array.from(all).map(toAttributes);
       }),
-      lookup: Effect.fn(function* ({ name }) {
-        const found = yield* findByName(name);
+      diff: Effect.fn(function* ({ news, output }) {
+        if (!isResolved(news) || output === undefined) return undefined;
+        if (normalizeRegistryHost(news.host) !== normalizeRegistryHost(output.host)) {
+          return { action: "replace" } as const;
+        }
+      }),
+      lookup: Effect.fn(function* ({ host }) {
+        const found = yield* getRegistryByHost(host);
         return found === undefined ? undefined : toAttributes(found);
       }),
-
-      read: Effect.fn(function* ({ id, olds, output }) {
-        const name = yield* resolveName(id, olds?.name, output?.name);
-        const found =
-          (output ? yield* getById(output.registryId) : undefined) ?? (yield* findByName(name));
+      read: Effect.fn(function* ({ olds, output, previous }) {
+        const host = output?.host ?? olds?.host;
+        if (host === undefined) return undefined;
+        const found = yield* getRegistryByHost(host);
         if (found === undefined) return undefined;
         const attrs = toAttributes(found);
-        return (yield* isOwnedName(id, found.name, output !== undefined)) ? attrs : Unowned(attrs);
+        // Registries are keyed solely by host and have no labels or generated names.
+        return output !== undefined ? attrs : unownedUnlessPrevious(attrs, previous, "host");
       }),
-      reconcile: Effect.fn(function* ({ id, news, output }) {
-        const name = yield* resolveName(id, news.name, output?.name);
-        // Observe
-        const current =
-          (output ? yield* getById(output.registryId) : undefined) ?? (yield* findByName(name));
-        const desired = {
-          name,
-          url: news.url,
+      reconcile: Effect.fn(function* ({ news }) {
+        // `PUT /registries/{host}` is an idempotent upsert; password is write-only.
+        const saved = yield* registries.setRegistry({
+          host: normalizeRegistryHost(news.host),
+          kind: news.kind,
           username: news.username,
           password: news.password,
-          project: news.project,
-          mtlsRoleArn: news.mtlsRoleArn ?? null,
-          mtlsSecretArn: news.mtlsSecretArn ?? null,
-        };
-        // Ensure
-        if (current === undefined) {
-          return toAttributes(yield* registries.createRegistry(desired));
-        }
-        // Sync — the password can't be read back, so every reconcile
-        // writes the full registry (updateRegistry is a PATCH of all fields).
-        return toAttributes(yield* registries.updateRegistry({ id: current.id, ...desired }));
+          description: news.description ?? null,
+        });
+        return toAttributes(saved);
       }),
       delete: Effect.fn(function* ({ output }) {
         yield* registries
-          .deleteRegistry({ id: output.registryId })
-          .pipe(Effect.catchTag("RegistryNotFound", () => Effect.void));
+          .deleteRegistry({ host: output.host })
+          .pipe(Effect.catchTag("NotFound", () => Effect.void));
       }),
     }),
   );

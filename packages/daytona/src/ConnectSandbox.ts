@@ -4,64 +4,75 @@ import type { Sandbox } from "./Sandbox.ts";
 import type { ConnectedSandbox } from "./SandboxClient.ts";
 
 /**
- * Work with one {@link Sandbox} declared at deploy, from any host: run
- * commands, read and write files, use git, open previews, fork it or
- * snapshot it. The handle has the same methods as the
- * {@link DaytonaSandbox} that {@link CreateSandbox} returns; its
- * `sandboxId`, `name` and `toolboxProxyUrl` are Effects, resolved at
- * runtime.
+ * Connect to a {@link Sandbox} declared at deploy time from any runtime host
+ * (Cloudflare Workers, AWS Lambda, containers): run commands, read/write
+ * files, watch directories, use git, open PTYs, expose previews, start, stop,
+ * pause, resume, or fork. The stack owns the sandbox, so the handle can't
+ * delete it; capture snapshots and images with {@link CreateSnapshot} and
+ * {@link CreateImage}.
  *
- * The host gets its own Daytona API key with `write:sandboxes` and
- * `delete:sandboxes`; Daytona checks permissions per kind of object, so
- * the key can reach other sandboxes in the organization too.
+ * Mints a {@link ProjectApiKey} for the host with `read:sandboxes` and
+ * `write:sandboxes`. Daytona keys are project-wide, not per sandbox, so the
+ * host can also start, stop and exec in the project's other sandboxes.
+ * Daytona signs no workload identity a host could federate with, so a key
+ * is the only way in; it is kept `Redacted` in the host's environment.
  *
- * ### Running Commands in a Dev Box
- * **Example:** Pull and test on request
+ * ### Running Commands in a Deployed Sandbox
+ * **Example:** A Worker that runs tests inside a persistent dev box
  * ```typescript
- * const devBox = yield* Daytona.ConnectSandbox(DevBox);
- * return {
- *   fetch: Effect.gen(function* () {
- *     yield* devBox.startSandbox();
- *     const test = yield* devBox.exec("git pull && pnpm test", { cwd: "/home/daytona/repo" });
- *     return yield* HttpServerResponse.json(test);
- *   }),
- * };
+ * import { Base } from "./images.ts";
+ *
+ * export const DevBox = Daytona.Sandbox("DevBox", { image: Base, persistent: true });
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const devBox = yield* Daytona.ConnectSandbox(DevBox);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         yield* devBox.startSandbox();
+ *         const result = yield* devBox.exec("pnpm test", { cwd: "/home/daytona/repo" });
+ *         return yield* HttpServerResponse.json(result);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Daytona.ConnectSandboxHttp)),
+ * ) {}
  * ```
  *
- * ### Putting a Worker in Front of a Port
- * **Example:** Proxy every request to the dev server on port 3000
+ * ### Waking a Stopped Sandbox
+ * Starting a stopped sandbox takes about 0.6–0.85 s; resuming a paused one
+ * about 2.5 s. Stop the box when it is idle unless its memory and running
+ * processes must survive.
+ *
+ * **Example:** Stop after the work is done, start on the next request
  * ```typescript
+ * import { DevBox } from "./sandboxes.ts";
+ *
+ * // init
+ * const devBox = yield* Daytona.ConnectSandbox(DevBox);
+ * // runtime
+ * yield* devBox.startSandbox();
+ * const result = yield* devBox.exec("git pull && pnpm build", { cwd: "/home/daytona/repo" });
+ * yield* devBox.stopSandbox();
+ * ```
+ *
+ * ### Proxying a Preview Port
+ * **Example:** Forward requests through a Worker to port 3000
+ * ```typescript
+ * import { DevBox } from "./sandboxes.ts";
+ *
+ * // init
  * const devBox = yield* Daytona.ConnectSandbox(DevBox);
  * return {
  *   fetch: Effect.gen(function* () {
  *     const port = yield* devBox.getTcpPort(3000);
- *     return yield* port.fetch(yield* HttpServerRequest);
+ *     const request = yield* HttpServerRequest;
+ *     return yield* port.fetch(request);
  *   }),
  * };
- * ```
- *
- * ### Streaming a Terminal
- * Terminals, code interpreter runs and followed logs stream over a
- * WebSocket, so they work from a Worker too.
- *
- * **Example:** Run a script in a terminal and stream its output
- * ```typescript
- * const output = yield* Effect.scoped(
- *   Effect.gen(function* () {
- *     const pty = yield* devBox.process.createPty({ id: "build" });
- *     yield* pty.write("pnpm build; exit\n");
- *     return yield* pty.output.pipe(Stream.decodeText(), Stream.mkString);
- *   }),
- * );
- * ```
- *
- * ### Forking a Dev Box
- * Daytona forks `linux-vm` sandboxes; a container's fork fails with
- * `ForkNotSupported`.
- *
- * **Example:** Fork it per pull request
- * ```typescript
- * const fork = yield* devBox.forkSandbox({ name: `pr-${number}` });
  * ```
  *
  * @binding
