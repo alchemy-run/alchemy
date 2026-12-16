@@ -44,7 +44,11 @@ import { assertHostDisk, type MountSpec } from "./MountVolume.ts";
 import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { Service } from "./Service.ts";
-import { readServiceBuilder, syncServiceBuilder } from "./ServiceBuilder.ts";
+import {
+  readServiceBuilder,
+  syncServiceBuilder,
+  validateServiceBuilder,
+} from "./ServiceBuilder.ts";
 import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
 import {
   deleteOwnedServiceDomain,
@@ -65,7 +69,7 @@ import { withEnvironmentConfigLock } from "./transient.ts";
 import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
 
-export { ServiceBuilderNotApplied } from "./ServiceBuilder.ts";
+export { ServiceBuilderConflict, ServiceBuilderNotApplied } from "./ServiceBuilder.ts";
 export { ServiceIpv6EgressNotApplied } from "./ServiceIpv6Egress.ts";
 export {
   ServiceImageUpdatesInvalid,
@@ -1196,6 +1200,13 @@ export const ServiceProvider = () =>
                 "Railway.Service `waitForChecks` applies only to a `repo` service (Wait for CI gates GitHub deploys).",
             });
           }
+          // A Dockerfile path puts Railway in DOCKERFILE mode, so another
+          // builder could never apply: fail before any cloud write.
+          yield* validateServiceBuilder({
+            builder: props.builder,
+            dockerfilePath: props.dockerfilePath,
+            context: source.mode === "context",
+          });
           const hostedMain = source.mode === "main" ? source.main : undefined;
           const localContext: RailwayLocalContextSource | undefined =
             source.mode === "context" ? source : undefined;
@@ -1421,8 +1432,9 @@ export const ServiceProvider = () =>
             builder: props.builder,
             dockerfilePath,
           });
-          let builder = builderResult.builder;
-          if (builderResult.changed) needsDeploy = true;
+          // Only a source Railway builds from code picks up a new builder;
+          // an image service would redeploy the same image.
+          if (builderResult.changed && source.mode !== "image") needsDeploy = true;
           const placeIpv6Egress = () =>
             syncServiceIpv6Egress({
               environmentId,
@@ -1565,12 +1577,6 @@ export const ServiceProvider = () =>
           }
 
           placement = yield* placeRegion();
-          const observedBuilder = yield* readServiceBuilder({
-            environmentId,
-            projectId,
-            serviceId,
-          });
-          builder = observedBuilder ?? builder;
           ipv6Egress = yield* placeIpv6Egress();
           const imageUpdates = yield* readServiceImageUpdates({
             environmentId,
@@ -1591,7 +1597,7 @@ export const ServiceProvider = () =>
             region: placement.region,
             replicas: placement.replicas,
             limits,
-            builder,
+            builder: builderResult.builder,
             ipv6Egress,
             imageUpdates,
             waitForChecks,

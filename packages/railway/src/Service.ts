@@ -288,7 +288,9 @@ export interface ServiceProps extends PlatformProps {
   imageUpdates?: ImageUpdates;
   /**
    * Dockerfile path relative to {@link rootDirectory}, or to {@link context}
-   * for a local context.
+   * for a local context. Setting it builds with the Dockerfile, so it implies
+   * `builder: "DOCKERFILE"` and cannot be combined with another
+   * {@link builder} (`Railway.ServiceBuilderConflict`).
    * @default "Dockerfile"
    */
   dockerfilePath?: string;
@@ -297,6 +299,13 @@ export interface ServiceProps extends PlatformProps {
    * `NIXPACKS`, `HEROKU`, `PAKETO`). Written to `build.builder` through
    * `environmentPatchCommit`. Omit to leave the current Railway setting
    * unchanged.
+   *
+   * `DOCKERFILE` builds {@link dockerfilePath} (default `"Dockerfile"`).
+   * Any other builder fails with `Railway.ServiceBuilderConflict` when
+   * {@link dockerfilePath} or a local {@link context} is set, since both
+   * build from a Dockerfile; switching to one clears the stored Dockerfile
+   * path. Changing the builder redeploys a `repo`, `context` or `main`
+   * service; an `image` service is not rebuilt.
    */
   builder?: ServiceBuilder;
   /**
@@ -584,6 +593,17 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *   rootDirectory: "apps/api",
  *   buildCommand: "pnpm build",
  *   startCommand: "pnpm start",
+ * });
+ * ```
+ *
+ * **Example:** Build a repo from a Dockerfile
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   repo: "acme/web",
+ *   branch: "main",
+ *   builder: "DOCKERFILE",
+ *   dockerfilePath: "apps/api/Dockerfile",
  * });
  * ```
  *

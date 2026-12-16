@@ -22,6 +22,7 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as pathe from "pathe";
 import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../Utils/Telemetry.ts";
@@ -104,6 +105,25 @@ const readGithubRepos = Query.fn(() =>
 const readEnvironmentConfig = Query.fn((id: string, projectId: string) => ({
   config: RailwayApi.environment({ id, projectId }).config,
 }));
+
+/** `build.dockerfilePath` for one service in an environment config. */
+const serviceDockerfilePath = (config: unknown, serviceId: string) =>
+  Schema.decodeUnknownEffect(
+    Schema.Struct({
+      services: Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          build: Schema.Struct({
+            dockerfilePath: Schema.String.pipe(Schema.NullOr, Schema.optional),
+          }).pipe(Schema.NullOr, Schema.optional),
+        }).pipe(Schema.NullOr),
+      ),
+    }),
+  )(config).pipe(
+    Effect.map((decoded) =>
+      Option.fromNullishOr(decoded.services[serviceId]?.build?.dockerfilePath),
+    ),
+  );
 
 const waitUntilGone = (serviceId: string) =>
   readServiceDeletedAt(serviceId).pipe(
@@ -1065,12 +1085,12 @@ test.provider(
 );
 
 test.provider(
-  "set DOCKERFILE builder, leave it alone when omitted, then switch to RAILPACK",
+  "set DOCKERFILE builder with a custom path, leave it alone when omitted, then switch to RAILPACK",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const program = (builder: Railway.ServiceBuilder | undefined) =>
+      const program = (props: { builder?: Railway.ServiceBuilder; dockerfilePath?: string }) =>
         Effect.gen(function* () {
           const { project, environment } = yield* suitePartition;
           const api = yield* Railway.Service("Builder", {
@@ -1079,33 +1099,56 @@ test.provider(
             image: "hashicorp/http-echo",
             port: 5678,
             publicDomain: false,
-            builder,
+            ...props,
           });
           return { api };
         });
       const observed = (api: { environmentId: string; projectId: string; serviceId: string }) =>
         readEnvironmentConfig(api.environmentId, api.projectId).pipe(
-          Effect.flatMap((environment) => serviceBuilder(environment.config, api.serviceId)),
+          Effect.flatMap((environment) =>
+            Effect.all({
+              builder: serviceBuilder(environment.config, api.serviceId),
+              dockerfilePath: serviceDockerfilePath(environment.config, api.serviceId),
+            }),
+          ),
         );
 
-      const dockerfile = program("DOCKERFILE");
+      // A Dockerfile path builds with the Dockerfile, so another builder is
+      // refused before anything is written.
+      const conflict = yield* Effect.result(
+        stack.deploy(program({ builder: "RAILPACK", dockerfilePath: "Dockerfile" })),
+      );
+      expect(Result.isFailure(conflict)).toEqual(true);
+      if (Result.isFailure(conflict)) {
+        expect(conflict.failure._tag).toEqual("Railway.ServiceBuilderConflict");
+      }
+
+      const dockerfile = program({ builder: "DOCKERFILE", dockerfilePath: "build/api.Dockerfile" });
       const created = yield* stack.deploy(dockerfile);
       expect(created.api.builder).toEqual("DOCKERFILE");
-      expect(yield* observed(created.api)).toEqual(Option.some("DOCKERFILE"));
+      expect(yield* observed(created.api)).toEqual({
+        builder: Option.some("DOCKERFILE"),
+        dockerfilePath: Option.some("build/api.Dockerfile"),
+      });
 
       // Deploying the same builder again changes nothing.
       expect((yield* stack.plan(dockerfile)).resources.Builder?.action).toEqual("noop");
 
       // Omitted right after `DOCKERFILE`, so resetting to the default would show.
-      const left = yield* stack.deploy(program(undefined));
+      const left = yield* stack.deploy(program({}));
       expect(left.api.serviceId).toEqual(created.api.serviceId);
       expect(left.api.builder).toEqual("DOCKERFILE");
-      expect(yield* observed(left.api)).toEqual(Option.some("DOCKERFILE"));
+      expect((yield* observed(left.api)).builder).toEqual(Option.some("DOCKERFILE"));
 
-      const railpack = yield* stack.deploy(program("RAILPACK"));
+      // Leaving DOCKERFILE clears the stored path, or Railway would keep
+      // building with the Dockerfile.
+      const railpack = yield* stack.deploy(program({ builder: "RAILPACK" }));
       expect(railpack.api.serviceId).toEqual(created.api.serviceId);
       expect(railpack.api.builder).toEqual("RAILPACK");
-      expect(yield* observed(railpack.api)).toEqual(Option.some("RAILPACK"));
+      expect(yield* observed(railpack.api)).toEqual({
+        builder: Option.some("RAILPACK"),
+        dockerfilePath: Option.none(),
+      });
 
       yield* stack.destroy();
 

@@ -1,4 +1,8 @@
-import { builderPatch, serviceBuilder } from "@alchemy.run/railway/ServiceBuilder";
+import {
+  builderPatch,
+  serviceBuilder,
+  validateServiceBuilder,
+} from "@alchemy.run/railway/ServiceBuilder";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -59,6 +63,26 @@ describe(
           "api",
         ).pipe(Effect.flip);
         expect(error._tag).toEqual("SchemaError");
+      }),
+    );
+
+    it.effect("refuses a non-DOCKERFILE builder beside a Dockerfile path", () =>
+      Effect.gen(function* () {
+        for (const ok of [
+          { builder: undefined, dockerfilePath: "Dockerfile", context: true },
+          { builder: "DOCKERFILE" as const, dockerfilePath: "apps/api/Dockerfile", context: false },
+          { builder: "DOCKERFILE" as const, dockerfilePath: undefined, context: true },
+          { builder: "RAILPACK" as const, dockerfilePath: undefined, context: false },
+        ]) {
+          yield* validateServiceBuilder(ok);
+        }
+        for (const bad of [
+          { builder: "RAILPACK" as const, dockerfilePath: "Dockerfile", context: false },
+          { builder: "NIXPACKS" as const, dockerfilePath: undefined, context: true },
+        ]) {
+          const error = yield* validateServiceBuilder(bad).pipe(Effect.flip);
+          expect(error._tag).toEqual("Railway.ServiceBuilderConflict");
+        }
       }),
     );
 

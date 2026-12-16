@@ -26,6 +26,37 @@ export class ServiceBuilderNotApplied extends Data.TaggedError("Railway.ServiceB
   }
 }
 
+export class ServiceBuilderConflict extends Data.TaggedError("Railway.ServiceBuilderConflict")<{
+  builder: ServiceBuilder;
+  dockerfilePath: string;
+  message: string;
+}> {}
+
+/**
+ * Fail when `builder` names a builder other than `DOCKERFILE` while the
+ * service also sets a Dockerfile path (`dockerfilePath`, or the one a local
+ * `context` uploads with). Railway builds with the Dockerfile whenever
+ * `build.dockerfilePath` is set, so the requested builder could never apply.
+ */
+export const validateServiceBuilder = (input: {
+  readonly builder: ServiceBuilder | undefined;
+  readonly dockerfilePath: string | undefined;
+  readonly context: boolean;
+}): Effect.Effect<void, ServiceBuilderConflict> => {
+  if (input.builder === undefined || input.builder === "DOCKERFILE") return Effect.void;
+  if (input.dockerfilePath === undefined && !input.context) return Effect.void;
+  const dockerfilePath = input.dockerfilePath ?? "Dockerfile";
+  return Effect.fail(
+    new ServiceBuilderConflict({
+      builder: input.builder,
+      dockerfilePath,
+      message: input.context
+        ? `Railway.Service \`builder: "${input.builder}"\` cannot build a local \`context\`, which Railway builds from its Dockerfile. Omit \`builder\` or set it to "DOCKERFILE".`
+        : `Railway.Service \`dockerfilePath\` builds with the Dockerfile and cannot be combined with \`builder: "${input.builder}"\`. Omit \`dockerfilePath\` or set \`builder: "DOCKERFILE"\`.`,
+    }),
+  );
+};
+
 /**
  * Outer environment config envelope. Sibling services stay `Unknown` so an
  * unrelated service in the environment cannot fail a single-service read.
