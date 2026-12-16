@@ -11,6 +11,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import VolumeApi, { Data, MARKER, MARKER_FILE, VOLUME_PATH } from "./fixtures/volume-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
@@ -41,6 +42,21 @@ const createForeignVolume = Query.fn(
 const renameForeignVolume = Query.fn((volumeId: string, name: string) => ({
   id: RailwayApi.volumeUpdate({ volumeId, input: { name } }).id,
 }));
+
+const listEnvironmentVolumes = (projectId: string, environmentId: string) =>
+  Query.items(
+    RailwayApi.environment({ id: environmentId, projectId })
+      .volumeInstances({ first: 50 })
+      .pipe(
+        Query.map((instance) => ({
+          volumeId: instance.volumeId,
+          volume: { name: instance.volume.name },
+        })),
+      ),
+  ).pipe(
+    Stream.runCollect,
+    Effect.map((rows) => Array.from(rows)),
+  );
 
 const deleteForeignVolume = Query.fn((volumeId: string) => RailwayApi.volumeDelete({ volumeId }));
 
@@ -352,19 +368,18 @@ test.provider(
       const foreignName = `foreign-vol-${environment.environmentId.slice(0, 8)}`;
       yield* renameForeignVolume(foreign.id, foreignName);
       // Railway materializes the volume instance asynchronously after volumeCreate.
-      const provider = yield* Provider.findProvider(Railway.Volume);
-      const listed = yield* provider.lookup!({
-        projectId: environment.projectId,
-        environmentId: environment.environmentId,
-        volumeId: foreign.id,
-      }).pipe(
+      const listed = yield* listEnvironmentVolumes(
+        environment.projectId,
+        environment.environmentId,
+      ).pipe(
+        Effect.map((rows) => rows.find((row) => row.volumeId === foreign.id)),
         Effect.repeat({
-          until: (row) => row !== undefined && row.name === foreignName,
-          schedule: Schedule.spaced("2 seconds"),
-          times: 15,
+          until: (row) => row !== undefined && row.volume.name === foreignName,
+          schedule: Schedule.spaced("4 seconds"),
+          times: 10,
         }),
       );
-      expect(listed).toBeDefined();
+      expect(listed?.volume.name).toEqual(foreignName);
 
       const program = Effect.gen(function* () {
         const { project, environment } = yield* suitePartition;
@@ -389,6 +404,32 @@ test.provider(
 
       // Redeploying is a no-op.
       expect((yield* stack.plan(program)).resources.Adopted?.action).toEqual("noop");
+
+      // A pinned volume can't move region: the plan fails instead of
+      // replacing (and deleting) the adopted volume.
+      const otherRegion = adopted.volume.region === "us-west2" ? "us-east4" : "us-west2";
+      const moved = yield* Effect.result(
+        stack.deploy(
+          Effect.gen(function* () {
+            const { project, environment } = yield* suitePartition;
+            const volume = yield* Railway.Volume("Adopted", {
+              project,
+              environment,
+              volumeId: foreign.id,
+              mountPath: "/app/data",
+              region: otherRegion,
+            });
+            return { volume };
+          }),
+        ),
+      );
+      expect(Result.isFailure(moved)).toEqual(true);
+      if (Result.isFailure(moved)) {
+        expect(moved.failure._tag).toEqual("Railway.AdoptedVolumeMismatch");
+      }
+      expect((yield* readVolumeInstance(adopted.volume.volumeInstanceId)).volumeId).toEqual(
+        foreign.id,
+      );
 
       // Adopting a volumeId that does not exist fails instead of creating one.
       const missing = yield* Effect.result(
@@ -428,6 +469,6 @@ test.provider(
       "provider:railway:volume",
       "live",
     ],
-    timeout: 180_000,
+    timeout: 120_000,
   },
 );

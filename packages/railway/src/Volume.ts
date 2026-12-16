@@ -64,12 +64,27 @@ export type VolumeService = { readonly serviceId: string };
 export interface VolumeProps {
   /**
    * ID of an existing volume to adopt, e.g. one created in the Railway
-   * dashboard. The first deploy takes over this volume instead of creating a
-   * new one, keeping its ID, existing name (unless {@link name} is also set)
-   * and data, and destroying the stack deletes it. An ID that does not exist
-   * in this project and environment fails with `Railway.AdoptedVolumeNotFound`
-   * rather than creating a new volume. Pointing at a different volume later
-   * replaces with that one.
+   * dashboard. The ID is consent to take the volume over: the first deploy
+   * adopts it without `--adopt`, keeping its ID, data and existing name
+   * (unless {@link name} is also set), and converges `mountPath` and
+   * `service` in place. An ID that does not exist in this project and
+   * environment fails with `Railway.AdoptedVolumeNotFound` rather than
+   * creating a new volume.
+   *
+   * While `volumeId` is set it pins the volume: a `project`, `environment`
+   * or `region` that differs from the adopted volume's fails the plan with
+   * `Railway.AdoptedVolumeMismatch` instead of replacing it. Pointing
+   * `volumeId` at a different volume replaces this one with that volume and
+   * deletes the previously adopted volume. With `service` set, that swap
+   * fails with `Railway.MultipleVolumes`, because the new volume is attached
+   * before the old one is deleted: detach the old volume from the service in
+   * Railway first.
+   *
+   * Destroying the stack deletes the adopted volume and its data in every
+   * environment: Railway's API deletes a whole volume (`volumeDelete`) and
+   * has no call that removes only one environment's instance. An adopted
+   * volume keeps its foreign name, so `alchemy nuke` (which lists volumes
+   * by Alchemy's generated names) does not see it.
    */
   volumeId?: string;
   /**
@@ -366,6 +381,13 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * });
  * ```
  *
+ * :::caution[Destroying deletes the adopted volume]
+ * Railway can only delete a whole volume, so destroying the stack deletes
+ * it and its data in every environment. While `volumeId` is set, changing
+ * `project`, `environment` or `region` fails with
+ * `Railway.AdoptedVolumeMismatch` instead of replacing the volume.
+ * :::
+ *
  * ### Looking up an existing volume
  * `Volume.lookup` references a volume Alchemy doesn't manage (created in
  * the Railway dashboard or by another stack). It is read during
@@ -401,6 +423,17 @@ export class AdoptedVolumeNotFound extends Data.TaggedError("Railway.AdoptedVolu
 }> {
   override get message() {
     return `Railway volume '${this.volumeId}' does not exist in environment ${this.environmentId} of project ${this.projectId}.`;
+  }
+}
+
+export class AdoptedVolumeMismatch extends Data.TaggedError("Railway.AdoptedVolumeMismatch")<{
+  readonly volumeId: string;
+  readonly property: "project" | "environment" | "region";
+  readonly observed: string | undefined;
+  readonly desired: string;
+}> {
+  override get message() {
+    return `Railway volume '${this.volumeId}' is pinned by volumeId and its ${this.property} is ${this.observed ?? "unset"}, not ${this.desired}. A volume cannot move; remove volumeId to replace it with a new volume.`;
   }
 }
 
@@ -714,8 +747,10 @@ const readVolumeAttributes = Effect.fn(function* ({
       : undefined);
 
   // A volume named by `volumeId` is adopted on purpose: the ID is the consent.
-  // A replacement whose pin is the generation being replaced creates a new
-  // volume instead.
+  // `diff` fails instead of replacing while `volumeId` is set, so the only
+  // replacement that reaches here with one is a repoint to a new id. Should
+  // any other replacement come through, a pin naming the generation being
+  // replaced must not be adopted: that generation is deleted after it.
   const adopting =
     output === undefined && olds?.volumeId !== undefined && olds.volumeId !== previous?.volumeId;
   if (adopting) {
@@ -781,14 +816,23 @@ export const VolumeProvider = () =>
         return { action: "replace" as const };
       }
       const nextProject = projectIdOf(news.project);
-      const projectChanged = nextProject !== undefined && nextProject !== output.projectId;
       const nextEnv = environmentIdOf(news.environment);
-      const environmentChanged = nextEnv !== undefined && nextEnv !== output.environmentId;
-      const regionChanged = news.region !== undefined && news.region !== output.region;
-      if (projectChanged || environmentChanged || regionChanged) {
-        return { action: "replace" as const };
+      const moved =
+        nextProject !== undefined && nextProject !== output.projectId
+          ? { property: "project" as const, observed: output.projectId, desired: nextProject }
+          : nextEnv !== undefined && nextEnv !== output.environmentId
+            ? { property: "environment" as const, observed: output.environmentId, desired: nextEnv }
+            : news.region !== undefined && news.region !== output.region
+              ? { property: "region" as const, observed: output.region, desired: news.region }
+              : undefined;
+      if (moved === undefined) return undefined;
+      // A pinned volume can't move, and replacing it would delete the volume
+      // the user pinned. This also keeps every replacement with `volumeId`
+      // set a repoint, so `read` never re-adopts an id already consumed.
+      if (news.volumeId !== undefined) {
+        return yield* new AdoptedVolumeMismatch({ volumeId: news.volumeId, ...moved });
       }
-      return undefined;
+      return { action: "replace" as const };
     }),
 
     lookup: ({ projectId, environmentId, volumeId }) =>
