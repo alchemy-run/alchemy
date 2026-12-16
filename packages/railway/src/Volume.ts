@@ -76,8 +76,12 @@ export interface VolumeProps {
    * or `region` that differs from the adopted volume's fails the plan with
    * `Railway.AdoptedVolumeMismatch` instead of replacing it. Changing
    * `volumeId` once a volume is tracked fails with `Railway.VolumeIdChanged`
-   * rather than swapping volumes, which would delete the tracked one: adopt
-   * the other volume under a new logical ID instead.
+   * rather than swapping volumes, which would delete the tracked one. To
+   * adopt another volume as well, declare a second `Railway.Volume` for it;
+   * renaming or removing this one deletes the volume it tracks. If a
+   * replacement from an earlier deploy is still pending, pinning the volume
+   * it replaces fails with `Railway.PinnedVolumeReplacement` instead of
+   * letting it be deleted.
    *
    * Destroying the stack deletes the adopted volume and its data in every
    * environment: Railway's API deletes a whole volume (`volumeDelete`) and
