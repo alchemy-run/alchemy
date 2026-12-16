@@ -1,5 +1,6 @@
 import type { IPAssignment as FlyIPAssignment } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import * as Retry from "@distilled.cloud/fly-io/Retry";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -525,7 +526,12 @@ export const IpAssignmentProvider = () =>
             org_slug: props.orgSlug,
             service_name: props.serviceName,
           })
-          .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
+          .pipe(
+            // Fly can allocate the address and still answer 500, so a retry could allocate a
+            // second one. Look the address up instead; none matched before the create.
+            Retry.none,
+            Effect.catchTag(["Conflict", "InternalServerError"], () => Effect.undefined),
+          );
         if (created !== undefined && created.ip !== undefined) {
           current = created;
         } else {
