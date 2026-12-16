@@ -767,7 +767,19 @@ const readVolumeAttributes = Effect.fn(function* ({
         environmentId,
       });
     }
-    return toAttrs(adopted);
+    const attrs = toAttrs(adopted);
+    // `diff` checks a pinned volume against the one it tracks, so a repoint to
+    // a volume in another region is only caught here, before the volume being
+    // replaced is deleted.
+    if (olds.region !== undefined && olds.region !== attrs.region) {
+      return yield* new AdoptedVolumeMismatch({
+        volumeId: olds.volumeId!,
+        property: "region",
+        observed: attrs.region,
+        desired: olds.region,
+      });
+    }
+    return attrs;
   }
 
   const name = yield* resolveName(id, olds?.name, output?.name);
