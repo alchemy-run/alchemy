@@ -57,11 +57,43 @@ export interface BaseRuntimeContext {
   inputGate?: boolean;
   /**
    * Mint an OIDC ID token for `audience`, signed by the host's platform
-   * (a Fly Machine's `/.fly/api`). Present only on hosts whose platform
-   * issues them. Bindings exchange it with a cloud's STS instead of
-   * holding a key Alchemy created.
+   * (a Fly Machine's `/.fly/api`, a Cloudflare Worker's `oidc_token`
+   * binding). Present only on hosts whose platform issues them. Bindings
+   * exchange it with a cloud's STS instead of holding a key Alchemy created.
    */
   oidcToken?: (audience: string) => Effect.Effect<Redacted.Redacted<string>, OidcTokenError>;
+  /**
+   * Deploy-time: have the host issue OIDC tokens for an audience, and
+   * return the issuer and subject those tokens carry, so a binding can
+   * trust this host alone. Present on hosts whose platform fixes each
+   * audience at deploy (a Cloudflare Worker's `oidc_token` binding); at
+   * runtime, {@link oidcToken} mints them. `undefined` when the host can't
+   * issue tokens in this run (`alchemy dev`), so the binding falls back to
+   * a key.
+   */
+  oidcAudience?: (request: OidcAudienceRequest) => Effect.Effect<OidcIdentity | undefined>;
+}
+
+/** An audience a binding asks its host to issue OIDC tokens for. */
+export interface OidcAudienceRequest {
+  /** Keys the declaration on the host, e.g. `"AWS"`: one per cloud. */
+  readonly name: string;
+  /** The `aud` of every token, e.g. `"sts.amazonaws.com"`. */
+  readonly audience: string | Output<string>;
+  /**
+   * The JWS algorithm that signs the tokens, for verifiers that accept only
+   * one (Microsoft Entra ID takes RS256).
+   * @default the platform's default
+   */
+  readonly alg?: "ES256" | "RS256";
+}
+
+/** Who a host's OIDC tokens say signed and sent them. */
+export interface OidcIdentity {
+  /** The `iss` of the host's tokens: the URL a cloud's trust names. */
+  readonly issuer: Output<string>;
+  /** The `sub` of the host's tokens: this host and no other. */
+  readonly subject: Output<string>;
 }
 
 /** The host's platform did not issue an OIDC token. */
