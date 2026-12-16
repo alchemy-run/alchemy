@@ -14,4 +14,4 @@ export * from "./Queue.ts";
 export * from "./Schedule.ts";
 export * from "./Transaction.ts";
 export * from "./Workflow.ts";
-export * from "./WorkflowEngine.ts";
+export * as Workflows from "./Workflows.ts";

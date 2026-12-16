@@ -1,13 +1,13 @@
 ---
 title: DBOS
-description: Run Durable Objects and native workflows on Postgres. Manage DBOS queues, schedules and worker pools with Alchemy.
+description: Run Durable Objects and Effect workflows on Postgres. Manage DBOS queues, schedules and worker pools with Alchemy.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
 
 [DBOS Durable Objects](https://docs.dbos.dev/typescript/tutorials/durable-objects) give each named object its own state in Postgres. A method call runs as a DBOS workflow. Calls and scheduled callbacks for the same object run one at a time, even when several workers share the database.
 
-For business processes with named steps, use [native workflows](/dbos/compute/native-workflows). The stack can provision [queues and schedules and deploy workers](/dbos/compute/workers). You can also bring an existing DBOS application and keep its startup and shutdown code.
+Write [Effect workflows](/dbos/compute/effect-workflows) once and run them on the native DBOS engine or on Durable Objects. A [producer](/dbos/compute/native-workflows) can queue work from another process, even inside a Postgres transaction. The stack can [manage queues, schedules and workers](/dbos/compute/workers). Existing DBOS applications can keep their startup and shutdown code.
 
 ## Install
 
@@ -86,6 +86,6 @@ DBOS may replay a workflow after a crash. Put external I/O in DBOS steps, use id
 
 ## Use the host with other Layers
 
-- [Effect workflows](/dbos/compute/effect-workflows) give each run a Durable Object to record its progress.
+- The [Durable Object workflow engine](/dbos/compute/effect-workflows) gives each run one object to record its progress.
 - [Domain models](/domain/dbos) use the same host for aggregates and views.
 - [AI sessions](/ai/hosting) can use `AI.ObjectSessions` with `DBOS.layerObjectHost`. The [harness](/ai/harnesses) must persist and restore its own session history across calls. An in-memory transcript lasts only for one instance.

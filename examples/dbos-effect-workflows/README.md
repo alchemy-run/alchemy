@@ -1,8 +1,9 @@
 # Effect workflows on DBOS
 
 An order waits for approval across two Node.js processes. Its [workflow](./src/workflows.ts)
-records the approver in a Durable Object, sleeps for two seconds, and returns
-the order confirmation. DBOS stores the workflow journal and receipt in Postgres.
+logs the approval, sleeps for two seconds and returns the order confirmation.
+The workflow only imports Effect and Alchemy. Choose the DBOS engine in
+[the entry point](./src/index.ts).
 
 ## Run it
 
@@ -20,6 +21,15 @@ pnpm start
 The first process prints the execution ID and `Running`, then exits. The
 second sends the approval to the same run and prints `Order o-1 approved by sam`.
 The third prints the original execution ID and the `Completed` result.
-Set `ORDER_ID` to a new value to start another run.
+Set `ORDER_ID` to a new value to start another run. Use the same executor ID
+when restarting this example so DBOS recovers the pending execution.
+
+The default engine uses native DBOS steps. Run the same workflow with one
+Durable Object per execution by setting `ENGINE` in both processes.
+
+```sh
+ENGINE=durable-object ORDER_ID=o-2 pnpm start
+ENGINE=durable-object ORDER_ID=o-2 APPROVED_BY=sam pnpm start
+```
 
 See [Effect workflows on DBOS](https://alchemy.run/dbos/compute/effect-workflows).

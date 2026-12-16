@@ -2680,9 +2680,9 @@ export default defineConfig({
           label: "DBOS",
           items: [
             { label: "Overview", link: "/dbos" },
-            { label: "Native workflows", link: "/dbos/compute/native-workflows" },
-            { label: "Queues, schedules and workers", link: "/dbos/compute/workers" },
             { label: "Effect Workflows", link: "/dbos/compute/effect-workflows" },
+            { label: "Native DBOS workers", link: "/dbos/compute/native-workflows" },
+            { label: "Queues, schedules and workers", link: "/dbos/compute/workers" },
             providerApiReferenceEntry("DBOS"),
           ],
         },

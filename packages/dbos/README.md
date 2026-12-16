@@ -1,6 +1,6 @@
 # @alchemy.run/dbos
 
-Run [Durable Objects](https://alchemy.run/dbos) and [native workflows](https://alchemy.run/dbos/compute/native-workflows)
+Run [Durable Objects](https://alchemy.run/dbos) and [Effect workflows](https://alchemy.run/dbos/compute/effect-workflows)
 on Postgres. Manage [queues, schedules and workers](https://alchemy.run/dbos/compute/workers)
 in an Alchemy stack.
 
@@ -71,7 +71,7 @@ in-flight workflows to finish with `workflowCompletionTimeoutMS`.
 Each call builds a fresh instance. Keep durable data in `DurableObjectState.storage`.
 An AI harness must persist its own session history across calls.
 
-Use [`DBOS.layerDurableObjectEngine()`](https://alchemy.run/dbos/compute/effect-workflows)
+Use [`DBOS.Workflows.layerDurableObjectEngine()`](https://alchemy.run/dbos/compute/effect-workflows)
 to run Effect workflows. Each execution keeps its journal in a separate
 object. [`@alchemy.run/domain/DBOS`](https://alchemy.run/domain/dbos) provides
 `layerDurableObjects()` for Domain models, including their sagas.
@@ -86,26 +86,50 @@ reads and sleeps. Use DBOS steps for external I/O and change
 `applicationVersion` when the implementation changes. A scheduled callback
 can run on a later version, so keep its name and payload compatible.
 
-## Native workflows
+## Effect workflows
 
-Declare the contract once. Register the implementation on the worker before
-launch and submit it from another process using `DBOS.Client.layer(application)`.
-The [orders example](https://github.com/alchemy-run/alchemy/tree/main/examples/dbos-orders)
-provisions the queue and a daily schedule, sends an approval and streams progress.
+Use one workflow definition with either engine. The native engine registers
+each workflow with the DBOS SDK. The Durable Object engine keeps a journal
+in one object per execution. [Try both engines](https://github.com/alchemy-run/alchemy/tree/main/examples/dbos-effect-workflows)
+by changing the Layer.
 
 ```ts
-const Double = DBOS.Workflow("Double", {
-  payload: Schema.Number,
+import * as DBOS from "@alchemy.run/dbos";
+import * as Workflows from "alchemy/Workflows";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { Activity, Workflow } from "effect/workflow";
+
+const Double = Workflow.make("Double", {
+  payload: { n: Schema.Number },
   success: Schema.Number,
+  idempotencyKey: ({ n }) => String(n),
 });
 
-const worker = Double.register((n) => DBOS.step("Multiply", Effect.succeed(n * 2)));
+const DoubleLive = Workflows.layer(Double, ({ n }) =>
+  Activity.make({ name: "Multiply", success: Schema.Number, execute: Effect.succeed(n * 2) }),
+);
 
-const producer = Effect.gen(function* () {
-  const run = yield* DBOS.enqueue(Double, 21, { queueName: "jobs" });
-  return yield* run.result;
-});
+const Worker = DoubleLive.pipe(Layer.provide(DBOS.Workflows.NativeEngine));
 ```
+
+Pass `Worker` to `DBOS.runWorker`. A producer can start the same workflow over
+a queue with a [remote engine](https://alchemy.run/dbos/compute/native-workflows).
+
+```ts
+const producer = Effect.gen(function* () {
+  const doubles = yield* Workflows.RunWorkflow(Double);
+  const run = yield* doubles.start({ n: 21 });
+  return yield* run.result;
+}).pipe(
+  Effect.provide(DBOS.Workflows.layerRemoteEngine({ queueName: "jobs" }, Double)),
+  Effect.provide(DBOS.Client.layer(application)),
+);
+```
+
+The [orders example](https://github.com/alchemy-run/alchemy/tree/main/examples/dbos-orders)
+provisions a queue and a daily schedule, sends an approval and streams progress.
 
 Set an explicit application version on each release. Keep old workers available
 while their workflows finish. For multiple stages use separate system schemas.

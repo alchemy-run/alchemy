@@ -35,7 +35,7 @@ export default Alchemy.Stack(
 );
 ```
 
-The [orders worker](https://github.com/alchemy-run/alchemy/blob/main/examples/dbos-orders/src/worker.ts) registers `Report` with `DBOS.scheduledWorkflow`. It receives the scheduled date and the decoded context. Update the cron in place to preserve a pause or last-fired time. Changing the target workflow or partition replaces the schedule. Enable `automaticBackfill` only when the handler should run missed ticks.
+The [orders worker](https://github.com/alchemy-run/alchemy/blob/main/examples/dbos-orders/src/worker.ts) registers `Report` with `Workflows.layer` on `DBOS.Workflows.NativeEngine`. For each tick the engine passes `{ scheduledAt, context }` to the workflow’s payload schema. Declare `scheduledAt: Schema.DateFromString` to receive a JavaScript Date. The scheduler assigns the execution ID. Update the cron in place to preserve a pause or last-fired time. Changing the target workflow or partition replaces the schedule. Enable `automaticBackfill` only when the handler should run missed ticks.
 
 Omit `name` for a generated physical name. When setting an explicit name, make it unique in the system schema. Let the stack manage the queue settings. Workers discover the queue at runtime. Pass `queuePartitionKey` when enqueueing on a partitioned queue.
 

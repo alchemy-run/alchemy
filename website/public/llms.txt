@@ -1080,12 +1080,12 @@ Boat sandboxes: what Boat is, accounts and scoped API keys, sandboxes from any W
 
 ## DBOS
 
-Run Durable Objects, native DBOS workflows and Effect workflows on Postgres. Deploy workers and manage queues and schedules.
+Run Effect workflows on native DBOS steps or Durable Objects. Deploy workers and manage queues and schedules in Postgres.
 
-- [DBOS](https://alchemy.run/dbos) — Run Durable Objects and native workflows on Postgres. Manage DBOS queues, schedules and worker pools with Alchemy.
-- [Native workflows](https://alchemy.run/dbos/compute/native-workflows) — Run an Effect as a named DBOS workflow, send it a message and follow its progress from another process.
+- [DBOS](https://alchemy.run/dbos) — Run Durable Objects and Effect workflows on Postgres. Manage DBOS queues, schedules and worker pools with Alchemy.
+- [Effect Workflows](https://alchemy.run/dbos/compute/effect-workflows) — Use the same Effect workflow on native DBOS steps or Durable Objects. Sleep, signal, interrupt and recover a run on Postgres.
+- [Native DBOS workers](https://alchemy.run/dbos/compute/native-workflows) — Run Effect workflows as DBOS workflows, enqueue from another process, commit work with a SQL transaction and stream progress.
 - [Queues, schedules and workers](https://alchemy.run/dbos/compute/workers) — Provision DBOS queues and schedules in Postgres, then deploy a worker pool with stable executor IDs.
-- [Effect Workflows](https://alchemy.run/dbos/compute/effect-workflows) — Run Effect workflows on DBOS Durable Objects. Keep a journal in Postgres, sleep durably, and resume from a signal sent by another process.
 
 ## Rivet
 

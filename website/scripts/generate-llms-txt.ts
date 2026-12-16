@@ -837,13 +837,13 @@ const SECTIONS: Section[] = [
   {
     heading: "DBOS",
     intro:
-      "Run Durable Objects, native DBOS workflows and Effect workflows on Postgres. Deploy workers and manage queues and schedules.",
+      "Run Effect workflows on native DBOS steps or Durable Objects. Deploy workers and manage queues and schedules in Postgres.",
     pages: {
       slugs: [
         "dbos/index",
+        "dbos/compute/effect-workflows",
         "dbos/compute/native-workflows",
         "dbos/compute/workers",
-        "dbos/compute/effect-workflows",
       ],
     },
   },

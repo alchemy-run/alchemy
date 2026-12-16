@@ -15,13 +15,13 @@ import {
 } from "alchemy/Workers/ObjectHost";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
 import { Client } from "./Client.ts";
 import { makeCallbacks, type Wake } from "./internal/Callbacks.ts";
+import { workflowClock } from "./internal/Clock.ts";
 import { makeStorage } from "./internal/ObjectStorage.ts";
 
 const POLL_MS = 50;
@@ -45,22 +45,6 @@ const invoke = (
   if (typeof run !== "function") return Effect.die(new Error(`Unknown object method '${method}'`));
   return run(...args);
 };
-
-// Callback deadlines and tokens must agree with the first run on replay.
-const workflowClock = (clock: Clock.Clock): Clock.Clock => ({
-  currentTimeMillis: Effect.promise(() => DBOS.now()),
-  currentTimeNanos: Effect.promise(() => DBOS.now()).pipe(
-    Effect.map((ms) => BigInt(ms) * 1_000_000n),
-  ),
-  currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
-  currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
-  monotonicTimeNanos: clock.monotonicTimeNanos,
-  monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
-  sleep: (duration) =>
-    Duration.isFinite(duration)
-      ? Effect.promise(() => DBOS.sleep(Duration.toMillis(duration)))
-      : Effect.never,
-});
 
 const runObject = Effect.fn(function* (
   object: DurableObject,

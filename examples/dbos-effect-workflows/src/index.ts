@@ -6,10 +6,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Approval, Order, OrderLive } from "./workflows.ts";
 
-const Live = OrderLive.pipe(
-  Layer.provideMerge(DBOS.layerDurableObjectEngine()),
-  Layer.provide(DBOS.layerObjectHost("Orders")),
-);
+const Engine =
+  process.env.ENGINE === "durable-object"
+    ? DBOS.Workflows.layerDurableObjectEngine().pipe(Layer.provide(DBOS.layerObjectHost("Orders")))
+    : DBOS.Workflows.NativeEngine;
+const Live = OrderLive.pipe(Layer.provideMerge(Engine));
 
 const main = Effect.gen(function* () {
   const orders = yield* Workflows.RunWorkflow(Order);
@@ -18,10 +19,17 @@ const main = Effect.gen(function* () {
 
   yield* DBOS.launch(
     { name: "orders", systemDatabaseUrl: yield* Config.Redacted("DATABASE_URL") },
-    { applicationVersion: "orders-v1" },
+    {
+      applicationVersion: "orders-v1",
+      executorID: "orders-1",
+      workflowCompletionTimeoutMS: 500,
+      logLevel: "error",
+    },
   );
 
-  const run = yield* orders.start({ id });
+  const previous = orders.get(yield* Order.executionId({ id }));
+  const run =
+    (yield* previous.status)._tag === "NotStarted" ? yield* orders.start({ id }) : previous;
   if (by) {
     yield* run.signal(Approval, by);
     yield* Console.log(yield* run.result);

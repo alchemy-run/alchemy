@@ -50,7 +50,12 @@ interface Host {
  * DBOS registers workflows process-wide and dispatches them by application
  * version. Route requests to the new process while the old one drains its work.
  */
-export const makeHost = (name: string, file: string, fixture: string): Host => {
+export const makeHost = (
+  name: string,
+  file: string,
+  fixture: string,
+  env: Record<string, string> = {},
+): Host => {
   const options = { providers: Docker.providers() };
   const { test, beforeAll, afterAll } = Test.make(options);
   const stack = Core.scratchStack(options, name, file);
@@ -70,7 +75,7 @@ export const makeHost = (name: string, file: string, fixture: string): Host => {
     const connection = yield* database;
     const scope = yield* servers;
     const child = yield* ChildProcess.make("bun", [path.join(import.meta.dirname, fixture)], {
-      env: { DATABASE_URL: connection, APP_VERSION: String(version) },
+      env: { ...env, DATABASE_URL: connection, APP_VERSION: String(version) },
       extendEnv: true,
       stderr: "inherit",
       forceKillAfter: "10 seconds",

@@ -1,4 +1,5 @@
 import * as DBOS from "@alchemy.run/dbos";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { app } from "../../Workflows/conformance/app.ts";
@@ -32,13 +33,27 @@ const JournalLive = Layer.effect(
   }),
 );
 
-const Live = WorkflowsLive.pipe(
-  Layer.provideMerge(Layer.merge(DBOS.layerDurableObjectEngine(), JournalLive)),
-);
-
 serve(() =>
   Effect.gen(function* () {
-    const services = yield* Layer.build(Live);
+    // A native step cannot start another workflow directly. Register Log
+    // here, then use a producer to keep its writes outside the replay log.
+    yield* Log;
+    const engine =
+      process.env.WORKFLOW_ENGINE === "native"
+        ? DBOS.Workflows.NativeEngine
+        : DBOS.Workflows.layerDurableObjectEngine();
+    const journal = JournalLive.pipe(
+      Layer.provide(DBOS.layerRemoteObjectHost("App")),
+      Layer.provide(
+        DBOS.Client.layer({
+          name: "alchemy-test",
+          systemDatabaseUrl: yield* Config.Redacted("DATABASE_URL"),
+        }),
+      ),
+    );
+    const services = yield* Layer.build(
+      WorkflowsLive.pipe(Layer.provideMerge(Layer.merge(engine, journal))),
+    );
     const { fetch } = yield* Effect.provideContext(app, services);
     return fetch;
   }),

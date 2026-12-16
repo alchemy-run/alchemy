@@ -1,7 +1,7 @@
 import * as DBOS from "@alchemy.run/dbos";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
-import { queueName } from "./src/contracts.ts";
+import { queueName, Report } from "./src/contracts.ts";
 
 export default Alchemy.Stack(
   "DBOSOrders",
@@ -15,7 +15,7 @@ export default Alchemy.Stack(
     });
     const schedule = yield* DBOS.Schedule("DailyReport", {
       application,
-      workflowName: "Report",
+      workflowName: Report._tag,
       schedule: "0 6 * * *",
       cronTimezone: "America/Sao_Paulo",
       queueName: orders.queueName,

@@ -1,4 +1,4 @@
-import { layerDurableObjectEngine } from "@alchemy.run/dbos/WorkflowEngine";
+import { layerDurableObjectEngine } from "@alchemy.run/dbos/Workflows";
 import { ObjectHost } from "alchemy/Workers/ObjectHost";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Duration from "effect/Duration";

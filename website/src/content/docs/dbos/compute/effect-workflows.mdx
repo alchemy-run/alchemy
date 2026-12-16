@@ -1,9 +1,9 @@
 ---
 title: Effect Workflows
-description: Run Effect workflows on DBOS Durable Objects. Keep a journal in Postgres, sleep durably, and resume from a signal sent by another process.
+description: Use the same Effect workflow on native DBOS steps or Durable Objects. Sleep, signal, interrupt and recover a run on Postgres.
 ---
 
-Each workflow execution gets one [DBOS Durable Object](/dbos). Its journal in Postgres holds the results of activities, timers and signals. A worker can pick up the run after another worker stops.
+Define the workflow with `effect/workflow` and implement it with `alchemy/Workflows`. The engine Layer determines how DBOS stores steps, timers and signals in Postgres. Both engines use the same handler and `RunWorkflow` client.
 
 ## Define a workflow
 
@@ -43,9 +43,9 @@ export const OrderLive = Workflows.layer(
 
 On replay, the handler starts at the top and a recorded activity returns its stored result. If a worker stops after an external write but before the result is recorded, that write can repeat. Use the order ID and step name as an idempotency key at the destination.
 
-## Run it on the Durable Object engine
+## Run it on DBOS
 
-Provide the engine to the handler and keep it available to callers with `Layer.provideMerge`. The object host registers the workflow's class before the application launches DBOS.
+The [native engine](/dbos/compute/native-workflows) registers each workflow by name with the DBOS SDK. Each activity attempt becomes a DBOS step. The Effect execution ID is the DBOS workflow ID. Use `Layer.provideMerge` to keep the engine available to callers.
 
 ```typescript title="src/index.ts"
 import * as DBOS from "@alchemy.run/dbos";
@@ -56,11 +56,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Order, OrderLive } from "./workflows.ts";
 
+const Live = OrderLive.pipe(Layer.provideMerge(DBOS.Workflows.NativeEngine));
+```
+
+For one [Durable Object](/dbos) per execution, change the Layer. The object stores the journal and schedules its own wake-ups. This is the engine used by [Domain sagas](/domain/dbos).
+
+```typescript
 const Live = OrderLive.pipe(
-  Layer.provideMerge(DBOS.layerDurableObjectEngine()),
+  Layer.provideMerge(DBOS.Workflows.layerDurableObjectEngine()),
   Layer.provide(DBOS.layerObjectHost("Orders")),
 );
 ```
+
+Both engines must finish registering their handlers before `DBOS.launch`. Choose one engine for the lifetime of a run. Switching the Layer starts new runs on the new engine and leaves existing histories on the original one.
 
 ## Start a run
 
@@ -95,13 +103,12 @@ The status is `NotStarted`, `Running`, `Completed`, `Failed`, `Interrupted` or `
 
 ## Sleep durably
 
-Inside the handler, use `DurableClock` from `effect/workflow`. Set `inMemoryThreshold` to zero to persist even a short wait.
+Inside the handler, use `DurableClock` from `effect/workflow`. Both engines default to persisting even short waits. The native engine uses a timed DBOS receive so an interrupt can wake a sleeping run and run its compensations.
 
 ```typescript
 yield* DurableClock.sleep({
   name: "cool-off",
   duration: "2 seconds",
-  inMemoryThreshold: 0,
 });
 ```
 
@@ -121,7 +128,7 @@ export const Approval = DurableDeferred.make("approval", { success: Schema.Strin
 const by = yield* DurableDeferred.await(Approval);
 ```
 
-Another process can approve the order by its execution ID.
+A caller can approve the order by its execution ID. A signal sent before the wait is retained. The first value wins.
 
 ```typescript
 yield* orders.get(executionId).signal(Approval, "sam");
@@ -141,7 +148,7 @@ yield* Activity.make({ name: "reserve", execute: reserve(id) }).pipe(
 
 ## Use bindings in a step
 
-Resolve an object's namespace while the Layer builds, then call the object inside an activity. Here `Receipt` is a [Durable Object class](/dbos#declare-a-counter) whose `record` method stores the approver under a fixed key.
+Resolve the binding while the Layer builds, then use it inside an activity. Here `Receipt` is a [Durable Object class](/dbos#declare-a-counter) whose `record` method stores the approver under a fixed key.
 
 ```typescript
 export const OrderLive = Workflows.layer(
@@ -157,6 +164,19 @@ export const OrderLive = Workflows.layer(
       return `Order ${id} approved by ${by}`;
     });
   }),
+);
+```
+
+On the Durable Object engine, provide the local object host. DBOS forbids a native step from starting a child workflow directly. To call a Durable Object inside a native activity, use a [producer connection](/dbos/compute/native-workflows) for the binding. A worker must host the object under the same name.
+
+```typescript
+const Receipts = DBOS.layerRemoteObjectHost("Receipts").pipe(
+  Layer.provide(DBOS.Client.layer(application)),
+);
+
+const Live = OrderLive.pipe(
+  Layer.provide(Receipts),
+  Layer.provideMerge(DBOS.Workflows.NativeEngine),
 );
 ```
 
