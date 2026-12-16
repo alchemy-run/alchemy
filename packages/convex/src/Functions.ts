@@ -128,9 +128,9 @@ export type FunctionsProps = FunctionsTarget &
 type PushOptions = {
   /**
    * Environment variables for the deployment. New and changed values are set
-   * before the push, because `auth.config.ts` may read them. A name removed
-   * here is deleted after the push succeeds. A variable set by hand and never
-   * listed is left alone.
+   * before the push, because `auth.config.ts` may read them. After a successful
+   * push, Alchemy deletes dropped variables only if their values still match
+   * what it set. It leaves unlisted variables set by hand alone.
    */
   env?: Record<string, string | Redacted.Redacted<string>>;
   /**
@@ -330,8 +330,9 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * through `env`, read it in the handler.
  *
  * New and changed values are set before the push, because `auth.config.ts`
- * may read them. A name you remove is deleted after the push succeeds, so one
- * deploy can stop reading a variable and drop it. If Convex refuses the push, Alchemy restores the
+ * may read them. Alchemy deletes dropped names after a successful push.
+ * If you edit a value in the dashboard before dropping it, Alchemy warns,
+ * keeps your edit and stops managing the name. If Convex refuses the push, Alchemy restores the
  * previous values only where the deployment still holds the values Alchemy wrote.
  * The check and the restore are separate requests. Avoid concurrent deploys to the same target.
  *
@@ -1107,8 +1108,15 @@ export const FunctionsProvider = () =>
                 // Observe the deployment, never `output`: someone may have changed a value.
                 const observed = yield* on(readEnv());
                 let plan = planEnvSync(observed, desired, managed);
-                if (first) after = plan.after;
-                if (after.length) yield* checkedRemovals(after, observed, expected, salt);
+                // Prior edits hand a dropped name back to its owner. An edit
+                // between pushes conflicts with this deployment.
+                if (first) {
+                  after = yield* checkedRemovals(plan.after, observed, expected, salt, (message) =>
+                    Effect.logWarning(message),
+                  );
+                } else if (after.length) {
+                  yield* checkedRemovals(after, observed, expected, salt);
+                }
                 if (!first && plan.before.length > 0) {
                   return yield* new ConcurrentPush({
                     message: "Environment variables changed between pushes. Deploy again.",

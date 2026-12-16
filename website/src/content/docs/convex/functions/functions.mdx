@@ -192,7 +192,9 @@ Both styles track changes to deployment variables and support `memo: false` to a
 
 Only folder projects support `withPushStrategy`. A strategy can generate files that the backend imports, so Alchemy waits until the strategy calls `push` to build the code. Each push builds again. By default Alchemy watches non-ignored files under `rootDir`, the configured functions directory, the nearest lockfile and the strategy’s `inputKey`.
 
-With an explicit list of functions, every imported file must exist when Alchemy plans the deployment. Generate those files before running Alchemy.
+In the strategy, call `yield* push` directly. Each push must finish before the next one starts. Wrapping `push` in `Effect.timeout` runs it in a separate fiber, which Alchemy rejects. You can still put a timeout on your strategy’s own work, such as generating a manifest.
+
+With an explicit list of functions, every imported file must exist when Alchemy plans the deployment. Generate those files before running Alchemy. Run Alchemy from the same directory locally and in CI to avoid a push caused only by different paths in the bundle.
 
 In a folder project, passing a `memo` object selects file tracking. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
 

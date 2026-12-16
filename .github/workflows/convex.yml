@@ -1,0 +1,36 @@
+name: Convex
+
+on:
+  pull_request:
+    paths:
+      - "packages/convex/**"
+      - "packages/integration-tests/test/Convex/**"
+      - ".github/workflows/convex.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: convex-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self-hosted:
+    name: Test Convex deployments in Docker
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout distilled
+        run: git submodule update --init --depth=1 --checkout -- submodules/distilled
+
+      - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
+        with:
+          cache: true
+          install: true
+          require-lockfile: true
+
+      - name: Run the self-hosted suites
+        run: pnpm test:integration test/Convex/Functions.selfhosted.test.ts test/Convex/FunctionsFromModules.selfhosted.test.ts --retry 0

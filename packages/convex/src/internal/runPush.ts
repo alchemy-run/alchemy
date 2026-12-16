@@ -19,7 +19,11 @@ export const runPush = <R, R2>(
     let failure: Cause.Cause<ProviderError> | undefined;
     const push = Effect.gen(function* () {
       if (closed || (yield* Effect.fiberId) !== owner)
-        failure ??= Cause.fail(invalid("Run push directly in the push strategy."));
+        failure ??= Cause.fail(
+          invalid(
+            "Yield push directly in the strategy. Effect.timeout and parallel calls run it in another fiber.",
+          ),
+        );
       if (failure) return yield* Effect.failCause(failure);
       const exit = yield* Effect.exit(commit(!committed).pipe(Effect.provideContext(services)));
       if (Exit.isFailure(exit)) {

@@ -374,9 +374,9 @@ test.provider(
       const backend = yield* makeBackend;
       const rootDir = yield* scratchApp("edited-removal");
       yield* startBackend(stack, "edited", backend);
-      const deploy = (value: string) =>
-        stack.deploy(app("edited", backend, { rootDir, env: { MODE: value } }));
-      yield* deploy("ours");
+      yield* stack.deploy(
+        app("edited", backend, { rootDir, env: { MODE: "ours", OLD: "remove" } }),
+      );
       const strategy: Convex.PushStrategy = {
         inputKey: () => Effect.succeed("edit"),
         run: (push) =>
@@ -388,14 +388,23 @@ test.provider(
             yield* push;
           }),
       };
-      for (const attempt of [strategy, undefined]) {
-        const failed = yield* stack
-          .deploy(app("edited", backend, { rootDir, strategy: attempt }))
-          .pipe(Effect.flip);
-        expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
-        expect((yield* variables(backend)).MODE).toBe("edited");
-      }
-      yield* deploy("edited");
+      const failed = yield* stack
+        .deploy(app("edited", backend, { rootDir, strategy }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+      expect(yield* variables(backend)).toMatchObject({ MODE: "edited", OLD: "remove" });
+
+      const retry = app("edited", backend, { rootDir });
+      yield* stack.deploy(retry);
+      const current = yield* variables(backend);
+      expect(current.MODE).toBe("edited");
+      expect(current).not.toHaveProperty("OLD");
+      expect((yield* stack.plan(retry)).resources.Functions).toMatchObject({ action: "noop" });
+      const refused = yield* stack
+        .deploy(app("edited", backend, { rootDir, env: { MODE: "ours" } }))
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ _tag: "VariablesOwnedBySomeoneElse", names: ["MODE"] });
+      expect((yield* variables(backend)).MODE).toBe("edited");
       yield* stack.destroy();
     }),
   options,
