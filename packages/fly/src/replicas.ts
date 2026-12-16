@@ -926,7 +926,15 @@ export const ownedReplicas = (
 ) =>
   listed.filter((machine) => {
     const metadata = machine.config?.metadata ?? {};
-    if (!Object.entries(input.metadata).every(([key, value]) => metadata[key] === value))
+    // A Machine taken over from other tooling has no ownership metadata until its first update.
+    const adopted =
+      !isAlchemyOwnedMetadata(metadata) &&
+      machine.id !== undefined &&
+      input.machineIds?.includes(machine.id) === true;
+    if (
+      !adopted &&
+      !Object.entries(input.metadata).every(([key, value]) => metadata[key] === value)
+    )
       return false;
     if (metadata[alchemyMetadataKeys.instance] !== undefined) {
       return (
