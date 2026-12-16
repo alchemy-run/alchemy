@@ -87,6 +87,17 @@ export const storeCases: Record<string, (storeOf: StoreOf) => Effect.Effect<void
       // An expression nobody named, composed where it is asked.
       const sentByPremium = Ontology.and(Transfer, Ontology.some(SentBy, PremiumCustomer));
       expect(yield* store.members(sentByPremium)).toEqual([transfer("t-1")]);
+      // And asked of one individual.
+      expect(yield* store.has(sentByPremium, transfer("t-1"))).toBe(true);
+      expect(yield* store.has(sentByPremium, transfer("t-2"))).toBe(false);
+      // Every value, and a count of them.
+      expect(
+        yield* store.members(Ontology.and(Transfer, Ontology.only(SentBy, PremiumCustomer))),
+      ).toEqual([transfer("t-1")]);
+      expect(yield* store.members(Ontology.and(Transfer, Ontology.min(SentBy, 1)))).toEqual([
+        transfer("t-1"),
+      ]);
+      expect(yield* store.members(Ontology.and(Transfer, Ontology.max(SentBy, 0)))).toEqual([]);
     }).pipe(Effect.provide(storeOf(Bank))),
 
   "the subject of a property is of its domain, and its value of its range": (storeOf) =>
