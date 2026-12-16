@@ -72,6 +72,7 @@ import {
   isDurableObjectLike,
   normalizeTransferredFrom,
 } from "./DurableObject.ts";
+import { isFederatedCredential } from "./FederatedCredential.ts";
 import { isRateLimit } from "./RateLimit.ts";
 import { isSecretKey } from "./SecretKey.ts";
 import { isVersionMetadata } from "./VersionMetadata.ts";
@@ -636,6 +637,8 @@ const toBinding = (
       name: bindingName,
       dataset: binding.dataset,
     };
+  } else if (isFederatedCredential(binding)) {
+    return { ...binding.toWorkerBinding(), name: bindingName };
   } else if (isRateLimit(binding)) {
     return {
       type: "ratelimit",
