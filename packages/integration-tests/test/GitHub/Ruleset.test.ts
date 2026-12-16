@@ -2,6 +2,7 @@ import * as GitHub from "@alchemy.run/github";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Repos from "@distilled.cloud/github/repos";
+import * as Users from "@distilled.cloud/github/users";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
@@ -63,7 +64,11 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const repo = fixtureNames[0]!;
-      const deploy = (props: Omit<GitHub.RulesetProps, "owner" | "repository">) =>
+      const { id: userId } = yield* gh(Users.getAuthenticated({}));
+      const deploy = (
+        props: Omit<GitHub.RulesetProps, "owner" | "repository">,
+        options?: { force?: boolean },
+      ) =>
         stack.deploy(
           Effect.gen(function* () {
             const fixture = yield* repository(repo);
@@ -73,12 +78,16 @@ test.provider(
               ...props,
             }).pipe(destroy());
           }),
+          options,
         );
 
       const created = yield* deploy({
         name: "main protection",
         conditions: { include: ["refs/heads/main"] },
-        bypassActors: [{ actorType: "RepositoryRole", actorId: 5 }],
+        bypassActors: [
+          { actorType: "RepositoryRole", actorId: 5 },
+          { actorType: "User", actorId: userId },
+        ],
         nonFastForward: true,
         deletion: true,
         update: true,
@@ -131,6 +140,7 @@ test.provider(
       });
       expect(fetched?.bypass_actors).toEqual([
         { actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "always" },
+        { actor_type: "User", actor_id: userId, bypass_mode: "always" },
       ]);
       expect(created.createdAt).toBe(fetched?.created_at);
 
@@ -165,6 +175,47 @@ test.provider(
         min_entries_to_merge_wait_minutes: 5,
         check_response_timeout_minutes: 60,
       });
+
+      // GitHub returns defaults the request leaves out (required_reviewers,
+      // dismissal_restriction, do_not_enforce_on_create), and drift ignores
+      // them; a non-default value set outside the stack is still drift.
+      yield* gh(
+        Repos.updateRepoRuleset({
+          owner,
+          repo,
+          ruleset_id: created.rulesetId,
+          rules: (afterRelax?.rules ?? []).map((rule) =>
+            rule.type === "required_status_checks"
+              ? {
+                  type: rule.type,
+                  parameters: {
+                    required_status_checks: [{ context: "ci/test" }],
+                    strict_required_status_checks_policy: false,
+                    do_not_enforce_on_create: true,
+                  },
+                }
+              : rule,
+          ),
+        }),
+      );
+      yield* deploy(
+        {
+          name: "main protection",
+          conditions: { include: ["refs/heads/main"] },
+          bypassActors: [{ actorType: "RepositoryRole", actorId: 5 }],
+          nonFastForward: true,
+          deletion: true,
+          update: true,
+          pullRequest: {},
+          requiredStatusChecks: { checks: [{ context: "ci/test" }] },
+          mergeQueue: {},
+        },
+        { force: true },
+      );
+      const afterForce = yield* getRuleset(repo, created.rulesetId);
+      expect(
+        afterForce?.rules?.find((rule) => rule.type === "required_status_checks")?.parameters,
+      ).toMatchObject({ do_not_enforce_on_create: false });
 
       const updated = yield* deploy({
         name: "updated main protection",

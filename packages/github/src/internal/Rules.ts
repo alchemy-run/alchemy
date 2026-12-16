@@ -8,10 +8,10 @@ export interface RulesetBypassActor {
   /**
    * The type of actor that can bypass the ruleset.
    */
-  actorType: "RepositoryRole" | "Team" | "Integration" | "OrganizationAdmin";
+  actorType: "RepositoryRole" | "Team" | "Integration" | "OrganizationAdmin" | "User";
 
   /**
-   * The ID of the actor (role ID, team ID, or integration ID).
+   * The ID of the actor (role ID, team ID, integration ID, or user ID).
    * RepositoryRole IDs are 2 for write, 4 for maintain, and 5 for admin.
    */
   actorId?: number;
@@ -319,6 +319,35 @@ export const bypassActorsOf = (actors: RulesetBypassActor[] | undefined) =>
   }));
 
 /**
+ * Rule parameters GitHub returns even at their defaults, which `rulesOf`
+ * doesn't always send. Both sides of the drift comparison drop them when they
+ * hold the default, so a ruleset that matches its props isn't written again,
+ * while any other value still counts as drift.
+ */
+const returnedDefaults: Record<string, Record<string, unknown>> = {
+  pull_request: {
+    allowed_merge_methods: ["merge", "squash", "rebase"],
+    require_extra_approval_for_unattributed_changes: true,
+    required_reviewers: [],
+    dismissal_restriction: { enabled: false, allowed_actors: [] },
+  },
+  required_status_checks: { do_not_enforce_on_create: false },
+};
+
+const withoutReturnedDefaults = (rule: { type: string; parameters?: object }) => {
+  const defaults = returnedDefaults[rule.type];
+  if (defaults === undefined || rule.parameters === undefined) return rule;
+  return {
+    ...rule,
+    parameters: Object.fromEntries(
+      Object.entries(rule.parameters).filter(
+        ([key, value]) => !(key in defaults && deepEqual(value, defaults[key])),
+      ),
+    ),
+  };
+};
+
+/**
  * Whether the observed ruleset differs from the desired request body.
  */
 export const rulesetDrifted = (
@@ -329,7 +358,7 @@ export const rulesetDrifted = (
     enforcement: string;
     bypass_actors: unknown[];
     conditions: unknown;
-    rules: unknown[];
+    rules: Array<{ type: string; parameters?: object }>;
   },
 ) =>
   !deepEqual(
@@ -339,9 +368,9 @@ export const rulesetDrifted = (
       enforcement: observed.enforcement,
       bypass_actors: observed.bypass_actors ?? [],
       conditions: observed.conditions,
-      rules: observed.rules ?? [],
+      rules: (observed.rules ?? []).map(withoutReturnedDefaults),
     },
-    desired,
+    { ...desired, rules: desired.rules.map(withoutReturnedDefaults) },
   );
 
 /**
