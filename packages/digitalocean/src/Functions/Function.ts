@@ -1,7 +1,7 @@
 import * as Fn from "@distilled.cloud/digitalocean/Functions";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import * as TempRoot from "alchemy/Bundle/TempRoot";
-import { isResolved, stripExportEffects } from "alchemy/Diff";
+import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -258,8 +258,7 @@ export const FunctionProvider = () =>
       const observed = yield* observe(namespace, output.name);
       return Option.isSome(observed) ? { ...output, version: observed.value.version } : undefined;
     }),
-    diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
-      const news = stripExportEffects(desired);
+    diff: Effect.fn(function* ({ id, olds, news, output }) {
       if (!isResolved(news) || output === undefined) return undefined;
       const name = news.name ?? output.name ?? (yield* physicalName(id));
       const newNs = yield* namespaceOf(news.namespace);
