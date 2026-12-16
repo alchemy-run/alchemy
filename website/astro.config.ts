@@ -461,6 +461,7 @@ export default defineConfig({
                 { label: "Doppler", link: "/environments/doppler" },
                 { label: "Infisical", link: "/environments/infisical" },
                 { label: "1Password", link: "/environments/1password" },
+                { label: "Proton Pass", link: "/environments/proton-pass" },
                 {
                   label: "Local development",
                   link: "/environments/local-development",
@@ -2521,6 +2522,7 @@ export default defineConfig({
               items: [
                 { label: "Cloning & pushing", link: "/git/clone-and-push" },
                 { label: "Repositories", link: "/git/repositories" },
+                { label: "Garbage collection", link: "/git/garbage-collection" },
                 { label: "Pull requests", link: "/git/pull-requests" },
                 {
                   label: "GitHub API compatibility",

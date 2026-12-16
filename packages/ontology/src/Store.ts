@@ -37,8 +37,49 @@ export class StoreError extends Data.TaggedError("StoreError")<{
  */
 export class NotListable extends Schema.TaggedError<NotListable>()("NotListable", {}) {}
 
+/** One write to a store: a pair stated or taken back, or an individual said to be of a class or not. */
+export type Change =
+  | {
+      readonly _tag: "Assert";
+      readonly property: NamedProperty<string, any, any>;
+      readonly subject: unknown;
+      readonly value: unknown;
+    }
+  | {
+      readonly _tag: "Retract";
+      readonly property: NamedProperty<string, any, any>;
+      readonly subject: unknown;
+      /** Left out, every pair of the subject is taken back. */
+      readonly value?: unknown;
+    }
+  | {
+      readonly _tag: "Declare";
+      readonly class: NamedClass<string, any>;
+      readonly individual: unknown;
+    }
+  | {
+      readonly _tag: "Undeclare";
+      readonly class: NamedClass<string, any>;
+      readonly individual: unknown;
+    };
+
 /** An ontology's facts, and the answers its expressions have over them. */
 export interface Store {
+  /**
+   * Make many writes, with the outcome of making them one after another in
+   * the order given. A store sends them together where its database can
+   * take them so: a SQL store writes each table's rows in one statement,
+   * inside one transaction.
+   *
+   * **Example:** An account's opening, as one write
+   * ```typescript
+   * yield* store.apply([
+   *   { _tag: "Assert", property: HeldBy, subject: accountId, value: customerId },
+   *   { _tag: "Assert", property: Balance, subject: accountId, value: 0 },
+   * ]);
+   * ```
+   */
+  readonly apply: (changes: ReadonlyArray<Change>) => Effect.Effect<void, StoreError>;
   /**
    * State a pair of a property. For a functional property it replaces the
    * subject's value; otherwise it adds one.
@@ -88,12 +129,47 @@ export interface Store {
 }
 
 /**
+ * Make each write on its own, in order: how a store with no way to send
+ * them together applies many.
+ *
+ * @internal
+ */
+export const oneByOne = (
+  store: Pick<Store, "assert" | "retract" | "declare" | "undeclare">,
+  changes: ReadonlyArray<Change>,
+): Effect.Effect<void, StoreError> =>
+  Effect.forEach(
+    changes,
+    (change) => {
+      switch (change._tag) {
+        case "Assert":
+          return store.assert(change.property, change.subject, change.value);
+        case "Retract":
+          return store.retract(change.property, change.subject, change.value);
+        case "Declare":
+          return store.declare(change.class, change.individual);
+        case "Undeclare":
+          return store.undeclare(change.class, change.individual);
+      }
+    },
+    { discard: true },
+  );
+
+/**
  * A store that reads every term it is handed through `termOf`, so a class
  * declared from a term is the term.
  *
  * @internal
  */
-export const ofTerms = (store: Store): Store => ({
+export const ofTerms = (store: Omit<Store, "apply"> & Partial<Pick<Store, "apply">>): Store => ({
+  apply: (changes) => {
+    const terms = changes.map((change): Change =>
+      change._tag === "Assert" || change._tag === "Retract"
+        ? { ...change, property: termOf(change.property) }
+        : { ...change, class: termOf(change.class) },
+    );
+    return store.apply !== undefined ? store.apply(terms) : oneByOne(store, terms);
+  },
   assert: (property, subject, value) => store.assert(termOf(property), subject, value),
   retract: (property, subject, value) => store.retract(termOf(property), subject, value),
   declare: (cls, individual) => store.declare(termOf(cls), individual),
