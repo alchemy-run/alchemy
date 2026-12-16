@@ -95,82 +95,6 @@ test.provider(
   { tags: ["provider:planetscale", "provider:planetscale:postgres", "live"] },
 );
 
-test.provider(
-  "diff tracks branch deletionProtection",
-  () =>
-    Effect.gen(function* () {
-      const provider = yield* Provider.findProvider(Planetscale.PostgresBranch);
-      const props = (deletionProtection?: boolean): Planetscale.PostgresBranchProps => ({
-        database: "database",
-        parentBranch: "main",
-        ...(deletionProtection !== undefined ? { deletionProtection } : {}),
-      });
-
-      const unchanged = yield* provider.diff!({
-        id: "Branch",
-        fqn: "Branch",
-        instanceId: "instance",
-        olds: props(true),
-        news: props(true),
-        oldBindings: [],
-        newBindings: [],
-        output: branchOutput({ deletionProtection: true }),
-      });
-      expect(unchanged).toEqual({
-        action: "noop",
-        stables: ["organization", "database", "name"],
-      });
-
-      const toggled = yield* provider.diff!({
-        id: "Branch",
-        fqn: "Branch",
-        instanceId: "instance",
-        olds: props(true),
-        news: props(false),
-        oldBindings: [],
-        newBindings: [],
-        output: branchOutput({ deletionProtection: true }),
-      });
-      expect(toggled).toEqual({
-        action: "update",
-        stables: ["organization", "database", "name"],
-      });
-
-      // Live output drifted out-of-band while props stayed `true`.
-      const drifted = yield* provider.diff!({
-        id: "Branch",
-        fqn: "Branch",
-        instanceId: "instance",
-        olds: props(true),
-        news: props(true),
-        oldBindings: [],
-        newBindings: [],
-        output: branchOutput({ deletionProtection: false }),
-      });
-      expect(drifted).toEqual({
-        action: "update",
-        stables: ["organization", "database", "name"],
-      });
-
-      // Omitting `deletionProtection` leaves live protection untouched.
-      const omitted = yield* provider.diff!({
-        id: "Branch",
-        fqn: "Branch",
-        instanceId: "instance",
-        olds: props(),
-        news: props(),
-        oldBindings: [],
-        newBindings: [],
-        output: branchOutput({ deletionProtection: true }),
-      });
-      expect(omitted).toEqual({
-        action: "noop",
-        stables: ["organization", "database", "name"],
-      });
-    }),
-  { tags: ["provider:planetscale", "provider:planetscale:postgres", "live"] },
-);
-
 describe.skipIf(!process.env.PLANETSCALE_TEST)(
   "Branch",
   { tags: ["provider:planetscale", "live"] },
@@ -496,7 +420,7 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           const branchName = "protected-branch";
           const { organization } = yield* yield* Planetscale.Credentials;
 
-          const program = (deletionProtection: boolean) =>
+          const program = (deletionProtection: boolean | undefined, parentBranch = "main") =>
             Effect.gen(function* () {
               const database = yield* Planetscale.PostgresDatabase("BranchProtectDatabase", {
                 name: dbName,
@@ -505,8 +429,8 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
               const branch = yield* Planetscale.PostgresBranch("BranchProtectBranch", {
                 name: branchName,
                 database,
-                parentBranch: "main",
-                deletionProtection,
+                parentBranch,
+                ...(deletionProtection !== undefined ? { deletionProtection } : {}),
               });
               return { database, branch };
             });
@@ -530,6 +454,26 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
 
             const noopPlan = yield* stack.plan(program(true));
             expect(noopPlan.resources.BranchProtectBranch).toMatchObject({ action: "noop" });
+
+            // Omitting the prop leaves live protection alone.
+            const omittedPlan = yield* stack.plan(program(undefined));
+            expect(omittedPlan.resources.BranchProtectBranch).toMatchObject({ action: "noop" });
+
+            // Toggling protection is an in-place update, not a replacement.
+            const togglePlan = yield* stack.plan(program(false));
+            expect(togglePlan.resources.BranchProtectBranch).toMatchObject({ action: "update" });
+
+            // A replacement would delete the protected branch, so the plan
+            // refuses it, even when the same deploy turns protection off.
+            for (const deletionProtection of [true, false]) {
+              const refused = yield* Effect.exit(
+                stack.plan(program(deletionProtection, "some-other-parent")),
+              );
+              expect(Exit.isFailure(refused)).toBe(true);
+              if (Exit.isFailure(refused)) {
+                expect(Cause.pretty(refused.cause)).toContain("DeletionProtected");
+              }
+            }
 
             const exit = yield* Effect.exit(stack.destroy());
             expect(Exit.isFailure(exit)).toBe(true);
@@ -555,6 +499,24 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
               branch: branchName,
             });
             expect(liveUnprotected.deletion_protected).toBe(false);
+
+            // Protection turned back on out of band is drift: the next
+            // deploy turns it off again.
+            yield* ps.updateBranch({
+              organization,
+              database: dbName,
+              branch: branchName,
+              deletion_protected: true,
+            });
+            const driftPlan = yield* stack.plan(program(false));
+            expect(driftPlan.resources.BranchProtectBranch).toMatchObject({ action: "update" });
+            yield* deploy(false);
+            const liveConverged = yield* ps.getBranch({
+              organization,
+              database: dbName,
+              branch: branchName,
+            });
+            expect(liveConverged.deletion_protected).toBe(false);
 
             yield* stack.destroy();
 
@@ -635,7 +597,7 @@ const deleteProtectedTestBranchAndDatabase = Effect.fn(function* (
     yield* ps.getBranch({ organization, database, branch }).pipe(
       Effect.flatMap(() => Effect.fail(new BranchStillExists())),
       Effect.retry({
-        while: (e): e is BranchStillExists => e instanceof BranchStillExists,
+        while: (e) => e._tag === "BranchStillExists",
         schedule: Schedule.spaced("2 seconds"),
         times: 45,
       }),
@@ -648,7 +610,7 @@ const deleteProtectedTestBranchAndDatabase = Effect.fn(function* (
   yield* ps.getDatabase({ organization, database }).pipe(
     Effect.flatMap(() => Effect.fail(new DatabaseStillExists())),
     Effect.retry({
-      while: (e): e is DatabaseStillExists => e instanceof DatabaseStillExists,
+      while: (e) => e._tag === "DatabaseStillExists",
       schedule: Schedule.spaced("2 seconds"),
       times: 45,
     }),
