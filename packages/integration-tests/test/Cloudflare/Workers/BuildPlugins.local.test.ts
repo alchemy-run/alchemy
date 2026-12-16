@@ -365,6 +365,44 @@ test.provider(
 );
 
 test.provider(
+  "dropping a Worker's plugins stops its prebuild watcher",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-build-plugin-" });
+      const main = path.join(dir, "worker.mjs");
+      const source = (version: string) =>
+        `export default { fetch: () => new Response(${JSON.stringify(version)}) };\n`;
+      yield* fs.writeFileString(main, source("v1"));
+      const program = (plugins: boolean) =>
+        Cloudflare.Worker("DroppedPluginWorker", {
+          main,
+          build: plugins ? { input: { plugins: [buildInfo("unused")] } } : undefined,
+        });
+
+      const v1 = yield* stack.deploy(program(true));
+      expect(yield* expectBody(v1.url!, "v1")).toBe("v1");
+      // The same Worker without plugins goes back to the provider's own
+      // bundler, which picks up the next edit.
+      const v2 = yield* stack.deploy(program(false));
+      yield* fs.writeFileString(main, source("v2"));
+      expect(yield* expectBody(v2.url!, "v2")).toBe("v2");
+
+      // The prebuild watcher stopped, so its output never saw the edit.
+      yield* Effect.sleep("1500 millis");
+      const root = path.join(yield* dotAlchemyDirectory, "local", "prebuilt");
+      for (const file of yield* prebuiltFiles("DroppedPluginWorker")) {
+        if (!file.endsWith("worker.js")) continue;
+        expect(yield* fs.readFileString(path.join(root, file))).not.toContain("v2");
+      }
+      yield* stack.destroy();
+    }).pipe(Effect.scoped, logLevel),
+  { tags, timeout: 120_000 },
+);
+
+test.provider(
   "a broken rebuild keeps serving the last good bundle",
   (stack) =>
     Effect.gen(function* () {

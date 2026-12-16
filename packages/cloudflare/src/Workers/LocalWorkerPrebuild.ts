@@ -323,7 +323,12 @@ export const prepareLocalWorker: Effect.Effect<
       const props = news as WorkerProps;
       // Plan time can see unresolved props; the provider skips its diff for
       // those, and reconcile prepares again once they resolve.
-      if (!needsPrebuild(props) || !isResolved(stripEffects(props))) return news;
+      if (!isResolved(stripEffects(props))) return news;
+      if (!needsPrebuild(props)) {
+        // A Worker that no longer needs prebuilding stops its old watcher.
+        yield* release({ id, fqn, instanceId });
+        return news;
+      }
       const { stack, slot } = yield* slotOf(fqn);
       const options = workerBundleOptions({
         id,
