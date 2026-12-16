@@ -11,9 +11,9 @@ Write [Effect workflows](/dbos/compute/effect-workflows) once and run them on th
 
 ## Install
 
-Use Node.js 24 and a Postgres database where the application can create the DBOS schema.
+Use Node.js 24 and a Postgres database where the application can create the DBOS schema. The Alchemy CLI uses `@effect/platform-node` to deploy stacks from Node.js.
 
-<PackageManagers add="alchemy @alchemy.run/dbos @dbos-inc/dbos-sdk effect" />
+<PackageManagers add="alchemy @alchemy.run/dbos @dbos-inc/dbos-sdk effect @effect/platform-node" />
 
 ## Declare a counter
 

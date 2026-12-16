@@ -5983,6 +5983,9 @@ importers:
       '@dbos-inc/dbos-sdk':
         specifier: 'catalog:'
         version: 5.8.0
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
       alchemy:
         specifier: workspace:*
         version: link:../../packages/alchemy

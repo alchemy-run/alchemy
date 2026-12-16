@@ -18,6 +18,7 @@
   "dependencies": {
     "@alchemy.run/dbos": "workspace:*",
     "@dbos-inc/dbos-sdk": "catalog:",
+    "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   }

@@ -5,8 +5,10 @@ on Postgres. Manage [queues, schedules and workers](https://alchemy.run/dbos/com
 in an Alchemy stack.
 
 ```sh
-pnpm add alchemy @alchemy.run/dbos @dbos-inc/dbos-sdk effect
+pnpm add alchemy @alchemy.run/dbos @dbos-inc/dbos-sdk effect @effect/platform-node
 ```
+
+The Alchemy CLI uses `@effect/platform-node` to deploy stacks from Node.js.
 
 ## Durable Objects
 
