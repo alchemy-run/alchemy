@@ -1136,23 +1136,30 @@ test(
     yield* mustGit(work, "push", "origin", "main");
     const head = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
 
-    yield* Effect.sleep("4 seconds");
-
     // Hand-built v0 upload-pack request: one `want`, flush, `done` — the
     // shape a fresh clone sends. No capabilities, so the response is
     // `NAK` followed by the raw pack.
     const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
     const body = `${pkt(`want ${head}\n`)}0000${pkt("done\n")}`;
     const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.post(`${url}/acme/bundle-wire.git/git-upload-pack`).pipe(
-        HttpClientRequest.setHeaders({
-          authorization: `Bearer ${repo.token}`,
-          "content-type": "application/x-git-upload-pack-request",
+    // The first bundle is cut a few seconds after the first push; ask until it covers HEAD.
+    const response = yield* client
+      .execute(
+        HttpClientRequest.post(`${url}/acme/bundle-wire.git/git-upload-pack`).pipe(
+          HttpClientRequest.setHeaders({
+            authorization: `Bearer ${repo.token}`,
+            "content-type": "application/x-git-upload-pack-request",
+          }),
+          HttpClientRequest.bodyText(body),
+        ),
+      )
+      .pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("500 millis"),
+          until: (r) => r.headers["x-git-bundle"] !== undefined,
+          times: 40,
         }),
-        HttpClientRequest.bodyText(body),
-      ),
-    );
+      );
     expect(response.status).toBe(200);
     // The header is only set on the bundle path (DESIGN.md §12.2).
     expect(response.headers["x-git-bundle"]).toBeDefined();
@@ -1307,6 +1314,82 @@ test(
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
     timeout: 180_000,
+  },
+);
+
+test(
+  "clone bundles: a small push does not re-cut the bundle",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const repo = yield* createRepo(url, "acme", "bundle-policy");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", repo.remote, "work");
+    const work = path.join(tmp, "work");
+    yield* fs.writeFileString(path.join(work, "f.txt"), "hello\n");
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c1");
+    yield* mustGit(work, "push", "origin", "main");
+    const first = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+
+    const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+    const client = yield* HttpClient.HttpClient;
+    const want = (oid: string) =>
+      client
+        .execute(
+          HttpClientRequest.post(`${url}/acme/bundle-policy.git/git-upload-pack`).pipe(
+            HttpClientRequest.setHeaders({
+              authorization: `Bearer ${repo.token}`,
+              "content-type": "application/x-git-upload-pack-request",
+            }),
+            HttpClientRequest.bodyText(`${pkt(`want ${oid}\n`)}0000${pkt("done\n")}`),
+          ),
+        )
+        .pipe(
+          Effect.flatMap((response) =>
+            Effect.as(response.arrayBuffer, {
+              status: response.status,
+              bundle: response.headers["x-git-bundle"],
+            }),
+          ),
+        );
+
+    // The repository's first bundle is cut a few seconds after its first push.
+    const cut = yield* want(first).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("500 millis"),
+        until: (r) => r.bundle !== undefined,
+        times: 40,
+      }),
+    );
+    expect(cut.bundle).toBeDefined();
+
+    // One small commit is far below the re-cut threshold (DESIGN §22.17):
+    // the bundle is not cut again after the push settles, so it still names
+    // the first commit. (Before the policy every push re-cut it two seconds
+    // later, and the bundle stopped covering the first commit.)
+    yield* fs.writeFileString(path.join(work, "g.txt"), "world\n");
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c2");
+    yield* mustGit(work, "push", "origin", "main");
+    const second = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+    yield* Effect.sleep("8 seconds");
+
+    const after = yield* want(first);
+    expect(after.status).toBe(200);
+    expect(after.bundle).toBe(cut.bundle);
+
+    // Clones of the new tip are still complete, served without the bundle.
+    yield* mustGit(tmp, "clone", repo.remote, "clone");
+    const clone = path.join(tmp, "clone");
+    yield* mustGit(clone, "fsck", "--strict");
+    expect((yield* mustGit(clone, "rev-parse", "HEAD")).stdout).toBe(second);
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
   },
 );
 
