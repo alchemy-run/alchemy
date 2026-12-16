@@ -69,6 +69,10 @@ describe.skipIf(process.platform === "win32" || process.env.FAST)(
           const floci = path.join(home, ".floci", "ca.pem");
           expect(seen.execContributed?.split(delimiter)).toContain(floci);
           expect(seen.contributed?.split(delimiter)).toContain(floci);
+          // ...plus the caller's own file, which their bundle replaces in
+          // NODE_EXTRA_CA_CERTS, so a change to it is still read fresh...
+          expect(seen.execContributed?.split(delimiter)).toContain(caller);
+          expect(seen.contributed?.split(delimiter)).toContain(caller);
           // ...and the child's one bundle holds both CAs.
           expect(seen.bundle).not.toBe(caller);
           expect(seen.certificates).toContain(CALLER_CA.trim());

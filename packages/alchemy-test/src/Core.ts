@@ -408,13 +408,16 @@ if (testDev) {
   for (const services of testServices) {
     for (const [key, value] of Object.entries(services.env ?? {})) process.env[key] ??= value;
   }
-  // The CAs `alchemy dev` trusts. Local workerd ignores
-  // NODE_TLS_REJECT_UNAUTHORIZED (it's C++, not Node), so a test that reaches
-  // a provider's emulator over TLS needs the emulator's CA, exactly as in dev.
-  Object.assign(
-    process.env,
-    await Effect.runPromise(DevTrust.trustEnv().pipe(Effect.provide(PlatformServices))),
-  );
+}
+
+// The CAs `alchemy dev` trusts, for every run: a file can opt into dev mode on
+// its own (`Test.make({ dev: true })`). Local workerd ignores
+// NODE_TLS_REJECT_UNAUTHORIZED (it's C++, not Node), so a test that reaches a
+// provider's emulator over TLS needs the emulator's CA, exactly as in dev.
+for (const [key, value] of Object.entries(
+  await Effect.runPromise(DevTrust.trustEnv().pipe(Effect.provide(PlatformServices))),
+)) {
+  process.env[key] ??= value;
 }
 
 /** The test services' layers, closest wins over the stack's own. */

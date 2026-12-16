@@ -142,7 +142,7 @@ describe(
           const url = yield* RpcSpawner.useSync((spawner) => spawner.url);
           const wsUrl = yield* post(url, samplePayload(FIXTURE_TS_URL));
           expect(yield* sidecarEnv(wsUrl, [DEV_TRUST_ENV])).toEqual([files]);
-          expect(process.env[DEV_TRUST_ENV]).toBeUndefined();
+          expect(process.env[DEV_TRUST_ENV]).not.toBe(files);
         }).pipe(
           Effect.provide(
             Layer.provideMerge(

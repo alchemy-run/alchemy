@@ -29,8 +29,19 @@ export const trustEnv = Effect.fn("DevTrust.trustEnv")(function* () {
  * scope closes.
  */
 export const env = Effect.fn("DevTrust.env")(function* () {
+  const path = yield* Path.Path;
   const trust = yield* trustEnv();
-  return { ...trust, ...(yield* bundleEnv(trust[DEV_TRUST_ENV])) };
+  const bundle = yield* bundleEnv(trust[DEV_TRUST_ENV]);
+  // The bundle replaces the caller's NODE_EXTRA_CA_CERTS in the processes
+  // spawned here, so name the caller's own file in the list they read fresh:
+  // a change to it still reaches the next Worker or `Command.Dev` start.
+  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
+  const caller = yield* Effect.sync(() => process.env.NODE_EXTRA_CA_CERTS);
+  const files = [
+    ...(caller && bundle.NODE_EXTRA_CA_CERTS ? [path.resolve(caller)] : []),
+    ...(trust[DEV_TRUST_ENV] ? [trust[DEV_TRUST_ENV]] : []),
+  ].join(delimiter);
+  return { ...bundle, [DEV_TRUST_ENV]: files };
 });
 
 const writeBundle = Effect.fn("DevTrust.writeBundle")(function* (

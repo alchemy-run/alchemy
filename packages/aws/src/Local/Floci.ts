@@ -204,7 +204,8 @@ const syncCaBundle = (endpoint: string): Effect.Effect<void> =>
     // Replaced whole: other processes (workerd's config builds, bundles for
     // Node children) read this file while every health check rewrites it.
     const random = yield* Random.next;
-    const temporary = `${FLOCI_CA_PATH}.${process.pid}.${random.toString(36).slice(2)}.tmp`;
+    const pid = yield* Effect.sync(() => process.pid);
+    const temporary = `${FLOCI_CA_PATH}.${pid}.${random.toString(36).slice(2)}.tmp`;
     yield* Effect.tryPromise({
       try: async () => {
         await fs.mkdir(path.dirname(FLOCI_CA_PATH), { recursive: true });
