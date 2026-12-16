@@ -88,6 +88,7 @@ const branchAttrs = () => ({
   database: DB_NAME,
   parentBranch: "main",
   production: false,
+  deletionProtection: false,
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
   htmlUrl: `https://app.planetscale.com/${ORG}/${DB_NAME}/${BRANCH_NAME}`,
@@ -379,6 +380,52 @@ describe(
 
         expect(plan.resources.Branch!.action).toBe("update");
         expect(plan.resources.Role!.action).toBe("replace");
+      }),
+    );
+
+    // Toggling deletionProtection is an in-place branch update, so `name`
+    // stays stable and downstream roles must not be replaced.
+    test(
+      "role updates (not replaces) when its branch toggles deletionProtection",
+      Effect.gen(function* () {
+        const database = databaseAttrs({});
+
+        yield* seed({
+          Branch: stateRow(
+            "Branch",
+            "Planetscale.PostgresBranch",
+            { name: BRANCH_NAME, database, deletionProtection: false },
+            branchAttrs(),
+          ),
+          Role: stateRow(
+            "Role",
+            "Planetscale.PostgresRole",
+            {
+              name: ROLE_NAME,
+              database,
+              branch: branchAttrs(),
+              inheritedRoles: ["pg_read_all_data"],
+            },
+            roleAttrs(),
+          ),
+        });
+
+        const plan = yield* Effect.gen(function* () {
+          const branch = yield* Planetscale.PostgresBranch("Branch", {
+            name: BRANCH_NAME,
+            database: database as unknown as Planetscale.PostgresDatabase,
+            deletionProtection: true,
+          });
+          yield* Planetscale.PostgresRole("Role", {
+            name: ROLE_NAME,
+            database: database as unknown as Planetscale.PostgresDatabase,
+            branch,
+            inheritedRoles: ["pg_read_all_data"],
+          });
+        }).pipe(makePlan);
+
+        expect(plan.resources.Branch!.action).toBe("update");
+        expect(plan.resources.Role!.action).toBe("update");
       }),
     );
   },
