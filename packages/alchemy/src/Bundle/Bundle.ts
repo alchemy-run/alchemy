@@ -472,6 +472,24 @@ const frameworkSourceGlobs = (() => {
   return [`${repoRoot}/packages/*/src/**`, `${repoRoot}/submodules/**`];
 })();
 
+/**
+ * Rolldown watches only the files its own loader reads: a module whose
+ * contents a plugin's `load` hook returned (a `.sql` or `.graphql` loader)
+ * would never trigger a rebuild when edited. Watch every module's file,
+ * whoever loaded it, as Rollup does. The watcher's `exclude` still applies,
+ * so dependencies and the framework's sources stay unwatched.
+ */
+const watchLoadedFiles: rolldown.Plugin = {
+  name: "alchemy:watch-loaded-files",
+  transform: {
+    filter: { id: { exclude: [/^\0/, /[\\/]node_modules[\\/]/] } },
+    handler(_code, id) {
+      if (pathe.isAbsolute(id)) this.addWatchFile(id);
+      return null;
+    },
+  },
+};
+
 const watchResolved =
   (inputOptions: rolldown.InputOptions, extra: BundleExtraOptions | undefined) =>
   (outputOptions: rolldown.OutputOptions): Stream.Stream<BundleWatchEvent> =>
@@ -490,6 +508,7 @@ const watchResolved =
           plugins: [
             inputOptions.plugins,
             await builtInPlugins(extra),
+            watchLoadedFiles,
             // The watcher event listener does not receive the bundle output, so we grab it using a plugin.
             {
               name: "alchemy:watch-bundle",
