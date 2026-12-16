@@ -33,7 +33,6 @@ import * as Stream from "effect/Stream";
  */
 import { PACK_HEAD_CONCURRENCY, type BlobStoreError, type BlobStoreShape } from "../BlobStore.ts";
 import {
-  concatBytes,
   bytesToHex,
   encodeTypeSize,
   makeSha1,

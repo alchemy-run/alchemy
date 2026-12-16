@@ -324,7 +324,8 @@ const describeError = (error: unknown): string => {
   }
   return String(error);
 };
-const describeCause = (cause: Cause.Cause<unknown>): string => describeError(Cause.squash(cause));
+const describeCause = (cause: Cause.Cause<unknown>): string =>
+  cause.pipe(Cause.squash, describeError);
 
 /** The config keys {@link RepoMetaData} is built from. */
 const META_CONFIG_KEYS = [
@@ -4337,11 +4338,12 @@ export const GitRepoLive = GitRepo.make(
       let snapshotLastStart = 0;
       const drainSnapshots: Effect.Effect<void, never, RuntimeContext> = Effect.gen(function* () {
         while (snapshotQueued !== undefined) {
-          const wait = snapshotLastStart + HEAD_SNAPSHOT_SPACING_MS - Date.now();
+          const wait =
+            snapshotLastStart + HEAD_SNAPSHOT_SPACING_MS - (yield* Clock.currentTimeMillis);
           if (wait > 0) yield* Effect.sleep(wait);
           const batch = snapshotQueued;
           snapshotQueued = undefined;
-          snapshotLastStart = Date.now();
+          snapshotLastStart = yield* Clock.currentTimeMillis;
           yield* writeHeadSnapshotOnce;
           yield* Deferred.succeed(batch, undefined);
         }
@@ -4415,7 +4417,7 @@ export const GitRepoLive = GitRepo.make(
               count = bundle.objectCount;
             }
           }
-          const now = Date.now();
+          const now = yield* Clock.currentTimeMillis;
           if (
             cutAt > 0 &&
             lag < Math.max(BUNDLE_MIN_NEW_OBJECTS, count * BUNDLE_MIN_NEW_FRACTION)
@@ -5963,7 +5965,7 @@ export const GitRepoLive = GitRepo.make(
                     // Scheduled for later (DESIGN §22.17): another job's alarm
                     // must not run it early.
                     const due = job.detail === null ? 0 : Number(job.detail);
-                    if (due > Date.now()) {
+                    if (due > (yield* Clock.currentTimeMillis)) {
                       yield* armAlarmAt(due);
                       return false;
                     }
