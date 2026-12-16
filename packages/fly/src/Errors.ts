@@ -20,13 +20,13 @@ export class TigrisCredentialsMissing extends Data.TaggedError("Fly.TigrisCreden
  */
 export class TigrisObjectsNotDeleted extends Data.TaggedError("Fly.TigrisObjectsNotDeleted")<{
   bucketName: string;
-  refused: { key?: string; code?: string; message?: string }[];
+  refused: { Key?: string; Code?: string; Message?: string }[];
 }> {
   override get message() {
     return `Tigris refused to delete ${this.refused.length} object(s) in bucket ${this.bucketName}: ${this.refused
       .map(
-        ({ key, code, message }) =>
-          `${JSON.stringify(key ?? "")} ${code ?? "UnknownError"}${message ? `: ${message}` : ""}`,
+        ({ Key, Code, Message }) =>
+          `${JSON.stringify(Key ?? "")} ${Code ?? "UnknownError"}${Message ? `: ${Message}` : ""}`,
       )
       .join(", ")}`;
   }

@@ -200,12 +200,7 @@ const deleteKeys = (
         })
         .pipe(Effect.map(({ Errors = [] }) => Errors)),
     ).pipe(
-      Effect.map((errors) =>
-        errors
-          .flat()
-          .filter(({ Code }) => Code !== "NoSuchKey")
-          .map(({ Key, Code, Message }) => ({ key: Key, code: Code, message: Message })),
-      ),
+      Effect.map((errors) => errors.flat().filter(({ Code }) => Code !== "NoSuchKey")),
       Effect.flatMap((refused) =>
         refused.length === 0
           ? Effect.void
