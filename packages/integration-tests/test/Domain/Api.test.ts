@@ -19,6 +19,7 @@ import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -745,16 +746,28 @@ class RenameDesk extends Domain.Command("RenameDesk", {
   input: { name: Schema.String },
   events: [Renamed],
 }) {}
-/** One desk per author: the command's context says whose. */
+/** Sent by the office, which has no session: it names the author. */
+class AssignDesk extends Domain.Command("AssignDesk", {
+  input: { author: Schema.String, name: Schema.String },
+  events: [Renamed],
+}) {}
+/**
+ * One desk per author: `RenameDesk`'s context says whose. `AssignDesk` has no
+ * context, so `keyOf` reads the author as an option.
+ */
 class Desk extends Domain.Aggregate("Desk", {
   id: Schema.String,
   state: Schema.Struct({ name: Schema.String }),
   initial: { name: "" },
-  commands: [RenameDesk],
-  keyOf: Effect.fn(function* () {
-    return yield* Author;
+  commands: [RenameDesk, AssignDesk],
+  keyOf: Effect.fn(function* (command) {
+    if (Predicate.isTagged(command, "AssignDesk")) return command.author;
+    return Option.getOrThrow(yield* Effect.serviceOption(Author));
   }),
-  decide: { RenameDesk: (_, cmd) => [new Renamed({ name: cmd.name })] },
+  decide: {
+    RenameDesk: (_, cmd) => [new Renamed({ name: cmd.name })],
+    AssignDesk: (_, cmd) => [new Renamed({ name: cmd.name })],
+  },
   evolve: { Renamed: (_, e) => ({ name: e.name }) },
 }) {}
 class DeskView extends Domain.View("DeskView", {
@@ -767,7 +780,7 @@ class DeskView extends Domain.View("DeskView", {
 class Desks extends Domain.Model("Desks", { aggregates: [Desk], views: [DeskView] }) {}
 class DesksApi extends Domain.Api("DesksApi", {
   model: Desks,
-  commands: ["RenameDesk"],
+  commands: ["RenameDesk", "AssignDesk"],
   views: ["DeskView"],
 }) {}
 const DesksWorld = Desks.layer(Layer.empty).pipe(Layer.provideMerge(InMemory));
@@ -812,6 +825,38 @@ describe("Domain keyOf reading request context", { tags: ["unit", "local"] }, ()
     }).pipe(Effect.scoped, Effect.provide(DesksWorld)),
   );
 
+  it.live("a command with no context is routed by its input, beside one routed by context", () =>
+    Effect.gen(function* () {
+      const api = yield* DesksApi.clientInProcess;
+      const assigned = yield* api.AssignDesk({ author: "sam", name: "by the window" });
+      const renamed = yield* api.RenameDesk({ name: "mine" }, { headers: { "x-author": "sam" } });
+      expect([assigned.stream, renamed.stream]).toEqual(["Desk/sam", "Desk/sam"]);
+      expect(yield* api.DeskView.get("sam", { atLeast: renamed })).toEqual({ name: "mine" });
+
+      // Sent directly and scheduled, it needs no context from its sender.
+      const desks = yield* Desk;
+      const sent = yield* desks.send(new AssignDesk({ author: "kim", name: "by the door" }));
+      expect(sent.stream).toBe("Desk/kim");
+      yield* desks.schedule(new AssignDesk({ author: "lee", name: "upstairs" }), {
+        after: "10 millis",
+      });
+      const views = yield* DeskView;
+      const later = yield* views.get(Desk.ref("lee")).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("10 millis"),
+          until: Option.isSome,
+          times: 100,
+        }),
+      );
+      expect(later).toEqual(Option.some({ name: "upstairs" }));
+
+      const now = yield* DateTime.now;
+      expect(
+        Desk.predict({ name: "" }, new AssignDesk({ author: "ana", name: "hers" }), { now }),
+      ).toMatchObject({ _tag: "Accepted", envelopes: [{ id: "ana", stream: "Desk/ana" }] });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(DesksWorld, AuthorSessionLive))),
+  );
+
   it.effect("a story routes a command with what it provides", () =>
     Story.make(Desks)(
       Story.provide(Author, "sam"),
@@ -820,6 +865,8 @@ describe("Domain keyOf reading request context", { tags: ["unit", "local"] }, ()
       Story.provide(Author, "kim"),
       Story.when(new RenameDesk({ name: "hers" })),
       Story.then(Desk.ref("kim"), new Renamed({ name: "hers" })),
+      Story.when(new AssignDesk({ author: "lee", name: "his" })),
+      Story.then(Desk.ref("lee"), new Renamed({ name: "his" })),
     ),
   );
 

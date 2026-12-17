@@ -191,13 +191,14 @@ export interface Definition<
    * The id of the instance a command is for, read from the command's input.
    * Each of the aggregate's commands is routed to that one instance. It may
    * be an `Effect.fn` that reads the context its commands' middleware
-   * provides, as `decide` does, so a command for the caller's own tenant
-   * needs no tenant in its input. It may require nothing else, and it runs
-   * where the command is sent, as the sender.
+   * provides, so a command for the caller's own tenant needs no tenant in
+   * its input. It is one function for every command, so it may require only
+   * the context all of them provide: it reads what only some provide with
+   * `Effect.serviceOption`. It runs where the command is sent, as the sender.
    */
   readonly keyOf?: (
     command: InstanceOf<C[number]>,
-  ) => Id["Type"] | Effect.Effect<Id["Type"], never, Command.ContextOf<C[number]>>;
+  ) => Id["Type"] | Effect.Effect<Id["Type"], never, Command.SharedContextOf<C[number]>>;
   /**
    * Events it folds but none of its own commands records: what a
    * `Domain.Decision` records on it. `evolve` has a handler for each.
@@ -848,6 +849,7 @@ export const refClass = <A extends Any>(ref: Ref<A>): A => ref[RefClass];
  * middleware provides. A command for the caller's own tenant then names no
  * tenant in its input, so no client, CLI or tool can ask for another's. A
  * sender without the middleware, such as a policy, provides the context.
+ * `keyOf` may require only the context every command provides.
  *
  * **Example:** One instance per tenant, named by the session
  * ```typescript
@@ -1137,7 +1139,7 @@ export type Resolved<
     readonly keyOf:
       | ((
           command: InstanceOf<C[number]>,
-        ) => Id["Type"] | Effect.Effect<Id["Type"], never, Command.ContextOf<C[number]>>)
+        ) => Id["Type"] | Effect.Effect<Id["Type"], never, Command.SharedContextOf<C[number]>>)
       | undefined;
     readonly events: ReadonlyArray<EventsOf<C> | X[number]>;
   };

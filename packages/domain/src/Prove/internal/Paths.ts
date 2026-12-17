@@ -127,9 +127,13 @@ export const keyOf = (interpreter: Interpreter, definition: Definition, command:
     const read = yield* interpreter.evaluate(node, interpreter.moduleEnv(definition.module));
     // A `keyOf` written as an `Effect.fn` reads the command's request context.
     return yield* strict(
-      interpreter
-        .call(read, [command], site)
-        .pipe(Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made)))),
+      interpreter.call(read, [command], site).pipe(
+        Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made))),
+        // A `keyOf` that dies sends nothing: a command without the context it reads.
+        Effect.catchTag("Rejected", (stop): Eval<V> =>
+          Effect.fail(stop.defect ? new Value.Infeasible() : stop),
+        ),
+      ),
       site,
       "keyOf",
     );

@@ -75,6 +75,7 @@ it.effect(
         [
           ["AddSeats", "Proved"],
           ["RemoveSeats", "Violated"],
+          ["GrantSeats", "Proved"],
         ],
       ]);
 

@@ -4,6 +4,8 @@
  */
 import * as Domain from "@alchemy.run/domain";
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
@@ -48,3 +50,94 @@ class PostUnchecked extends Domain.Command("PostUnchecked", {
 // Listed first, BanCheck runs before Session provides anything: what it
 // requires is still required.
 assertType<Equals<Rpc.ExtractRequires<typeof PostUnchecked.rpc, "PostUnchecked">, Principal>>(true);
+
+class Editor extends Context.Service<Editor, string>()("Test/Editor") {}
+/** Provides the editor: only some commands have it. */
+class EditorSession extends RpcMiddleware.Service<EditorSession, { provides: Editor }>()(
+  "Test/EditorSession",
+) {}
+
+class Edit extends Domain.Command("Edit", {
+  middleware: [Session, EditorSession],
+  input: { text: Schema.String },
+  events: [Posted],
+}) {}
+class Import extends Domain.Command("Import", {
+  input: { id: Schema.String, text: Schema.String },
+  events: [Posted],
+}) {}
+
+// An aggregate's `keyOf` is one function for all its commands: it may require
+// only the context every one of them provides.
+assertType<Equals<Domain.Command.SharedContextOf<typeof Post | typeof Edit>, Principal>>(true);
+assertType<Equals<Domain.Command.SharedContextOf<typeof Post | typeof Import>, never>>(true);
+assertType<Equals<Domain.Command.SharedContextOf<typeof Edit>, Principal | Editor>>(true);
+
+const fold = { Posted: (state: {}) => state };
+
+/** Every command provides the Principal. */
+class Feed extends Domain.Aggregate("Feed", {
+  id: Schema.String,
+  state: Schema.Struct({}),
+  initial: {},
+  commands: [Post, Edit],
+  keyOf: Effect.fn(function* () {
+    return yield* Principal;
+  }),
+  decide: {
+    Post: (_, command) => [Posted.make({ text: command.text })],
+    Edit: (_, command) => [Posted.make({ text: command.text })],
+  },
+  evolve: fold,
+}) {}
+
+/** Only `Edit` provides the Editor, so `keyOf` reads it as an option. */
+class Drafts extends Domain.Aggregate("Drafts", {
+  id: Schema.String,
+  state: Schema.Struct({}),
+  initial: {},
+  commands: [Post, Edit],
+  keyOf: Effect.fn(function* () {
+    const editor = yield* Effect.serviceOption(Editor);
+    return Option.getOrElse(editor, () => "none");
+  }),
+  decide: {
+    Post: (_, command) => [Posted.make({ text: command.text })],
+    Edit: (_, command) => [Posted.make({ text: command.text })],
+  },
+  evolve: fold,
+}) {}
+
+class Unrouted extends Domain.Aggregate("Unrouted", {
+  id: Schema.String,
+  state: Schema.Struct({}),
+  initial: {},
+  commands: [Post, Edit],
+  // @ts-expect-error Post does not provide the Editor
+  keyOf: Effect.fn(function* () {
+    return yield* Editor;
+  }),
+  decide: {
+    Post: (_, command) => [Posted.make({ text: command.text })],
+    Edit: (_, command) => [Posted.make({ text: command.text })],
+  },
+  evolve: fold,
+}) {}
+
+class Sessionless extends Domain.Aggregate("Sessionless", {
+  id: Schema.String,
+  state: Schema.Struct({}),
+  initial: {},
+  commands: [Post, Import],
+  // @ts-expect-error Import has no middleware, so it provides no Principal
+  keyOf: Effect.fn(function* () {
+    return yield* Principal;
+  }),
+  decide: {
+    Post: (_, command) => [Posted.make({ text: command.text })],
+    Import: (_, command) => [Posted.make({ text: command.text })],
+  },
+  evolve: fold,
+}) {}
+
+void [Feed, Drafts, Unrouted, Sessionless];

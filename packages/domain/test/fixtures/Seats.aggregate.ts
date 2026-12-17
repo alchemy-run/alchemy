@@ -1,5 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 
@@ -31,22 +33,31 @@ export class RemoveSeats extends Domain.Command("RemoveSeats", {
   events: [SeatsRemoved],
 }) {}
 
+/** Sent by the billing system, which has no session: it names the tenant. */
+export class GrantSeats extends Domain.Command("GrantSeats", {
+  input: { tenant: Schema.String, seats: Positive },
+  events: [SeatsAdded],
+}) {}
+
 /**
- * A tenant's seats. No command names the tenant: `keyOf` reads it from the
- * command's context. `RemoveSeats` takes away seats the tenant may not have.
+ * A tenant's seats. A tenant's own commands name no tenant: `keyOf` reads it
+ * from their context, which `GrantSeats` does not have. `RemoveSeats` takes
+ * away seats the tenant may not have.
  */
 export class Seats extends Domain.Aggregate("Seats", {
   id: Schema.String,
   state: Schema.Struct({ seats: Schema.Int }),
   initial: { seats: 0 },
   invariants: { NotNegative: (tenant) => tenant.seats >= 0 },
-  commands: [AddSeats, RemoveSeats],
-  keyOf: Effect.fn(function* () {
-    return (yield* Tenant).id;
+  commands: [AddSeats, RemoveSeats, GrantSeats],
+  keyOf: Effect.fn(function* (command) {
+    if (Predicate.isTagged(command, "GrantSeats")) return command.tenant;
+    return Option.getOrThrow(yield* Effect.serviceOption(Tenant)).id;
   }),
   decide: {
     AddSeats: (_, command) => [new SeatsAdded({ seats: command.seats })],
     RemoveSeats: (_, command) => [new SeatsRemoved({ seats: command.seats })],
+    GrantSeats: (_, command) => [new SeatsAdded({ seats: command.seats })],
   },
   evolve: {
     SeatsAdded: (tenant, event) => ({ seats: tenant.seats + event.seats }),

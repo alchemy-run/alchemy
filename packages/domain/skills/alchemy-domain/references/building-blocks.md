@@ -202,6 +202,15 @@ keyOf: Effect.fn(function* () {
 }),
 ```
 
+`keyOf` may require only the context every command of the aggregate provides. Read what only some provide with `Effect.serviceOption`:
+
+```ts
+keyOf: Effect.fn(function* (command) {
+  if (Predicate.isTagged(command, "GrantSeats")) return command.tenant; // no session
+  return Option.getOrThrow(yield* Effect.serviceOption(CurrentTenant)).id;
+}),
+```
+
 More: [Sessions and middleware](https://alchemy.run/domain/sessions), [Route a command by who is asking](https://alchemy.run/domain/sessions#route-a-command-by-who-is-asking), [Sign in with better-auth](https://alchemy.run/domain/better-auth).
 
 ## View

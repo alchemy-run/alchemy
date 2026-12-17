@@ -162,6 +162,36 @@ export class Seats extends Domain.Aggregate("Seats", {
 
 The client, the CLI and the MCP tools all take `{ seats }` and nothing else, so a caller can't name another tenant. `keyOf` runs where the command is sent, as the sender: a scheduled command goes to the tenant of whoever scheduled it.
 
+`keyOf` is one function for all the aggregate's commands, so it may require only the context every one of them provides. Here the billing system grants seats with no session, and names the tenant in the input.
+
+```typescript
+// packages/domain/src/Seats/GrantSeats.command.ts
+import * as Domain from "@alchemy.run/domain";
+import * as Schema from "effect/Schema";
+import { TenantId } from "../Tenant.id.ts";
+import { SeatsAdded } from "./AddSeats.command.ts";
+
+export class GrantSeats extends Domain.Command("GrantSeats", {
+  input: { tenant: TenantId, seats: Schema.Int },
+  events: [SeatsAdded],
+}) {}
+```
+
+`yield* CurrentTenant` is now a type error in `keyOf`, because `GrantSeats` provides no tenant. Read the context as an option with `Effect.serviceOption`.
+
+```diff lang="typescript"
+// packages/domain/src/Seats/Seats.aggregate.ts
+export class Seats extends Domain.Aggregate("Seats", {
+-  commands: [AddSeats],
+-  keyOf: Effect.fn(function* () {
+-    return (yield* CurrentTenant).id;
++  commands: [AddSeats, GrantSeats],
++  keyOf: Effect.fn(function* (command) {
++    if (Predicate.isTagged(command, "GrantSeats")) return command.tenant;
++    return Option.getOrThrow(yield* Effect.serviceOption(CurrentTenant)).id;
+  }),
+```
+
 ## Sign browsers in with a cookie
 
 `sessionRoute` sets the session cookie. `HttpOnly` keeps it from scripts, and `SameSite=Strict` keeps it off requests from other sites, WebSocket upgrades included. The Worker sends `/api/session` to it.

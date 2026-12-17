@@ -23,6 +23,7 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Resource from "effect/Resource";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as ScopedCache from "effect/ScopedCache";
 import * as ScopedRef from "effect/ScopedRef";
@@ -5364,9 +5365,19 @@ export const make = (
       tag?._tag === "Host"
         ? Effect.succeed(
             lazy(() =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 const given = host.provided.get(tag.value);
-                return given ? Value.some(given) : Value.none;
+                if (given) return Value.some(given);
+                const context = tag.value as { readonly key?: unknown; readonly schema?: unknown };
+                if (typeof context.key !== "string" || !Schema.isSchema(context.schema))
+                  return Value.none;
+                // A request context is an input, as it is when yielded. The prover does
+                // not read middleware, so whether the command has it is an input too.
+                const run = host.current.run;
+                const there = run.constant(`${run.label}${context.key} is there`, "Bool");
+                return (yield* host.branch(there.text))
+                  ? Value.some(yield* host.settle(tag, site))
+                  : Value.none;
               }),
             ),
           )
