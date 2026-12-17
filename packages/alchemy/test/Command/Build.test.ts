@@ -243,17 +243,15 @@ test.provider(
       yield* stack.destroy();
 
       // A repository whose root `.gitignore` anchors `/app/generated/` to the
-      // root and ignores logs except `keep.log`, and whose app ignores a
-      // `data/` folder it cannot read.
+      // root and ignores logs, and whose app re-includes `keep.log` and
+      // ignores a `data/` folder it cannot read. The app's `!keep.log`
+      // overrides the root's `*.log`, as in git (#4525).
       const repo = yield* fs.makeTempDirectoryScoped();
       const appDir = pathe.join(repo, "app");
       yield* fs.makeDirectory(pathe.join(repo, ".git"));
-      yield* fs.writeFileString(
-        pathe.join(repo, ".gitignore"),
-        "/app/generated/\n*.log\n!keep.log\n",
-      );
+      yield* fs.writeFileString(pathe.join(repo, ".gitignore"), "/app/generated/\n*.log\n");
       yield* fs.copy(FIXTURE_DIR, appDir);
-      yield* fs.writeFileString(pathe.join(appDir, ".gitignore"), "data/\n");
+      yield* fs.writeFileString(pathe.join(appDir, ".gitignore"), "!keep.log\ndata/\n");
       const locked = pathe.join(appDir, "data", "postgres");
       yield* fs.makeDirectory(locked, { recursive: true });
       yield* Effect.acquireRelease(fs.chmod(locked, 0o000), () =>

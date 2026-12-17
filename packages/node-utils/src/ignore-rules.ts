@@ -80,30 +80,60 @@ export const noIgnoreRules = (dialect: IgnoreDialect): IgnoreRules => ({
 // gitignore
 // ---------------------------------------------------------------------------
 
-const parseGitIgnore = (lines: ReadonlyArray<string>, prefix: string): IgnoreRules => {
-  const matcher = createGitIgnore().add(lines);
-  const base = normalizeRelativePath(prefix).replace(/\/+$/, "");
-  const full = (path: string) => (base.length === 0 ? path : `${base}/${path}`);
-  // Git's rule: a path is excluded when a parent directory is, otherwise by
-  // the last rule matching the path itself. The parent walk starts below the
-  // walk root; directory-only patterns need the trailing slash.
-  const ignores = (relativePath: string, isDirectory?: boolean) => {
+/**
+ * What a gitignore file's last rule matching one path (not its parents) says:
+ * `true` excludes it, `false` re-includes it (`!`), `undefined` when no rule
+ * matches.
+ */
+type GitIgnoreMatch = (path: string, isDirectory: boolean) => boolean | undefined;
+
+/** The per-path match of each gitignore rule set, for {@link combineIgnoreRules}. */
+const gitIgnoreMatches = new WeakMap<IgnoreRules, GitIgnoreMatch>();
+
+/**
+ * Git's rule over gitignore files ordered outermost first: a path is excluded
+ * when a parent directory is, otherwise by the last rule matching the path
+ * itself, where a deeper file's rules come after an outer file's. The parent
+ * walk starts below the walk root.
+ */
+const gitIgnores =
+  (matches: ReadonlyArray<GitIgnoreMatch>) => (relativePath: string, isDirectory?: boolean) => {
     const segments = normalizeRelativePath(relativePath).split("/").filter(Boolean);
     for (let index = 0; index < segments.length; index++) {
-      const path = full(segments.slice(0, index + 1).join("/"));
+      const path = segments.slice(0, index + 1).join("/");
       const isLast = index === segments.length - 1;
-      const result = matcher.matches(isLast && !isDirectory ? path : `${path}/`);
-      if (isLast) return result.ignored;
-      if (result.ignored) return true;
+      let excluded: boolean | undefined;
+      for (let scope = matches.length - 1; scope >= 0 && excluded === undefined; scope--) {
+        excluded = matches[scope]!(path, !isLast || isDirectory === true);
+      }
+      if (isLast) return excluded === true;
+      if (excluded === true) return true;
     }
     return false;
   };
+
+const gitIgnoreRules = (matches: ReadonlyArray<GitIgnoreMatch>): IgnoreRules => {
+  const ignores = gitIgnores(matches);
   return {
     dialect: "gitignore",
     ignores,
     // Git cannot re-include anything below an excluded directory.
     prunes: (relativeDirectory) => ignores(relativeDirectory, true),
   };
+};
+
+const parseGitIgnore = (lines: ReadonlyArray<string>, prefix: string): IgnoreRules => {
+  const matcher = createGitIgnore().add(lines);
+  const base = normalizeRelativePath(prefix).replace(/\/+$/, "");
+  const full = (path: string) => (base.length === 0 ? path : `${base}/${path}`);
+  // Directory-only patterns need the trailing slash.
+  const match: GitIgnoreMatch = (path, isDirectory) => {
+    const result = matcher.matches(isDirectory ? `${full(path)}/` : full(path));
+    return result.ignored ? true : result.unignored ? false : undefined;
+  };
+  const rules = gitIgnoreRules([match]);
+  gitIgnoreMatches.set(rules, match);
+  return rules;
 };
 
 // ---------------------------------------------------------------------------
@@ -421,16 +451,32 @@ export const listFileSystemDirectory = Effect.fn(function* (root: string) {
 });
 
 /**
- * Combine rule sets, e.g. the `.gitignore` files from a working directory up
- * to the repository root (each parsed with its own `prefix`). A path is
- * excluded when any rule set excludes it.
+ * Combine rule sets, e.g. the `.gitignore` files from the repository root
+ * down to a working directory (each parsed with its own `prefix`), outermost
+ * first. Parsed gitignore files combine as git reads them: a deeper file's
+ * rules override an outer file's, so its `!` re-includes a path an outer file
+ * excludes. Otherwise a path is excluded when any rule set excludes it.
  */
 export const combineIgnoreRules = (
   dialect: IgnoreDialect,
   rules: ReadonlyArray<IgnoreRules>,
-): IgnoreRules => ({
-  dialect,
-  ignores: (relativePath, isDirectory) =>
-    rules.some((rule) => rule.ignores(relativePath, isDirectory)),
-  prunes: (relativeDirectory) => rules.some((rule) => rule.prunes(relativeDirectory)),
-});
+): IgnoreRules => {
+  const matches = rules.map((rule) => gitIgnoreMatches.get(rule));
+  if (dialect === "gitignore" && matches.every((match) => match !== undefined)) {
+    const combined = gitIgnoreRules(matches);
+    gitIgnoreMatches.set(combined, (path, isDirectory) => {
+      for (let scope = matches.length - 1; scope >= 0; scope--) {
+        const excluded = matches[scope]!(path, isDirectory);
+        if (excluded !== undefined) return excluded;
+      }
+      return undefined;
+    });
+    return combined;
+  }
+  return {
+    dialect,
+    ignores: (relativePath, isDirectory) =>
+      rules.some((rule) => rule.ignores(relativePath, isDirectory)),
+    prunes: (relativeDirectory) => rules.some((rule) => rule.prunes(relativeDirectory)),
+  };
+};
