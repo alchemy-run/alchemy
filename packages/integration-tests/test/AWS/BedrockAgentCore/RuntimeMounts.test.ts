@@ -50,8 +50,10 @@ test.provider.skipIf(!!process.env.FAST)(
                 : response.response.pipe(Stream.decodeText(), Stream.mkString),
             ),
             Effect.map((text) => JSON.parse(text) as Record<string, string | null>),
+            // A failed mount is answered within its 30 second timeout: say why.
+            Effect.tapError((error) => Effect.logError("invoke failed", error)),
             // A new session starts a microVM, and a role's new policy takes a moment.
-            Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 24 }),
+            Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 6 }),
           );
 
       const first = yield* deploy("first");

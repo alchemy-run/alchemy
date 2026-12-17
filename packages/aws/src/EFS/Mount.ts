@@ -220,22 +220,26 @@ export const MountLive = Layer.effect(
                 Resource: [fileSystemArn, target.accessPointArn],
               },
               {
-                // VPC mode needs the client actions; PUBLIC mode also needs a
-                // mount session and the endpoint's client actions.
                 Effect: "Allow" as const,
-                Action: [
-                  ...actions,
-                  "elasticfilesystem:CreateMountSession",
-                  ...actions.map((action) =>
-                    action.replace("elasticfilesystem:", "elasticfilesystem-endpoint:"),
-                  ),
-                ],
+                Action: actions,
                 Resource: [fileSystemArn],
                 Condition: {
                   StringEquals: {
                     "elasticfilesystem:AccessPointArn": target.accessPointArn,
                   },
                 },
+              },
+              {
+                // PUBLIC mode mounts through EFS's regional endpoint: a mount
+                // session, then the endpoint's own client actions.
+                Effect: "Allow" as const,
+                Action: [
+                  "elasticfilesystem:CreateMountSession",
+                  ...actions.map((action) =>
+                    action.replace("elasticfilesystem:", "elasticfilesystem-endpoint:"),
+                  ),
+                ],
+                Resource: [fileSystemArn],
               },
             ],
             filesystemConfigurations: [

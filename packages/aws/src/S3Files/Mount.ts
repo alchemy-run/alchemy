@@ -90,19 +90,22 @@ export const MountLive = Layer.succeed(
       yield* host.bind`Allow(${host}, AWS.S3Files.Mount(${target}))`({
         policyStatements: [
           {
-            // VPC mode needs the client actions; PUBLIC mode also needs a
-            // mount session and the endpoint's client actions.
             Effect: "Allow" as const,
-            Action: [
-              ...actions,
-              "s3files:GetAccessPoint",
-              "s3files:CreateMountSession",
-              ...actions.map((action) => action.replace("s3files:", "s3files-endpoint:")),
-            ],
+            Action: [...actions, "s3files:GetAccessPoint"],
             Resource: [fileSystemArn, target.accessPointArn],
             Condition: {
               StringEquals: { "s3files:AccessPointArn": target.accessPointArn },
             },
+          },
+          {
+            // PUBLIC mode mounts through the regional endpoint: a mount
+            // session, then the endpoint's own client actions.
+            Effect: "Allow" as const,
+            Action: [
+              "s3files:CreateMountSession",
+              ...actions.map((action) => action.replace("s3files:", "s3files-endpoint:")),
+            ],
+            Resource: [fileSystemArn],
           },
         ],
         filesystemConfigurations: [

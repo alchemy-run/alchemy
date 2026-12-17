@@ -11,13 +11,13 @@ import * as Option from "effect/Option";
 /** A file system that outlives every session and every version. */
 export const Durable = Effect.gen(function* () {
   const fileSystem = yield* EFS.FileSystem("MountsFiles", {});
-  // The program runs as root: the access point writes as root too.
+  // Every operation runs as the access point's user, whoever the program is.
   return yield* EFS.AccessPoint("MountsRoot", {
     fileSystemId: fileSystem.fileSystemId,
-    posixUser: { uid: 0, gid: 0 },
+    posixUser: { uid: 1000, gid: 1000 },
     rootDirectory: {
       path: "/sessions",
-      creationInfo: { ownerUid: 0, ownerGid: 0, permissions: "755" },
+      creationInfo: { ownerUid: 1000, ownerGid: 1000, permissions: "755" },
     },
   });
 });

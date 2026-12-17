@@ -72,9 +72,10 @@ export const AgentCoreWorkspaces = (options: WorkspacesOptions = {}): Layer.Laye
  * Every session mounts the same file system and works in a directory of
  * its own, `<path>/<key>`. Nothing stops a command from reading another
  * session's directory, so keep one tenant's sessions on one file system.
- * The access point's POSIX user owns every file: give it the uid and gid
- * the program runs as (`0` in an image that runs as root). EFS bills for
- * the storage used.
+ * Every file operation through the access point runs as its POSIX user,
+ * whoever the program runs as, so give it a user of its own (`1000`):
+ * root on EFS needs `ClientRootAccess`, which the mount doesn't grant.
+ * EFS bills for the storage used.
  *
  * **Example:** Workspaces that outlive deploys
  * ```typescript
@@ -88,10 +89,10 @@ export const AgentCoreWorkspaces = (options: WorkspacesOptions = {}): Layer.Laye
  *   const fileSystem = yield* AWS.EFS.FileSystem("Workspaces", {});
  *   return yield* AWS.EFS.AccessPoint("Root", {
  *     fileSystemId: fileSystem.fileSystemId,
- *     posixUser: { uid: 0, gid: 0 },
+ *     posixUser: { uid: 1000, gid: 1000 },
  *     rootDirectory: {
  *       path: "/workspaces",
- *       creationInfo: { ownerUid: 0, ownerGid: 0, permissions: "755" },
+ *       creationInfo: { ownerUid: 1000, ownerGid: 1000, permissions: "755" },
  *     },
  *   });
  * });

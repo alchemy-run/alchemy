@@ -287,10 +287,10 @@ import * as Layer from "effect/Layer";
 +  const fileSystem = yield* AWS.EFS.FileSystem("Workspaces", {});
 +  return yield* AWS.EFS.AccessPoint("Root", {
 +    fileSystemId: fileSystem.fileSystemId,
-+    posixUser: { uid: 0, gid: 0 },
++    posixUser: { uid: 1000, gid: 1000 },
 +    rootDirectory: {
 +      path: "/workspaces",
-+      creationInfo: { ownerUid: 0, ownerGid: 0, permissions: "755" },
++      creationInfo: { ownerUid: 1000, ownerGid: 1000, permissions: "755" },
 +    },
 +  });
 +});
@@ -299,7 +299,7 @@ import * as Layer from "effect/Layer";
 +          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root))),
 ```
 
-The runtime mounts the access point through EFS's regional endpoint, so it needs no VPC; that network mode is in Preview. Every session's microVM mounts the same file system and works in a directory of its own, so keep one tenant's sessions on one file system. The access point's user owns every file, so give it the uid the program runs as.
+The runtime mounts the access point through EFS's regional endpoint, so it needs no VPC; that network mode is in Preview. Every session's microVM mounts the same file system and works in a directory of its own, so keep one tenant's sessions on one file system. Every file operation through the access point runs as its user, whoever the program runs as, so give it one that isn't root: root needs a grant the mount doesn't give.
 
 `AIAWS.S3FilesWorkspaces` does the same on Amazon S3 Files, whose files are also objects in a bucket. `AIAWS.BucketWorkspaces` mounts a folder of an S3 bucket in each session, which only that session sees, but a bucket can't rename a file or edit one in place, so git and package managers fail on it: use it for what a session produces.
 

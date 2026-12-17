@@ -15,16 +15,17 @@ import { GitterLive, PusherLive, PushLive, pushing } from "../pushing.ts";
 /**
  * Where each session's files live: a directory of its own on EFS, which
  * outlives every microVM and every deploy. The runtime mounts it through
- * EFS's regional endpoint, so it needs no VPC. The program runs as root.
+ * EFS's regional endpoint, so it needs no VPC. Every file operation runs as
+ * the access point's user, so root (which needs another grant) is never used.
  */
 const Root = Effect.gen(function* () {
   const fileSystem = yield* AWS.EFS.FileSystem("ClaudeRuntimeWorkspaces", {});
   return yield* AWS.EFS.AccessPoint("ClaudeRuntimeRoot", {
     fileSystemId: fileSystem.fileSystemId,
-    posixUser: { uid: 0, gid: 0 },
+    posixUser: { uid: 1000, gid: 1000 },
     rootDirectory: {
       path: "/workspaces",
-      creationInfo: { ownerUid: 0, ownerGid: 0, permissions: "755" },
+      creationInfo: { ownerUid: 1000, ownerGid: 1000, permissions: "755" },
     },
   });
 });

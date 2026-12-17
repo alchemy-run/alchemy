@@ -77,8 +77,8 @@ const failed = (operation: string) => (cause: { readonly message: string }) =>
  *   const fileSystem = yield* AWS.EFS.FileSystem("Workspaces", {});
  *   return yield* AWS.EFS.AccessPoint("Root", {
  *     fileSystemId: fileSystem.fileSystemId,
- *     posixUser: { uid: 0, gid: 0 },
- *     rootDirectory: { path: "/workspaces", creationInfo: { ownerUid: 0, ownerGid: 0, permissions: "755" } },
+ *     posixUser: { uid: 1000, gid: 1000 },
+ *     rootDirectory: { path: "/workspaces", creationInfo: { ownerUid: 1000, ownerGid: 1000, permissions: "755" } },
  *   });
  * });
  *
