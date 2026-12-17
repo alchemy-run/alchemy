@@ -4,7 +4,7 @@ import * as iam from "@distilled.cloud/aws/iam";
 import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import type { Region } from "@distilled.cloud/aws/Region";
 import { Unowned, Unresolved, UnresolvedIdentity } from "alchemy/AdoptPolicy";
-import { deepEqual, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
+import { deepEqual, havePropsChanged, isResolved, stripExportEffects } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -1228,12 +1228,7 @@ export const WebFunctionProvider = () =>
       return {
         stables: ["functionArn", "functionName", "roleName"],
         diff: Effect.fn(function* ({ id, olds, news: desired, output, oldBindings, newBindings }) {
-          // Effect-native runtime exports remain unevaluated during
-          // planning; the bundle hash below represents them.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? ({ ...desired, exports: stripEffects(desired.exports) } as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           yield* checkWebFunctionProps(id, news);
           // Creating, or adopted without prior props: reconcile converges.

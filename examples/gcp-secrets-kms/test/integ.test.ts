@@ -36,7 +36,10 @@ describe("gcp-secrets-kms", () => {
       // The secret is created empty on purpose — the value is an operator
       // step. Add the version the service will read.
       yield* secretmanager
-        .addVersionProjectsSecrets({ payload: { data: btoa(API_KEY) }, parent: outputs.secretName })
+        .addVersionProjectsSecrets({
+          payload: { data: Redacted.make(btoa(API_KEY)) },
+          parent: outputs.secretName,
+        })
         .pipe(Effect.orDie, Effect.provide(GcpHttp));
       return outputs;
     }),

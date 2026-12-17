@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
 import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -50,7 +51,7 @@ test.provider(
             region,
             description: "frontend tls a",
             certificate: CERT_A_PEM,
-            privateKey: KEY_A_PEM,
+            privateKey: Redacted.make(KEY_A_PEM),
           });
         }),
       );
@@ -107,7 +108,7 @@ test.provider(
             region,
             description: "frontend tls b",
             certificate: CERT_B_PEM,
-            privateKey: KEY_B_PEM,
+            privateKey: Redacted.make(KEY_B_PEM),
           });
         }),
       );

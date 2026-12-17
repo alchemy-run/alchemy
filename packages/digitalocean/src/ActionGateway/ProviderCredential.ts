@@ -156,9 +156,9 @@ export const ProviderCredentialProvider = () =>
           provider: news.provider,
           kind: kindOf(news),
           display_name: name,
-          api_key: reveal(news.apiKey),
+          api_key: news.apiKey,
           client_id: news.oauthClient?.clientId,
-          client_secret: reveal(news.oauthClient?.clientSecret),
+          client_secret: news.oauthClient?.clientSecret,
           redirect_url: news.oauthClient?.redirectUrl,
           base_url: news.baseUrl,
           reusable_by_team: news.shared,
@@ -181,10 +181,10 @@ export const ProviderCredentialProvider = () =>
       const updated = yield* DO.updateProviderCredentials({
         id: current.id ?? output!.credentialId,
         display_name: rename ? name : undefined,
-        api_key: rotateKey ? apiKey : undefined,
+        api_key: rotateKey ? news.apiKey : undefined,
         client_id:
           rotateSecret || (rebase && news.oauthClient) ? news.oauthClient?.clientId : undefined,
-        client_secret: rotateSecret ? clientSecret : undefined,
+        client_secret: rotateSecret ? news.oauthClient?.clientSecret : undefined,
         base_url: rebase ? news.baseUrl : undefined,
         reusable_by_team: share ? true : undefined,
       });

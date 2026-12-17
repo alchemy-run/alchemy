@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -27,7 +27,7 @@ const propagationSchedule = Schedule.min([
 ]);
 
 const getToken = (accountId: string, id: string) =>
-  aisearch.readToken({ accountId, id }).pipe(
+  aiSearch.getToken({ accountId, id }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: propagationSchedule,
@@ -135,7 +135,7 @@ test.provider(
       // props is a planner no-op, so change a mutable prop to force
       // reconcile — it must observe the token as missing and recreate it
       // instead of failing on a 404.
-      yield* aisearch.deleteToken({ accountId, id: initial.token.id }).pipe(
+      yield* aiSearch.deleteToken({ accountId, id: initial.token.id }).pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
           schedule: propagationSchedule,
@@ -222,8 +222,8 @@ test.provider(
 
       expect(deployed.instance.tokenId).toEqual(deployed.token.id);
 
-      const live = yield* aisearch
-        .readInstance({ accountId, id: deployed.instance.instanceId })
+      const live = yield* aiSearch
+        .getInstance({ accountId, id: deployed.instance.instanceId })
         .pipe(
           Effect.retry({
             while: (e) =>

@@ -1,12 +1,13 @@
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { sameName } from "./Common.ts";
-import { entityLifecycle, reveal } from "./Entity.ts";
+import { entityLifecycle } from "./Entity.ts";
 
 export interface CacheProps {
   /** Resource group of the API Management service. Changing it replaces the cache. */
@@ -139,7 +140,7 @@ export const CacheProvider = () =>
       // GET masks the connection string; compare it to the last deploy.
       inSync: (news, observed, olds) =>
         olds !== undefined &&
-        reveal(olds.connectionString) === reveal(news.connectionString) &&
+        sameValue(olds.connectionString, news.connectionString) &&
         sameName(observed.properties?.useFromLocation, news.useFromLocation ?? "default") &&
         (news.description === undefined || observed.properties?.description === news.description) &&
         (news.resourceId === undefined ||

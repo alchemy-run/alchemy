@@ -363,6 +363,23 @@ const mutableNetwork = (network: SandboxNetwork | sandboxes.SandboxNetworkConfig
 const plain = (value: string | Redacted.Redacted<string> | undefined) =>
   Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
+/** An egress proxy as E2B takes it, with the password `Redacted`. */
+const egressProxyConfig = (proxy: SandboxEgressProxy): sandboxes.SandboxEgressProxyConfig => ({
+  ...proxy,
+  password:
+    proxy.password === undefined || Redacted.isRedacted(proxy.password)
+      ? proxy.password
+      : Redacted.make(proxy.password),
+});
+
+/** Egress rules as E2B takes them on create. */
+const networkConfig = (network: SandboxNetwork): sandboxes.SandboxNetworkConfig => {
+  const { egressProxy, ...rest } = denyUnlisted(network);
+  return egressProxy === undefined
+    ? rest
+    : { ...rest, egressProxy: egressProxyConfig(egressProxy) };
+};
+
 /** An egress proxy without its password, which E2B never returns. */
 const proxyIdentity = (
   proxy: SandboxEgressProxy | sandboxes.SandboxEgressProxyConfig | null | undefined,
@@ -460,7 +477,7 @@ export const SandboxProvider = () =>
               autoResume: { enabled: autoResume },
               metadata: { ...news.metadata, ...(yield* ownershipMetadata(id)) },
               ...(news.env === undefined ? {} : { envVars: news.env }),
-              ...(news.network === undefined ? {} : { network: denyUnlisted(news.network) }),
+              ...(news.network === undefined ? {} : { network: networkConfig(news.network) }),
               ...(mounts.length === 0
                 ? {}
                 : {
@@ -512,7 +529,7 @@ export const SandboxProvider = () =>
               // out is cleared.
               ...(news.network?.egressProxy === undefined
                 ? {}
-                : { egressProxy: news.network.egressProxy }),
+                : { egressProxy: egressProxyConfig(news.network.egressProxy) }),
               ...(desiredNetwork.dnsServers === undefined
                 ? {}
                 : { dnsServers: desiredNetwork.dnsServers }),

@@ -5,6 +5,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -46,7 +47,7 @@ export interface ScriptProps {
    * script. Set either `content` or `scriptUrl`.
    * @default unset
    */
-  content?: string;
+  content?: Redacted.Redacted<string>;
   /**
    * URL of a blob holding the script. Set either `content` or `scriptUrl`.
    * @default unset
@@ -56,7 +57,7 @@ export interface ScriptProps {
    * SAS token granting read access to `scriptUrl`.
    * @default unset
    */
-  scriptUrlSasToken?: string;
+  scriptUrlSasToken?: Redacted.Redacted<string>;
   /**
    * Changing this value re-runs the script.
    * @default a SHA-256 hash of `content` (or `scriptUrl`), so edits re-run it
@@ -131,10 +132,12 @@ export interface Script extends Resource<
  * const schema = yield* Azure.Kusto.Script("schema", {
  *   cluster: cluster.clusterName,
  *   database: db.databaseName,
- *   content: [
- *     ".create-merge table Events (Timestamp: datetime, Name: string)",
- *     ".create-or-alter table Events ingestion json mapping 'EventsMapping' '[{\"column\":\"Timestamp\",\"path\":\"$.ts\"},{\"column\":\"Name\",\"path\":\"$.name\"}]'",
- *   ].join("\n"),
+ *   content: Redacted.make(
+ *     [
+ *       ".create-merge table Events (Timestamp: datetime, Name: string)",
+ *       ".create-or-alter table Events ingestion json mapping 'EventsMapping' '[{\"column\":\"Timestamp\",\"path\":\"$.ts\"},{\"column\":\"Name\",\"path\":\"$.name\"}]'",
+ *     ].join("\n"),
+ *   ),
  * });
  * ```
  *
@@ -232,7 +235,11 @@ export const ScriptProvider = () =>
       const { resourceGroup, cluster, database } = news;
       const name = news.name ?? output?.scriptName ?? (yield* createKustoChildName(id));
       const forceUpdateTag =
-        news.forceUpdateTag ?? (yield* contentTag(news.content ?? news.scriptUrl ?? ""));
+        news.forceUpdateTag ??
+        // The tag hashes the script text.
+        (yield* contentTag(
+          news.content !== undefined ? Redacted.value(news.content) : (news.scriptUrl ?? ""),
+        ));
       const continueOnErrors = news.continueOnErrors ?? false;
       const get = getScript(subscriptionId, resourceGroup, cluster, database, name);
 

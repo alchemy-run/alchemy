@@ -140,7 +140,10 @@ const variableUpsert = Query.fn(
     serviceId: string;
     name: string;
     value: string;
-  }) => Railway.variableUpsert({ input: { ...input, skipDeploys: true } }),
+  }) =>
+    Railway.variableUpsert({
+      input: { ...input, value: Redacted.make(input.value), skipDeploys: true },
+    }),
 );
 
 /**
@@ -1099,7 +1102,13 @@ export const MySQLProvider = () =>
 
       if (current === undefined) {
         const created = yield* serviceCreate({
-          input: { projectId, environmentId, name, source: { image: sourceImage }, variables },
+          input: {
+            projectId,
+            environmentId,
+            name,
+            source: { image: sourceImage },
+            variables: Redacted.make(variables),
+          },
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }

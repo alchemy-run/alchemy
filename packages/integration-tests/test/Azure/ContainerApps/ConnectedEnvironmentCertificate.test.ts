@@ -101,7 +101,7 @@ test.provider(
           connectedEnvironmentName: MISSING_ENVIRONMENT,
           certificateName: "probe",
           location: "eastus",
-          properties: { value: PFX_BASE64, password: PFX_PASSWORD },
+          properties: { value: Redacted.make(PFX_BASE64), password: Redacted.make(PFX_PASSWORD) },
         })
         .pipe(Effect.flip);
       expect(error._tag).toEqual("ResourceNotFound");

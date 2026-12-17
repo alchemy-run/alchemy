@@ -62,7 +62,7 @@ const client = {
  * Doppler answers `409 Conflict` while approval is still pending; any other
  * failure (rejected, expired) ends the flow.
  */
-const awaitApproval = (authorization: { polling_code: string | Redacted.Redacted<string> }) =>
+const awaitApproval = (authorization: { polling_code: Redacted.Redacted<string> }) =>
   authorizeCliAuth({ code: authorization.polling_code }).pipe(
     Retry.none,
     Effect.retry({
@@ -169,12 +169,12 @@ export const mintTokenFromOidc = (config: {
 }) =>
   authOidc({
     identity: config.identityId,
-    token: Redacted.value(config.jwt),
+    token: config.jwt,
   }).pipe(
     Retry.none,
     Effect.timeout(API_TIMEOUT),
     Effect.map((response): DopplerResolvedCredentials => ({
-      token: Redacted.isRedacted(response.token) ? response.token : Redacted.make(response.token),
+      token: response.token,
     })),
     Effect.mapError((cause) =>
       AuthError.make({

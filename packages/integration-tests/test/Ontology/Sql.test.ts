@@ -182,10 +182,10 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
         compile(Bank, "sqlite"),
         {
           ...executor,
-          run: (text) =>
+          run: (text, params) =>
             Effect.andThen(
               Effect.sync(() => ran.push(text)),
-              executor.run(text),
+              executor.run(text, params),
             ),
         },
         true,
@@ -215,6 +215,55 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
     }).pipe(Effect.provide(Sqlite)),
   );
 
+  it.effect("a lake takes many writes as one statement, each row after the one before", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const ran: Array<string> = [];
+      const Engine = Layer.succeed(Lake.Engine, {
+        dialect: "sqlite" as const,
+        query: (text: string) => {
+          ran.push(text);
+          return sql
+            .unsafe<Record<string, unknown>>(text)
+            .pipe(Effect.mapError((cause) => new Ontology.StoreError({ message: text, cause })));
+        },
+      });
+      yield* Effect.gen(function* () {
+        const store = yield* Bank.Store;
+        // The first read makes the table and the views.
+        yield* store.values(Balance, account("a-0"));
+        ran.length = 0;
+        yield* store.apply(
+          Array.from(
+            { length: 100 },
+            (_, i) =>
+              [
+                {
+                  _tag: "Assert",
+                  property: HeldBy,
+                  subject: account(`a-${i}`),
+                  value: customer("sam"),
+                },
+                { _tag: "Assert", property: Balance, subject: account(`a-${i}`), value: 0 },
+                { _tag: "Assert", property: Balance, subject: account(`a-${i}`), value: i },
+              ] as const,
+          ).flat(),
+        );
+        expect(ran.length).toBe(1);
+        expect((yield* store.members(Ontology.value(HeldBy, customer("sam")))).length).toBe(100);
+        // The later of an account's two balances is the one it has.
+        expect(yield* store.values(Balance, account("a-42"))).toEqual([42]);
+        // What is written next follows it.
+        yield* store.apply([
+          { _tag: "Retract", property: Balance, subject: account("a-42") },
+          { _tag: "Assert", property: Balance, subject: account("a-41"), value: -1 },
+        ]);
+        expect(yield* store.values(Balance, account("a-42"))).toEqual([]);
+        expect(yield* store.values(Balance, account("a-41"))).toEqual([-1]);
+      }).pipe(Effect.provide(Lake.EngineStore(Bank).pipe(Layer.provide(Engine))));
+    }).pipe(Effect.provide(Sqlite)),
+  );
+
   it.effect("on Postgres a statement's values are sent beside its text, which stays the same", () =>
     Effect.gen(function* () {
       const ran: Array<readonly [text: string, params: ReadonlyArray<unknown> | undefined]> = [];
@@ -227,37 +276,96 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
               [],
             ),
           transaction: (effect) => effect,
-          binds: true,
+          binds: 30_000,
         },
         false,
       );
-      const asked = Effect.fn(function* (ask: (id: string) => Effect.Effect<unknown, unknown>) {
+      const asked = Effect.fn(function* (
+        ask: (id: string) => Effect.Effect<unknown, unknown>,
+        sent: (id: string) => string = (id) => id,
+      ) {
         ran.length = 0;
         yield* ask("a-1");
         yield* ask("it's a-2");
         expect(ran[0]![0]).toBe(ran[1]![0]);
         expect(ran[0]![0]).not.toContain("a-1");
-        expect(ran.map(([, params]) => params)).toEqual([["a-1"], ["it's a-2"]]);
+        expect(ran.map(([, params]) => params)).toEqual([[sent("a-1")], [sent("it's a-2")]]);
       });
       yield* asked((id) => store.has(Overdrawn, account(id)));
       yield* asked((id) => store.values(HeldBy, account(id)));
       yield* asked((id) => store.subjects(HeldBy, customer(id)));
       yield* asked((id) => store.members(Ontology.value(HeldBy, customer(id))));
-      yield* asked((id) => store.retract(HeldBy, account(id)));
+      // A write's values are sent as an array a column, which is one value however many rows.
+      yield* asked(
+        (id) => store.retract(HeldBy, account(id)),
+        (id) => `{"${id}"}`,
+      );
       // A value is cast to its column's type, whatever a driver would send it as.
+      const upsert = `INSERT INTO "account" ("id", "balance") SELECT * FROM unnest(CAST($1 AS TEXT[]), CAST($2 AS BIGINT[])) ON CONFLICT ("id") DO UPDATE SET "balance" = excluded."balance"`;
       ran.length = 0;
       yield* store.assert(Balance, account("a-1"), -20);
-      expect(ran).toEqual([
-        [
-          `INSERT INTO "account" ("id", "balance") VALUES (CAST($1 AS TEXT), CAST($2 AS BIGINT)) ON CONFLICT ("id") DO UPDATE SET "balance" = excluded."balance"`,
-          ["a-1", "-20"],
-        ],
+      expect(ran).toEqual([[upsert, [`{"a-1"}`, `{"-20"}`]]]);
+      // Many rows are the same statement, so the database that planned it for one plans no other.
+      ran.length = 0;
+      yield* store.apply([
+        { _tag: "Assert", property: Balance, subject: account(`a "quoted" \\ one`), value: 1 },
+        { _tag: "Assert", property: Balance, subject: account("a-2"), value: 2 },
+        { _tag: "Assert", property: Balance, subject: account("a-3"), value: 3 },
       ]);
+      expect(ran).toEqual([[upsert, [`{"a \\"quoted\\" \\\\ one","a-2","a-3"}`, `{"1","2","3"}`]]]);
+      // Many subjects are read with one statement, whose text is the same for any number.
+      ran.length = 0;
+      yield* store.pairs(Balance, [account("a-1")]);
+      yield* store.pairs(Balance, [account("a-1"), account("a-2"), account("a-3")]);
+      expect(ran[0]![0]).toBe(ran[1]![0]);
+      expect(ran.map(([, params]) => params)).toEqual([[`{"a-1"}`], [`{"a-1","a-2","a-3"}`]]);
+      // Several classes are asked of an individual with one statement.
+      ran.length = 0;
+      yield* store.hasEach([Overdrawn, Ontology.toClass(Account)], account("a-1"));
+      expect(ran.length).toBe(1);
+      expect(ran[0]![1]).toEqual(["a-1"]);
       // What a class is defined by is part of its text: only what is asked about is sent.
       ran.length = 0;
       yield* store.has(Overdrawn, account("a-1"));
       expect(ran[0]![0]).toContain("< 0");
     }),
+  );
+
+  it.effect(
+    "on SQLite a read's values are sent beside its text, up to as many as a database takes",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient;
+        const executor = OntologySql.executorOf(sql, "sqlite");
+        const ran: Array<readonly [text: string, params: ReadonlyArray<unknown> | undefined]> = [];
+        const store = yield* OntologySql.make(
+          compile(Bank, "sqlite"),
+          {
+            ...executor,
+            run: (text, params) =>
+              Effect.andThen(
+                Effect.sync(() => ran.push([text, params])),
+                executor.run(text, params),
+              ),
+          },
+          true,
+        );
+        yield* store.assert(Balance, account("a-1"), -20);
+        yield* store.assert(Balance, account("it's a-2"), 5);
+        ran.length = 0;
+        expect(yield* store.values(Balance, account("a-1"))).toEqual([-20]);
+        expect(yield* store.values(Balance, account("it's a-2"))).toEqual([5]);
+        expect(yield* store.has(Overdrawn, account("a-1"))).toBe(true);
+        expect(ran[0]![0]).toBe(ran[1]![0]);
+        expect(ran.map(([, params]) => params)).toEqual([["a-1"], ["it's a-2"], ["a-1"]]);
+        // D1 and a Durable Object take a hundred values: past it they are written into the text.
+        const many = Array.from({ length: 150 }, (_, i) => account(`a-${i}`));
+        ran.length = 0;
+        expect(yield* store.pairs(Balance, many)).toEqual([[account("a-1"), -20]]);
+        expect(ran).toHaveLength(1);
+        expect(ran[0]![1]).toBeUndefined();
+        expect(ran[0]![0]).toContain("'a-149'");
+      }).pipe(Effect.provide(Sqlite)),
   );
 
   it.effect("a check SQL cannot state fails the read, and names it", () => {

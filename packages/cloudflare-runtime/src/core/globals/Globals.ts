@@ -256,7 +256,10 @@ export const GlobalsLive = Layer.effect(
                     // through, as Miniflare's interceptor does.
                     compatibilityFlags: ["connect_pass_through", "experimental"],
                     modules: outboundModules,
-                    bindings: [{ name: "CF_IMAGE", service: cfImage }],
+                    bindings: [
+                      { name: "CF_IMAGE", service: cfImage },
+                      { name: "WORKER_NAME", text: worker.name },
+                    ],
                   },
                 },
               ],

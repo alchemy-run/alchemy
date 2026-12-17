@@ -885,7 +885,10 @@ test.provider(
       yield* Lambda.updateFunctionConfiguration({
         FunctionName: fn.functionName,
         Environment: {
-          Variables: { ...deployed.Environment?.Variables, DRIFT_MARKER: "out-of-band" },
+          Variables: {
+            ...deployed.Environment?.Variables,
+            DRIFT_MARKER: Redacted.make("out-of-band"),
+          },
         },
         TracingConfig: { Mode: "Active" },
       }).pipe(
@@ -898,7 +901,7 @@ test.provider(
       yield* settled;
       yield* Lambda.updateFunctionCode({
         FunctionName: fn.functionName,
-        ZipFile: yield* zipCode("export const handler = async () => 'replaced';"),
+        ZipFile: Redacted.make(yield* zipCode("export const handler = async () => 'replaced';")),
       }).pipe(
         Effect.retry({
           while: (e) => e._tag === "ResourceConflictException",
@@ -949,7 +952,7 @@ test.provider(
 
       const config = yield* Lambda.getFunctionConfiguration({ FunctionName: fn.functionName });
       const marker = config.Environment?.Variables?.DRIFT_MARKER;
-      expect(Redacted.isRedacted(marker) ? Redacted.value(marker) : marker).toBe("declared");
+      expect(marker?.pipe(Redacted.value)).toBe("declared");
       expect(config.TracingConfig?.Mode).toBe("PassThrough");
       expect(config.CodeSha256).toBe(deployed.CodeSha256);
       const url = yield* Lambda.getFunctionUrlConfig({ FunctionName: fn.functionName });
@@ -1013,7 +1016,7 @@ test.provider(
 
       const config = yield* Lambda.getFunctionConfiguration({ FunctionName: fn.functionName });
       const marker = config.Environment?.Variables?.DRIFT_MARKER;
-      expect(Redacted.isRedacted(marker) ? Redacted.value(marker) : marker).toBe("bound");
+      expect(marker?.pipe(Redacted.value)).toBe("bound");
       const policies = yield* iam.listRolePolicies({ RoleName: fn.roleName });
       const documents = yield* Effect.all(
         policies.PolicyNames.map((PolicyName) =>
@@ -1401,7 +1404,7 @@ const assertFunctionReady = Effect.fn(function* (functionName: string, marker: s
   expect(Configuration?.State).toBe("Active");
   expect(Configuration?.LastUpdateStatus).toBe("Successful");
   const observed = Configuration?.Environment?.Variables?.READINESS_MARKER;
-  expect(Redacted.isRedacted(observed) ? Redacted.value(observed) : observed).toBe(marker);
+  expect(observed?.pipe(Redacted.value)).toBe(marker);
 
   expect(yield* invokeHttpFunction(functionName, "/readiness")).toBe(marker);
 });
@@ -1583,9 +1586,7 @@ test.provider(
       expect(fn.functionName).toBe(`${queueName.slice(-56)}-named`);
       const live = yield* Lambda.getFunction({ FunctionName: fn.functionName });
       const selfName = live.Configuration?.Environment?.Variables?.SELF_NAME;
-      expect(Redacted.isRedacted(selfName) ? Redacted.value(selfName) : selfName).toBe(
-        fn.functionName,
-      );
+      expect(selfName?.pipe(Redacted.value)).toBe(fn.functionName);
       yield* stack.destroy();
       yield* assertFunctionDeleted(fn.functionName);
       yield* assertRoleDeleted(fn.roleName);

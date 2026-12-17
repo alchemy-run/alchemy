@@ -1,4 +1,5 @@
 import * as r2 from "@distilled.cloud/cloudflare/r2";
+import * as r2Unstable from "@distilled.cloud/cloudflare/unstable/r2";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -757,7 +758,7 @@ export const ProviderLive = () =>
             ),
             Stream.map((o) => o.key),
             Stream.runForEachArray((chunk) =>
-              r2.deleteObjects({
+              r2.bulkDeleteObjects({
                 accountId,
                 bucketName,
                 jurisdiction,
@@ -796,7 +797,7 @@ export const ProviderLive = () =>
         options?: { retryMissing?: boolean },
       ) {
         const { accountId } = yield* yield* CloudflareEnvironment;
-        const fetch = r2.listBucketDomainCustoms({
+        const fetch = r2.listBucketDomainCustom({
           accountId,
           bucketName,
           jurisdiction,
@@ -908,7 +909,7 @@ export const ProviderLive = () =>
                 }
 
                 const updated = yield* r2
-                  .updateBucketDomainCustom({
+                  .editBucketDomainCustom({
                     accountId,
                     bucketName,
                     domain: domain.name,
@@ -941,7 +942,7 @@ export const ProviderLive = () =>
         options?: { retryMissing?: boolean },
       ) {
         const { accountId } = yield* yield* CloudflareEnvironment;
-        const fetch = r2.listBucketDomainManageds({
+        const fetch = r2.getBucketDomainManaged({
           accountId,
           bucketName,
           jurisdiction,
@@ -971,7 +972,7 @@ export const ProviderLive = () =>
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
           const observed = yield* r2
-            .listBucketDomainManageds({
+            .getBucketDomainManaged({
               accountId,
               bucketName,
               jurisdiction,
@@ -988,7 +989,7 @@ export const ProviderLive = () =>
           }
 
           const updated = yield* r2
-            .putBucketDomainManaged({
+            .replaceBucketDomainManaged({
               accountId,
               bucketName,
               enabled: desired,
@@ -1175,7 +1176,7 @@ export const ProviderLive = () =>
           }
 
           yield* r2
-            .putBucketLifecycle({
+            .replaceBucketLifecycle({
               accountId,
               bucketName,
               jurisdiction,
@@ -1238,7 +1239,7 @@ export const ProviderLive = () =>
           }
 
           yield* r2
-            .putBucketCors({
+            .replaceBucketCors({
               accountId,
               bucketName,
               jurisdiction,
@@ -1290,7 +1291,7 @@ export const ProviderLive = () =>
           }
 
           yield* r2
-            .putBucketLock({
+            .replaceBucketLock({
               accountId,
               bucketName,
               jurisdiction,
@@ -1316,7 +1317,7 @@ export const ProviderLive = () =>
         // is always disabled (reconcile refuses `true` up front).
         if (jurisdiction !== "default") return false;
         const { accountId } = yield* yield* CloudflareEnvironment;
-        const observed = yield* r2.getBucketLocalUploads({ accountId, bucketName }).pipe(
+        const observed = yield* r2Unstable.getBucketLocalUpload({ accountId, bucketName }).pipe(
           Effect.retry({
             while: (e) => e._tag === "NoSuchBucket",
             schedule: r2BucketEndpointConsistencySchedule,
@@ -1324,12 +1325,14 @@ export const ProviderLive = () =>
         );
         if (observed.enabled === desired) return desired;
         // The PUT response omits `enabled`; a successful PUT applied `desired`.
-        yield* r2.putBucketLocalUploads({ accountId, bucketName, enabled: desired }).pipe(
-          Effect.retry({
-            while: (e) => e._tag === "NoSuchBucket",
-            schedule: r2BucketEndpointConsistencySchedule,
-          }),
-        );
+        yield* r2Unstable
+          .replaceBucketLocalUpload({ accountId, bucketName, enabled: desired })
+          .pipe(
+            Effect.retry({
+              while: (e) => e._tag === "NoSuchBucket",
+              schedule: r2BucketEndpointConsistencySchedule,
+            }),
+          );
         return desired;
       });
 
@@ -1487,7 +1490,7 @@ export const ProviderLive = () =>
           const observedStorageClass = observed.storageClass ?? "Standard";
           if (observedStorageClass !== desiredStorageClass) {
             observed = yield* r2
-              .patchBucket({
+              .editBucket({
                 accountId: acct,
                 bucketName: name,
                 storageClass: desiredStorageClass,
@@ -1731,7 +1734,7 @@ export const ProviderLive = () =>
           );
           const configuration = yield* Effect.all(
             {
-              domains: r2.listBucketDomainCustoms(scope).pipe(
+              domains: r2.listBucketDomainCustom(scope).pipe(
                 retryMissingBucket,
                 Effect.map(({ domains }) =>
                   domains
@@ -1748,7 +1751,7 @@ export const ProviderLive = () =>
                 Effect.map(({ rules }) => (rules ?? []).map(toLifecycleRule)),
               ),
               cors: readCors,
-              publicDomain: r2.listBucketDomainManageds(scope).pipe(
+              publicDomain: r2.getBucketDomainManaged(scope).pipe(
                 retryMissingBucket,
                 Effect.map(({ enabled, domain }) => (enabled ? domain : undefined)),
               ),
@@ -1764,8 +1767,8 @@ export const ProviderLive = () =>
                   ? Effect.undefined
                   : attrs.jurisdiction !== "default"
                     ? Effect.succeed(false)
-                    : r2
-                        .getBucketLocalUploads({ accountId: acct, bucketName: attrs.bucketName })
+                    : r2Unstable
+                        .getBucketLocalUpload({ accountId: acct, bucketName: attrs.bucketName })
                         .pipe(
                           retryMissingBucket,
                           Effect.map(({ enabled }) => enabled),
@@ -1894,7 +1897,7 @@ const sameCustomDomainConfig = (
   deepEqual(observed.ciphers, desired.ciphers) &&
   observed.minTLS === desired.minTLS;
 
-type LifecycleRuleResponse = NonNullable<r2.GetBucketLifecycleResponse["rules"]>[number];
+type LifecycleRuleResponse = r2.LifecycleRule;
 
 const toLifecycleRule = (rule: LifecycleRuleResponse): Bucket.LifecycleRule => ({
   id: rule.id,
@@ -1906,7 +1909,12 @@ const toLifecycleRule = (rule: LifecycleRuleResponse): Bucket.LifecycleRule => (
   deleteObjectsTransition: rule.deleteObjectsTransition
     ? { condition: rule.deleteObjectsTransition.condition ?? undefined }
     : undefined,
-  storageClassTransitions: rule.storageClassTransitions ?? undefined,
+  // `InfrequentAccess` is the only storage class R2 documents.
+  storageClassTransitions: rule.storageClassTransitions?.flatMap((transition) =>
+    transition.storageClass === "InfrequentAccess"
+      ? [{ condition: transition.condition, storageClass: "InfrequentAccess" }]
+      : [],
+  ),
 });
 
 const normalizeLifecycleRule = (rule: BucketLifecycleRule): Bucket.LifecycleRule => ({
@@ -1922,7 +1930,7 @@ const normalizeLifecycleRule = (rule: BucketLifecycleRule): Bucket.LifecycleRule
   storageClassTransitions: rule.storageClassTransitions,
 });
 
-type CorsRuleResponse = NonNullable<r2.GetBucketCorsResponse["rules"]>[number];
+type CorsRuleResponse = r2.CorsRule;
 
 const toCorsRule = (rule: CorsRuleResponse): Bucket.CorsRule => ({
   id: rule.id ?? undefined,
@@ -1943,9 +1951,7 @@ const normalizeCorsRule = (rule: BucketCorsRule): Bucket.CorsRule => ({
   maxAgeSeconds: rule.maxAgeSeconds,
 });
 
-const toCorsPutPayload = (
-  rule: BucketCorsRule,
-): NonNullable<r2.PutBucketCorsRequest["rules"]>[number] => ({
+const toCorsPutPayload = (rule: BucketCorsRule): r2.CorsRule => ({
   id: rule.id,
   allowed: {
     methods: rule.allowedMethods,
@@ -1956,9 +1962,7 @@ const toCorsPutPayload = (
   maxAgeSeconds: rule.maxAgeSeconds,
 });
 
-const toLifecyclePutPayload = (
-  rule: BucketLifecycleRule,
-): NonNullable<r2.PutBucketLifecycleRequest["rules"]>[number] => ({
+const toLifecyclePutPayload = (rule: BucketLifecycleRule): r2.LifecycleRule => ({
   id: rule.id,
   enabled: rule.enabled ?? true,
   conditions: { prefix: rule.prefix ?? "" },
@@ -1967,7 +1971,7 @@ const toLifecyclePutPayload = (
   storageClassTransitions: rule.storageClassTransitions,
 });
 
-type LockRuleResponse = NonNullable<r2.GetBucketLockResponse["rules"]>[number];
+type LockRuleResponse = r2.BucketLockRule;
 
 const sortLockRules = (rules: Bucket.LockRule[]): Bucket.LockRule[] =>
   [...rules].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
