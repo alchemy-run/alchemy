@@ -173,13 +173,15 @@ export interface Definition<
    * and the state after: `true` while the rule holds. Where an invariant
    * says what no state may be, a transition says what no command may do. One
    * may be an `Effect.fn` that reads the context its commands' middleware
-   * provides, as `decide` does. `Prove.invariants` proves that no command
-   * can break one.
+   * provides. It is given every command's step, so it may require only the
+   * context all of them provide: it reads what only some provide with
+   * `Effect.serviceOption`. `Prove.invariants` proves that no command can
+   * break one.
    */
   readonly transitions?: {
     readonly [name: string]: (
       step: Transition<S["Type"], InstanceOf<C[number]>, InstanceOf<E>>,
-    ) => boolean | Effect.Effect<boolean, never, Command.ContextOf<C[number]>>;
+    ) => boolean | Effect.Effect<boolean, never, Command.SharedContextOf<C[number]>>;
   };
   /**
    * Every command this aggregate handles, each declaring the events it

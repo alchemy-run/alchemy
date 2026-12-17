@@ -2,6 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Optic from "effect/Optic";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Actor } from "../Actor.ts";
 import { CurrentActor } from "../CurrentActor.context.ts";
@@ -99,7 +100,9 @@ export class Account extends Domain.Aggregate("Account", {
     OnlyAnAgentChangesTheOwner: Effect.fn(function* ({ before, after }) {
       if (before._tag !== "Open" || after._tag !== "Open") return true;
       if (before.customerId === after.customerId) return true;
-      return (yield* CurrentActor)._tag === "Agent";
+      // Not every command has an actor: the ones the bank sends itself have none.
+      const actor = yield* Effect.serviceOption(CurrentActor);
+      return Option.isSome(actor) && actor.value._tag === "Agent";
     }),
   },
   commands: [

@@ -46,7 +46,7 @@ export class Account extends Domain.Aggregate("Account", {
 +  },
 ```
 
-A transition can read who sent the command, the same way `decide` does. Write it as an `Effect.fn` and yield the request context:
+A transition can read who sent the command. It is given every command's step, and the commands the bank sends itself have no actor, so it reads the request context as an option:
 
 ```diff lang="typescript" title="packages/domain/src/Account/Account.aggregate.ts"
 transitions: {
@@ -55,7 +55,8 @@ transitions: {
 +  OnlyAnAgentChangesTheOwner: Effect.fn(function* ({ before, after }) {
 +    if (before._tag !== "Open" || after._tag !== "Open") return true;
 +    if (before.customerId === after.customerId) return true;
-+    return (yield* CurrentActor)._tag === "Agent";
++    const actor = yield* Effect.serviceOption(CurrentActor);
++    return Option.isSome(actor) && actor.value._tag === "Agent";
 +  }),
 },
 ```

@@ -5374,7 +5374,10 @@ export const make = (
                 // A request context is an input, as it is when yielded. The prover does
                 // not read middleware, so whether the command has it is an input too.
                 const run = host.current.run;
-                const there = run.constant(`${run.label}${context.key} is there`, "Bool");
+                const key = `${run.label}${context.key}`;
+                // A command that has already read it has it.
+                if (run.contexts.has(key)) return Value.some(yield* host.settle(tag, site));
+                const there = run.constant(`${key} is there`, "Bool");
                 return (yield* host.branch(there.text))
                   ? Value.some(yield* host.settle(tag, site))
                   : Value.none;

@@ -167,3 +167,46 @@ class Oversharing extends Domain.Decision(Share, {
 }) {}
 
 void [Sharing, Oversharing];
+
+/** A transition is given every command's step, so it may read only what all of them provide. */
+class Reviewed extends Domain.Aggregate("Reviewed", {
+  id: Schema.String,
+  state: Schema.Struct({}),
+  initial: {},
+  transitions: {
+    SentBySomeone: Effect.fn(function* () {
+      return (yield* Principal) !== "";
+    }),
+    EditedByAnEditor: Effect.fn(function* ({ command }) {
+      return command._tag !== "Edit" || Option.isSome(yield* Effect.serviceOption(Editor));
+    }),
+  },
+  commands: [Post, Edit],
+  keyOf: () => "one",
+  decide: {
+    Post: (_, command) => [Posted.make({ text: command.text })],
+    Edit: (_, command) => [Posted.make({ text: command.text })],
+  },
+  evolve: fold,
+}) {}
+
+class Unreviewed extends Domain.Aggregate("Unreviewed", {
+  id: Schema.String,
+  state: Schema.Struct({}),
+  initial: {},
+  transitions: {
+    // @ts-expect-error Post does not provide the Editor
+    EditedByAnEditor: Effect.fn(function* () {
+      return (yield* Editor) !== "";
+    }),
+  },
+  commands: [Post, Edit],
+  keyOf: () => "one",
+  decide: {
+    Post: (_, command) => [Posted.make({ text: command.text })],
+    Edit: (_, command) => [Posted.make({ text: command.text })],
+  },
+  evolve: fold,
+}) {}
+
+void [Reviewed, Unreviewed];
