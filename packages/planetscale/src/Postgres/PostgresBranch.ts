@@ -105,6 +105,16 @@ export interface PostgresBranchAttributes extends BaseBranchAttributes {
  *   importFiles: ["./seed.sql"],
  * });
  * ```
+ *
+ * ### Deletion protection
+ * **Example:** Refuse deletes of a branch
+ * ```typescript
+ * const branch = yield* Planetscale.PostgresBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   deletionProtection: true,
+ * });
+ * ```
  */
 export type PostgresBranch = Resource<
   "Planetscale.PostgresBranch",
@@ -128,6 +138,16 @@ export interface PostgresBranchLookup {
 
 /**
  * A branch of a PlanetScale Postgres database.
+ *
+ * ### Deletion protection
+ * **Example:** Refuse deletes of a branch
+ * ```typescript
+ * const branch = yield* Planetscale.PostgresBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   deletionProtection: true,
+ * });
+ * ```
  *
  * ### Looking up an existing Postgres branch
  * `PostgresBranch.lookup` references a Postgres branch Alchemy doesn't manage (created in

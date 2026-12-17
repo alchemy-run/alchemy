@@ -4,7 +4,9 @@ import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as dns from "@distilled.cloud/cloudflare/dns";
+import * as zones from "@distilled.cloud/cloudflare/zones";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
+import type * as Plan from "alchemy/Plan";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -23,6 +25,7 @@ const NAME_C = `${testName("alchemy-dnsrecords-c")}.${zoneName}`;
 const NAME_BOUND = `${testName("alchemy-dnsrecords-bound")}.${zoneName}`;
 const NAME_FOREIGN = `${testName("alchemy-dnsrecords-foreign")}.${zoneName}`;
 const NAME_TYPED = `${testName("alchemy-dnsrecords-typed")}.${zoneName}`;
+const NAME_LOOKUP = `${testName("alchemy-dnsrecords-lookup")}.${zoneName}`;
 
 const TARGET_1 = `${testName("target-1")}.${zoneName}`;
 const TARGET_2 = `${testName("target-2")}.${zoneName}`;
@@ -56,6 +59,8 @@ const purge = (zoneId: string, name: string) =>
   listCnames(zoneId, name).pipe(
     Effect.flatMap(Effect.forEach((r) => dns.deleteRecord({ zoneId, dnsRecordId: r.id }))),
   );
+
+const actionOf = (plan: Plan.Plan, fqn: string) => plan.resources[fqn]?.action;
 
 const tags = ["provider:cloudflare", "provider:cloudflare:dns", "provider:cloudflare:zone", "live"];
 
@@ -241,6 +246,43 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* listByType(zoneId, NAME_TYPED, "A")).toHaveLength(0);
+    }),
+  { tags },
+);
+
+// `Zone.lookup` re-reads the zone on every plan, so its volatile attributes
+// (`developmentMode` counts seconds, `modifiedOn`) differ from the props
+// persisted at the last deploy while the zone id stays the same. Toggling
+// development mode moves them for real; the set must still plan a no-op,
+// and a content change must still plan an update.
+test.provider(
+  "a looked-up zone's changing attributes don't update the set",
+  (stack) =>
+    Effect.gen(function* () {
+      const zoneId = yield* resolveZoneId;
+      yield* stack.destroy();
+
+      const program = (content: string) =>
+        Cloudflare.DNS.Records("LookupSet", {
+          zone: Cloudflare.Zone.Zone.lookup({ name: zoneName }),
+          type: "CNAME",
+          content,
+          names: [NAME_LOOKUP],
+        });
+
+      const deployed = yield* stack.deploy(program(TARGET_1));
+      expect(deployed.zoneId).toEqual(zoneId);
+
+      const developmentMode = (value: "on" | "off") =>
+        zones.patchSetting({ zoneId, settingId: "development_mode", value });
+      yield* Effect.addFinalizer(() => developmentMode("off").pipe(Effect.ignore));
+      yield* developmentMode("on");
+
+      expect(actionOf(yield* stack.plan(program(TARGET_1)), "LookupSet")).toBe("noop");
+      expect(actionOf(yield* stack.plan(program(TARGET_2)), "LookupSet")).toBe("update");
+
+      yield* stack.destroy();
+      expect(yield* listCnames(zoneId, NAME_LOOKUP)).toHaveLength(0);
     }),
   { tags },
 );

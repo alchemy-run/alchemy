@@ -49,6 +49,7 @@ import type { URLEffect } from "./Worker.ts";
 import { Worker, WorkerEnvironment } from "./Worker.ts";
 import type { WorkerEntrypointBinding, WorkerEntrypointOptions } from "./WorkerEntrypoint.ts";
 import type { WorkerLoader } from "./WorkerLoader.ts";
+import { isEventHandlerMethod, type RpcMethods } from "./WorkerRuntime.ts";
 
 type DistilledWorkerBinding = Exclude<
   workers.PutScriptRequest["metadata"]["bindings"],
@@ -301,7 +302,7 @@ const isHostWorker = (target: unknown, host: Worker): boolean => {
 export interface BindWorker {
   <Shape, Req = never>(
     worker: (Worker & Rpc<Shape>) | Effect.Effect<Worker & Rpc<Shape>, never, Req>,
-  ): Effect.Effect<Shape, never, Worker | Req>;
+  ): Effect.Effect<RpcMethods<Shape>, never, Worker | Req>;
   <Shape, Req = never>(
     worker: Worker | Effect.Effect<Worker, never, Req>,
     options: WorkerEntrypointOptions & { readonly entrypoint: string },
@@ -352,7 +353,8 @@ export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
     // its own construction, and a service binding naming its own script is
     // unnecessary: workerd's `ctx.exports.<name>` is a loopback to this
     // Worker's entrypoint, so nothing is deployed for the binding.
-    return makeRpcStub<Shape>(
+    return workerRpcStub<Shape>(
+      entrypoint,
       cloudflare_workers.pipe(
         Effect.map(({ exports }) => {
           const loopback = (exports as Record<string, unknown>)[entrypoint ?? "default"];
@@ -376,5 +378,22 @@ export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
   const stubEff = WorkerEnvironment.pipe(
     Effect.map((env) => (env as Record<string, unknown>)[name]),
   );
-  return makeRpcStub<Shape>(stubEff);
+  return workerRpcStub<Shape>(entrypoint, stubEff);
 }) as BindWorker;
+
+/**
+ * A Worker's RPC stub. Bound without an `entrypoint`, its event handlers
+ * (`scheduled`, `email`, `queue`, …) handle the Worker's events and are not
+ * RPC methods, so they are hidden. With an `entrypoint`, the stub is typed by
+ * the caller's interface and every method on it stays RPC.
+ */
+const workerRpcStub = <Shape>(entrypoint: string | undefined, stubSource: unknown) => {
+  const stub = makeRpcStub<object>(stubSource);
+  if (entrypoint !== undefined) return stub as Shape;
+  return new Proxy(stub, {
+    get: (target, prop) =>
+      typeof prop === "string" && isEventHandlerMethod(prop)
+        ? undefined
+        : (target as Record<PropertyKey, unknown>)[prop],
+  }) as RpcMethods<Shape>;
+};

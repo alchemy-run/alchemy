@@ -26,13 +26,20 @@ export const AccessLive = Layer.effect(
   Access,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // An application with a login redirects to the team's
+    // `cloudflareaccess.com` page; one that admits only service tokens has no
+    // login and answers 403. Both name the application in `cf-access-aud`.
     const domainUsesAccess = yield* cachedFunction((domain: string) =>
-      // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- probe needs redirect: "manual"; the ambient Http1FetchHttpClient overrides RequestInit, so HttpClient would follow the 302
-      Effect.promise((signal) => fetch(`https://${domain}`, { redirect: "manual", signal })).pipe(
+      // `tryPromise`: a host that doesn't resolve is "no Access", not a defect.
+      Effect.tryPromise((signal) =>
+        // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- probe needs redirect: "manual"; the ambient Http1FetchHttpClient overrides RequestInit, so HttpClient would follow the 302
+        fetch(`https://${domain}`, { redirect: "manual", signal }),
+      ).pipe(
         Effect.map(
           (response) =>
-            response.status === 302 &&
-            (response.headers.get("location")?.includes("cloudflareaccess.com") ?? false),
+            response.headers.has("cf-access-aud") ||
+            (response.status === 302 &&
+              (response.headers.get("location")?.includes("cloudflareaccess.com") ?? false)),
         ),
         Effect.timeout(1000),
         Effect.orElseSucceed(() => false),
@@ -41,7 +48,7 @@ export const AccessLive = Layer.effect(
     const login = (domain: string) =>
       ChildProcess.make("cloudflared", ["access", "login", domain]).pipe(
         (command) => spawner.spawn(command),
-        Effect.flatMap((process) => Stream.runCollect(process.stdout)),
+        Effect.flatMap((process) => process.stdout.pipe(Stream.decodeText(), Stream.mkString)),
         Effect.mapError((error) =>
           AccessError.make({
             message:
@@ -51,9 +58,10 @@ export const AccessLive = Layer.effect(
           }),
         ),
         Effect.flatMap((stdout) => {
-          const matches = stdout.toString().match(/fetched your token:\n\n(.*)/m);
-          return matches && matches.length >= 2
-            ? Effect.succeed({ Cookie: `CF_Authorization=${matches[1]}` })
+          const matches = stdout.match(/fetched your token:\r?\n\r?\n(.*)/m);
+          const token = matches?.[1]?.trim();
+          return token
+            ? Effect.succeed({ Cookie: `CF_Authorization=${token}` })
             : Effect.fail(
                 AccessError.make({
                   message: "Failed to authenticate with Cloudflare Access",

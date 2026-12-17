@@ -14,8 +14,8 @@ import {
   Add,
   AddLive,
   codemodePrograms,
-  codemodeSection,
   GlobLive,
+  promptSection,
   SaveNote,
   Withdraw,
   WithdrawLive,
@@ -132,6 +132,10 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
           const conversation = yield* harness.conversationByName(name);
           yield* conversation.configure({ tools: { add: [tool === "add" ? Add : SaveNote] } });
         }),
+        instruct: Effect.fn(function* (name: string, instructions: string) {
+          const conversation = yield* harness.conversationByName(name);
+          yield* conversation.configure({ instructions });
+        }),
         addCodeMode: Effect.fn(function* (name: string) {
           const conversation = yield* harness.conversationByName(name);
           yield* conversation.configure({ tools: { add: [Programs] } });
@@ -141,10 +145,10 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
           const conversation = yield* harness.conversationByName(name);
           return (yield* conversation.agent).tools.map((tool) => tool.name).sort();
         }),
-        /** The code mode section of the system prompt the conversation was last sent. */
-        section: Effect.fn(function* (name: string) {
+        /** A section (code mode by default) of the system prompt the conversation was last sent. */
+        section: Effect.fn(function* (name: string, key = "codemode") {
           const conversation = yield* harness.conversationByName(name);
-          return codemodeSection((yield* conversation.context).messages) ?? null;
+          return promptSection((yield* conversation.context).messages, key) ?? null;
         }),
         /** The programs the model sent the `codemode` tool. */
         programs: Effect.fn(function* (name: string) {

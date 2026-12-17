@@ -3,7 +3,7 @@ import type { ContainerRuntime } from "@alchemy.run/docker/ContainerRuntime";
 import * as image from "@distilled.cloud/modal/image";
 import * as secret from "@distilled.cloud/modal/secret";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import { mountInstallLines } from "alchemy/Mount";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -327,7 +327,8 @@ export const SandboxProvider = () =>
 
       return {
         stables: ["appId", "secretName"],
-        diff: Effect.fn(function* ({ news, output, newBindings }) {
+        diff: Effect.fn(function* ({ news: desired, output, newBindings }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || !isResolved(newBindings) || output === undefined) {
             return undefined;
           }
