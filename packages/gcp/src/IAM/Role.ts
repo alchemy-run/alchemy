@@ -193,16 +193,16 @@ const toAttrs = (role: iam.Role, project: string, roleId: string): Role["Attribu
 };
 
 const getByName = (name: string) =>
-  iam.getProjectsRoles({ name }).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+  iam.getProjectsRoles({ name }).pipe(Effect.catchTag("RoleNotFound", () => Effect.undefined));
 
 // A newly granted `roles/iam.roleAdmin` binding in the same deploy can take a
 // moment to propagate before reads/creates are authorized.
-const retryForbidden = <A, E extends { readonly _tag: string }, R>(
+const retryPermissionDenied = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,
 ) =>
   effect.pipe(
     Effect.retry({
-      while: (error) => error._tag === "Forbidden",
+      while: (error) => error._tag === "RolePermissionDenied",
       times: 8,
       schedule: Schedule.spaced("3 seconds"),
     }),
@@ -299,22 +299,30 @@ export const RoleProvider = () =>
       };
 
       // Observe
-      let current = yield* retryForbidden(getByName(name));
+      let current = yield* retryPermissionDenied(getByName(name));
 
       // Ensure
       if (current === undefined) {
-        current = yield* retryForbidden(
+        current = yield* retryPermissionDenied(
           iam
             .createProjectsRoles({
               parent: `projects/${project}`,
               roleId,
               role: desiredBody,
             })
-            .pipe(Effect.catchTag("Conflict", () => getByName(name))),
+            .pipe(
+              // Lost a race: another create won, or a delete soft-deleted the id.
+              Effect.catchTags({
+                RoleAlreadyExists: () => getByName(name),
+                RoleIdReserved: () => iam.undeleteProjectsRoles({ name }),
+              }),
+            ),
         );
       } else if (current.deleted === true) {
         // Deleted role ids cannot be reused for 37 days; undelete and sync.
-        current = yield* iam.undeleteProjectsRoles({ name });
+        current = yield* iam
+          .undeleteProjectsRoles({ name })
+          .pipe(Effect.catchTag("RoleNotDeleted", () => getByName(name)));
       }
 
       if (current === undefined) {
@@ -344,12 +352,8 @@ export const RoleProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      // Deleting an already soft-deleted role fails with FAILED_PRECONDITION,
-      // so observe first to keep delete idempotent.
-      const existing = yield* getByName(output.name);
-      if (existing === undefined || existing.deleted === true) return;
       yield* iam
         .deleteProjectsRoles({ name: output.name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+        .pipe(Effect.catchTag(["RoleNotFound", "RoleAlreadyDeleted"], () => Effect.void));
     }),
   });
