@@ -36,7 +36,7 @@ export const env = Effect.fn("DevTrust.env")(function* () {
   // The bundle replaces the caller's NODE_EXTRA_CA_CERTS in the processes
   // spawned here, so name the caller's own file in the list they read fresh:
   // a change to it still reaches the next Worker or `Command.Dev` start.
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
+  // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
   const caller = yield* Effect.sync(() => process.env.NODE_EXTRA_CA_CERTS);
   const files = [
     ...(caller && bundle.NODE_EXTRA_CA_CERTS ? [path.resolve(caller)] : []),
@@ -73,7 +73,7 @@ export const nodeEnv = Effect.fn("DevTrust.nodeEnv")(function* () {
   // The process's own variables, not `Config`: they are what a child inherits
   // (a `.env` file's NODE_EXTRA_CA_CERTS never reaches it), as with the trace
   // parent and the log format.
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
+  // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
   const trust = yield* Effect.sync(() => process.env[DEV_CA_CERTS_ENV]);
   return yield* bundleEnv(trust);
 });
@@ -85,7 +85,7 @@ const bundleEnv = Effect.fn("DevTrust.bundleEnv")(function* (trust: string | und
   const contributed = yield* Effect.sync(() => trustedCertificates({ [DEV_CA_CERTS_ENV]: trust }));
   if (contributed.length === 0) return {};
   // The caller's NODE_EXTRA_CA_CERTS, as a child inherits it.
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
+  // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- reads what child processes inherit, not configuration
   const caller = yield* Effect.sync(() => process.env.NODE_EXTRA_CA_CERTS);
   const certificates = yield* Effect.sync(() =>
     trustedCertificates({ NODE_EXTRA_CA_CERTS: caller, [DEV_CA_CERTS_ENV]: trust }),

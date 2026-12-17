@@ -82,7 +82,7 @@ import {
   type WireWorkerBinding,
   type WorkerBinding,
   type WorkerSettingsBinding,
-  withoutDevOnlyBindings,
+  toUploadBindings,
 } from "./WorkerBinding.ts";
 import { createWorkerName } from "./WorkerName.ts";
 class MissingDurableObjects extends Data.TaggedError("MissingDurableObjects")<{
@@ -2975,7 +2975,7 @@ export const LiveWorkerProvider = () =>
         // service binding on the parent script (versions have no name of
         // their own).
         const metadataBindings = bindings.flatMap((b) =>
-          withoutDevOnlyBindings(b.data.bindings ?? []).map((item) =>
+          toUploadBindings(b.data.bindings ?? []).map((item) =>
             item.type === "self_url"
               ? { type: "plain_text" as const, name: item.name, text: selfUrl! }
               : item.type === "self_service"
@@ -3372,7 +3372,7 @@ export const LiveWorkerProvider = () =>
         } satisfies Worker["Attributes"]["hash"];
 
         const metadataBindings = bindings.flatMap((b) =>
-          withoutDevOnlyBindings(b.data.bindings ?? []).map((item) =>
+          toUploadBindings(b.data.bindings ?? []).map((item) =>
             item.type === "self_url"
               ? { type: "plain_text" as const, name: item.name, text: selfUrl! }
               : item.type === "self_service"
@@ -3622,7 +3622,7 @@ export const LiveWorkerProvider = () =>
         // `transferred_classes` and `renamed_classes` migrations below and
         // must be stripped from the wire-shape binding before upload.
         const metadataBindings = bindings.flatMap((b) =>
-          withoutDevOnlyBindings(b.data.bindings ?? []).map((item): WireWorkerBinding => {
+          toUploadBindings(b.data.bindings ?? []).map((item): WireWorkerBinding => {
             // Lower the `Worker.URL` sentinel into the resolved URL —
             // Cloudflare has no native binding for it.
             if (item.type === "self_url") {
