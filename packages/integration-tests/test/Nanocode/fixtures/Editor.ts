@@ -29,12 +29,23 @@ export const model = Scripted.layer(
     LanguageModel.make({
       generateText: () => Effect.die("Expected a streamed turn"),
       streamText: ({ prompt }) => {
-        const results = prompt.content.flatMap((message) =>
+        const lastUser = prompt.content.findLastIndex((message) => message.role === "user");
+        const turn = prompt.content.slice(lastUser);
+        const results = turn.flatMap((message) =>
           message.role === "tool"
             ? message.content.filter((part) => part.type === "tool-result")
             : [],
         );
-        const step = steps[results.length];
+        const userText = turn
+          .filter((message) => message.role === "user")
+          .map((message) => JSON.stringify(message.content))
+          .join(" ");
+        const value = userText.includes("second status") ? "second" : "ready";
+        const step = userText.includes("verify isolation")
+          ? (results.length === 0 ? { name: "bash", params: { command: "cat notes/status.txt" } } : undefined)
+          : results.length === 1
+          ? { name: "edit", params: { path: file, oldText: "draft", newText: value } }
+          : steps[results.length];
         return step
           ? Stream.make<Array<Response.StreamPartEncoded>>(
               { type: "tool-call", id: "toolu_" + step.name, ...step },

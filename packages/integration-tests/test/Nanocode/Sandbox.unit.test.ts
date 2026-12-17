@@ -63,13 +63,19 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
             ),
           ).toEqual(["write", "edit", "read", "bash"]);
           const [first] = yield* fs.readDirectory(root);
-          yield* editor.get("second").prompt("Write another status.");
+          const second = yield* editor.get("second").prompt("Write second status.");
+          expect(JSON.parse(second.text)).toMatchObject({ exitCode: 0, stdout: "second" });
+          // Re-run the tool sequence in each workspace after both have been written.
+          const firstAgain = yield* session.prompt("verify isolation");
+          expect(JSON.parse(firstAgain.text)).toMatchObject({ exitCode: 0, stdout: "ready" });
+          const secondAgain = yield* editor.get("second").prompt("verify isolation");
+          expect(JSON.parse(secondAgain.text)).toMatchObject({ exitCode: 0, stdout: "second" });
           expect(yield* fs.readDirectory(root)).toHaveLength(2);
           yield* editor.delete("first");
           const remaining = yield* fs.readDirectory(root);
           expect(remaining).toHaveLength(1);
           expect(remaining).not.toContain(first);
-          expect(yield* fs.readFileString(path.join(root, remaining[0]!, file))).toBe("ready");
+          expect(yield* fs.readFileString(path.join(root, remaining[0]!, file))).toBe("second");
         }).pipe(Effect.provide(EditorLive.pipe(Layer.provideMerge(live))));
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 15000 },
