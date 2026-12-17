@@ -294,7 +294,7 @@ test(
 );
 
 test(
-  "a session's state is written by a tool, read from outside, and kept when its object is evicted",
+  "a session's state is written by a tool, read from outside, kept when its object is evicted, and removed with the session",
   Effect.gen(function* () {
     const name = `oc-phase-${Date.now()}`;
     // A session that never wrote the state has what the declaration starts it with.
@@ -315,6 +315,10 @@ test(
     expect(yield* call(`/${name}/phase`, { phase: "publish" })).toEqual({ phase: "publish" });
     yield* call(`/${name}/crash`, {}).pipe(Effect.ignore);
     expect(yield* call(`/${name}/phase`)).toEqual({ phase: "publish" });
+
+    // Deleting the session removes its state: the name starts from `initial` again.
+    yield* call(`/${name}/delete`, {});
+    expect(yield* call(`/${name}/phase`)).toEqual({ phase: "research" });
   }),
   { tags, timeout: 180_000 },
 );

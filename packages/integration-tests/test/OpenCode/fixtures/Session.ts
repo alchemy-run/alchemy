@@ -212,6 +212,10 @@ const session = Effect.gen(function* () {
         if (phase !== undefined) yield* state.set({ phase });
         return yield* state;
       }),
+      /** Delete the session: its transcript, its sandbox and its state. */
+      delete: Effect.fn(function* (name: string) {
+        yield* harness.session(name).delete;
+      }),
       /** Prompt with exactly `tools` as direct calls and `programs` from programs; answers with the reply's text. */
       prompt: Effect.fn(function* (
         name: string,

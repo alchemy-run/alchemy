@@ -67,6 +67,9 @@ export default class OpenCodeApi extends Cloudflare.Worker<OpenCodeApi>()(
           case "suspend":
             yield* session.suspend(name!);
             return yield* HttpServerResponse.json({ ok: true });
+          case "delete":
+            yield* session.delete(name!);
+            return yield* HttpServerResponse.json({ ok: true });
           case "kill":
             yield* session.kill(name!);
             return yield* HttpServerResponse.json({ ok: true });
