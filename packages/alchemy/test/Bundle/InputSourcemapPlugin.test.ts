@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as Bundle from "@/Bundle/Bundle";
 import { inputSourcemapPlugin } from "@/Bundle/InputSourcemapPlugin";
 
-const ORIGINAL = 'export const greet = (name: string): string => `hello ${name}`;\n';
+const ORIGINAL = "export const greet = (name: string): string => `hello ${name}`;\n";
 
 /**
  * A project whose entry imports the output of an earlier build (a

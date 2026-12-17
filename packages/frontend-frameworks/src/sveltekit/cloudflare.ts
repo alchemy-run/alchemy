@@ -118,10 +118,10 @@ export const makeCloudflareTarget = (config: SvelteKitTargetConfig = {}): Svelte
               plugins: [
                 ...sourcemaps.plugins,
                 cloudflare({
-                ...(config.compatibilityDate !== undefined
-                  ? { compatibilityDate: config.compatibilityDate }
-                  : undefined),
-                compatibilityFlags: config.compatibilityFlags ?? ["nodejs_compat"],
+                  ...(config.compatibilityDate !== undefined
+                    ? { compatibilityDate: config.compatibilityDate }
+                    : undefined),
+                  compatibilityFlags: config.compatibilityFlags ?? ["nodejs_compat"],
                   exports: ["default"],
                 }),
               ],
