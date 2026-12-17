@@ -2,12 +2,12 @@ import * as boat from "@distilled.cloud/boat-dev/boat";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
 import { envString } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as rolldown from "rolldown";
 
@@ -68,10 +68,7 @@ export const renderEnv = (env: Record<string, unknown>) =>
   Object.entries(env)
     .filter(([, value]) => value !== undefined)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(
-      ([key, value]) =>
-        `${key}=${shellQuote(Redacted.isRedacted(value) ? Redacted.value(value) : value)}`,
-    )
+    .map(([key, value]) => `${key}=${shellQuote(reveal(value))}`)
     .join("\n") + "\n";
 
 /** Bundle `main` for Node, with the Boat bootstrap around an Effect program. */

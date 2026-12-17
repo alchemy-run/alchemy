@@ -80,11 +80,12 @@ where the host runs and picks federation for you.
 A trust that names only the issuer would let every service in Google
 assume the role. So the trust always names the one workload: Cloud Run's
 service account by its unique ID, a Fly App by the subject in its token,
-a Lambda by the role it runs as. Another service, even one in the same
+a Cloudflare Worker by its immutable Worker ID (`worker:<id>`), a Lambda
+by the role it runs as. Another service, even one in the same
 project or organization, can't use it.
 
 Where the target cloud needs an account-wide anchor first, such as an
-IAM OIDC provider for Fly's issuer, Alchemy creates it once and keeps it
+IAM OIDC provider for Fly's or Cloudflare's issuer, Alchemy creates it once and keeps it
 when a stack is destroyed, because other stacks may depend on it.
 
 ## Which runtimes federate
@@ -93,25 +94,33 @@ A runtime can federate when its platform signs an identity the other
 cloud can check.
 
 Into AWS, Cloud Run services, jobs and worker pools and Cloud Functions
-send Google ID tokens. Fly Services send Fly Machine OIDC tokens. See
+send Google ID tokens. Fly Services send Fly Machine OIDC tokens.
+Cloudflare Workers send Workers OIDC tokens. See
 [AWS federated identity](/aws/security/federated-identity).
 
 Into GCP, Lambda functions, ECS tasks, EC2 instances, App Runner
 services, Batch jobs and EKS pods sign an STS `GetCallerIdentity`
 request with their role, which Google checks against AWS. Fly Services
-send Fly Machine OIDC tokens. See
+send Fly Machine OIDC tokens, and Cloudflare Workers send Workers OIDC
+tokens. See
 [GCP federated identity](/gcp/security/federated-identity).
 
 Fly Services do both from the same token. See
 [Fly federated identity](/fly/federated-identity).
 
+A Cloudflare Worker reaches AWS, GCP and Azure this way. Each binding adds
+an `oidc_token` binding to the Worker for the cloud's audience, and the
+cloud trusts tokens from `https://oidc.cloudflare.com/accounts/<account>`
+whose subject is that Worker. Under `alchemy dev` the Worker runs locally
+and can't mint tokens, so it gets a key instead.
+
 ## When the platform signs nothing
 
-Cloudflare Workers, Railway services and Fly Sprites have no workload
-identity token today, and a GKE pod can't get a token AWS accepts. On
-those hosts the binding creates a key for an identity that may do only
-what that one host needs, and deploys it as a secret. A Worker's key,
-for example, can assume only the Worker's own role.
+Railway services and Fly Sprites have no workload identity token today,
+and a GKE pod can't get a token AWS accepts. On those hosts the binding
+creates a key for an identity that may do only what that one host needs,
+and deploys it as a secret. A Railway service's key, for example, can
+assume only the service's own role.
 
 You write the same binding either way.
 

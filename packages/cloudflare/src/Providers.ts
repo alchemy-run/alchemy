@@ -81,7 +81,6 @@ import * as LeakedCredentialCheck from "./LeakedCredentialCheck/index.ts";
 import * as LoadBalancer from "./LoadBalancer/index.ts";
 import * as Logpush from "./Logpush/index.ts";
 import * as LogsControl from "./LogsControl/index.ts";
-import * as MagicCloudNetworking from "./MagicCloudNetworking/index.ts";
 import * as MagicNetworkMonitoring from "./MagicNetworkMonitoring/index.ts";
 import * as MagicTransit from "./MagicTransit/index.ts";
 import * as ManagedTransforms from "./ManagedTransforms/index.ts";
@@ -285,9 +284,6 @@ export const providers = () =>
       Logpush.Job,
       LogsControl.CmbConfig,
       LogsControl.LogsRetentionFlag,
-      MagicCloudNetworking.CatalogSync,
-      MagicCloudNetworking.CloudIntegration,
-      MagicCloudNetworking.OnRamp,
       MagicNetworkMonitoring.Config,
       MagicNetworkMonitoring.Rule,
       MagicTransit.GreTunnel,
@@ -548,9 +544,6 @@ export const providers = () =>
           LogsControl.LogsRetentionFlagProvider(),
         ),
         Layer.mergeAll(
-          MagicCloudNetworking.CatalogSyncProvider(),
-          MagicCloudNetworking.CloudIntegrationProvider(),
-          MagicCloudNetworking.OnRampProvider(),
           MagicNetworkMonitoring.ConfigProvider(),
           MagicNetworkMonitoring.RuleProvider(),
           MagicTransit.GreTunnelProvider(),

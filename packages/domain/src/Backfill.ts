@@ -1251,6 +1251,19 @@ export const makeConsumer = (
   const T = (target: string) => enc(target);
   const backfillKey = (target: string) => `bf:c:${T(target)}`;
   const doneKey = (target: string) => `bf:done:${T(target)}`;
+  /**
+   * Targets this key read as done. Done is never undone, so a read that found
+   * it needn't be repeated; only a read is remembered, never a write, which a
+   * transaction can roll back.
+   */
+  const seenDone = new Set<string>();
+  const isDone = (target: string) =>
+    seenDone.has(target)
+      ? Effect.succeed(true)
+      : Effect.map(storage.get(doneKey(target)), (done) => {
+          if (done) seenDone.add(target);
+          return !!done;
+        });
   const feedKey = (target: string, stream: string) => `bf:f:${T(target)}:${enc(stream)}`;
   const feedsPrefix = (target: string) => `bf:f:${T(target)}:`;
   /** Feeds still pulling with nothing buffered: the merge can't apply past them. */
@@ -1646,7 +1659,7 @@ export const makeConsumer = (
       Effect.gen(function* () {
         const known = yield* storage.exclusive(
           Effect.gen(function* () {
-            if (yield* storage.get(doneKey(target))) return "apply" as const;
+            if (yield* isDone(target)) return "apply" as const;
             if (!(yield* storage.get(backfillKey(target)))) return "unknown" as const;
             yield* buffer(target, deliveries, true);
             yield* jobs.schedule(jobId(target), 0);
@@ -1659,7 +1672,7 @@ export const makeConsumer = (
           // history before them to read, and the source routes this key live.
           return yield* storage.exclusive(
             Effect.gen(function* () {
-              if (yield* storage.get(doneKey(target))) return true;
+              if (yield* isDone(target)) return true;
               if (yield* storage.get(backfillKey(target))) {
                 yield* buffer(target, deliveries, true);
                 yield* jobs.schedule(jobId(target), 0);
@@ -1688,7 +1701,7 @@ export const makeConsumer = (
         const phase = yield* net.run.phase(target);
         return yield* storage.exclusive(
           Effect.gen(function* () {
-            if (yield* storage.get(doneKey(target))) return true;
+            if (yield* isDone(target)) return true;
             if (phase === "complete" && !(yield* storage.get(backfillKey(target)))) {
               yield* storage.put({ [doneKey(target)]: true });
               return true;
@@ -1710,7 +1723,7 @@ export const makeConsumer = (
               // An older generation's run: superseded.
               return false;
             }
-            if (yield* storage.get(doneKey(target))) {
+            if (yield* isDone(target)) {
               // Its history is in: these are newer (read from a source still on older
               // code), and arrive as live deliveries would. The checkpoints drop repeats.
               yield* host.apply(deliveries.map(({ history: _, ...live }) => live));
@@ -1765,7 +1778,7 @@ export const makeConsumer = (
               yield* stale(target);
               return "settled" as const;
             }
-            if (yield* storage.get(doneKey(target))) return "settled" as const;
+            if (yield* isDone(target)) return "settled" as const;
             const backfill = yield* begin(target);
             if (!backfill.ready)
               yield* storage.put({ [backfillKey(target)]: { ...backfill, ready: true } });
@@ -1779,7 +1792,7 @@ export const makeConsumer = (
         const until = (yield* Clock.currentTimeMillis) + waitMillis;
         for (let failures = 0; ;) {
           failures = (yield* merge(target)) ? failures + 1 : 0;
-          if (yield* storage.get(doneKey(target))) return "settled" as const;
+          if (yield* isDone(target)) return "settled" as const;
           if ((yield* Clock.currentTimeMillis) >= until) return "pending" as const;
           yield* Effect.sleep(`${yield* pause(failures)} millis`);
         }

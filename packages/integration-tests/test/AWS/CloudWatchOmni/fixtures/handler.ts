@@ -14,9 +14,6 @@ const main = path.resolve(import.meta.dirname, "handler.ts");
 
 export const LOOKUP_CSV = ["service,team", "checkout,payments", "search,discovery"].join("\n");
 
-const text = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 export class CloudWatchOmniTestFunction extends Lambda.Function<Lambda.Function>()(
   "CloudWatchOmniTestFunction",
 ) {}
@@ -29,7 +26,7 @@ export default CloudWatchOmniTestFunction.make(
   Effect.gen(function* () {
     const lookup = yield* CloudWatchOmni.Lookup("BindingsLookup", {
       description: "alchemy cloudwatch omni bindings fixture",
-      body: LOOKUP_CSV,
+      body: Redacted.make(LOOKUP_CSV),
     });
 
     // Results log groups must be under /aws/cloudwatch/experiments/. The
@@ -79,7 +76,7 @@ export default CloudWatchOmniTestFunction.make(
       },
     });
     const experiment = yield* CloudWatchOmni.Experiment("BindingsExperiment", {
-      description: "alchemy cloudwatch omni bindings fixture",
+      description: Redacted.make("alchemy cloudwatch omni bindings fixture"),
       target: {
         serviceName: "alchemy-test-bindings-agent",
         environment: "test",
@@ -132,8 +129,8 @@ export default CloudWatchOmniTestFunction.make(
             turns: [
               {
                 traceId: "0af7651916cd43dd8448eb211c80319c",
-                input: "What is the refund window?",
-                output: "30 days.",
+                input: Redacted.make("What is the refund window?"),
+                output: Redacted.make("30 days."),
               },
             ],
             evaluators: [{ evaluatorId: "correctness", score: 1 }],
@@ -163,7 +160,7 @@ export default CloudWatchOmniTestFunction.make(
 
         if (request.method === "GET" && pathname === "/lookup-data") {
           const result = yield* getLookupData();
-          return yield* HttpServerResponse.json({ rows: text(result.rows) });
+          return yield* HttpServerResponse.json({ rows: Redacted.value(result.rows) });
         }
 
         if (request.method === "GET" && pathname === "/experiment") {
@@ -190,7 +187,7 @@ export default CloudWatchOmniTestFunction.make(
         if (request.method === "POST" && pathname === "/runs/stop") {
           // Report a case, then stop the run instead of completing it.
           yield* report(runId);
-          const stopped = yield* stopRun({ runId, detail: "alchemy bindings test" });
+          const stopped = yield* stopRun({ runId, detail: Redacted.make("alchemy bindings test") });
           return yield* HttpServerResponse.json({
             status: stopped.run.status,
             statusReason: stopped.run.statusReason ?? null,

@@ -13,7 +13,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createRegistryName, registryOwnedByStage, sameName } from "./Common.ts";
@@ -295,7 +294,7 @@ export const TokenProvider = () =>
           expiry: spec.expiry,
         });
         const value = result.passwords?.find((p) => p.name === spec.name)?.value;
-        values.set(spec.name, secret(value));
+        values.set(spec.name, value);
         generated = true;
       }
       if (generated) observed = yield* waitReady;

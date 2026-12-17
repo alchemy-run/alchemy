@@ -94,7 +94,7 @@ const createService = Query.fn(
         environmentId: input.environmentId,
         name: input.name,
         source: { image: input.image },
-        variables: input.variables,
+        variables: Redacted.make(input.variables),
       },
     }).id,
   }),

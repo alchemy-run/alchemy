@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -286,7 +287,7 @@ export default CodeBuildTestFunction.make(
             const result = yield* errorTagged(
               startCommandExecution({
                 sandboxId: body.sandboxId,
-                command: body.command,
+                command: Redacted.make(body.command),
               }),
             );
             return yield* HttpServerResponse.json(

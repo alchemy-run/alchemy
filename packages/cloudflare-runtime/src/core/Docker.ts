@@ -822,17 +822,18 @@ export const DockerLive = Layer.effect(
               `${name}=${value}`,
             ]),
             ...secrets.flatMap(({ id, variable }) => ["--secret", `id=${id},env=${variable}`]),
+            // Pass the Dockerfile by path, not on stdin: with `-f -` BuildKit
+            // cannot find the per-Dockerfile `<Dockerfile>.dockerignore` and
+            // falls back to the context root's `.dockerignore`.
             "-f",
-            "-",
+            image.context
+              ? path.resolve(image.context, image.dockerfile)
+              : path.resolve(image.dockerfile),
             path.resolve(image.context ?? path.dirname(image.dockerfile)),
           ];
           return run(
             args,
-            fs.stream(
-              image.context
-                ? path.resolve(image.context, image.dockerfile)
-                : path.resolve(image.dockerfile),
-            ),
+            undefined,
             secrets.length === 0
               ? undefined
               : Object.fromEntries(secrets.map(({ variable, value }) => [variable, value])),

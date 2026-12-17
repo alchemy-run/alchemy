@@ -810,8 +810,14 @@ export type DecisionResult =
  */
 export interface DecisionKit {
   readonly name: string;
-  /** The instances a command involves, each once, ordered by stream. */
-  readonly reads: (command: Json) => Effect.Effect<ReadonlyArray<DecisionRead>>;
+  /**
+   * The instances a command involves, each once, ordered by stream. `context`
+   * is what the command was sent with: the decision's `keyOf` may read it.
+   */
+  readonly reads: (
+    command: Json,
+    context: Readonly<Record<string, Json>>,
+  ) => Effect.Effect<ReadonlyArray<DecisionRead>>;
   /** Decide purely against the states read: a rejection, or what to write to each instance. */
   readonly decide: (input: DecideInput) => Effect.Effect<DecideResult>;
 }
@@ -1667,7 +1673,12 @@ export interface StreamStore {
    * generation, or a rebuilt writer's replay of a root an earlier generation
    * handled is dropped.
    */
-  readonly append: (key: string, writes: ReadonlyArray<StreamWrite>) => Effect.Effect<void>;
+  readonly append: (
+    key: string,
+    writes: ReadonlyArray<StreamWrite>,
+    /** Then record, as {@link StreamStore.advance} does, that the writer handled these. */
+    handled?: StreamHandled,
+  ) => Effect.Effect<void>;
   /** Record that the writer handled source events without appending. */
   readonly advance: (key: string, handled: StreamHandled) => Effect.Effect<void>;
   /**

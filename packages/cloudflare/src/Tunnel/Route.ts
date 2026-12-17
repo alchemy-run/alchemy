@@ -1,4 +1,4 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as networkSdk from "@distilled.cloud/cloudflare/network";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -176,8 +176,8 @@ export const RouteProvider = () =>
         // so we can't `catchTag` -- we narrow by re-observing
         // and only swallowing the error when adoption is
         // requested AND a matching route actually exists.
-        const createdOrAdopted = yield* zeroTrust
-          .createNetworkRoute({
+        const createdOrAdopted = yield* networkSdk
+          .createRoute({
             accountId: acct,
             network,
             tunnelId,
@@ -217,7 +217,7 @@ export const RouteProvider = () =>
       const needsComment = (observed.comment ?? "") !== desiredComment;
       const needsTunnel = observed.tunnelId !== tunnelId;
       if (needsComment || needsTunnel) {
-        const patched = yield* zeroTrust.patchNetworkRoute({
+        const patched = yield* networkSdk.editRoute({
           accountId: acct,
           routeId: observed.id,
           ...(needsComment ? { comment: desiredComment } : {}),
@@ -244,8 +244,8 @@ export const RouteProvider = () =>
       };
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* zeroTrust
-        .deleteNetworkRoute({
+      yield* networkSdk
+        .deleteRoute({
           accountId: output.accountId,
           routeId: output.routeId,
         })
@@ -262,7 +262,7 @@ export const RouteProvider = () =>
       // route in the account, exhaustively paginating. Drop soft-deleted
       // routes and anything missing an id, then hydrate into the exact
       // `read` Attributes shape so each element is delete-ready.
-      return yield* zeroTrust.listNetworkRoutes.pages({ accountId, isDeleted: false }).pipe(
+      return yield* networkSdk.listRouteCidr.pages({ accountId, isDeleted: false }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -313,7 +313,7 @@ const findRouteByNetwork = (
   network: string,
   virtualNetworkId: string | undefined,
 ) =>
-  zeroTrust.listNetworkRoutes
+  networkSdk.listRouteCidr
     .items({
       accountId,
       isDeleted: false,
@@ -370,8 +370,8 @@ const observe = Effect.fn(function* (
     // See `findRouteByNetwork` -- distilled doesn't tag
     // NotFound on this endpoint, so we tolerate any read
     // error and fall through to the list scan.
-    const raw = yield* zeroTrust
-      .getNetworkRoute({ accountId: acct, routeId })
+    const raw = yield* networkSdk
+      .getRouteCidr({ accountId: acct, routeId })
       .pipe(Effect.orElseSucceed(() => undefined));
     const got = raw ? toObserved(raw) : undefined;
     if (got) return got;

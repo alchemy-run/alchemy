@@ -61,7 +61,7 @@ export {
   symmetric,
   transitive,
 } from "./Property.ts";
-export { has, members, NotReadable, subjects, values } from "./Read.ts";
+export { has, members, NotReadable, pairs, subjects, values } from "./Read.ts";
 export { type Change, MemoryStore, NotListable, StoreError, type Store } from "./Store.ts";
 export {
   iriOf,
