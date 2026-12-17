@@ -1,7 +1,7 @@
 # Parity with `@cloudflare/vite-plugin`
 
 Alchemy's Vite plugin replaces `@cloudflare/vite-plugin` (checked against
-**2.1.1**, the default catalog version; create-cloudflare's templates use v1,
+**2.2.0**, the default catalog version; create-cloudflare's templates use v1,
 see Tracking v2). Frameworks are built against the official
 plugin's behavior, so anything they can observe must match. This file is the
 inventory of that surface: every behavior is **matched** (with the test that
@@ -132,6 +132,7 @@ the differential tests ignore until the installed release catches up.
 | Alchemy's runtime variables (`ALCHEMY_*`) in `env` and `process.env` | Different: Alchemy's runtime reads them; documented on `env` | `ViteNodeCompat.test.ts` (process-populated-env) |
 | `/__debug` inspector page, structured log levels | Out of scope (presentation) | — |
 | `containers: false` to run without Docker (v2.1) | Out of scope: Containers are declared on the Worker resource; a Worker without them never needs Docker | — |
+| Pulling a Durable Object-managed Container image from its `jurisdictions`' registry, chosen by the project's compliance region (v2.2) | Out of scope: Alchemy's Container has no `jurisdictions` prop | — |
 | Skipping the Docker image lookup when a project has no Containers | Matched by construction: Alchemy only starts Docker for declared Containers | — |
 | Local Explorer, including its `*.localhost` and `allowedHosts` opt-in (`X_LOCAL_EXPLORER_USE_VITE_ALLOWED_HOSTS`) | Out of scope: Alchemy has no Local Explorer | — |
 
