@@ -87,6 +87,25 @@ describe.concurrent(
           expect(site1.hash?.input).toBeDefined();
           yield* expectWorkerExists(site1.workerName, accountId);
 
+          // The Worker was uploaded with hidden source maps, chained through
+          // kit's server maps so they resolve to the route sources.
+          const fs = yield* FileSystem.FileSystem;
+          const serverDir = pathe.join(rootDir, "dist", "server");
+          const mapFiles = (yield* fs.readDirectory(serverDir, { recursive: true })).filter(
+            (file) => file.endsWith(".map"),
+          );
+          const mapSources = yield* Effect.forEach(mapFiles, (file) =>
+            fs
+              .readFileString(pathe.join(serverDir, file))
+              .pipe(Effect.map((text) => (JSON.parse(text) as { sources: string[] }).sources)),
+          );
+          expect(
+            mapSources.flat().some((source) => source.endsWith("src/routes/+page.server.ts")),
+          ).toBe(true);
+          expect(yield* fs.readFileString(pathe.join(serverDir, "index.js"))).not.toContain(
+            "sourceMappingURL",
+          );
+
           // SSR route: the server `load` reads `platform.env.TEST_BINDING`.
           yield* expectUrlContains(`${site1.url!}/`, `binding:${bindingMarker}`, {
             timeout: "120 seconds",
@@ -181,7 +200,6 @@ describe.concurrent(
 
           // ── deploy 3: edit a route ⇒ the input hash busts and the rebuilt
           // page serves the new content ────────────────────────────────────────
-          const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const pagePath = path.join(rootDir, "src", "routes", "+page.svelte");
           const editedMarker = "sveltekit-edited-marker";
