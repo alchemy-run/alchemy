@@ -5,6 +5,7 @@ import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, Response } from "effect/ai";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -18,47 +19,46 @@ const usage = Response.Usage.make({
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 });
 
-const CannedLive = Canned.layer(
-  Layer.effect(
-    LanguageModel.LanguageModel,
-    LanguageModel.make({
-      generateText: () =>
-        Effect.succeed([
-          { type: "text", text: "Noted." },
-          { type: "finish", reason: "stop", usage },
-        ]),
-      streamText: (options) =>
-        Stream.unwrap(
-          Effect.as(
-            JSON.stringify(options.prompt).includes("SLOW")
-              ? Effect.sleep("60 seconds")
-              : Effect.void,
-            Stream.make<Array<Response.StreamPartEncoded>>(
-              { type: "text-start", id: "answer" },
-              {
-                type: "text-delta",
-                id: "answer",
-                delta:
-                  JSON.stringify(options.prompt)
-                    .match(/\b(first-marker|second-marker)\b/g)
-                    ?.at(-1) ?? "Noted.",
-              },
-              { type: "text-end", id: "answer" },
-              { type: "finish", reason: "stop", usage },
+const cannedLive = (wait: Effect.Effect<void>) =>
+  Canned.layer(
+    Layer.effect(
+      LanguageModel.LanguageModel,
+      LanguageModel.make({
+        generateText: () =>
+          Effect.succeed([
+            { type: "text", text: "Noted." },
+            { type: "finish", reason: "stop", usage },
+          ]),
+        streamText: (options) =>
+          Stream.unwrap(
+            Effect.as(
+              wait,
+              Stream.make<Array<Response.StreamPartEncoded>>(
+                { type: "text-start", id: "answer" },
+                {
+                  type: "text-delta",
+                  id: "answer",
+                  delta:
+                    JSON.stringify(options.prompt)
+                      .match(/\b(first-marker|second-marker)\b/g)
+                      ?.at(-1) ?? "Noted.",
+                },
+                { type: "text-end", id: "answer" },
+                { type: "finish", reason: "stop", usage },
+              ),
             ),
           ),
-        ),
-    }),
-  ),
-);
+      }),
+    ),
+  );
 
 class Notes extends (AI.Process<Notes>()("Notes", { description: "Keep what you are told." })`
   Reply with the single word Noted.
 `) {}
 
-const layer = (path: string) =>
+const layer = (path: string, wait: Effect.Effect<void> = Effect.void) =>
   Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
-    Layer.provideMerge(Layer.mergeAll(CannedLive, SqliteStorage(path))),
+    Layer.provideMerge(Layer.mergeAll(cannedLive(wait), SqliteStorage(path))),
   );
 describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
   test.effect(
@@ -142,7 +142,36 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           );
           expect(ended).toMatchObject({ value: { stopReason: "cancelled", queued: [] } });
           yield* notes.delete("busy");
-        }).pipe(Effect.provide(layer(":memory:")));
+        }).pipe(Effect.provide(layer(":memory:", Effect.never)));
+      }),
+    { timeout: 10000 },
+  );
+  test.effect(
+    "a steer is stored once when the active turn consumes it",
+    () =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const wait = Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(resume));
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("steer");
+          yield* session.send("first-marker");
+          yield* Deferred.await(reading);
+          yield* session.steer("second-marker", { requestId: "correction" });
+          yield* Deferred.succeed(resume, undefined);
+          yield* session.events().pipe(
+            Stream.filter((e) => e.type === "status" && e.status === "idle"),
+            Stream.runHead,
+          );
+          const page = yield* session.history();
+          expect(
+            page.items.flatMap(({ item }) => (item.type === "user" ? [item.text] : [])),
+          ).toEqual(["first-marker", "second-marker"]);
+          expect(page.items.at(-1)?.item).toMatchObject({
+            type: "assistant",
+            text: "second-marker",
+          });
+        }).pipe(Effect.provide(layer(":memory:", wait)));
       }),
     { timeout: 10000 },
   );

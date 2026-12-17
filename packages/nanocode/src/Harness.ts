@@ -27,6 +27,7 @@ import { failure, Storage } from "./Runtime.ts";
 interface Identity {
   id: string;
   model: string;
+  active?: string;
 }
 const idle: SessionState = { status: "idle", queued: [] };
 
@@ -60,7 +61,6 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
       let driving = false;
       let inFlight: Promise<Contracts.Driven> | undefined;
       const waiters = new Map<string, ReturnType<typeof Promise.withResolvers<string>>>();
-      let active: string | undefined;
       let cursor = 0;
       let deleted = false;
       const followers = new Set<(event: SessionEvent) => void>();
@@ -212,7 +212,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
                   };
                   progress("in_progress");
                   try {
-                    const result = await run(found.call(input, call.call_id), { signal });
+                    const result = await run(found.call(input, call.call_id, signal), { signal });
                     progress("completed", result.text);
                     return result.text;
                   } catch (error) {
@@ -239,7 +239,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
       };
       const queued = (turns: Contracts.TurnView[]) =>
         turns
-          .filter((t) => t.report.request_id !== active)
+          .filter((t) => t.report.request_id !== current?.active)
           .map((t) => ({
             id: t.report.request_id,
             text: String((t.metadata as { text: string }).text),
@@ -266,6 +266,8 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
           cursor = entry.seq;
           emit({ type: "item", ...entry });
         }
+        current!.active = undefined;
+        await run(values.put(key, JSON.stringify(current)));
         const waiter = waiters.get(report.request_id);
         if (waiter) {
           waiters.delete(report.request_id);
@@ -276,7 +278,6 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
           }
         }
         live("", []);
-        active = undefined;
         return report.status === "completed"
           ? { ...idle, stopReason: "end_turn" as const }
           : report.status === "cancelled"
@@ -293,8 +294,9 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         while (!deleted) {
           const step = await locked(async () => {
             const runtime = await open();
-            if (active) {
-              const previous = await runtime.turn(name, active);
+            const entry = current!;
+            if (entry.active) {
+              const previous = await runtime.turn(name, entry.active);
               if (previous?.last_seq != null) {
                 stopped = await finish(runtime, previous.report);
                 retries = 0;
@@ -309,14 +311,12 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
               await closeIdle();
               return;
             }
-            active = next.report.request_id;
+            entry.active = next.report.request_id;
             const { model } = next.metadata as { model?: string };
-            if (model && current!.model !== model) {
-              current!.model = model;
-              await run(values.put(key, JSON.stringify(current)));
-            }
+            if (model) entry.model = model;
+            await run(values.put(key, JSON.stringify(entry)));
             update({ status: "working", queued: queued(turns) });
-            inFlight = runtime.drive(active);
+            inFlight = runtime.drive(entry.active);
             return { runtime, result: inFlight };
           });
           if (!step) return;
@@ -343,7 +343,6 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
             if (deleted) return;
             await locked(async () => {
               driving = false;
-              active = undefined;
               inFlight = undefined;
               rejectAll(error);
               update({ ...idle, stopReason: "error", error: String(error) });
@@ -368,7 +367,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
             if (
               delivery === "steer" &&
               ((await runtime.steered(id, text)) ||
-                (active && (await runtime.steer(id, text, active))))
+                (driving && current?.active && (await runtime.steer(id, text, current.active))))
             )
               return { answer: "" };
             await inbox(current!.id).add(id, text, sent.model?.modelName);
@@ -392,11 +391,19 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         return runtime;
       };
       const stop = async () => {
-        if (!active || (deleted && agent?.closed)) return;
+        const entry = await identity();
+        if (!entry?.active || (deleted && (!agent || agent.closed))) return;
         const runtime = await open();
-        const result = await runtime.cancel(name, active, {});
-        if (result.dequeued || result.turn?.report.status === "cancelled")
-          await inbox(current!.id).clear(active);
+        const result = await runtime.cancel(name, entry.active, {});
+        if (result.dequeued || result.turn?.report.status === "cancelled") {
+          await inbox(entry.id).clear(entry.active);
+          if (!driving && !deleted) {
+            entry.active = undefined;
+            await run(values.put(key, JSON.stringify(entry)));
+            if ((await runtime.pending(name)).length) start();
+            else update({ ...idle, stopReason: "cancelled" });
+          }
+        } else if (!driving && !deleted && result.turn?.cancel_requested) start();
       };
       return {
         exists: task(async () => !!(await identity())),
@@ -414,7 +421,8 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         interrupt: task(stop),
         withdraw: (id) =>
           task(async () => {
-            if (id !== active && (await identity())) {
+            const entry = await identity();
+            if (entry && id !== entry.active) {
               const runtime = await open();
               const result = await runtime.cancel(name, id, {});
               if (result.dequeued || result.turn?.report.status === "cancelled") {
@@ -478,7 +486,6 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
             await inFlight?.catch(() => {});
             rejectAll(new Error("Session was deleted"));
             driving = false;
-            active = undefined;
             await closeIdle();
             if (sandboxes) await run(sandboxes.remove("nc-" + row.id));
             await tables(row.id).remove(key);

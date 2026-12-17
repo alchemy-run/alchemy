@@ -36,6 +36,7 @@ interface Tool {
   call: (
     input: unknown,
     id: string,
+    signal: AbortSignal,
   ) => Effect.Effect<{ text: string; structured?: unknown }, unknown, RuntimeContext>;
 }
 
@@ -74,8 +75,10 @@ export const resolve = Effect.fn(function* (
           const text = result.content
             .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
             .join("\n");
-          if (result.isError) return yield* failure(text);
-          return { text, structured: result.structuredContent };
+          const structured = result.structuredContent;
+          const output = !text && structured !== undefined ? JSON.stringify(structured) : text;
+          if (result.isError) return yield* failure(output);
+          return { text: output, structured };
         }).pipe(Effect.provide(client)),
     }));
   }
@@ -185,7 +188,7 @@ export const toolset = Effect.fn(function* (
   const execute: Tool = {
     spec: { name: "execute", description, parameters, effect: "external" },
     declaration: { name: "execute", description, parameters },
-    call: (input, id) =>
+    call: (input, id, signal) =>
       Effect.gen(function* () {
         if (
           !input ||
@@ -200,7 +203,8 @@ export const toolset = Effect.fn(function* (
           grouped.map((t) => [
             t.spec.name,
             async (args: unknown) => {
-              const result = await run(t.call(args ?? {}, id + "-" + count++));
+              signal.throwIfAborted();
+              const result = await run(t.call(args ?? {}, id + "-" + count++, signal), { signal });
               return result.structured ?? result.text;
             },
           ]),
