@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -129,7 +130,7 @@ export default IvsTestFunction.make(
         // answers with the typed ChannelNotBroadcasting tag.
         if (request.method === "POST" && pathname === "/metadata") {
           const result = yield* putMetadata({
-            metadata: JSON.stringify({ hello: "viewers" }),
+            metadata: Redacted.make(JSON.stringify({ hello: "viewers" })),
           }).pipe(
             Effect.map(() => ({ inserted: true, tag: undefined })),
             Effect.catchTag("ChannelNotBroadcasting", (e) =>

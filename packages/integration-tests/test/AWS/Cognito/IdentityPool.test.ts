@@ -12,6 +12,7 @@ import * as ci from "@distilled.cloud/aws/cognito-identity";
 import * as Output from "alchemy/Output";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -73,7 +74,8 @@ test.provider(
             cognitoIdentityProviders: [
               {
                 providerName: Output.interpolate`cognito-idp.us-west-2.amazonaws.com/${pool.userPoolId}`,
-                clientId: client.clientId,
+                // Cognito Identity takes the app client ID as a plain string.
+                clientId: client.clientId.pipe(Output.map(Redacted.value)),
               },
             ],
             tags: { Environment: "test" },

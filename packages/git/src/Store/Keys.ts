@@ -82,6 +82,15 @@ export const incomingKey = (repoId: string, pushId: string): string =>
   `${repoId}/incoming/${pushId}.pack`;
 
 /**
+ * R2 key of a push's scratch object `seq` (DESIGN §22.16), beside its wire
+ * pack `wireKey`: `{repoId}/incoming/{pushId}.s{seq}.pack`. Ingest deletes
+ * it when it ends; the `.pack` suffix lets GC's reconcile reclaim one a
+ * crashed ingest left behind (no row ever names it).
+ */
+export const incomingScratchKey = (wireKey: string, seq: number): string =>
+  `${wireKey.replace(/\.pack$/, "")}.s${seq}.pack`;
+
+/**
  * Pack-id prefix of a **promoted wire pack** (DESIGN §22.5): a push whose
  * body spilled to blob storage already holds every non-delta blob in the
  * compaction layout (`typeSize header + zdata`), so ingest points those

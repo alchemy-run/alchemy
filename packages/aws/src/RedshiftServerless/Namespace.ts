@@ -38,7 +38,7 @@ export interface NamespaceProps {
    * together with `adminUserPassword`, or set `manageAdminPassword` to have
    * Redshift store a generated password in Secrets Manager.
    */
-  adminUsername?: string;
+  adminUsername?: Redacted.Redacted<string>;
   /**
    * Administrator password. Ignored when `manageAdminPassword` is true.
    */
@@ -139,7 +139,7 @@ export interface NamespaceLookup {
  * ```typescript
  * const namespace = yield* RedshiftServerless.Namespace("Analytics", {
  *   dbName: "analytics",
- *   adminUsername: "admin",
+ *   adminUsername: Redacted.make("admin"),
  *   adminUserPassword: Redacted.make("SuperSecret123!"),
  * });
  * ```
@@ -148,7 +148,7 @@ export interface NamespaceLookup {
  * ```typescript
  * const namespace = yield* RedshiftServerless.Namespace("Analytics", {
  *   dbName: "analytics",
- *   adminUsername: "admin",
+ *   adminUsername: Redacted.make("admin"),
  *   manageAdminPassword: true,
  * });
  * // namespace.adminPasswordSecretArn -> the generated secret's ARN

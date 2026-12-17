@@ -7,7 +7,7 @@ import { ownershipMarkers, sameValue, withoutMarkers } from "./Common.ts";
 export type ConnectionAuthType = cognitiveservices.ConnectionPropertiesV2Input["authType"];
 export type ConnectionCategory = cognitiveservices.ConnectionCategory;
 
-type Secret = string | Redacted.Redacted<string>;
+type Secret = Redacted.Redacted<string>;
 
 /**
  * Write-only credentials of a connection; which fields apply depends on

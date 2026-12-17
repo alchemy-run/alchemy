@@ -32,10 +32,10 @@ export interface SecretProps {
    */
   name?: string;
   /**
-   * Secret value. Wrap with `Redacted.make(...)` so it is never logged.
-   * Updated in place via `updateSecrets`. Never persisted in attributes.
+   * Secret value. Updated in place via `updateSecrets`. Never persisted
+   * in attributes.
    */
-  value: Redacted.Redacted<string> | string;
+  value: Redacted.Redacted<string>;
 }
 
 export type Secret = Resource<
@@ -269,9 +269,6 @@ const appNameOf = (value: unknown): string | undefined => {
   return typeof rec.appName === "string" && rec.appName.length > 0 ? rec.appName : undefined;
 };
 
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const resolveName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
     // User env-var names are stored as-is (case-sensitive). Generated
@@ -394,7 +391,7 @@ export const SecretProvider = () =>
         });
       }
       const name = yield* resolveName(id, props.name, output?.name);
-      const desiredPlain = unwrapSecret(props.value);
+      const desiredPlain = Redacted.value(props.value);
 
       // Observe by cached identity, then the desired (app, name).
       let current =
@@ -416,7 +413,7 @@ export const SecretProvider = () =>
           .createSecret({
             app_name: appName,
             secret_name: name,
-            value: desiredPlain,
+            value: Redacted.make(desiredPlain),
           })
           .pipe(
             Effect.map(writtenVersion),
@@ -436,13 +433,13 @@ export const SecretProvider = () =>
       if (!createdThisRun) {
         const candidates = yield* flyDigestCandidates(desiredPlain);
         const digestMatches = current.digest !== undefined && candidates.includes(current.digest);
-        const previousPlain = olds?.value !== undefined ? unwrapSecret(olds.value) : undefined;
+        const previousPlain = olds?.value !== undefined ? Redacted.value(olds.value) : undefined;
         const valueChanged = previousPlain === undefined || previousPlain !== desiredPlain;
         if (!digestMatches && valueChanged) {
           version = yield* machines
             .updateSecrets({
               app_name: appName,
-              values: { [name]: desiredPlain },
+              values: { [name]: Redacted.make(desiredPlain) },
             })
             .pipe(
               Effect.map(writtenVersion),

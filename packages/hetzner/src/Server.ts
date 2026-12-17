@@ -691,12 +691,8 @@ const generateDeployKey = Effect.sync(() => {
   return encodeOpenSshEd25519(publicRaw, seed, "alchemy-deploy");
 });
 
-const unwrapPrivateKey = (
-  value: Redacted.Redacted<string> | string | undefined,
-): string | undefined => {
-  if (value === undefined) return undefined;
-  return typeof value === "string" ? value : Redacted.value(value);
-};
+const unwrapPrivateKey = (value: Redacted.Redacted<string> | undefined): string | undefined =>
+  value === undefined ? undefined : Redacted.value(value);
 
 const deployKeyName = (name: string) => `${name.slice(0, 55)}-d`;
 

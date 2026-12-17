@@ -188,7 +188,7 @@ export const OriginPostQuantumEncryptionProvider = () =>
       if (toValue(observed.value) === desired) {
         return toAttributes(zoneId, observed, initialValue);
       }
-      const updated = yield* pqe.putOriginPostQuantumEncryption({
+      const updated = yield* pqe.updateOriginPostQuantumEncryption({
         zoneId,
         value: desired,
       });
@@ -206,7 +206,7 @@ export const OriginPostQuantumEncryptionProvider = () =>
       // matches (idempotent re-delete after a crashed run).
       if (toValue(observed.value) === initialValue) return;
       yield* pqe
-        .putOriginPostQuantumEncryption({ zoneId, value: initialValue })
+        .updateOriginPostQuantumEncryption({ zoneId, value: initialValue })
         .pipe(Effect.catchTag("InvalidZoneIdentifier", () => Effect.void));
     }),
   });
@@ -222,7 +222,9 @@ const toValue = (value: string): Value =>
 
 const toAttributes = (
   zoneId: string,
-  setting: pqe.GetOriginPostQuantumEncryptionResponse | pqe.PutOriginPostQuantumEncryptionResponse,
+  setting:
+    | pqe.GetOriginPostQuantumEncryptionResponse
+    | pqe.UpdateOriginPostQuantumEncryptionResponse,
   initialValue: Value,
 ): Attributes => ({
   zoneId,

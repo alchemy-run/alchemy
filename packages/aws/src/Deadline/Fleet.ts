@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import { toWireHours, toWireSeconds } from "alchemy/Util/Duration";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,7 +15,6 @@ import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
-  asPlain,
   deadlineArnOf,
   fetchDeadlineTags,
   retryThroughIamPropagation,
@@ -127,7 +127,7 @@ export interface FleetHostConfiguration {
   /**
    * The script body executed when a worker host starts.
    */
-  scriptBody: string | Redacted.Redacted<string>;
+  scriptBody: Redacted.Redacted<string>;
   /**
    * Maximum time the startup script may run before the worker is marked
    * unhealthy (wire: `scriptTimeoutSeconds`).
@@ -181,8 +181,12 @@ const toWireHostConfiguration = (
   config: FleetHostConfiguration | undefined,
 ): deadline.HostConfiguration | undefined => {
   if (config === undefined) return undefined;
-  const { scriptTimeout, ...rest } = config;
-  return { ...rest, scriptTimeoutSeconds: toWireSeconds(scriptTimeout) };
+  const { scriptTimeout, scriptBody, ...rest } = config;
+  return {
+    ...rest,
+    scriptBody,
+    scriptTimeoutSeconds: toWireSeconds(scriptTimeout),
+  };
 };
 
 export interface FleetProps {
@@ -199,7 +203,7 @@ export interface FleetProps {
   /**
    * A description of the fleet.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * ARN of the IAM role fleet workers assume (trusted by
    * `credentials.deadline.amazonaws.com`).
@@ -561,7 +565,7 @@ export const FleetProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (asPlain(described.description) ?? "")) ||
+              !sameValue(news.description, described.description)) ||
             news.roleArn !== described.roleArn ||
             (news.minWorkerCount !== undefined &&
               news.minWorkerCount !== described.minWorkerCount) ||

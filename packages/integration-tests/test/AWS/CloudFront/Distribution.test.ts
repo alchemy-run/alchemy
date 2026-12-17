@@ -388,7 +388,7 @@ describe(
                   ...origin,
                   CustomHeaders: {
                     Quantity: 1,
-                    Items: [{ HeaderName: "x-out-of-band", HeaderValue: "kept" }],
+                    Items: [{ HeaderName: "x-out-of-band", HeaderValue: Redacted.make("kept") }],
                   },
                 })),
               },
@@ -611,7 +611,7 @@ describe(
           const foreign = yield* cloudfront.createDistribution({
             DistributionConfig: {
               CallerReference: `alchemy-test-adopt-${Date.now().toString(36)}`,
-              Comment: "created by another tool",
+              Comment: Redacted.make("created by another tool"),
               Enabled: true,
               Origins: {
                 Quantity: 1,
@@ -641,7 +641,7 @@ describe(
           const cdn = Effect.gen(function* () {
             return yield* Distribution("Cdn", {
               distributionId,
-              comment: "adopted by alchemy",
+              comment: Redacted.make("adopted by alchemy"),
               origins: [{ id: "origin", domainName: "example.com" }],
               defaultCacheBehavior: {
                 targetOriginId: "origin",
@@ -659,9 +659,7 @@ describe(
 
           const config = yield* cloudfront.getDistributionConfig({ Id: distributionId });
           const comment = config.DistributionConfig?.Comment;
-          expect(Redacted.isRedacted(comment) ? Redacted.value(comment) : comment).toBe(
-            "adopted by alchemy",
-          );
+          expect(comment?.pipe(Redacted.value)).toBe("adopted by alchemy");
           const tags = yield* cloudfront.listTagsForResource({
             Resource: foreign.Distribution!.ARN,
           });

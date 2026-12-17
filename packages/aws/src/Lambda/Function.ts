@@ -9,7 +9,7 @@ import { Unowned, Unresolved, UnresolvedIdentity } from "alchemy/AdoptPolicy";
 import * as Binding from "alchemy/Binding";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { deepEqual, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
+import { deepEqual, havePropsChanged, isResolved, stripExportEffects } from "alchemy/Diff";
 import { isScopeEjected, type HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -2383,7 +2383,7 @@ export const FunctionProvider = () =>
               .map(([key, value]) => [
                 key,
                 createHash("sha256")
-                  .update(Redacted.isRedacted(value) ? Redacted.value(value) : (value ?? ""))
+                  .update(value === undefined ? "" : Redacted.value(value))
                   .digest("hex"),
               ]),
           ),
@@ -2656,7 +2656,7 @@ export const FunctionProvider = () =>
           // back to an inline ZipFile.
           const assets = (yield* Effect.serviceOption(Assets)).pipe(Option.getOrUndefined);
           if (!assets) {
-            return { ZipFile: code.archive } as const;
+            return { ZipFile: Redacted.make(code.archive) } as const;
           }
           const key = yield* assets.uploadAsset(code.hash, code.archive);
           yield* Effect.logDebug(`Using S3 for code: s3://${yield* assets.bucketName}/${key}`);
@@ -2728,13 +2728,17 @@ export const FunctionProvider = () =>
           Layers: isFunctionImageProps(news)
             ? undefined
             : (news.layers ?? []).map(layerVersionArnOf),
+          // Lambda marks every environment value sensitive; the variables
+          // are built here from the env prop, the bindings and Alchemy's own.
           Environment: {
-            Variables: {
-              ...runtimeEnv,
-              ...alchemyEnv,
-              ...timeoutGraceEnv(lambdaTimeout.graceMs),
-              ...responseStreamEnv(news.functionUrl),
-            },
+            Variables: Object.fromEntries(
+              Object.entries({
+                ...runtimeEnv,
+                ...alchemyEnv,
+                ...timeoutGraceEnv(lambdaTimeout.graceMs),
+                ...responseStreamEnv(news.functionUrl),
+              }).map(([key, value]) => [key, Redacted.make(value)]),
+            ),
           },
           Tags: tags,
           Timeout: lambdaTimeout.timeoutSeconds,
@@ -3253,16 +3257,7 @@ export const FunctionProvider = () =>
       return {
         stables: ["functionArn", "functionName", "roleName", "qualifiedArn", "aliasName"],
         diff: Effect.fn(function* ({ id, olds, news: desired, output, oldBindings, newBindings }) {
-          // Effect-native runtime exports remain unevaluated during planning.
-          // Their identity is represented by the bundle hash, so they must not
-          // prevent source changes from reaching the hash comparison below.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? ({
-                  ...desired,
-                  exports: stripEffects(desired.exports),
-                } as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           yield* validateFunctionPackageProps(id, news);
           if (isFunctionImageProps(news)) {

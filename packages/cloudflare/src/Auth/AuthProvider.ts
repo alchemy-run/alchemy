@@ -1,6 +1,6 @@
 import * as cfAccounts from "@distilled.cloud/cloudflare/accounts";
 import * as CfCredentialsModule from "@distilled.cloud/cloudflare/Credentials";
-import * as cfMemberships from "@distilled.cloud/cloudflare/memberships";
+import * as user from "@distilled.cloud/cloudflare/user";
 import {
   AuthError,
   AuthProviderLayer,
@@ -93,7 +93,7 @@ const withOAuthCredentials = <A, E, R>(
 const listVisibleAccounts = Effect.gen(function* () {
   // Both endpoints page at 20 by default; walk every page so users with more
   // accounts than that can pick any of them.
-  const membershipAccounts = yield* cfMemberships.listMemberships.items({ perPage: 50 }).pipe(
+  const membershipAccounts = yield* user.listMemberships.items({ perPage: 50 }).pipe(
     Stream.runCollect,
     Effect.map((memberships) =>
       Array.from(memberships).flatMap((membership) =>

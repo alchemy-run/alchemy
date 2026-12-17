@@ -51,7 +51,7 @@ const gatewayStack = (description: string) =>
       },
     });
     const gateway = yield* Gateway("McpGateway", {
-      description,
+      description: Redacted.make(description),
       roleArn: role.roleArn,
       authorizerType: "AWS_IAM",
       tags: { fixture: "agentcore-gateway" },

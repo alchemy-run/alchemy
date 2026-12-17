@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as integrations from "@distilled.cloud/gcp/integrations_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 
@@ -37,7 +38,7 @@ const waitUntilGone = (name: string) =>
 
 const credential = {
   credentialType: "USERNAME_AND_PASSWORD" as const,
-  usernameAndPassword: { username: "alchemy", password: "test-secret" },
+  usernameAndPassword: { username: "alchemy", password: Redacted.make("test-secret") },
 };
 
 test.provider(
@@ -73,7 +74,13 @@ test.provider.skipIf(runProductAuthLifecycle)(
         integrations.createProjectsLocationsProductsAuthConfigs({
           parent: `projects/${project}/locations/us-central1/products/IP`,
           displayName: "alchemy-product-probe",
-          decryptedCredential: credential,
+          decryptedCredential: {
+            ...credential,
+            usernameAndPassword: {
+              ...credential.usernameAndPassword,
+              password: credential.usernameAndPassword.password,
+            },
+          },
         }),
       );
       expect(error._tag).toEqual("Forbidden");
