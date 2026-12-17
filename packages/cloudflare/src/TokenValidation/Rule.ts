@@ -1,4 +1,4 @@
-import * as tokenValidation from "@distilled.cloud/cloudflare/token-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -247,13 +247,13 @@ export const RuleProvider = () =>
       //    full desired body. Titles are not unique on Cloudflare's side,
       //    so there is no AlreadyExists race to tolerate.
       if (!observed) {
-        const created = yield* tokenValidation.createRule({
+        const created = yield* apiSecurity.createTokenValidationRule({
           zoneId,
           ...desired,
         });
         // Ordering is only expressible via PATCH; apply it when requested.
         if (news.position !== undefined && created.id) {
-          const positioned = yield* tokenValidation.patchRule({
+          const positioned = yield* apiSecurity.editTokenValidationRule({
             zoneId,
             ruleId: created.id,
             position: news.position,
@@ -279,7 +279,7 @@ export const RuleProvider = () =>
         return toAttributes(observed, zoneId);
       }
 
-      const patched = yield* tokenValidation.patchRule({
+      const patched = yield* apiSecurity.editTokenValidationRule({
         zoneId,
         ruleId: observed.id ?? output!.ruleId,
         ...desired,
@@ -289,8 +289,8 @@ export const RuleProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* tokenValidation
-        .deleteRule({ zoneId: output.zoneId, ruleId: output.ruleId })
+      yield* apiSecurity
+        .deleteTokenValidationRule({ zoneId: output.zoneId, ruleId: output.ruleId })
         .pipe(Effect.catchTag("TokenValidationRuleNotFound", () => Effect.void));
     }),
 
@@ -303,7 +303,7 @@ export const RuleProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          tokenValidation.listRules.pages({ zoneId: zone.id }).pipe(
+          apiSecurity.listTokenValidationRules.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -323,15 +323,15 @@ export const RuleProvider = () =>
     }),
   });
 
-type ObservedRule = tokenValidation.GetRuleResponse;
-type ApiSelector = tokenValidation.CreateRuleRequest["selector"];
+type ObservedRule = apiSecurity.GetTokenValidationRuleResponse;
+type ApiSelector = apiSecurity.ApiShieldSelector;
 
 /**
  * Read a rule by UUID, mapping "gone" (`TokenValidationRuleNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getRule = (zoneId: string, ruleId: string) =>
-  tokenValidation.getRule({ zoneId, ruleId }).pipe(
+  apiSecurity.getTokenValidationRule({ zoneId, ruleId }).pipe(
     Effect.map((r): ObservedRule | undefined => r),
     Effect.catchTag("TokenValidationRuleNotFound", () => Effect.undefined),
   );
@@ -342,7 +342,7 @@ const getRule = (zoneId: string, ruleId: string) =>
  * for determinism.
  */
 const findByTitle = (zoneId: string, title: string) =>
-  tokenValidation.listRules.items({ zoneId }).pipe(
+  apiSecurity.listTokenValidationRules.items({ zoneId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)
@@ -379,7 +379,7 @@ const compareJoined = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   compareStrings(a.join(","), b.join(","));
 
 /** Canonical, order-insensitive form of a selector for diffing. */
-const canonicalSelector = (selector: ObservedRule["selector"] | ApiSelector) =>
+const canonicalSelector = (selector: ApiSelector) =>
   JSON.stringify({
     include: (selector.include ?? [])
       .map((entry) => [...(entry.host ?? [])].sort(compareStrings))
@@ -389,15 +389,15 @@ const canonicalSelector = (selector: ObservedRule["selector"] | ApiSelector) =>
       .sort(compareJoined),
   });
 
-const sameSelector = (observed: ObservedRule["selector"], desired: ApiSelector) =>
+const sameSelector = (observed: ApiSelector, desired: ApiSelector) =>
   canonicalSelector(observed) === canonicalSelector(desired);
 
 const toAttributes = (
   rule:
     | ObservedRule
-    | tokenValidation.CreateRuleResponse
-    | tokenValidation.PatchRuleResponse
-    | tokenValidation.ListRulesResponse["result"][number],
+    | apiSecurity.CreateTokenValidationRuleResponse
+    | apiSecurity.EditTokenValidationRuleResponse
+    | apiSecurity.ApiShieldRule,
   zoneId: string,
 ): RuleAttributes => ({
   ruleId: rule.id ?? "",

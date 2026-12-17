@@ -17,7 +17,7 @@ import {
 } from "@alchemy.run/cloudflare/StateStore/Token";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as secretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as secretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemist from "alchemy/Alchemist";
 import { CredentialsStore } from "alchemy/Auth/Credentials";
@@ -55,7 +55,7 @@ const inCI = <A, E, R>(env: Readonly<Record<string, string>>, effect: Effect.Eff
   );
 
 const scriptExists = (accountId: string, scriptName: string) =>
-  workers.getScriptSetting({ accountId, scriptName }).pipe(
+  workers.getLegacyScriptSettings({ accountId, scriptName }).pipe(
     Effect.as(true),
     Effect.catchTag(["WorkerNotFound", "InvalidRoute", "WorkerHasNoVersions"], () =>
       Effect.succeed(false),
@@ -194,7 +194,7 @@ const secretIds = (accountId: string, workerName: string) =>
     ];
     const store = yield* secretsStore.listStores.items({ accountId }).pipe(Stream.runHead);
     if (store._tag === "None") return [];
-    const secrets = yield* secretsStore.listStoreSecrets
+    const secrets = yield* secretsStore.listSecrets
       .items({ accountId, storeId: store.value.id })
       .pipe(Stream.runCollect);
     return names.map((name) => Array.from(secrets).find((secret) => secret.name === name)?.id);
@@ -411,7 +411,7 @@ test.provider(
 
 /** The immutable ID of `scriptName`, which an Access `worker` destination names. */
 const workerId = (accountId: string, scriptName: string) =>
-  workers.listScripts.items({ accountId }).pipe(
+  workers.listLegacyScripts.items({ accountId }).pipe(
     Stream.filter((script) => script.id === scriptName),
     Stream.runHead,
     Effect.map((script) => (script._tag === "Some" ? script.value.tag : undefined)),
@@ -489,9 +489,14 @@ test.provider(
         }),
       );
       const { subdomain } = yield* workers.getSubdomain({ accountId });
-      const intercepted = yield* accessIntercepts(
-        `https://${workerName}.${subdomain}.workers.dev`,
+      // A new application reaches the edge unevenly: one request can meet it
+      // while the next reaches the Worker. Wait until several in a row do, so
+      // the probe below can't remember the host as open.
+      const storeUrl = `https://${workerName}.${subdomain}.workers.dev`;
+      const intercepted = yield* Effect.forEach(Array.from({ length: 5 }), () =>
+        accessIntercepts(storeUrl),
       ).pipe(
+        Effect.map((answers) => answers.every(Boolean)),
         Effect.repeat({ until: (yes) => yes, schedule: Schedule.spaced("5 seconds"), times: 24 }),
       );
       expect(intercepted).toBe(true);
@@ -526,6 +531,10 @@ test.provider(
           }),
           config,
         ),
+      ).pipe(
+        // A fresh probe cache: a retried attempt redeploys the store at the same
+        // host, which the previous attempt may have probed before Access.
+        Effect.provideService(Layer.CurrentMemoMap, Layer.makeMemoMapUnsafe()),
       );
 
       yield* teardownStateStore({ workerName, accountId });

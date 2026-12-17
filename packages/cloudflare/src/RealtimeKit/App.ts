@@ -1,4 +1,4 @@
-import * as realtimeKit from "@distilled.cloud/cloudflare/realtime-kit";
+import * as realtime from "@distilled.cloud/cloudflare/unstable/realtime";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -180,7 +180,7 @@ export const AppProvider = () =>
       if (!observed) {
         // Ensure — greenfield: create. Names are not unique so there is no
         // AlreadyExists race to tolerate.
-        const created = yield* realtimeKit.postApp({ accountId, name });
+        const created = yield* realtime.createKitApp({ accountId, name });
         const app = created.data?.app;
         return {
           appId: app?.id ?? "",
@@ -235,7 +235,7 @@ const LIST_PER_PAGE = 100;
  */
 const listAllApps = (accountId: string) =>
   Effect.gen(function* () {
-    const first = yield* realtimeKit.getApp({
+    const first = yield* realtime.listKitApps({
       accountId,
       pageNo: 1,
       perPage: LIST_PER_PAGE,
@@ -247,8 +247,8 @@ const listAllApps = (accountId: string) =>
     const rest = yield* Effect.forEach(
       Array.from({ length: pages - 1 }, (_, i) => i + 2),
       (pageNo) =>
-        realtimeKit
-          .getApp({ accountId, pageNo, perPage: LIST_PER_PAGE })
+        realtime
+          .listKitApps({ accountId, pageNo, perPage: LIST_PER_PAGE })
           .pipe(
             Effect.map((res) =>
               (res.data ?? []).filter((a): a is NonNullable<typeof a> => a !== null),
@@ -282,7 +282,7 @@ type ObservedApp = {
  * Find an app by id. The API only exposes a list endpoint, so scan it.
  */
 const findById = (accountId: string, appId: string) =>
-  realtimeKit.getApp({ accountId }).pipe(
+  realtime.listKitApps({ accountId }).pipe(
     Effect.map((list) =>
       (list.data ?? [])
         .filter((a): a is NonNullable<typeof a> => a !== null)
@@ -296,7 +296,7 @@ const findById = (accountId: string, appId: string) =>
  * oldest for determinism.
  */
 const findByName = (accountId: string, name: string) =>
-  realtimeKit.getApp({ accountId }).pipe(
+  realtime.listKitApps({ accountId }).pipe(
     Effect.map((list) =>
       (list.data ?? [])
         .filter((a): a is NonNullable<typeof a> => a !== null)

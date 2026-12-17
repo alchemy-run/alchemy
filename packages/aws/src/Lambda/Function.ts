@@ -22,7 +22,7 @@ import {
   envStrings,
   packEnvValueKeepRedacted,
   RuntimeContext,
-  unpackEnvValue,
+  readEnvValue,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
@@ -1703,11 +1703,8 @@ export const Function: Platform<
           return key;
         }),
       get: <T>(key: string) =>
-        // Key is already canonical (see RuntimeContext.sanitizeKey). Read
-        // straight from `process.env` — see `unpackEnvValue` for why this
-        // must never resolve through `Config.String`.
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- must read the raw env, Config would unwrap packed values (see unpackEnvValue)
-        Effect.sync(() => unpackEnvValue<T>(process.env[key])),
+        // Key is already canonical (see RuntimeContext.sanitizeKey).
+        readEnvValue<T>(key),
       serve: (handler: HttpEffect) =>
         ctx.listen(
           // @ts-ignore
@@ -2383,7 +2380,7 @@ export const FunctionProvider = () =>
               .map(([key, value]) => [
                 key,
                 createHash("sha256")
-                  .update(Redacted.isRedacted(value) ? Redacted.value(value) : (value ?? ""))
+                  .update(value === undefined ? "" : Redacted.value(value))
                   .digest("hex"),
               ]),
           ),
@@ -2656,7 +2653,7 @@ export const FunctionProvider = () =>
           // back to an inline ZipFile.
           const assets = (yield* Effect.serviceOption(Assets)).pipe(Option.getOrUndefined);
           if (!assets) {
-            return { ZipFile: code.archive } as const;
+            return { ZipFile: Redacted.make(code.archive) } as const;
           }
           const key = yield* assets.uploadAsset(code.hash, code.archive);
           yield* Effect.logDebug(`Using S3 for code: s3://${yield* assets.bucketName}/${key}`);
@@ -2728,13 +2725,17 @@ export const FunctionProvider = () =>
           Layers: isFunctionImageProps(news)
             ? undefined
             : (news.layers ?? []).map(layerVersionArnOf),
+          // Lambda marks every environment value sensitive; the variables
+          // are built here from the env prop, the bindings and Alchemy's own.
           Environment: {
-            Variables: {
-              ...runtimeEnv,
-              ...alchemyEnv,
-              ...timeoutGraceEnv(lambdaTimeout.graceMs),
-              ...responseStreamEnv(news.functionUrl),
-            },
+            Variables: Object.fromEntries(
+              Object.entries({
+                ...runtimeEnv,
+                ...alchemyEnv,
+                ...timeoutGraceEnv(lambdaTimeout.graceMs),
+                ...responseStreamEnv(news.functionUrl),
+              }).map(([key, value]) => [key, Redacted.make(value)]),
+            ),
           },
           Tags: tags,
           Timeout: lambdaTimeout.timeoutSeconds,

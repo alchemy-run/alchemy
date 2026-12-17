@@ -18,6 +18,7 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -270,7 +271,7 @@ const instanceSettingsDelta = (input: {
   instance: ServiceInstanceResponse | undefined;
   sourceImage: string | undefined;
   sourceRepo: string | undefined;
-  registryCredentials: { username: string; password: string } | undefined;
+  registryCredentials: { username: string; password: Redacted.Redacted<string> } | undefined;
   props: {
     rootDirectory?: string;
     buildCommand?: string;
@@ -765,13 +766,13 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }

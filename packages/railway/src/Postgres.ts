@@ -18,6 +18,7 @@ import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -431,9 +432,6 @@ const environmentIdOf = (value: unknown): string | undefined => {
     : undefined;
 };
 
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const generatePassword = Effect.sync(() => {
   const bytes = randomBytes(16);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -731,7 +729,7 @@ const deleteProxy = (id: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -762,7 +760,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
@@ -1076,7 +1074,7 @@ export const PostgresProvider = () =>
       const database = existingVars.POSTGRES_DB ?? props.database ?? DEFAULT_POSTGRES_DATABASE;
       const password =
         existingVars.POSTGRES_PASSWORD ??
-        (props.password !== undefined ? unwrapSecret(props.password) : undefined) ??
+        (props.password !== undefined ? reveal(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 
@@ -1088,7 +1086,7 @@ export const PostgresProvider = () =>
           environmentId,
           name,
           source: { image: sourceImage },
-          variables,
+          variables: Redacted.make(variables),
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }

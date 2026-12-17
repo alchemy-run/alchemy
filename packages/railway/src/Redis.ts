@@ -12,6 +12,7 @@ import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -358,9 +359,6 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
     return yield* createRailwayName(id);
   });
 
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const generatePassword = Effect.sync(() => {
   const bytes = randomBytes(24);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -509,7 +507,7 @@ const waitForDeployment = (environmentId: string, serviceId: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -540,7 +538,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
@@ -755,7 +753,7 @@ export const RedisProvider = () =>
         current !== undefined ? yield* listVariableMap(projectId, environmentId, current.id) : {};
       const password =
         props.password !== undefined
-          ? unwrapSecret(props.password)
+          ? reveal(props.password)
           : existingVars[REDIS_PASSWORD_ENV] !== undefined &&
               existingVars[REDIS_PASSWORD_ENV].length > 0 &&
               !existingVars[REDIS_PASSWORD_ENV].includes("${{")
@@ -772,7 +770,7 @@ export const RedisProvider = () =>
           environmentId,
           name,
           source: { image },
-          variables: env,
+          variables: Redacted.make(env),
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }

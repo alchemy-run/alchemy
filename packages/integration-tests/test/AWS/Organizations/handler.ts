@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -623,7 +624,7 @@ export default OrganizationsTestFunction.make(
           // typed InvalidInputException without ever creating a real
           // handshake.
           const tag = yield* inviteAccountToOrganization({
-            Target: { Id: "not-a-valid-account-id", Type: "ACCOUNT" },
+            Target: { Id: Redacted.make("not-a-valid-account-id"), Type: "ACCOUNT" },
           }).pipe(
             Effect.map(() => "Invited"),
             Effect.catchTag(

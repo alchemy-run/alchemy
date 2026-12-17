@@ -53,6 +53,8 @@ const Stack = Alchemy.Stack(
       busNamespace: orders.namespaceName,
       resourceGroup: orders.resourceGroup,
       telemetryId: telemetry.eventHubId,
+      workerId: worker.workerId,
+      accountId: worker.accountId,
     };
   }),
 );
@@ -73,8 +75,8 @@ const azure = Layer.mergeAll(
 
 type Body = { ok: boolean; result?: any; error?: string };
 
-// A fresh workers.dev URL, the new client secret, and the role assignments
-// all take a while to propagate: retry until the route answers `ok`, then
+// A fresh workers.dev URL, the new federated credential, and the role
+// assignments all take a while to propagate: retry until the route answers `ok`, then
 // report the last answer so a real failure shows its Azure error.
 const call = (route: string) =>
   Effect.gen(function* () {
@@ -263,6 +265,34 @@ describe(
                 `${BuiltInRole.EventHubsDataSender} ${outputs.telemetryId!.toLowerCase()}`,
               ].sort(),
             );
+          }),
+        { timeout: 120_000 },
+      );
+
+      test.provider(
+        "federates the Worker's OIDC tokens instead of creating a client secret",
+        (_stack) =>
+          Effect.gen(function* () {
+            const { workerId, accountId } = yield* stack;
+            const identity = yield* workerPrincipalId;
+            expect(identity).not.toBeUndefined();
+            const app = yield* applications.getApplication({
+              applicationId: identity!.applicationObjectId,
+            });
+            expect(app.passwordCredentials ?? []).toEqual([]);
+            const credentials = Array.from(
+              yield* Stream.runCollect(
+                applications.listFederatedIdentityCredentials.items({
+                  applicationId: identity!.applicationObjectId,
+                }),
+              ),
+            );
+            expect(credentials.map((c) => ({ issuer: c.issuer, subject: c.subject }))).toEqual([
+              {
+                issuer: `https://oidc.cloudflare.com/accounts/${accountId}`,
+                subject: `worker:${workerId}`,
+              },
+            ]);
           }),
         { timeout: 120_000 },
       );

@@ -45,9 +45,6 @@ let ready = false;
 let touched = false;
 let createdOrganization = false;
 
-const unredact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const describeOrganization = organizations.describeOrganization({}).pipe(
   Effect.map((response) => response.Organization),
   Effect.catchTag("AWSOrganizationsNotInUseException", () => Effect.succeed(undefined)),
@@ -102,7 +99,7 @@ const findFixtureMember = organizations.listAccounts.pages({}).pipe(
   Effect.map((pages) =>
     Array.from(pages)
       .flatMap((page) => page.Accounts ?? [])
-      .find((account) => unredact(account.Email) === FIXTURE_MEMBER_EMAIL),
+      .find((account) => account.Email?.pipe(Redacted.value) === FIXTURE_MEMBER_EMAIL),
   ),
   Effect.catchTag("AWSOrganizationsNotInUseException", () => Effect.succeed(undefined)),
 );
@@ -111,8 +108,8 @@ const ensureFixtureMember = Effect.gen(function* () {
   const existing = yield* findFixtureMember;
   if (existing?.Id !== undefined) return existing.Id;
   const created = yield* organizations.createAccount({
-    AccountName: FIXTURE_NAME,
-    Email: FIXTURE_MEMBER_EMAIL,
+    AccountName: Redacted.make(FIXTURE_NAME),
+    Email: Redacted.make(FIXTURE_MEMBER_EMAIL),
   });
   const requestId = created.CreateAccountStatus?.Id;
   if (requestId === undefined) {

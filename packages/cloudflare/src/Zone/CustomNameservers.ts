@@ -1,3 +1,4 @@
+import * as customNameservers from "@distilled.cloud/cloudflare/custom-nameservers";
 import * as zones from "@distilled.cloud/cloudflare/zones";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -131,7 +132,7 @@ export const CustomNameserversProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          zones.getCustomNameserver({ zoneId }).pipe(
+          customNameservers.getZoneCustomNameserverMetadata({ zoneId }).pipe(
             Effect.map((observed) => {
               // Only zones actively using account custom nameservers are
               // worth enumerating — a disabled (default) toggle has
@@ -169,7 +170,7 @@ export const CustomNameserversProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* zones.getCustomNameserver({ zoneId }).pipe(
+      const observed = yield* customNameservers.getZoneCustomNameserverMetadata({ zoneId }).pipe(
         // Zone deleted out-of-band — the configuration is gone with it.
         Effect.catchTag("InvalidZoneIdentifier", () => Effect.undefined),
       );
@@ -190,7 +191,7 @@ export const CustomNameserversProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the configuration always exists; read its live state.
-      const observed = yield* zones.getCustomNameserver({ zoneId });
+      const observed = yield* customNameservers.getZoneCustomNameserverMetadata({ zoneId });
 
       // 2. Capture — the pre-management state, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -210,22 +211,22 @@ export const CustomNameserversProvider = () =>
       if (inSync) {
         return toAttributes(zoneId, observed, initialEnabled, initialNsSet);
       }
-      yield* zones.putCustomNameserver({
+      yield* zones.updateCustomNameserver({
         zoneId,
         enabled: news.enabled,
         ...(news.nsSet !== undefined ? { nsSet: news.nsSet } : {}),
       });
       // The PUT response does not reliably echo the resulting state —
       // re-read so the attributes reflect the observed cloud state.
-      const final = yield* zones.getCustomNameserver({ zoneId });
+      const final = yield* customNameservers.getZoneCustomNameserverMetadata({ zoneId });
       return toAttributes(zoneId, final, initialEnabled, initialNsSet);
     }),
 
     delete: Effect.fn(function* ({ output }) {
       const { zoneId, initialEnabled, initialNsSet } = output;
       // Observe — if the zone itself is gone, so is the configuration.
-      const observed = yield* zones
-        .getCustomNameserver({ zoneId })
+      const observed = yield* customNameservers
+        .getZoneCustomNameserverMetadata({ zoneId })
         .pipe(Effect.catchTag("InvalidZoneIdentifier", () => Effect.undefined));
       if (observed === undefined) return;
       // Restore the pre-management state; skip the call when it already
@@ -239,7 +240,7 @@ export const CustomNameserversProvider = () =>
         return;
       }
       yield* zones
-        .putCustomNameserver({
+        .updateCustomNameserver({
           zoneId,
           enabled: initialEnabled,
           ...(initialNsSet !== undefined ? { nsSet: initialNsSet } : {}),
@@ -258,7 +259,7 @@ export const CustomNameserversProvider = () =>
 
 const toAttributes = (
   zoneId: string,
-  observed: zones.GetCustomNameserverResponse,
+  observed: customNameservers.GetZoneCustomNameserverMetadataResponse,
   initialEnabled: boolean,
   initialNsSet: number | undefined,
 ): CustomNameserversAttributes => ({
