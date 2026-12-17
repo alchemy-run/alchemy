@@ -16,9 +16,9 @@ const usage = Response.Usage.make({
 });
 
 export const file = "notes/status.txt";
-const steps = [
+const steps = (value: string) => [
   { name: "write", params: { path: file, content: "draft" } },
-  { name: "edit", params: { path: file, oldText: "draft", newText: "ready" } },
+  { name: "edit", params: { path: file, oldText: "draft", newText: value } },
   { name: "read", params: { path: file } },
   { name: "bash", params: { command: "cat notes/status.txt" } },
 ];
@@ -36,19 +36,13 @@ export const model = Scripted.layer(
             ? message.content.filter((part) => part.type === "tool-result")
             : [],
         );
-        const userText = turn
-          .filter((message) => message.role === "user")
-          .map((message) => JSON.stringify(message.content))
-          .join(" ");
-        const value = userText.includes("second status") ? "second" : "ready";
-        const step = userText.includes("verify isolation")
-          ? (results.length === 0 ? { name: "bash", params: { command: "cat notes/status.txt" } } : undefined)
-          : results.length === 1
-          ? { name: "edit", params: { path: file, oldText: "draft", newText: value } }
-          : steps[results.length];
+        const userText = JSON.stringify(turn[0]?.content);
+        const plan = steps(userText.includes("second status") ? "second" : "ready");
+        const verify = userText.includes("verify isolation");
+        const step = (verify ? plan.slice(-1) : plan)[results.length];
         return step
           ? Stream.make<Array<Response.StreamPartEncoded>>(
-              { type: "tool-call", id: "toolu_" + step.name, ...step },
+              { type: "tool-call", id: "toolu_" + lastUser + "_" + step.name, ...step },
               { type: "finish", reason: "tool-calls", usage },
             )
           : Stream.make<Array<Response.StreamPartEncoded>>(

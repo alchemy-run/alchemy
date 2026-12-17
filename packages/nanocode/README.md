@@ -29,3 +29,21 @@ recovery and native SDK access through `open`, or deploy the
 For a native HTTP and WebSocket API, [deploy the split Workers](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md).
 The runner executes WebAssembly and owns model credentials. A private Worker stores
 the sessions in SQLite Durable Objects.
+
+For a separate API Worker that uses the same Alchemy sessions, bind
+`AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.
+The private host keeps the process, model credentials and WebAssembly.
+
+Use `mcpHttp` for MCP servers that deduplicate writes by session and call ID.
+Use `harness({ recover, onMetric, pricing })` to look up receipts and track
+usage. The guide covers the metadata format and Code Mode image attachments.
+
+## Measure a local session
+
+From `packages/integration-tests` in the repository, run
+`bun test/Nanocode/benchmark.ts 1000`. It drives a single SQLite session with a
+deterministic model and checks the final history page before and after reopening.
+It reports the last turn's time to first streamed text, reply time, WASM memory,
+page timings and statement counts. Set the turn count to 100 or 10000 to vary
+the workload. Add `--history` to drive one turn and populate the rest of the
+history index with synthetic rows. That mode measures pagination only.

@@ -82,7 +82,7 @@ const DrawingsLive = Drawings.layer(
   Layer.unwrap(Effect.gen(function* () {
     const { id, acting } = yield* Nanocode.currentSession;
     const token = yield* issueToken(acting, id);
-    return McpClient.layerHttp({
+    return Nanocode.mcpHttp({
       name: "drawings",
       version: "1.0.0",
       protocol: McpProtocol.v2026_07_28,
@@ -93,7 +93,15 @@ const DrawingsLive = Drawings.layer(
 );
 ```
 
-Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. Direct MCP tools preserve image blocks. Set `{ images: true }` on an Effect model that accepts files. Other Effect models receive an omission notice. Code mode returns only what the program chooses to emit.
+Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. Direct MCP tools preserve image blocks. Set `{ images: true }` on an Effect model that accepts files. Other Effect models receive an omission notice. In Code Mode, a script can select which images to send to the model. Call and image indexes start at zero. Calls are numbered in invocation order across the program.
+
+```typescript
+const drawing = await tools.drawings.crop({ page: 2 });
+await tools.attachImage({ call: 0, image: 0 });
+return drawing;
+```
+
+`Nanocode.mcpHttp` adds `params._meta["alchemy.run/idempotencyKey"]` to each MCP `tools/call` request. The key is the durable session ID, a slash and the call ID. Nested Code Mode calls add a zero-based suffix to the outer call ID. The server must authorize the caller, deduplicate writes and store a receipt under that key. An ordinary `McpClient.layerHttp` still works for servers that do not use this metadata.
 
 ## Reconcile a tool after a crash
 
@@ -112,9 +120,37 @@ const Harness = Nanocode.harness({
 
 Return the confirmed tool output or `undefined` when the outcome is still unknown. The harness stores confirmed receipts alongside the session and supplies them to the model on replay. The native log retains the original interruption. Recovery requires a matching call ID. Avoid putting secrets in tool results.
 
+## Observe sessions
+
+Use `Nanocode.harness({ onMetric, pricing })` to collect model usage, tool latency, retries, recovery outcomes and turn timing. Each event identifies the session, request and model tag. Keep the callback synchronous and fast. A model event with a price includes an estimated cost in the currency of that price. Supply prices per million tokens and use your own rates.
+
+```typescript
+const Harness = Nanocode.harness({
+  pricing: { fast: { input: 1, cached: 0.1, output: 4 } },
+  onMetric: event => metrics.record(event),
+});
+```
+
+The optional `firstTextMs` on a turn measures the interval from starting the drive to the first streamed text in the Effect adapter. Native model events include timing and token counts when the SDK reports them. Treat metrics as diagnostic data. A crash can prevent delivery. On Cloudflare, pass a second argument to `DurableObjectStorage(undefined, observe)` to collect SQLite statement counts, rows read and written, and query duration.
+
+Completed turns are indexed by sequence number in SQLite. An idle history page can be read without opening WebAssembly or listing MCP tools. The first read of a session created before the index existed builds the index from GateLog. A local harness can keep one idle runtime for a tool-free session without an acting identity or recovery callback. Closing the layer releases it.
+
 ## Use SQLite locally
 
 Replace `DurableObjectStorage()` with `SqliteStorage("./agents.sqlite")` from `@alchemy.run/nanocode/Bun` or `@alchemy.run/nanocode/Node`. Node needs 22.13 or later, or Node 22.5 through 22.12 with `--experimental-sqlite`. Give the file a single writer. Use `:memory:` for a temporary database. Keep the storage layer alive until queued work finishes.
+
+## Call a private process Worker
+
+Declare your process tag in a shared module. Provide `AICloudflare.DurableObjectSessions` on the private Worker with its models, tools and Nanocode storage. On the API Worker, bind the same tag to the host's logical ID.
+
+```typescript
+const Sessions = AICloudflare.RemoteDurableObjectSessions(
+  Support,
+  Cloudflare.Worker.ref("SupportHost"),
+);
+```
+
+Declare both Workers in your stack. The API Worker can authorize requests and use `get(key)` and `serve(request)` without loading the model credentials or WebAssembly. Session RPCs and socket upgrades reach the original process objects. Keep the same host, process name and jurisdiction to preserve session identity.
 
 ## Deploy the native HTTP and WebSocket API
 

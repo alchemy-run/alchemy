@@ -65,7 +65,6 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
           const [first] = yield* fs.readDirectory(root);
           const second = yield* editor.get("second").prompt("Write second status.");
           expect(JSON.parse(second.text)).toMatchObject({ exitCode: 0, stdout: "second" });
-          // Re-run the tool sequence in each workspace after both have been written.
           const firstAgain = yield* session.prompt("verify isolation");
           expect(JSON.parse(firstAgain.text)).toMatchObject({ exitCode: 0, stdout: "ready" });
           const secondAgain = yield* editor.get("second").prompt("verify isolation");

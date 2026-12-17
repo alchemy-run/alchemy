@@ -13,10 +13,8 @@ type Body = {
   contents?: Array<{ parts?: Array<{ functionResponse?: GoogleResult }> }>;
 };
 
-const unknown = "Tool execution interrupted by a host crash; outcome unknown.";
-
-// GateLog 1.0 can settle a crashed call as unknown without invoking tool_recover.
-// Match only the SDK's error in a tool result with a recorded call ID.
+// GateLog can settle a crashed call without invoking tool_recover. Reconcile
+// only journaled calls from a previous runtime, using the provider's result ID.
 export async function recoverCalls(
   calls: Calls,
   recover: NonNullable<Tools["recover"]>,
@@ -47,9 +45,9 @@ export async function recoverCalls(
       const body: Body = await new Response(
         request.body instanceof Uint8Array ? request.body.slice() : request.body,
       ).json();
-      const resolve = async (id: string, value: unknown) => {
+      const resolve = async (id: string) => {
         const call = prior.get(id);
-        if (!call || !JSON.stringify(value ?? "").includes(unknown)) return;
+        if (!call) return;
         if (call.receipt !== undefined) return call.receipt;
         signal.throwIfAborted();
         const result = await recover(call.name, signal, call.context);
@@ -63,7 +61,7 @@ export async function recoverCalls(
         if (message.role !== "user" || !Array.isArray(message.content)) continue;
         for (const block of message.content) {
           if (block.type !== "tool_result" || !block.is_error) continue;
-          const receipt = await resolve(block.tool_use_id, block.content);
+          const receipt = await resolve(block.tool_use_id);
           if (receipt === undefined) continue;
           block.content = receipt;
           block.is_error = false;
@@ -72,12 +70,13 @@ export async function recoverCalls(
       if (Array.isArray(body.input))
         for (const item of body.input) {
           if (item.type === "function_call_output")
-            item.output = (await resolve(item.call_id, item.output)) ?? item.output;
+            item.output = (await resolve(item.call_id)) ?? item.output;
         }
       for (const message of body.contents ?? [])
         for (const { functionResponse: result } of message.parts ?? []) {
-          if (!result?.id || prior.get(result.id)?.name !== result.name) continue;
-          const receipt = await resolve(result.id, result.response.error);
+          if (!result?.id || !result.response.error || prior.get(result.id)?.name !== result.name)
+            continue;
+          const receipt = await resolve(result.id);
           if (receipt !== undefined) result.response = { output: receipt };
         }
       const bytes = new TextEncoder().encode(JSON.stringify(body));

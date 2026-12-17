@@ -2,6 +2,7 @@ import { DurableObjectCallbacks } from "@alchemy.run/cloudflare/Workers/AlarmCal
 import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { Sql } from "nanocode-ts/cloudflare";
 import { Storage } from "../Runtime.ts";
 
 /**
@@ -14,12 +15,15 @@ import { Storage } from "../Runtime.ts";
  * const StorageLive = DurableObjectStorage();
  * ```
  *
+ * Supply an observer as the second argument to measure SQLite statements, rows and duration.
+ *
  * @layer
  * @provides Nanocode.Storage
  */
 export const DurableObjectStorage = (
   module: ReturnType<Storage["Service"]["module"]> = async () =>
     (await import("nanocode-ts/nanocode_wasm_claude.wasm")).default,
+  observe?: (sample: Sql.Observation) => void,
 ) =>
   Layer.effect(
     Storage,
@@ -35,7 +39,17 @@ export const DurableObjectStorage = (
         module: () => module,
         sql: Effect.promise(async () => {
           const { Sql } = await import("nanocode-ts/cloudflare");
-          return Sql.create(raw.storage);
+          return Sql.create(raw.storage, {
+            observe:
+              observe &&
+              ((sample) => {
+                try {
+                  observe(sample);
+                } catch {
+                  /* Observers must not fail a committed transaction. */
+                }
+              }),
+          });
         }),
         callbacks: DurableObjectCallbacks.pipe(
           Layer.provide(Layer.succeed(DurableObjectState, instance.value)),

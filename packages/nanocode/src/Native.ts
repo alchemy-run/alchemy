@@ -1,10 +1,11 @@
 import type { List, Stored } from "@alchemy.run/ai/Middleware";
 import type { ModelClass, ModelOptions } from "@alchemy.run/ai/Model";
+import { reveal } from "alchemy/Util/Redaction";
 import { LanguageModel } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { Contracts } from "nanocode-ts";
 import { failure } from "./Runtime.ts";
 
@@ -53,6 +54,7 @@ export type NativeOptions = Configuration & {
 function authenticated(
   origin: string,
   wire: Contracts.WireProvider,
+  model: string,
   key: Redacted.Redacted<string>,
   send: (request: Request) => Promise<Response> = fetch,
 ): Dispatch {
@@ -61,16 +63,33 @@ function authenticated(
     if (url.origin !== origin || request.method !== "POST")
       throw new Error("Unexpected Nanocode model destination");
     const headers = new Headers(request.headers);
-    if (wire === "claude") headers.set("x-api-key", Redacted.value(key));
-    else if (wire === "codex") headers.set("authorization", "Bearer " + Redacted.value(key));
-    else headers.set("x-goog-api-key", Redacted.value(key));
+    if (wire === "claude") headers.set("x-api-key", reveal(key));
+    else if (wire === "codex") headers.set("authorization", "Bearer " + reveal(key));
+    else headers.set("x-goog-api-key", reveal(key));
+    let body = request.body instanceof Uint8Array ? request.body.slice() : request.body;
+    if (
+      wire === "claude" &&
+      headers.get("anthropic-beta")?.includes("mid-conversation-system") &&
+      /^claude-(haiku|sonnet|opus)-4(?:-|$)/.test(model)
+    ) {
+      // Claude 4 accepts system blocks only at the top level.
+      const payload: { system?: unknown[]; messages: { role: string; content: unknown[] }[] } =
+        await new Response(body).json();
+      const system = payload.messages.filter((m) => m.role === "system");
+      if (system.length) {
+        payload.system = [...(payload.system ?? []), ...system.flatMap((m) => m.content)];
+        payload.messages = payload.messages.filter((m) => m.role !== "system");
+      }
+      body = new TextEncoder().encode(JSON.stringify(payload));
+      headers.delete("content-length");
+    }
     const init = {
       method: request.method,
       headers,
       signal,
       redirect: "error" as const,
       duplex: "half",
-      body: request.body instanceof Uint8Array ? request.body.slice() : request.body,
+      body,
     };
     return send(new Request(url, init));
   };
@@ -103,7 +122,7 @@ export class Native implements ModelOptions {
     } else {
       const { apiKey, fetch, ...config } = options;
       this.config = { ...defaults, ...config };
-      this.dispatch = authenticated(new URL(endpoint).origin, wire, apiKey, fetch);
+      this.dispatch = authenticated(new URL(endpoint).origin, wire, model, apiKey, fetch);
     }
   }
 }

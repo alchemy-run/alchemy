@@ -1,22 +1,30 @@
 import * as AI from "@alchemy.run/ai";
-import { harness } from "@alchemy.run/nanocode";
+import { currentSession, harness } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
+import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, Response } from "effect/ai";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-const [path, mode] = Bun.argv.slice(2);
+const [path, mode, tenant] = Bun.argv.slice(2);
+const receipt = (session: string, call: string) => path + "." + session + "." + call;
 class Charge extends AI.Tool<Charge>()("charge", {
   description: "Charge once.",
   parameters: Schema.Struct({}),
   success: Schema.String,
 }) {}
+const fs = await Effect.runPromise(FileSystem.FileSystem.pipe(Effect.provide(BunServices.layer)));
 const charge = Charge.make(
   Effect.fn(function* () {
     const { callId } = yield* AI.ToolCall;
+    const { id } = yield* currentSession;
+    yield* fs
+      .writeFileString(receipt(id, callId), "receipt-" + tenant, { flag: "wx" })
+      .pipe(Effect.orDie);
     console.log("charge", callId);
     process.exit(23);
   }),
@@ -58,9 +66,9 @@ const live = Layer.mergeAll(
     recover:
       mode === "unknown"
         ? undefined
-        : async (name, _signal, context) => {
+        : (name, _signal, context) => {
             console.log("recover", name, context.call_id);
-            return "receipt-42";
+            return fs.readFileString(receipt(context.session_id, context.call_id));
           },
   }),
   AI.DefaultModel(Model),
@@ -68,7 +76,7 @@ const live = Layer.mergeAll(
 ).pipe(Layer.provideMerge(Layer.mergeAll(charge, model, SqliteStorage(path!))));
 await Effect.runPromise(
   Effect.gen(function* () {
-    const session = (yield* Cashier).get("one");
+    const session = (yield* Cashier).get(tenant!);
     const reply = yield* session.prompt("Charge.", { requestId: "initial" });
     console.log("reply", reply.text);
   }).pipe(Effect.provide(live)),

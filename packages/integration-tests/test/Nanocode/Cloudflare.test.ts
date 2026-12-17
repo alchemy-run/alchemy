@@ -71,3 +71,31 @@ test(
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
+
+test(
+  "eviction after an external write recovers its receipt without dispatching a second write",
+  Effect.gen(function* () {
+    const { url } = yield* deployed;
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+    yield* client.get(new URL("/write", url).href);
+    const result = yield* client.get(new URL("/receipt", url).href).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }),
+      Effect.repeat({
+        while: (data) => (data as { items: SessionEntry[] }).items.length < 4,
+        times: 9,
+        schedule: Schedule.spaced("2 seconds"),
+      }),
+    );
+    expect(result).toMatchObject({
+      writes: 1,
+      items: [
+        { item: { type: "user" } },
+        { item: { type: "assistant" } },
+        { item: { type: "tool", isError: true } },
+        { item: { type: "assistant", text: "receipt-1" } },
+      ],
+    });
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);

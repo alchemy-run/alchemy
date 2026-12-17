@@ -1,4 +1,5 @@
 import type { EngineValues } from "@alchemy.run/ai/Harness";
+import type { SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
 import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
@@ -71,6 +72,7 @@ export function store(sql: Contracts.SqlHost) {
     };
     return {
       host,
+      history: history(prefix),
       inbox: inbox(prefix + "inbox"),
       calls: calls(prefix + "calls"),
       remove: async (key: string) => {
@@ -83,10 +85,74 @@ export function store(sql: Contracts.SqlHost) {
             throw new Error("Invalid GateLog table");
           return ["DROP TABLE IF EXISTS " + name];
         });
-        await run(...drops, ["DELETE FROM alchemy_nanocode WHERE key = ?", key]);
+        await run(...drops, [
+          "DELETE FROM alchemy_nanocode WHERE key IN (?,?)",
+          key,
+          "as:" + key.slice("session:".length),
+        ]);
       },
     };
   };
+  function history(prefix: string) {
+    const table = prefix + "history";
+    return {
+      // A turn and its checkpoint commit together. GateLog offsets can change after reopening.
+      commit: async (
+        entries: SessionEntry[],
+        key: string,
+        checkpoint: string,
+        turn?: string,
+        recover = false,
+      ) => {
+        const statements: Contracts.Statement[] = [
+          [
+            "CREATE TABLE IF NOT EXISTS " +
+              table +
+              " (seq INTEGER PRIMARY KEY, item TEXT NOT NULL)",
+          ],
+          ...entries.map(({ seq, item }): Contracts.Statement => [
+            "INSERT INTO " + table + " VALUES (?,?)",
+            seq,
+            JSON.stringify(item),
+          ]),
+          ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, key],
+        ];
+        if (turn !== undefined)
+          statements.push(["DELETE FROM " + prefix + "inbox WHERE id=?", turn]);
+        if (recover && turn !== undefined)
+          statements.push([
+            "DELETE FROM " + prefix + "calls WHERE turn=? AND receipt IS NULL",
+            turn,
+          ]);
+        await sql.transaction("store", "checkpoint", statements);
+      },
+      page: async (
+        after: number | undefined,
+        limit: number,
+        desc: boolean,
+      ): Promise<SessionEntry[]> => {
+        const [rows] = await sql.transaction(
+          "store",
+          "history",
+          [
+            [
+              "SELECT seq,item FROM " +
+                table +
+                (desc ? " WHERE seq < ? ORDER BY seq DESC" : " WHERE seq > ? ORDER BY seq ASC") +
+                " LIMIT ?",
+              after ?? (desc ? Number.MAX_SAFE_INTEGER : 0),
+              limit,
+            ],
+          ],
+          "read",
+        );
+        return rows!.map(([seq, item]) => ({
+          seq: Number(seq),
+          item: JSON.parse(item as string) as SessionItem,
+        }));
+      },
+    };
+  }
   function calls(table: string) {
     const execute = async (statement: Contracts.Statement) => {
       const [, rows] = await sql.transaction("store", "calls", [
@@ -120,8 +186,6 @@ export function store(sql: Contracts.SqlHost) {
       },
       receipt: (id: string, result: string) =>
         execute(["UPDATE " + table + " SET receipt=? WHERE id=?", result, id]),
-      finish: (turn: string) =>
-        execute(["DELETE FROM " + table + " WHERE turn=? AND receipt IS NULL", turn]),
       list: async () =>
         (await execute(["SELECT name, context, receipt FROM " + table])).map(
           ([name, context, receipt]) => ({
@@ -141,6 +205,7 @@ export function store(sql: Contracts.SqlHost) {
       return rows!;
     };
     return {
+      pending: async () => (await execute(["SELECT 1 FROM " + table + " LIMIT 1"])).length > 0,
       add: (request: string, text: string, model?: string) =>
         execute([
           "INSERT OR IGNORE INTO " + table + " VALUES (?,?,?)",

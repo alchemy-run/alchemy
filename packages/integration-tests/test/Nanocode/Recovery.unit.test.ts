@@ -13,25 +13,34 @@ describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () =
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const dir = yield* fs.makeTempDirectoryScoped();
-          const run = Effect.sync(() => {
-            const { stdout, stderr, exitCode } = Bun.spawnSync(
-              [
-                process.execPath,
-                path.join(import.meta.dir, "fixtures/Crash.ts"),
-                path.join(dir, "db"),
-                mode,
-              ],
-              { timeout: 8000 },
-            );
-            expect(stderr.toString()).toBe("");
-            return { code: exitCode, output: stdout.toString().trim() };
-          });
-          expect(yield* run).toEqual({ code: 23, output: "charge toolu_once" });
-          const restarted = yield* run;
-          expect(restarted.code).toBe(0);
-          if (mode === "receipt")
-            expect(restarted.output).toBe("recover charge toolu_once\nreply receipt-42");
-          else expect(restarted.output).toContain("outcome unknown");
+          const run = (tenant: string) =>
+            Effect.sync(() => {
+              const { stdout, stderr, exitCode } = Bun.spawnSync(
+                [
+                  process.execPath,
+                  path.join(import.meta.dir, "fixtures/Crash.ts"),
+                  path.join(dir, "db"),
+                  mode,
+                  tenant,
+                ],
+                { timeout: 8000 },
+              );
+              expect(stderr.toString()).toBe("");
+              return { code: exitCode, output: stdout.toString().trim() };
+            });
+          const tenants = mode === "receipt" ? ["first", "second"] : ["unknown"];
+          for (const tenant of tenants)
+            expect(yield* run(tenant)).toEqual({ code: 23, output: "charge toolu_once" });
+          expect(
+            (yield* fs.readDirectory(dir)).filter((name) => name.endsWith(".toolu_once")),
+          ).toHaveLength(tenants.length);
+          for (const tenant of tenants) {
+            const restarted = yield* run(tenant);
+            expect(restarted.code).toBe(0);
+            if (mode === "receipt")
+              expect(restarted.output).toBe("recover charge toolu_once\nreply receipt-" + tenant);
+            else expect(restarted.output).toContain("outcome unknown");
+          }
         }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
       { timeout: 20000 },
     );

@@ -105,3 +105,29 @@ with the subprotocols `["bearer", token]` and add `"type": "turn"` to the body.
 The deployment uses Nanocode's attached hands mode. Supply custom tools
 through the runner options. The native API uses its own session store and
 does not share history with an existing `AI.Process`.
+
+## Split an Alchemy process across Workers
+
+For an existing `AI.Process`, keep its Durable Object class on the Worker
+that hosts the process. A separate API Worker can bind directly to those
+objects. The host runs Nanocode and stores the session. The API Worker can
+serve HTTP and WebSockets without bundling Nanocode or receiving model keys.
+
+1. Export a tag such as `class Notebook extends AI.Process<Notebook>()("Notebook", {}) {}` from a shared module.
+2. On the private Worker, provide `AICloudflare.DurableObjectSessions` with
+   `Notebook.toLayer(...)`, the harness, model and tools. Set `workersDev: false`.
+3. Declare the host and API Workers in the stack. On the API Worker use the
+   host's logical ID and the same jurisdiction as the host.
+
+```ts
+import { RemoteDurableObjectSessions } from "@alchemy.run/ai/Cloudflare";
+import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import { Notebook } from "./ProcessTag.ts";
+
+export const Sessions = RemoteDurableObjectSessions(Notebook, Worker.ref("NotebookHost"));
+```
+
+Provide this layer to the API handler. Authorize the session key before
+calling `notebook.get(key)` or forwarding upgrades to `session.serve(request)`.
+The live [split process test](https://github.com/alchemy-run/alchemy/blob/main/packages/integration-tests/test/Nanocode/ProcessSplit.test.ts)
+exercises prompt replay and a WebSocket subscription on the same session.

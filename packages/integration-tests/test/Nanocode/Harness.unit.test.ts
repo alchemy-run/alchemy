@@ -1,66 +1,89 @@
 import * as AI from "@alchemy.run/ai";
-import { HarnessLive, open, Contracts, Storage } from "@alchemy.run/nanocode";
+import {
+  HarnessLive,
+  harness,
+  type SessionMetric,
+  open,
+  Contracts,
+  Storage,
+} from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { LanguageModel, Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-
-class Canned extends AI.Model<Canned>()("canned") {}
-
-const usage = Response.Usage.make({
-  inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-});
-
-const cannedLive = (wait: Effect.Effect<void>) =>
-  Canned.layer(
-    Layer.effect(
-      LanguageModel.LanguageModel,
-      LanguageModel.make({
-        generateText: () =>
-          Effect.succeed([
-            { type: "text", text: "Noted." },
-            { type: "finish", reason: "stop", usage },
-          ]),
-        streamText: (options) =>
-          Stream.unwrap(
-            Effect.as(
-              wait,
-              Stream.make<Array<Response.StreamPartEncoded>>(
-                { type: "text-start", id: "answer" },
-                {
-                  type: "text-delta",
-                  id: "answer",
-                  delta:
-                    JSON.stringify(options.prompt)
-                      .match(/\b(first-marker|second-marker)\b/g)
-                      ?.at(-1) ?? "Noted.",
-                },
-                { type: "text-end", id: "answer" },
-                { type: "finish", reason: "stop", usage },
-              ),
-            ),
-          ),
-      }),
-    ),
-  );
-
-class Notes extends (AI.Process<Notes>()("Notes", { description: "Keep what you are told." })`
-  Reply with the single word Noted.
-`) {}
+import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
 
 const layer = (path: string, wait: Effect.Effect<void> = Effect.void) =>
   Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
     Layer.provideMerge(Layer.mergeAll(cannedLive(wait), SqliteStorage(path))),
   );
 describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect(
+    "idle pages need no WASM, and only the active model call is metered",
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const metrics: SessionMetric[] = [];
+        let opens = 0;
+        const live = Layer.mergeAll(
+          harness({
+            pricing: { canned: { input: 2, output: 8 } },
+            onMetric: (event) => {
+              metrics.push(event);
+              throw new Error("offline sink");
+            },
+          }),
+          AI.DefaultModel(Canned),
+          RuntimeContext.phantom,
+        ).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              cannedLive(Effect.void),
+              Layer.succeed(Storage, {
+                ...storage,
+                module: () => {
+                  opens++;
+                  return storage.module();
+                },
+              }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("metered");
+          for (const id of ["one", "two", "two"])
+            yield* session.prompt("private text", { requestId: id });
+          expect((yield* session.status).status).toBe("idle");
+          expect(opens).toBe(1);
+          const calls = metrics.filter((m) => m.type === "model");
+          expect(calls.map((m) => m.requestId)).toEqual(["one", "two"]);
+          expect(calls[0]).toMatchObject({
+            inputTokens: 1,
+            outputTokens: 1,
+            estimatedCost: 0.00001,
+          });
+          expect(JSON.stringify(metrics)).not.toContain("private text");
+        }).pipe(Effect.provide(live));
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("metered");
+          expect((yield* session.status).status).toBe("idle");
+          expect(
+            (yield* session.history({ after: 4, take: 2, order: "desc" })).items.map(
+              (item) => item.seq,
+            ),
+          ).toEqual([3, 2]);
+          expect((yield* session.history({ after: 2, take: 1 })).next).toBe(3);
+          expect(opens).toBe(1);
+        }).pipe(Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    { timeout: 10000 },
+  );
   test.effect(
     "native sessions accept and cancel work on every backend",
     () =>

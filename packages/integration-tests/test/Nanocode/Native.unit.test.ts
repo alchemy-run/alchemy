@@ -71,7 +71,7 @@ const gemini = [
 
 describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
   for (const [provider, model, origin, header, frames] of [
-    ["claude", "claude-haiku-5-5", "https://api.anthropic.com", "x-api-key", claude],
+    ["claude", "claude-haiku-4-5", "https://api.anthropic.com", "x-api-key", claude],
     ["pi", "claude-haiku-5-5", "https://api.anthropic.com", "x-api-key", claude],
     ["codex", "gpt-6.1-sol", "https://api.openai.com", "authorization", codex],
     [
@@ -123,6 +123,10 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           } else {
             expect(url.pathname).toBe(provider === "codex" ? "/v1/responses" : "/v1/messages");
             expect(payload.model).toBe(model);
+            if (provider === "claude") {
+              expect(payload.messages.map((m: { role: string }) => m.role)).toEqual(["user"]);
+              expect(JSON.stringify(payload.system)).toContain("# Environment");
+            }
             const messages = provider === "codex" ? payload.input : payload.messages;
             expect(messages.some((message: { role: string }) => message.role === "user")).toBe(
               true,

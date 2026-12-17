@@ -14,20 +14,37 @@ class Agent extends (AI.Process<Agent>()("NativeLive", {
 
 describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
   for (const [provider, key, model] of [
-    ["claude", process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_MODEL ?? "claude-3-5-haiku-latest"],
-    ["pi", process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_MODEL ?? "claude-3-5-haiku-latest"],
-    ["codex", process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL ?? "gpt-4.1-mini"],
-    ["antigravity", process.env.GEMINI_API_KEY, process.env.GEMINI_MODEL ?? "gemini-2.5-flash"],
+    ["claude", process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_MODEL ?? "claude-haiku-4-5"],
+    ["claude", process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL ?? "gpt-5.4-mini"],
+    ["pi", process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_MODEL ?? "claude-haiku-4-5"],
+    ["codex", process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL ?? "gpt-5.4-mini"],
+    [
+      "antigravity",
+      process.env.GEMINI_API_KEY,
+      process.env.GEMINI_MODEL ?? "gemini-3.1-flash-lite",
+    ],
   ] as const) {
     test.effect.skipIf(!key)(
-      `${provider} responds through AI.Process`,
+      `${provider} responds through AI.Process with ${model}`,
       () => {
-        const live = nativeModel(Direct, { provider, model, apiKey: Redacted.make(key!) });
+        let status: number | undefined;
+        const live = nativeModel(Direct, {
+          provider,
+          model,
+          apiKey: Redacted.make(key!),
+          fetch: async (request) => {
+            const response = await fetch(request);
+            status = response.status;
+            return response;
+          },
+        });
         return Effect.gen(function* () {
           const response = yield* (yield* Agent).get("live").prompt("Say hello briefly.");
           expect(response.text.trim().length).toBeGreaterThan(0);
         }).pipe(
-          Effect.catchCause(() => Effect.die("Native provider request failed")),
+          Effect.catchCause(() =>
+            Effect.die("Native provider request failed, HTTP " + (status ?? "unavailable")),
+          ),
           Effect.provide(
             Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom).pipe(
               Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:"))),

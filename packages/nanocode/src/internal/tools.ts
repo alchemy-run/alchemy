@@ -77,7 +77,7 @@ const resolve = Effect.fn(function* (
           callAs: spec.name,
           success: t.outputSchema,
         },
-        call: (input) =>
+        call: (input, callId) =>
           Effect.gen(function* () {
             const result = yield* (yield* McpClient.McpClient).callTool({
               tool: t,
@@ -99,7 +99,10 @@ const resolve = Effect.fn(function* (
             const output = !text && structured !== undefined ? JSON.stringify(structured) : text;
             if (result.isError) return yield* failure(output);
             return { text: output, structured, images };
-          }).pipe(Effect.provide(client)),
+          }).pipe(
+            Effect.provide(client),
+            Effect.provideService(ToolCall, { conversationId: session, callId }),
+          ),
       };
     });
   }
@@ -184,7 +187,7 @@ export const toolset = Effect.fn(function* (
     list.filter(isCodeMode).flatMap((group) => group.tools.flatMap(flatten)),
   );
   if (grouped.length) direct.push(yield* codeMode(grouped));
-  const handlers = new Map(direct.map(({ spec, call }) => [spec.name, call]));
+  const handlers = new Map(direct.map((tool) => [tool.spec.name, tool]));
   if (handlers.size !== direct.length) return yield* failure("Duplicate Nanocode tool name");
   const run = Effect.runPromiseWith(context);
   const tools: NonNullable<Contracts.RuntimeOptions["tools"]> = {
@@ -195,9 +198,11 @@ export const toolset = Effect.fn(function* (
       const event = { callId, name, input };
       progress({ ...event, status: "in_progress" });
       try {
-        const { text, images, structured } = await run(handler(input, callId, signal), { signal });
+        const { text, images, structured } = await run(handler.call(input, callId, signal), {
+          signal,
+        });
         progress({ ...event, status: "completed", output: text.slice(-4096) });
-        if (images?.length || structured !== undefined) {
+        if (handler.spec.content && (images?.length || structured !== undefined)) {
           return {
             content: [...(text ? [{ type: "input_text", text }] : []), ...(images ?? [])],
             structured_result: structured,
@@ -228,15 +233,16 @@ const codeMode = Effect.fn(function* (grouped: readonly Tool[]) {
       namespaces.set(namespace, entries);
     }
   }
-  if (tools.some((tool) => tool.name === "attachImage"))
+  if (namespaces.has("attachImage") || tools.some((tool) => tool.name === "attachImage"))
     return yield* failure("Code Mode tool name attachImage is reserved");
   tools.push({
     name: "attachImage",
-    description: "Attach an image from a completed tool call to the model. Use the tool's transport name and zero-based call and image indexes.",
+    description:
+      "Attach an image from a completed tool call to the model. Count calls in invocation order across all tools. Both indexes start at zero.",
     parameters: {
       type: "object",
-      properties: { tool: { type: "string" }, call: { type: "integer" }, image: { type: "integer" } },
-      required: ["tool", "call", "image"],
+      properties: { call: { type: "integer" }, image: { type: "integer" } },
+      required: ["call", "image"],
     },
     success: { type: "boolean" },
   });
@@ -251,7 +257,7 @@ const codeMode = Effect.fn(function* (grouped: readonly Tool[]) {
   };
   const description = [convention.intro, convention.heading, program.declarations].join("\n");
   const execute: Tool = {
-    spec: { name: "execute", description, parameters, effect: "external" },
+    spec: { name: "execute", description, parameters, effect: "external", content: true },
     declaration: { name: "execute", description, parameters },
     call: (input, id, signal) =>
       Effect.gen(function* () {
@@ -263,29 +269,33 @@ const codeMode = Effect.fn(function* (grouped: readonly Tool[]) {
         )
           return yield* failure("Expected code");
         const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
-        let count = 0;
-        const available = new Map<string, Image[][]>();
+        const available: Image[][] = [];
         const attached: Image[] = [];
         const calls = Object.fromEntries(
           grouped.map((t) => [
             t.spec.name,
             async (args: unknown) => {
               signal.throwIfAborted();
-              const results = available.get(t.spec.name) ?? [];
-              available.set(t.spec.name, results);
-              const index = results.length;
-              results.push([]);
-              const result = await run(t.call(args ?? {}, id + "-" + count++, signal), { signal });
-              results[index] = result.images ?? [];
+              const index = available.length;
+              available.push([]);
+              const result = await run(t.call(args ?? {}, id + "-" + index, signal), { signal });
+              available[index] = result.images ?? [];
               return result.structured ?? result.text;
             },
           ]),
         );
         calls.attachImage = async (args: unknown) => {
           signal.throwIfAborted();
-          if (!args || typeof args !== "object" || !("tool" in args) || !("call" in args) || !("image" in args) || typeof args.tool !== "string" || typeof args.call !== "number" || typeof args.image !== "number")
-            throw new Error("Expected tool, call and image indexes");
-          const image = available.get(args.tool)?.[args.call]?.[args.image];
+          if (
+            !args ||
+            typeof args !== "object" ||
+            !("call" in args) ||
+            !("image" in args) ||
+            typeof args.call !== "number" ||
+            typeof args.image !== "number"
+          )
+            throw new Error("Expected call and image indexes");
+          const image = available[args.call]?.[args.image];
           if (!image) throw new Error("Image not found");
           attached.push(image);
           return true;

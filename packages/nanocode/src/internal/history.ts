@@ -41,19 +41,19 @@ function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): SessionItem 
 export async function transcript(
   agent: AgentRuntime.AgentRuntime,
   scope: string,
-  after = 0,
-  limit = Infinity,
   requestId?: string,
+  ordinal = 0,
+  observe?: (event: Contracts.LoggedEvent) => void,
 ) {
   const items: SessionEntry[] = [];
   const steers = new Set<string>();
-  let ordinal = 0,
-    cursor = 0;
-  while (items.length < limit) {
+  let cursor = 0;
+  while (true) {
     const page = await agent.page(scope, cursor, 128, requestId);
     for (const event of page.events) {
+      observe?.(event);
       const item = itemOf(event, steers);
-      if (item && ++ordinal > after) items.push({ seq: ordinal, item });
+      if (item) items.push({ seq: ++ordinal, item });
     }
     if (!page.has_more) break;
     if (page.next_cursor <= cursor) throw new Error("Nanocode log cursor did not advance");

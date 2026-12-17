@@ -301,7 +301,7 @@ export const ObjectSessions = <A, E, R>(
   make(layer, (name, instance) =>
     Effect.gen(function* () {
       const objects = yield* ObjectHost;
-      const binding = `${name}Process`.replace(/[^A-Za-z0-9_]/g, "_");
+      const binding = processBinding(name);
       const namespace = yield* objects.declare(
         binding,
         // Each object builds the process for itself: a harness opens on its storage.
@@ -320,6 +320,8 @@ export const ObjectSessions = <A, E, R>(
       } satisfies Instances;
     }),
   );
+
+export const processBinding = (name: string) => `${name}Process`.replace(/[^A-Za-z0-9_]/g, "_");
 
 // ---------------------------------------------------------------- sockets
 

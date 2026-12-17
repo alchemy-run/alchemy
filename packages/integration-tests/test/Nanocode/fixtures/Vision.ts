@@ -1,16 +1,8 @@
 import * as AI from "@alchemy.run/ai";
-import { currentSession } from "@alchemy.run/nanocode";
+import { currentSession, mcpHttp } from "@alchemy.run/nanocode";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
-import {
-  LanguageModel,
-  McpClient,
-  McpProtocol,
-  McpServer,
-  Response,
-  Tool,
-  Toolkit,
-} from "effect/ai";
+import { LanguageModel, McpProtocol, McpServer, Response, Tool, Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -29,6 +21,7 @@ export const ViewerLive = Viewer.toLayer({ description: "Inspect drawings." })`
 export const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 
+const credential = (name: string) => btoa("fixture-" + name);
 const drawings = Toolkit.make(
   Tool.make("draw", {
     description: "Return a single pixel and the session that requested it.",
@@ -54,7 +47,12 @@ export const artServer = McpServer.layerHttpRequestScoped({
     Layer.provide(
       drawings.toLayer({
         draw: () =>
-          Effect.map(HttpServerRequest, (request) => request.headers["x-session"] ?? "missing"),
+          Effect.map(HttpServerRequest, (request) => {
+            const owner = request.headers["x-session"];
+            return owner && request.headers.authorization === "Bearer " + credential(owner)
+              ? owner
+              : "Unauthorized";
+          }),
       }),
     ),
   ),
@@ -64,12 +62,12 @@ export const artClient = (http: Layer.Layer<HttpClient.HttpClient, never, Runtim
   Art.layer(
     Layer.unwrap(
       Effect.map(currentSession, ({ name }) =>
-        McpClient.layerHttp({
+        mcpHttp({
           name: "viewer",
           version: "1.0.0",
           protocol: McpProtocol.v2026_07_28,
           url: "https://art/mcp",
-          headers: { "x-session": name },
+          headers: { "x-session": name, authorization: "Bearer " + credential(name) },
         }).pipe(Layer.provide(http)),
       ),
     ),
@@ -80,7 +78,7 @@ const usage = Response.Usage.make({
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 });
 
-export const draw = ({ prompt }: LanguageModel.ProviderOptions) => {
+export const draw = ({ prompt }: LanguageModel.ProviderOptions, code = false) => {
   const result = prompt.content
     .flatMap((message) => (message.role === "tool" ? message.content : []))
     .find((part) => part.type === "tool-result");
@@ -89,7 +87,16 @@ export const draw = ({ prompt }: LanguageModel.ProviderOptions) => {
       { type: "reasoning-start", id: "thought" },
       { type: "reasoning-delta", id: "thought", delta: "Inspect it." },
       { type: "reasoning-end", id: "thought" },
-      { type: "tool-call", name: "art_draw", id: "toolu_draw", params: {} },
+      {
+        type: "tool-call",
+        name: code ? "execute" : "art_draw",
+        id: "toolu_draw",
+        params: code
+          ? {
+              code: "const result = await tools.art.draw({}); await tools.attachImage({call:0,image:0}); return result;",
+            }
+          : {},
+      },
       { type: "finish", reason: "tool-calls", usage },
     );
   }
