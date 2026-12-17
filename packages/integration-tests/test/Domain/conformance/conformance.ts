@@ -640,6 +640,60 @@ export const conformance = ({
   );
 
   test(
+    "a command with no id in its input goes to the instance its caller's context names",
+    Effect.gen(function* () {
+      const [mine, theirs] = [fresh("own-mine"), fresh("own-theirs")];
+      const api = yield* ConformanceApi.clientHttp(`${yield* url}/api`);
+      const first = yield* api.IncrementOwn({ by: 2 }, { headers: { "x-owner": mine } });
+      const second = yield* api.IncrementOwn({ by: 3 }, { headers: { "x-owner": mine } });
+      const other = yield* api.IncrementOwn({ by: 7 }, { headers: { "x-owner": theirs } });
+      expect([first, second, other].map((receipt) => [receipt.stream, receipt.version])).toEqual([
+        [`Counter/${mine}`, 1],
+        [`Counter/${mine}`, 2],
+        [`Counter/${theirs}`, 1],
+      ]);
+      expect(yield* call(`/counter/${mine}`)).toEqual({ total: 5 });
+      expect(yield* call(`/counter/${theirs}`)).toEqual({ total: 7 });
+      // The instance's other commands still name it in their input.
+      expect(yield* call(`/increment/${mine}?by=1`)).toMatchObject({ accepted: 6 });
+      // A caller the middleware refuses reaches no instance.
+      expect(yield* Effect.flip(api.IncrementOwn({ by: 1 }))).toMatchObject({ _tag: "Unsigned" });
+    }).pipe(Effect.scoped),
+    options,
+  );
+
+  test(
+    "a decision reads the instance its caller's context names, and commits to it",
+    Effect.gen(function* () {
+      const [from, to] = [fresh("own-from"), fresh("own-to")];
+      const api = yield* ConformanceApi.clientHttp(`${yield* url}/api`);
+      const signed = { headers: { "x-owner": from } };
+      yield* call(`/increment/${from}?by=5`);
+      const receipt = yield* api.GiveOwn({ to, by: 3 }, signed);
+      expect(receipt.reply).toEqual({ total: 2 });
+      expect(receipt.commits).toEqual([
+        { stream: `Counter/${from}`, version: 2 },
+        { stream: `Counter/${to}`, version: 1 },
+      ]);
+      expect(yield* Effect.flip(api.GiveOwn({ to, by: 30 }, signed))).toMatchObject({
+        _tag: "Short",
+      });
+      expect(yield* Effect.flip(api.GiveOwn({ to, by: 1 }))).toMatchObject({ _tag: "Unsigned" });
+      // A sender with no session provides the context itself.
+      expect(yield* call(`/give-own/${to}?to=${from}&by=1`)).toEqual({
+        accepted: 2,
+        commits: [
+          { stream: `Counter/${from}`, version: 3 },
+          { stream: `Counter/${to}`, version: 2 },
+        ],
+      });
+      expect(yield* call(`/counter/${from}`)).toEqual({ total: 3 });
+      expect(yield* call(`/counter/${to}`)).toEqual({ total: 2 });
+    }).pipe(Effect.scoped),
+    options,
+  );
+
+  test(
     "a view applies every event once, in order",
     Effect.gen(function* () {
       const id = fresh("view");
