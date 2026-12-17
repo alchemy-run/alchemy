@@ -30,7 +30,7 @@ For a native HTTP and WebSocket API, [deploy the split Workers](https://github.c
 The runner executes WebAssembly and owns model credentials. A private Worker stores
 the sessions in SQLite Durable Objects. Use `SplitSessions` from
 `@alchemy.run/nanocode/Cloudflare/SplitSessions` for an `AI.Process` client
-that shares native prompts, sends, steering and history. Only the runner loads
+that shares prompts and history with the native API. It queues steers as new turns. Only the runner loads
 WebAssembly.
 
 For a separate API Worker that uses the same Alchemy sessions, bind

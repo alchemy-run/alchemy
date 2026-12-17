@@ -38,6 +38,15 @@ describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () =
       },
     ],
     [
+      "codex",
+      "a Codex custom exec result keeps the failed cell output and adds the receipt",
+      "toolu_once/code-1",
+      (output: string, tenant: string) => {
+        expect(output).toMatch(unknown);
+        expect(output).toContain(nested(tenant));
+      },
+    ],
+    [
       "cell-drift",
       "a replayed cell whose nested input changed does not repeat the write",
       "toolu_once/code-1",

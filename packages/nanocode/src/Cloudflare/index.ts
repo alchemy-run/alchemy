@@ -15,11 +15,13 @@ import * as Storage from "./Storage.ts";
  * const StorageLive = DurableObjectStorage();
  * ```
  *
- * Supply an observer to measure SQLite statements, rows and duration.
+ * Supply an observer as the second argument to measure SQLite statements, rows and duration.
  *
  * @layer
  * @provides Nanocode.Storage
  */
-export const DurableObjectStorage = (options?: { observe?: (sample: Sql.Observation) => void }) =>
-  Storage.DurableObjectStorage(full, options?.observe);
+export const DurableObjectStorage = (
+  module: Storage.Module = full,
+  observe?: (sample: Sql.Observation) => void,
+) => Storage.DurableObjectStorage(module, observe);
 export { Split, type SplitProps } from "./Split.ts";

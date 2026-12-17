@@ -131,8 +131,9 @@ export const Sessions = SplitSessions(Notebook, {
 
 With this layer, `(yield* Notebook).get("demo")` addresses
 `/sessions/Notebook%2Fdemo` on the native API. Authorize the key before
-granting access. The first turn creates the session. Use `prompt`, `send`,
-`steer` and `history` with a fixed model. A prompt timeout stops waiting for
+granting access. The first turn creates the session. Use `prompt`, `send` and `history`
+with a fixed model. A lease can outlive the active turn, so `steer` queues
+a new turn like `send`. A prompt timeout stops waiting for
 the reply. Retry with the same request ID to retrieve the turn.
 
 For sockets, use the native endpoint. The adapter returns 501 from `serve`

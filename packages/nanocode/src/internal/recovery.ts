@@ -144,7 +144,8 @@ export async function recoverCalls(
       }
       if (Array.isArray(body.input))
         for (const item of body.input) {
-          if (item.type !== "function_call_output") continue;
+          if (item.type !== "function_call_output" && item.type !== "custom_tool_call_output")
+            continue;
           const saved = prior.get(item.call_id)?.receipt;
           if (saved !== undefined) item.output = saved;
           else if (uncertain.has(item.call_id))

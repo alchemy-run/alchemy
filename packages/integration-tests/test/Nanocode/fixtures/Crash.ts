@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 // Usage: Crash.ts <db> <mode> <tenant>. The first run crashes inside an
 // external write after it lands; the second run restarts from the same db.
 const [path, mode, tenant] = Bun.argv.slice(2);
-const cell = mode === "cell" || mode === "cell-drift";
+const cell = mode === "cell" || mode === "cell-drift" || mode === "codex";
 const gemini = mode === "gemini" || mode === "gemini-pair";
 const receipt = (session: string, call: string) =>
   path + "." + session + "." + encodeURIComponent(call);
@@ -119,6 +119,65 @@ const native = nativeModel(Model, {
     });
   },
 });
+const codex = nativeModel(Model, {
+  provider: "codex",
+  model: "gpt-5.4-mini",
+  code_mode: true,
+  codex_orchestration: "code_mode",
+  apiKey: Redacted.make("test-key"),
+  fetch: async (request) => {
+    const { input } = (await request.json()) as {
+      input: Array<{ type: string; output?: unknown }>;
+    };
+    const result = input.find((part) => part.type === "custom_tool_call_output");
+    const text = JSON.stringify(result?.output);
+    const item = result
+      ? {
+          type: "message",
+          id: "msg_1",
+          role: "assistant",
+          content: [{ type: "output_text", text }],
+          status: "completed",
+        }
+      : {
+          type: "custom_tool_call",
+          id: "ctc_1",
+          call_id: "toolu_once",
+          name: "exec",
+          input: code,
+          status: "completed",
+        };
+    const events = [
+      { type: "response.created", response: { id: "resp_1", status: "in_progress" } },
+      {
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { ...item, ...(result ? { content: [] } : { input: "" }), status: "in_progress" },
+      },
+      {
+        type: result ? "response.output_text.delta" : "response.custom_tool_call_input.delta",
+        item_id: item.id,
+        output_index: 0,
+        content_index: 0,
+        delta: result ? text : code,
+      },
+      { type: "response.output_item.done", output_index: 0, item },
+      {
+        type: "response.completed",
+        response: {
+          id: "resp_1",
+          output: [item],
+          status: "completed",
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+      },
+    ];
+    return new globalThis.Response(
+      events.map((e) => "data: " + JSON.stringify(e) + "\n\n").join(""),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  },
+});
 const live = Layer.mergeAll(
   harness({
     recover:
@@ -132,7 +191,13 @@ const live = Layer.mergeAll(
   AI.DefaultModel(Model),
   RuntimeContext.phantom,
 ).pipe(
-  Layer.provideMerge(Layer.mergeAll(charge, gemini ? native : simulated, SqliteStorage(path!))),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      charge,
+      gemini ? native : mode === "codex" ? codex : simulated,
+      SqliteStorage(path!),
+    ),
+  ),
 );
 await Effect.runPromise(
   Effect.gen(function* () {

@@ -6,7 +6,7 @@ function agentEvent(event: Contracts.LoggedEvent) {
     source?: string;
     event?: { type: string; payload: Record<string, unknown> };
   };
-  if (envelope?.source === "agent") return envelope.event;
+  if (envelope?.source === "agent" && envelope.event?.payload) return envelope.event;
 }
 
 function toolResult(p: Record<string, unknown>) {
@@ -82,13 +82,16 @@ export async function transcript(
   return items;
 }
 
+export const publishedProgress = ["tool.call", "tool.notification", "tool.result"];
+
 export function progress(
   event: Contracts.LoggedEvent,
+  published: boolean,
   live: SessionLive = { text: "", tools: [] },
   timed?: (tool: LiveTool) => void,
 ): SessionLive | undefined {
   const agent = agentEvent(event);
-  if (!agent) return;
+  if (!agent || publishedProgress.includes(agent.type) !== published) return;
   const { type, payload: p } = agent;
   switch (type) {
     case "model.call.started":

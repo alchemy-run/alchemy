@@ -72,9 +72,19 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         yield* Effect.gen(function* () {
           const session = (yield* Notes).get("fault");
           expect(yield* session.status).toMatchObject({ status: "idle", stopReason: "error" });
-          yield* session.history();
-          yield* session.events().pipe(Stream.runHead);
           expect(opens).toBe(1);
+          const { items } = yield* session.history();
+          expect(items).toMatchObject([
+            { seq: 1, item: { type: "user", text: "first-marker" } },
+            { seq: 2, item: { type: "assistant", text: "first-marker" } },
+          ]);
+          const replay = yield* session.events({ after: 1 }).pipe(
+            Stream.filter((event) => event.type === "item"),
+            Stream.runHead,
+          );
+          expect(replay).toMatchObject({ value: items[1] });
+          expect(dispatches).toBe(1);
+          expect(yield* session.status).toMatchObject({ status: "idle", stopReason: "error" });
           expect((yield* session.prompt("first-marker", { requestId: "one" })).text).toBe(
             "first-marker",
           );

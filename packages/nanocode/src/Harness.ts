@@ -32,7 +32,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { type AgentRuntime, Contracts } from "nanocode-ts";
-import { progress, transcript } from "./internal/history.ts";
+import { progress, publishedProgress, transcript } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
 import { store } from "./internal/store.ts";
@@ -185,10 +185,10 @@ function makeEngine(
         state = { ...state, live };
         emit({ type: "live", ...live });
       };
-      const observe = (events: Contracts.LoggedEvent[]) => {
+      const observe = (events: Contracts.LoggedEvent[], stored = false) => {
         for (const event of events) {
           if (!driving || event.request_id !== current?.active) continue;
-          const next = progress(event, state.live, timing && ((tool) => timing.tool(tool)));
+          const next = progress(event, stored, state.live, timing && ((tool) => timing.tool(tool)));
           if (next) live(next);
         }
       };
@@ -288,7 +288,7 @@ function makeEngine(
       let pendingRead = false;
       let revision = 0;
       const published = (events: Contracts.LoggedEvent[]) => {
-        observe(events);
+        observe(events, true);
         revision++;
         notify();
       };
@@ -432,6 +432,7 @@ function makeEngine(
             },
             {
               wake: () => Deferred.doneUnsafe(wake, Effect.void),
+              reads: publishedProgress,
               live: observe,
               published,
             },
@@ -774,13 +775,33 @@ function makeEngine(
         const entry = current;
         if (!entry) return [];
         const saved = entry.size ? await tables(entry.id).history.page(after, limit, desc) : [];
-        if (!entry.active || !runtime || (!desc && saved.length === limit)) return saved;
-        const tail = await transcript(
-          runtime,
-          name,
-          entry.size === undefined ? undefined : entry.active,
-          entry.size,
-        );
+        if (!entry.active || (!desc && saved.length === limit)) return saved;
+        const page = (reader: AgentRuntime.AgentRuntime) =>
+          transcript(reader, name, entry.size === undefined ? undefined : entry.active, entry.size);
+        const tail = runtime
+          ? await page(runtime)
+          : await run(
+              openRuntime(
+                {
+                  scope: name,
+                  session_id: entry.id,
+                  provider: "claude",
+                  ...entry.native,
+                  endpoint: "https://read.invalid",
+                  subscription: false,
+                  code_mode: false,
+                },
+                {
+                  dispatch: async () => {
+                    throw new Error("Cannot dispatch while reading a paused session");
+                  },
+                },
+              ).pipe(
+                Effect.provideService(Storage, { ...storage, sql: tables(entry.id).host }),
+                Effect.flatMap((reader) => Effect.promise(() => page(reader))),
+                Effect.scoped,
+              ),
+            );
         const recent = tail.filter(
           ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
         );

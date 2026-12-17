@@ -3,18 +3,16 @@ import { Split } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Alchemy from "alchemy";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
-import SplitProcess from "./fixtures/SplitProcess.ts";
+import SplitProcess, { token } from "./fixtures/SplitProcess.ts";
 
 const providers = Cloudflare.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
-const token = Redacted.make(crypto.randomUUID());
 const stack = Alchemy.Stack(
   "NanocodeSplit",
   { providers, state: Cloudflare.state() },
@@ -24,16 +22,7 @@ const stack = Alchemy.Stack(
       env: { TOKEN: token },
       workersDev: true,
     });
-    const config = yield* ConfigProvider.ConfigProvider;
-    const client = yield* SplitProcess.pipe(
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.orElse(
-          ConfigProvider.fromUnknown({ SPLIT_PROCESS_TOKEN: Redacted.value(token) }),
-          config,
-        ),
-      ),
-    );
+    const client = yield* SplitProcess;
     return { url: runner.url.as<string>(), client: client.url.as<string>() };
   }),
 );
@@ -118,6 +107,8 @@ test(
       items: [
         { seq: 1, item: { type: "user", text: "Hello" } },
         { seq: 2, item: { type: "assistant", text: "split-ok" } },
+        { seq: 3, item: { type: "user", text: "Again" } },
+        { seq: 4, item: { type: "assistant", text: "split-ok" } },
       ],
     });
     expect(yield* read).toEqual(first);
