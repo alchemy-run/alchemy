@@ -149,7 +149,6 @@
   "dependencies": {
     "@alchemy.run/node-utils": "workspace:*",
     "@alchemy.run/sigil": "catalog:",
-    "@types/react": "catalog:",
     "capnweb": "catalog:",
     "fflate": "catalog:",
     "pathe": "catalog:",
@@ -167,6 +166,7 @@
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "@types/picomatch": "catalog:",
+    "@types/react": "catalog:",
     "@types/ws": "catalog:",
     "@vitejs/plugin-rsc": "catalog:",
     "astro": "catalog:",
