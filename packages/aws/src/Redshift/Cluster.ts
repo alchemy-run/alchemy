@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -12,7 +13,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { durationToDays, unwrapRedactedString } from "../IAM/common.ts";
+import { durationToDays } from "../IAM/common.ts";
 import type { Providers } from "../Providers.ts";
 import { applyRedshiftTagDelta, redshiftArn, sameStringSet, toTagRecord } from "./internal.ts";
 
@@ -615,8 +616,7 @@ export const ClusterProvider = () =>
             olds !== undefined &&
             news.masterUserPassword !== undefined &&
             (olds.masterUserPassword === undefined ||
-              unwrapRedactedString(news.masterUserPassword) !==
-                unwrapRedactedString(olds.masterUserPassword))
+              !sameValue(news.masterUserPassword, olds.masterUserPassword))
           ) {
             update.MasterUserPassword = news.masterUserPassword;
             mutated = true;

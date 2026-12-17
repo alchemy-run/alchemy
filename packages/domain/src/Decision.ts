@@ -1,11 +1,13 @@
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import type * as Schema from "effect/Schema";
 import type * as Aggregate from "./Aggregate.ts";
 import type { InstanceOf, SendOptions } from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import type * as Command from "./Command.ts";
+import { runInstantly } from "./internal.ts";
 import { memo, type Thunk } from "./Thunk.ts";
 
 const RecordedOn = Symbol.for("alchemy/Domain/Decision/RecordedOn");
@@ -140,9 +142,14 @@ export type Definition<C extends Command.Any, R extends Reads> = {
   /**
    * The instances a command involves: an id for each name in `reads`, or an
    * array of ids for a name that reads several. They are read together, and
-   * nothing commits unless every one of them is still as it was read.
+   * nothing commits unless every one of them is still as it was read. It
+   * may be an `Effect.fn` that reads the context the command's middleware
+   * provides, as `decide` does, so a command for the caller's own instance
+   * needs no id for it in its input. It may require nothing else.
    */
-  readonly keyOf: (command: InstanceOf<C>) => KeysOf<R>;
+  readonly keyOf: (
+    command: InstanceOf<C>,
+  ) => KeysOf<R> | Effect.Effect<KeysOf<R>, never, Command.ContextOf<C>>;
   /**
    * Decide the command against every instance it read: the events to record
    * (each on one instance, with its `record`), an empty array for an accepted
@@ -178,10 +185,45 @@ export type Definition<C extends Command.Any, R extends Reads> = {
     }
   : { readonly reply?: never });
 
+/** What a `keyOf` gives, whatever it reads: an id, or ids, for each name. */
+export type Keys = { readonly [name: string]: string | ReadonlyArray<string> };
+
+/**
+ * The ids a decision's `keyOf` gives for a command, with the command's
+ * context for a `keyOf` that reads it.
+ *
+ * @internal
+ */
+export const keysOf = (
+  definition: AnyDefinition,
+  command: unknown,
+  context: Context.Context<never>,
+): Effect.Effect<Keys> => {
+  const keys = definition.keyOf(command);
+  return Effect.isEffect(keys)
+    ? Effect.provideContext(keys, context as Context.Context<unknown>)
+    : Effect.succeed(keys);
+};
+
+/**
+ * {@link keysOf}, settled at once: `undefined` when `keyOf` reads a context
+ * that was not given, or waits.
+ *
+ * @internal
+ */
+export const keysNow = (
+  definition: AnyDefinition,
+  command: unknown,
+  context: Context.Context<never>,
+): Keys | undefined => {
+  const exit = runInstantly(keysOf(definition, command, context));
+  return exit !== undefined && Exit.isSuccess(exit) ? exit.value : undefined;
+};
+
 /** The widened shape of every {@link Definition}. */
 export interface AnyDefinition {
   readonly reads: Reads;
-  readonly keyOf: (command: any) => { readonly [name: string]: string | ReadonlyArray<string> };
+  readonly keyOf: (command: any) => Keys | Effect.Effect<Keys, never, any>;
   readonly decide: (reads: any, command: any, context: DecideContext) => unknown;
   readonly transitions?: { readonly [name: string]: (step: any) => unknown } | undefined;
   readonly reply?: ((states: any, events: ReadonlyArray<any>) => unknown) | undefined;
@@ -346,6 +388,35 @@ export interface DecisionClass<
  *       from.record(new TransferSent({ amount: cmd.amount })),
  *       account.record(new TransferReceived({ amount: cmd.amount })),
  *     ]),
+ * }) {}
+ * ```
+ *
+ * ### Reading an instance by who is asking
+ * `keyOf` may be an `Effect.fn` that reads the context the command's
+ * middleware provides. The command then names no id for the caller's own
+ * instance, so no client, CLI or tool can ask for another's.
+ *
+ * **Example:** A transfer out of the caller's own account
+ * ```typescript
+ * export class SendMoney extends Domain.Command("SendMoney", {
+ *   middleware: [Session], // provides CurrentOwner
+ *   input: { to: AccountId, amount: Schema.Int },
+ *   events: [TransferSent, TransferReceived],
+ *   rejects: [InsufficientFunds],
+ * }) {}
+ *
+ * export class Sending extends Domain.Decision(SendMoney, {
+ *   reads: { from: Account, to: Account },
+ *   keyOf: Effect.fn(function* (cmd) {
+ *     return { from: (yield* CurrentOwner).account, to: cmd.to };
+ *   }),
+ *   decide: ({ from, to }, cmd) =>
+ *     cmd.amount > from.state.balance
+ *       ? new InsufficientFunds()
+ *       : [
+ *           from.record(new TransferSent({ amount: cmd.amount })),
+ *           to.record(new TransferReceived({ amount: cmd.amount })),
+ *         ],
  * }) {}
  * ```
  *

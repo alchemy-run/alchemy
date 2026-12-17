@@ -205,7 +205,7 @@ export interface StreamLookup {
  *   mysqlProfile: {
  *     hostname: "10.0.0.8",
  *     username: "datastream",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  *   force: true,
  * });

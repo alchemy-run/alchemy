@@ -3,6 +3,7 @@ import type { MemoOptions } from "alchemy/Command/Memo";
 import * as DNS from "alchemy/DNS/Adapter";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
+import { reveal } from "alchemy/Util/Redaction";
 import type { WebsiteAssetsProps } from "alchemy/Website/assets";
 import { Server, type ServerDevProps } from "alchemy/Website/Server";
 import * as Effect from "effect/Effect";
@@ -108,12 +109,7 @@ export interface FrameworkSiteConfig {
 export const websiteBuildEnv = (env: FrameworkSiteProps["env"]) =>
   env === undefined
     ? undefined
-    : Object.fromEntries(
-        Object.entries(env).map(([key, value]) => [
-          key,
-          Redacted.isRedacted(value) ? Redacted.value(value) : value,
-        ]),
-      );
+    : Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 
 /** Live composition; explicit projects and branches remain independently owned. */
 export const deployWebsite = Effect.fn(function* (

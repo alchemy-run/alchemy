@@ -1,4 +1,4 @@
-import type { Builder, RestartPolicyType } from "@distilled.cloud/railway";
+import type { RestartPolicyType } from "@distilled.cloud/railway";
 import type { HttpEffect } from "alchemy/Http";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import type { Resource } from "alchemy/Resource";
@@ -16,6 +16,7 @@ import type { Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
 import { serveRailwayRpc } from "./rpc-server.ts";
 import { mintRpcToken } from "./rpc-token.ts";
+import type { ServiceBuilder } from "./ServiceBuilder.ts";
 import type { ImageUpdates, ObservedImageUpdates } from "./ServiceImageUpdates.ts";
 import type { ServiceLimits } from "./ServiceLimits.ts";
 
@@ -25,7 +26,7 @@ import type { ServiceLimits } from "./ServiceLimits.ts";
  */
 type Ref<T> = T | Effect.Effect<T, never, Providers>;
 
-export type { ExtraFile, RailwayBuildOptions, ServiceLimits };
+export type { ExtraFile, RailwayBuildOptions, ServiceBuilder, ServiceLimits };
 export type {
   ImageUpdates,
   ImageUpdateTagMode,
@@ -106,7 +107,10 @@ export interface ServiceProps extends PlatformProps {
   port?: number;
   /**
    * Whether to create and manage a generated `*.up.railway.app` domain.
-   * Existing unowned generated or custom domains are not removed.
+   * Adopting a service takes its existing generated domain with it, the
+   * way adopting a Worker takes its `workers.dev` URL, so no second
+   * hostname is minted. Other unowned generated or custom domains are not
+   * removed.
    * @default true
    */
   publicDomain?: boolean;
@@ -287,14 +291,26 @@ export interface ServiceProps extends PlatformProps {
   imageUpdates?: ImageUpdates;
   /**
    * Dockerfile path relative to {@link rootDirectory}, or to {@link context}
-   * for a local context.
+   * for a local context. Setting it builds with the Dockerfile, so it implies
+   * `builder: "DOCKERFILE"` and cannot be combined with another
+   * {@link builder} (`Railway.ServiceBuilderConflict`).
    * @default "Dockerfile"
    */
   dockerfilePath?: string;
   /**
-   * Builder (`RAILPACK`, `NIXPACKS`, `HEROKU`, `PAKETO`).
+   * Builder Railway uses to build the service (`DOCKERFILE`, `RAILPACK`,
+   * `NIXPACKS`, `HEROKU`, `PAKETO`). Written to `build.builder` through
+   * `environmentPatchCommit`. Omit to leave the current Railway setting
+   * unchanged.
+   *
+   * `DOCKERFILE` builds {@link dockerfilePath} (default `"Dockerfile"`).
+   * Any other builder fails with `Railway.ServiceBuilderConflict` when
+   * {@link dockerfilePath} or a local {@link context} is set, since both
+   * build from a Dockerfile; switching to one clears the stored Dockerfile
+   * path. Changing the builder redeploys a `repo`, `context` or `main`
+   * service; an `image` service is not rebuilt.
    */
-  builder?: Builder;
+  builder?: ServiceBuilder;
   /**
    * Pass `null` to unlink a config-as-code file (`railway.json` /
    * `railway.toml`). Railway applies a linked file over dashboard and API
@@ -336,6 +352,11 @@ export type Service = Resource<
     limits: ServiceLimits | undefined;
     /** Observed build command. */
     buildCommand: string | undefined;
+    /**
+     * Observed `build.builder` (`DOCKERFILE`, `RAILPACK`, `NIXPACKS`,
+     * `HEROKU`, `PAKETO`). `undefined` when Railway has not stored a value.
+     */
+    builder: string | undefined;
     /** Observed start command. */
     startCommand: string | undefined;
     /** Observed cron schedule. */
@@ -504,6 +525,22 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  * );
  * ```
  *
+ * ### Adopt an existing service
+ * Adopting a service keeps the generated domain it already has, so
+ * anything pointing at that hostname keeps working. A service with no
+ * generated domain gets one.
+ *
+ * **Example:** Adopt a dashboard-created service and its domain
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   name: "api",
+ *   image: "hashicorp/http-echo",
+ *   port: 5678,
+ * }).pipe(Alchemy.adopt(true));
+ * // api.url is the service's existing https://api-production.up.railway.app
+ * ```
+ *
  * ### Private service
  * `publicDomain: false` skips the generated `*.up.railway.app` hostname.
  * `url` / `domain` stay unset. Reach it on the private mesh at
@@ -589,6 +626,17 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *   rootDirectory: "apps/api",
  *   buildCommand: "pnpm build",
  *   startCommand: "pnpm start",
+ * });
+ * ```
+ *
+ * **Example:** Build a repo from a Dockerfile
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   repo: "acme/web",
+ *   branch: "main",
+ *   builder: "DOCKERFILE",
+ *   dockerfilePath: "apps/api/Dockerfile",
  * });
  * ```
  *

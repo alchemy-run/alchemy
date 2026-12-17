@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -20,7 +21,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { botOwnedByStack, DEFAULT_BOT_LOCATION, reveal, sameArm } from "./Common.ts";
+import { botOwnedByStack, DEFAULT_BOT_LOCATION, sameArm } from "./Common.ts";
 
 export interface ConnectionProps {
   /** Resource group of the bot. Changing it replaces the connection. */
@@ -322,7 +323,7 @@ export const ConnectionProvider = () =>
       const properties = {
         serviceProviderId,
         clientId: news.clientId,
-        clientSecret: reveal(news.clientSecret),
+        clientSecret: news.clientSecret,
         scopes: news.scopes,
         parameters: Object.entries(desiredParameters).map(([key, value]) => ({
           key,
@@ -348,7 +349,7 @@ export const ConnectionProvider = () =>
           Object.entries(desiredParameters).some(
             ([key, value]) => observedParameters[key] !== value,
           ) ||
-          reveal(olds?.clientSecret) !== reveal(news.clientSecret);
+          !sameValue(olds?.clientSecret, news.clientSecret);
         if (changed) {
           // The update replaces the whole setting, so send all fields.
           observed = yield* botservice.UpdateBotConnection({

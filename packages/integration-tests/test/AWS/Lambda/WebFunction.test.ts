@@ -18,6 +18,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../../Utils/Telemetry.ts";
 import EffectWebFunctionLive, { EffectWebFunction } from "./fixtures/web/effect-web.ts";
 import {
@@ -416,6 +417,24 @@ test.provider(
 
       yield* stack.destroy();
       yield* expectFunctionDeleted(fn.functionName, fn.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags, timeout: 300_000 },
+);
+
+test.provider(
+  "Effect fetch handler updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/web/source-change", import.meta.url),
+        resource: "SourceChangeWeb",
+      });
+      expect(updated.functionArn).toBe(created.functionArn);
+      expect(updated.code.hash).not.toBe(created.code.hash);
+      expect(yield* getText(updated.url)).toBe("source-v2");
+      yield* stack.destroy();
+      yield* expectFunctionDeleted(created.functionName, created.roleName);
     }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
   { tags, timeout: 300_000 },
 );

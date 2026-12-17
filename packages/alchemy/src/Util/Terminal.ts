@@ -2,14 +2,15 @@
 import { createChalk, truncateAnsi, type ChalkInstance } from "@alchemy.run/sigil/ansi";
 import { detectColorLevel, detectUnicodeSupport } from "@alchemy.run/sigil/capabilities";
 import { copyToClipboard as copyThroughTerminal } from "@alchemy.run/sigil/terminal";
+import * as Effect from "effect/Effect";
+import { optionalEnv } from "./Env.ts";
 
 /**
  * The canonical color-support decision, shared by raw terminal strings and
  * terminal capability detection so the two can never disagree.
  */
-export const colorsEnabled = (
-  stream: Pick<NodeJS.WriteStream, "isTTY"> = process.stdout,
-): boolean => detectColorLevel(stream) > 0;
+export const colorsEnabled = (stream: { readonly isTTY?: boolean } = process.stdout): boolean =>
+  detectColorLevel(stream) > 0;
 
 /** The canonical Unicode-support decision for raw terminal strings. */
 export const unicodeEnabled = detectUnicodeSupport;
@@ -18,10 +19,12 @@ export const unicodeEnabled = detectUnicodeSupport;
  * Environment override for child processes whose piped output returns here:
  * forwards this terminal's color level, since the child only sees a pipe.
  */
-export const pipedColorEnv = (): Record<string, string> => {
-  const level = detectColorLevel(process.stdout);
-  return level > 0 ? { FORCE_COLOR: process.env.FORCE_COLOR ?? String(level) } : {};
-};
+export const pipedColorEnv: Effect.Effect<Record<string, string>> = Effect.gen(function* () {
+  const level = yield* Effect.sync(() => detectColorLevel(process.stdout));
+  const env: Record<string, string> = {};
+  if (level > 0) env.FORCE_COLOR = (yield* optionalEnv("FORCE_COLOR")) ?? String(level);
+  return env;
+});
 
 /**
  * Chainable styles for raw, non-layout output (`style.bold.hex("#e28a5b")(text)`),
@@ -30,7 +33,7 @@ export const pipedColorEnv = (): Record<string, string> => {
  */
 export const terminalStyle = (
   options: {
-    readonly stream?: Pick<NodeJS.WriteStream, "isTTY">;
+    readonly stream?: { readonly isTTY?: boolean };
     readonly colors?: boolean;
   } = {},
 ): ChalkInstance =>

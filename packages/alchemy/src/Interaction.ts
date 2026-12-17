@@ -1,3 +1,4 @@
+import type { InputStream, OutputStream } from "@alchemy.run/sigil/stream";
 /**
  * The capability to talk to the human driving this process.
  *
@@ -376,9 +377,9 @@ const loadSigilRuntime = importOnce(() => import("./Cli/components/view/Runtime.
 const loadCapabilities = importOnce(() => import("./Cli/components/capabilities.ts"));
 
 export interface TerminalOptions {
-  readonly stdin?: NodeJS.ReadStream;
-  readonly stdout?: NodeJS.WriteStream;
-  readonly stderr?: NodeJS.WriteStream;
+  readonly stdin?: InputStream;
+  readonly stdout?: OutputStream;
+  readonly stderr?: OutputStream;
   /** Override automatic TTY input detection. Primarily useful for tests. */
   readonly input?: boolean;
   readonly colors?: boolean;
@@ -552,8 +553,9 @@ export const layerSigil = (options: TerminalOptions = {}) =>
     Effect.gen(function* () {
       const { resolveCapabilities } = yield* Effect.promise(loadCapabilities);
       const { makeRuntime } = yield* Effect.promise(loadSigilRuntime);
+      const capabilities = yield* resolveCapabilities(options);
       const { service } = yield* Effect.acquireRelease(
-        Effect.sync(() => makeRuntime(options, { ...resolveCapabilities(options), input: true })),
+        Effect.sync(() => makeRuntime(options, { ...capabilities, input: true })),
         ({ dispose }) => Effect.promise(dispose),
       );
       return service;
@@ -569,7 +571,7 @@ export const layer = (options: TerminalOptions = {}) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const { resolveCapabilities } = yield* Effect.promise(loadCapabilities);
-      const capabilities = resolveCapabilities(options);
+      const capabilities = yield* resolveCapabilities(options);
       return capabilities.input
         ? layerSigil(options)
         : layerNonInteractive({

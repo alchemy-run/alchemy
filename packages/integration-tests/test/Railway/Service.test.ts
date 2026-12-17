@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Railway from "@alchemy.run/railway";
+import { serviceBuilder } from "@alchemy.run/railway/ServiceBuilder";
 import { serviceCheckSuites } from "@alchemy.run/railway/ServiceChecks";
 import { serviceConfigFile } from "@alchemy.run/railway/ServiceConfigFile";
 import { serviceImageUpdates } from "@alchemy.run/railway/ServiceImageUpdates";
@@ -22,6 +23,7 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as pathe from "pathe";
 import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../Utils/Telemetry.ts";
@@ -114,6 +116,25 @@ const readGithubRepos = Query.fn(() =>
 const readEnvironmentConfig = Query.fn((id: string, projectId: string) => ({
   config: RailwayApi.environment({ id, projectId }).config,
 }));
+
+/** `build.dockerfilePath` for one service in an environment config. */
+const serviceDockerfilePath = (config: unknown, serviceId: string) =>
+  Schema.decodeUnknownEffect(
+    Schema.Struct({
+      services: Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          build: Schema.Struct({
+            dockerfilePath: Schema.String.pipe(Schema.NullOr, Schema.optional),
+          }).pipe(Schema.NullOr, Schema.optional),
+        }).pipe(Schema.NullOr),
+      ),
+    }),
+  )(config).pipe(
+    Effect.map((decoded) =>
+      Option.fromNullishOr(decoded.services[serviceId]?.build?.dockerfilePath),
+    ),
+  );
 
 const waitUntilGone = (serviceId: string) =>
   readServiceDeletedAt(serviceId).pipe(
@@ -524,6 +545,100 @@ test.provider(
       "live",
     ],
     timeout: 120_000,
+  },
+);
+
+// Prints one marker line, then a tick every second, and serves no HTTP.
+const printerProps = {
+  image: "alpine:3.20",
+  publicDomain: false,
+  startCommand:
+    "sh -c 'echo alchemy-logs-ready; while true; do echo alchemy-logs-tick; sleep 1; done'",
+} as const;
+
+test.provider(
+  "logs and tail read a service's runtime output",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const printer = yield* Railway.Service("Printer", {
+            project,
+            environment,
+            ...printerProps,
+          });
+          return { printer };
+        }),
+      );
+
+      const provider = yield* Provider.findProvider(Railway.Service);
+      const request = {
+        id: "Printer",
+        fqn: "Printer",
+        instanceId: "00000000000000000000000000000000",
+        // The log hooks read only `output`; `alchemy logs` passes the stored props.
+        props: {} as Railway.ServiceProps,
+        output: created.printer,
+      };
+
+      // Railway indexes runtime logs a few seconds after they are printed.
+      // Wait for a few ticks so the marker isn't the newest line.
+      const recent = yield* provider.logs!({ ...request, options: { limit: 500 } }).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("3 seconds"),
+          until: (lines) =>
+            lines.some((line) => line.message === "alchemy-logs-ready") &&
+            lines.filter((line) => line.message === "alchemy-logs-tick").length >= 5,
+          times: 30,
+        }),
+      );
+      const ready = recent.find((line) => line.message === "alchemy-logs-ready")!;
+      expect(ready).toBeDefined();
+      expect(
+        recent.filter((line) => line.message === "alchemy-logs-tick").length,
+      ).toBeGreaterThanOrEqual(5);
+      const times = recent.map((line) => line.timestamp.getTime());
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+
+      // `since` reads forward from it: the oldest lines in range come back,
+      // not the newest ones.
+      const since = yield* provider.logs!({
+        ...request,
+        options: { since: ready.timestamp, limit: 3 },
+      });
+      expect(since.map((line) => line.message)).toEqual([
+        "alchemy-logs-ready",
+        "alchemy-logs-tick",
+        "alchemy-logs-tick",
+      ]);
+      for (const line of since) {
+        expect(line.timestamp.getTime()).toBeGreaterThanOrEqual(ready.timestamp.getTime());
+      }
+
+      // The tail starts at the newest line and emits only what comes after it.
+      const newest = recent.at(-1)!.timestamp.getTime();
+      const tailed = Array.from(
+        yield* provider.tail!(request).pipe(
+          Stream.filter((line) => line.message === "alchemy-logs-tick"),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.timeout("60 seconds"),
+        ),
+      );
+      expect(tailed).toHaveLength(3);
+      const tailTimes = tailed.map((line) => line.timestamp.getTime());
+      expect(tailTimes[0]).toBeGreaterThan(newest);
+      expect(new Set(tailTimes).size).toBe(3);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.printer.serviceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:railway", "provider:railway:service", "live"],
+    timeout: 210_000,
   },
 );
 
@@ -1075,6 +1190,89 @@ test.provider(
 );
 
 test.provider(
+  "set DOCKERFILE builder with a custom path, leave it alone when omitted, then switch to RAILPACK",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (props: { builder?: Railway.ServiceBuilder; dockerfilePath?: string }) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("Builder", {
+            project,
+            environment,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+            ...props,
+          });
+          return { api };
+        });
+      const observed = (api: { environmentId: string; projectId: string; serviceId: string }) =>
+        readEnvironmentConfig(api.environmentId, api.projectId).pipe(
+          Effect.flatMap((environment) =>
+            Effect.all({
+              builder: serviceBuilder(environment.config, api.serviceId),
+              dockerfilePath: serviceDockerfilePath(environment.config, api.serviceId),
+            }),
+          ),
+        );
+
+      // A Dockerfile path builds with the Dockerfile, so another builder is
+      // refused before anything is written.
+      const conflict = yield* Effect.result(
+        stack.deploy(program({ builder: "RAILPACK", dockerfilePath: "Dockerfile" })),
+      );
+      expect(Result.isFailure(conflict)).toEqual(true);
+      if (Result.isFailure(conflict)) {
+        expect(conflict.failure._tag).toEqual("Railway.ServiceBuilderConflict");
+      }
+
+      const dockerfile = program({ builder: "DOCKERFILE", dockerfilePath: "build/api.Dockerfile" });
+      const created = yield* stack.deploy(dockerfile);
+      expect(created.api.builder).toEqual("DOCKERFILE");
+      expect(yield* observed(created.api)).toEqual({
+        builder: Option.some("DOCKERFILE"),
+        dockerfilePath: Option.some("build/api.Dockerfile"),
+      });
+
+      // Deploying the same builder again changes nothing.
+      expect((yield* stack.plan(dockerfile)).resources.Builder?.action).toEqual("noop");
+
+      // Omitted right after `DOCKERFILE`, so resetting to the default would show.
+      const left = yield* stack.deploy(program({}));
+      expect(left.api.serviceId).toEqual(created.api.serviceId);
+      expect(left.api.builder).toEqual("DOCKERFILE");
+      expect((yield* observed(left.api)).builder).toEqual(Option.some("DOCKERFILE"));
+
+      // Leaving DOCKERFILE clears the stored path, or Railway would keep
+      // building with the Dockerfile.
+      const railpack = yield* stack.deploy(program({ builder: "RAILPACK" }));
+      expect(railpack.api.serviceId).toEqual(created.api.serviceId);
+      expect(railpack.api.builder).toEqual("RAILPACK");
+      expect(yield* observed(railpack.api)).toEqual({
+        builder: Option.some("RAILPACK"),
+        dockerfilePath: Option.none(),
+      });
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(created.api.serviceId);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 180_000,
+  },
+);
+
+test.provider(
   "leave configFile alone when omitted and unlink it with null",
   (stack) =>
     Effect.gen(function* () {
@@ -1442,6 +1640,15 @@ const createForeignService = Query.fn(
   }),
 );
 
+const createForeignServiceDomain = Query.fn(
+  (input: { environmentId: string; serviceId: string }) => {
+    const created = RailwayApi.serviceDomainCreate({ input });
+    return { id: created.id, domain: created.domain };
+  },
+);
+
+const deleteForeignService = Query.fn((id: string) => RailwayApi.serviceDelete({ id }));
+
 const readVariableNames = Query.fn((projectId: string, environmentId: string, serviceId: string) =>
   RailwayApi.variables({ projectId, environmentId, serviceId, unrendered: true }),
 );
@@ -1486,6 +1693,100 @@ test.provider(
       );
 
       yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:railway", "provider:railway:service", "live"],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "adopting a Service takes its existing generated domain",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const name = `adopt-dom-${environment.environmentId.slice(0, 8)}`;
+      const foreign = yield* createForeignService({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        name,
+        image: "hashicorp/http-echo",
+      });
+      yield* Effect.addFinalizer(() => deleteForeignService(foreign.id).pipe(Effect.ignore));
+
+      // Wait for the foreign service's instance before generating its domain.
+      yield* readServiceInstance(environment.environmentId, foreign.id).pipe(
+        Effect.catchTag("RailwayNotFound", () => Effect.fail("pending" as const)),
+        Effect.retry({
+          while: (error) => error === "pending",
+          schedule: Schedule.spaced("2 seconds"),
+          times: 10,
+        }),
+      );
+      const foreignDomain = yield* createForeignServiceDomain({
+        environmentId: environment.environmentId,
+        serviceId: foreign.id,
+      });
+
+      const liveDomains = () =>
+        readServiceDomains({
+          projectId: environment.projectId,
+          environmentId: environment.environmentId,
+          serviceId: foreign.id,
+        }).pipe(
+          Effect.map(({ serviceDomains }) =>
+            serviceDomains.filter(
+              (domain) => domain.deletedAt == null && domain.syncStatus !== "DELETED",
+            ),
+          ),
+        );
+
+      const adoptedProgram = (publicDomain: boolean) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Service("AdoptedDomain", {
+            project,
+            environment,
+            name,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain,
+          }).pipe(adopt(true));
+        });
+
+      // Adopting the service keeps its domain instead of minting a second one.
+      const adopted = yield* stack.deploy(adoptedProgram(true));
+      expect(adopted.serviceId).toEqual(foreign.id);
+      expect(adopted.domainId).toEqual(foreignDomain.id);
+      expect(adopted.domain).toEqual(foreignDomain.domain);
+      expect(adopted.url).toEqual(`https://${foreignDomain.domain}`);
+
+      const afterAdopt = yield* liveDomains();
+      expect(afterAdopt.map((row) => row.id)).toEqual([foreignDomain.id]);
+      expect(afterAdopt[0]?.targetPort).toEqual(5678);
+
+      // Redeploying with the same props is a no-op.
+      expect((yield* stack.plan(adoptedProgram(true))).resources.AdoptedDomain?.action).toEqual(
+        "noop",
+      );
+
+      // The adopted domain is now owned, so `publicDomain: false` deletes it.
+      const removed = yield* stack.deploy(adoptedProgram(false));
+      expect(removed.serviceId).toEqual(foreign.id);
+      expect(removed.domainId).toBeUndefined();
+      const afterRemove = yield* liveDomains().pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (rows) => rows.length === 0,
+          times: 10,
+        }),
+      );
+      expect(afterRemove).toEqual([]);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(foreign.id)).toEqual("gone");
     }).pipe(logLevel),
   {
     tags: ["provider:railway", "provider:railway:service", "live"],

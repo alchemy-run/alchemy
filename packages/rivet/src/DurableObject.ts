@@ -15,6 +15,7 @@ import { makeFetchRpcStub, type RpcCallError } from "alchemy/Rpc";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import { packEnvValueKeepRedacted, RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
 import type { Self } from "alchemy/Self";
+import { reveal } from "alchemy/Util/Redaction";
 import type * as ConfigError from "effect/Config";
 import * as Config from "effect/Config";
 import type * as Context from "effect/Context";
@@ -810,7 +811,7 @@ const namespaceOf = (name: string, declaration: Effect.Effect<DurableObject, nev
       endpoint: (yield* bind<string>("ENDPOINT", object?.endpoint)) ?? "",
       namespace: (yield* bind<string>("NAMESPACE", object?.namespace)) ?? "",
       pool: (yield* bind<string>("POOL", object?.pool)) ?? "",
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : reveal(token),
     });
   });
 
