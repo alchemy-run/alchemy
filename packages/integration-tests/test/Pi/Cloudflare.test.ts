@@ -447,7 +447,8 @@ test(
         (body) => (body as { section: string | null }).section,
       );
     yield* call(`/${user}/assigned/create`, { tools: ["assign"] });
-    yield* call(`/${user}/other/create`, { tools: ["assign"] });
+    // A conversation that can't write the document, to check it sees none of the other's.
+    yield* call(`/${user}/other/create`, { tools: [] });
     yield* call(`/${user}/other/prompt`, { text: "Say hi.", requestId: "other-1" });
     // Nothing recorded yet: the section leaves itself out.
     expect(yield* assignment("other")).toBeNull();
