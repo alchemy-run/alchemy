@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -226,8 +227,7 @@ const toAttrs = (
   tags: userTags(f.tags),
 });
 
-const passwordOf = (settings: FormulaVmSettings | undefined) =>
-  settings?.password === undefined ? undefined : Redacted.value(settings.password);
+const passwordOf = (settings: FormulaVmSettings | undefined) => reveal(settings?.password);
 
 export const FormulaProvider = () =>
   Provider.succeed(Formula, {

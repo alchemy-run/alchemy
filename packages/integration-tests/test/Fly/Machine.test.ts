@@ -761,6 +761,67 @@ describe.concurrent("Machine", () => {
   );
 
   test.provider(
+    "rerun updates a machine whose Alchemy metadata was removed outside Alchemy",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const deploy = (mark: string) =>
+          stack.deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("StrippedMetadataSite");
+              return yield* Fly.Machine("Web", {
+                app,
+                region: "iad",
+                image: "nginx:alpine",
+                guest: { cpus: 1, memoryMb: 256 },
+                env: { ALCHEMY_MARK: mark },
+              });
+            }),
+          );
+        const first = yield* deploy("one");
+        const target = { app_name: first.appName, machine_id: first.machineId };
+
+        // Replace the config without Alchemy's metadata, as `flyctl` does when
+        // it updates a Machine it didn't create.
+        const before = yield* machines.getMachine(target);
+        const stripped = yield* machines.updateMachine({
+          ...target,
+          config: {
+            ...before.config,
+            metadata: Object.fromEntries(
+              Object.entries(before.config?.metadata ?? {}).filter(
+                ([key]) => !key.startsWith("alchemy."),
+              ),
+            ),
+          },
+        });
+        yield* machines.waitMachine({
+          ...target,
+          state: "started",
+          instance_id: stripped.instance_id,
+          timeout: 30,
+        });
+
+        const updated = yield* deploy("two");
+        expect(updated.machineIds).toEqual([first.machineId]);
+        const inventory = (yield* machines.listMachines({
+          app_name: first.appName,
+        })).filter((machine) => machine.state !== "destroyed");
+        expect(inventory.map(({ id }) => id)).toEqual([first.machineId]);
+        const observed = yield* machines.getMachine(target);
+        expect(observed.config?.env?.ALCHEMY_MARK).toEqual("two");
+        expect(observed.config?.metadata?.["alchemy.type"]).toEqual("Fly.Machine");
+
+        yield* stack.destroy();
+        expect(yield* waitUntilGone(first.appName, first.machineId)).toBe("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
     "invalid container groups fail before any Machine is created",
     (stack) =>
       Effect.gen(function* () {

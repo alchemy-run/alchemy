@@ -14,6 +14,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -691,9 +692,6 @@ const generateDeployKey = Effect.sync(() => {
   return encodeOpenSshEd25519(publicRaw, seed, "alchemy-deploy");
 });
 
-const unwrapPrivateKey = (value: Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.value(value);
-
 const deployKeyName = (name: string) => `${name.slice(0, 55)}-d`;
 
 const findDeployKeyId = Effect.fn(function* (id: string, name: string) {
@@ -711,7 +709,7 @@ const ensureDeployKey = Effect.fn(function* (input: {
   output?: Pick<Server["Attributes"], "privateKey" | "deploySshKeyId">;
   creating: boolean;
 }) {
-  const existingKey = unwrapPrivateKey(input.output?.privateKey);
+  const existingKey = reveal(input.output?.privateKey);
   const existingId = input.output?.deploySshKeyId;
   if (existingKey !== undefined && existingId !== undefined) {
     return { privateKey: Redacted.make(existingKey), deploySshKeyId: existingId };

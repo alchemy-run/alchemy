@@ -5,6 +5,7 @@ import * as app from "@distilled.cloud/azure/app";
 import * as authorization from "@distilled.cloud/azure/authorization";
 import * as acr from "@distilled.cloud/azure/containerregistry-data";
 import * as Alchemy from "alchemy";
+import { reveal } from "alchemy/Util/Redaction";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -322,9 +323,7 @@ describe.sequential(
             observed.properties?.configuration?.registries?.map((r) => [
               r.server,
               // The SDK marks the secret's name sensitive.
-              Redacted.isRedacted(r.passwordSecretRef)
-                ? Redacted.value(r.passwordSecretRef)
-                : r.passwordSecretRef,
+              reveal(r.passwordSecretRef),
             ]),
           ).toEqual([[loginServer, "alchemy-registry"]]);
           const secrets = yield* listSecrets(out.resourceGroup, out.name);

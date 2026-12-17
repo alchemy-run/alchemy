@@ -2,6 +2,7 @@ import * as Fly from "@alchemy.run/fly";
 import { expect } from "@alchemy.run/test";
 import * as Core from "@alchemy.run/test/Core";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
@@ -12,9 +13,7 @@ const volatile = /^(updatedAt|status|state|machineCount|volumeCount)$/;
 
 // Redacted values compare by what they hold.
 const plain = (value: unknown): unknown =>
-  JSON.parse(
-    JSON.stringify(value, (_, v: unknown) => (Redacted.isRedacted(v) ? Redacted.value(v) : v)),
-  );
+  JSON.parse(JSON.stringify(value, (_, v: unknown) => reveal(v)));
 
 /**
  * Look a just-deployed resource up from a second stack that only plans,
@@ -52,8 +51,15 @@ export const expectFound = Effect.fn(function* (
       ),
       Effect.retry({ times: 6, schedule: Schedule.spaced("5 seconds") }),
     );
-  const node = plan.resources["lookup-probe"] as { props: { value: string } };
-  const found = JSON.parse(node.props.value) as Record<string, unknown>;
+  const node = plan.resources["lookup-probe"] as {
+    props: { value: string | Redacted.Redacted<string> };
+  };
+  // The plan keeps a secret's value Redacted.
+  const value = node.props.value;
+  const found = JSON.parse(Redacted.isRedacted(value) ? Redacted.value(value) : value) as Record<
+    string,
+    unknown
+  >;
   const want = plain(expected) as Record<string, unknown>;
   const mismatches: Record<string, { lookup: unknown; deploy: unknown }> = {};
   for (const [key, value] of Object.entries(want)) {

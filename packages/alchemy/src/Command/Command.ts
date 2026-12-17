@@ -26,6 +26,7 @@ import * as DevTrust from "../Local/DevTrust.ts";
 import type { ScopedPlanStatusSession } from "../Report.ts";
 import { isNonInteractive } from "../Util/interactive.ts";
 import { initialCwd } from "../Util/Node.ts";
+import { reveal } from "../Util/Redaction.ts";
 import { makeCommandRedactor, redactPlatformReason, type CommandRedactor } from "./Redaction.ts";
 
 /**
@@ -273,8 +274,8 @@ export const CommandExecutorLive = () =>
 
       /** Spawns a command, returning the child process handle. */
       const spawn = (props: CommandProps) =>
-        parseCommand(props).pipe(
-          Effect.flatMap(({ bin, args }) =>
+        Effect.zip(parseCommand(props), isNonInteractive).pipe(
+          Effect.flatMap(([{ bin, args }, nonInteractive]) =>
             Effect.flatMap(trustEnv, (trust) =>
               Effect.acquireRelease(
                 spawner.spawn(
@@ -293,11 +294,11 @@ export const CommandExecutorLive = () =>
                             (entry): entry is [string, string | Redacted.Redacted<string>] =>
                               entry[1] !== undefined,
                           )
-                          .map(([k, v]) => [k, Redacted.isRedacted(v) ? Redacted.value(v) : v]),
+                          .map(([k, v]) => [k, reveal(v)]),
                       ),
                     },
                     extendEnv: true,
-                    stdin: isNonInteractive() ? "ignore" : "inherit",
+                    stdin: nonInteractive ? "ignore" : "inherit",
                     stdout: "pipe",
                     stderr: "pipe",
                     // The Effect process runtime creates a detached process group

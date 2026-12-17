@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -660,13 +661,9 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
         // `FunctionOutput` is modelled as a sensitive string, so it arrives
         // wrapped — unwrap before parsing.
         const rawOutput = result.TestResult?.FunctionOutput;
-        const output = JSON.parse(
-          rawOutput === undefined
-            ? "{}"
-            : typeof rawOutput === "string"
-              ? rawOutput
-              : Redacted.value(rawOutput),
-        ) as { request?: { uri: string; headers: Record<string, any> } };
+        const output = JSON.parse(rawOutput === undefined ? "{}" : reveal(rawOutput)) as {
+          request?: { uri: string; headers: Record<string, any> };
+        };
         expect(output.request?.uri).toBe(echoed.path);
         expect(output.request?.headers["x-forwarded-host"]?.value).toBe(
           echoed.headers["x-forwarded-host"],
@@ -732,8 +729,7 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
           const raw = result.TestResult?.FunctionOutput;
           return {
             error: result.TestResult?.FunctionErrorMessage,
-            output:
-              raw === undefined ? undefined : typeof raw === "string" ? raw : Redacted.value(raw),
+            output: reveal(raw),
           };
         });
 

@@ -37,6 +37,7 @@ import {
   type WireSignal,
 } from "./SandboxAgentClient.ts";
 import { Terminals } from "./Terminal.ts";
+import { optionalEnv } from "./Util/Env.ts";
 
 /**
  * The server half of the sandbox agent. A program that serves it answers the
@@ -330,6 +331,7 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
     const terminal = yield* terminalHost.spawn({
       argv,
       cwd: options.cwd,
+      // oxlint-disable-next-line node/no-process-env -- a terminal gets this process's whole environment, which Config can't list
       env: { ...process.env, TERM: "xterm-256color", ...options.env },
       cols: options.cols,
       rows: options.rows,
@@ -499,12 +501,12 @@ export const serveSandboxAgent = Effect.fn(function* <Req = never>(
   }) satisfies HttpEffect<Req>;
 });
 
-// The token arrives as a plain per-task environment override, so it is read
-// from the process, not through Config.
-const sandboxAgentEnv = () => ({
-  token: process.env[SANDBOX_TOKEN_ENV],
-  idleTimeoutMs: Number(process.env[SANDBOX_IDLE_TIMEOUT_ENV]),
-  port: Number(process.env[SANDBOX_PORT_ENV]),
+const sandboxAgentEnv = Effect.gen(function* () {
+  return {
+    token: yield* optionalEnv(SANDBOX_TOKEN_ENV),
+    idleTimeoutMs: Number(yield* optionalEnv(SANDBOX_IDLE_TIMEOUT_ENV)),
+    port: Number(yield* optionalEnv(SANDBOX_PORT_ENV)),
+  };
 });
 
 /** The agent was started with no sandbox token and no command to run in its place. */
@@ -522,7 +524,7 @@ export class SandboxAgentNotStarted extends Data.TaggedError("SandboxAgentNotSta
  * `command` and exits with its code, as the image would without the agent.
  */
 export const runSandboxAgent = Effect.fn(function* (command: ReadonlyArray<string>) {
-  const env = yield* Effect.sync(sandboxAgentEnv);
+  const env = yield* sandboxAgentEnv;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = Effect.gen(function* () {
     const handle = yield* spawner.spawn(

@@ -98,7 +98,8 @@ export const R2BucketLive = Layer.effect(
 
     /**
      * The S3-compatible endpoint, a fetch middleware after `plugin:entry`
-     * (which restores the client-facing URL and Host that SigV4 signs).
+     * (which restores the client-facing URL and Host that SigV4 signs) and
+     * before `assets:router`, so a Worker's static assets never answer it.
      * Each exposed bucket is an ordinary `r2Bucket` binding onto the shared
      * `r2` service.
      */
@@ -125,7 +126,8 @@ export const R2BucketLive = Layer.effect(
             bindings: [{ name: BINDING_R2_S3_BUCKETS, json: JSON.stringify(buckets) }, ...bindings],
           },
           upstreamBindingName: BINDING_R2_S3_UPSTREAM,
-          order: 1,
+          // Between `plugin:entry` (-2) and `assets:router` (-1)
+          order: -1.5,
         } satisfies Plugin.Middleware;
       });
 

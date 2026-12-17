@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -189,7 +190,7 @@ export const WebhookProvider = () =>
       const status = news.status ?? "Enabled";
       const enableSslVerification = news.enableSslVerification ?? true;
       // The API takes the webhook key as a plain string.
-      const key = news.webhookKey === undefined ? undefined : Redacted.value(news.webhookKey);
+      const key = reveal(news.webhookKey);
       const properties = {
         payloadUrl: news.payloadUrl,
         sendAllEvents,
