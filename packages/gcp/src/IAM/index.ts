@@ -5,5 +5,6 @@ export * from "./ProjectAuditConfig.ts";
 export * from "./Role.ts";
 export * from "./ServiceAccount.ts";
 export * from "./ServiceAccountKey.ts";
+export * from "./ServiceAccountPublicKey.ts";
 export * from "./WorkloadIdentityPool.ts";
 export * from "./WorkloadIdentityProvider.ts";

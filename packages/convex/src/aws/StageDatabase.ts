@@ -9,6 +9,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -181,7 +182,7 @@ export const StageDatabaseProvider = () =>
           // The SDK hands every parameter value back Redacted, plain strings too.
           Effect.map((found): string | undefined => {
             const value = found.Parameter?.Value;
-            return value === undefined ? undefined : Redacted.value(value);
+            return reveal(value);
           }),
           Effect.catchTag("ParameterNotFound", () => Effect.undefined),
         );

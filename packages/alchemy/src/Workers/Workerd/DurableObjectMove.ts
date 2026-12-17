@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { forgetAlarmTables } from "./DurableObjectAlarmStorage.ts";
 
 /**
  * Move a SQLite-backed Durable Object's storage to another object while it
@@ -460,6 +461,7 @@ export const finish = (raw: cf.DurableObjectStorage) =>
   Effect.promise(async () => {
     await raw.deleteAlarm();
     await raw.deleteAll();
+    forgetAlarmTables(raw);
     await raw.put({ [TRACKING]: true, [SEALED]: true });
   });
 

@@ -20,7 +20,7 @@ import * as Schedule from "effect/Schedule";
 import { resolveOrgSlug } from "./Environment.ts";
 import { TigrisCredentialsMissing } from "./Errors.ts";
 import * as AddOns from "./internal/AddOns.ts";
-import { createFlyAppName, matchesAlchemyPhysicalName } from "./Metadata.ts";
+import { createFlyResourceName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Env-var names Tigris HTTP bindings write onto an App (same as `fly storage create`). */
@@ -338,7 +338,7 @@ const resolveBucketName = (id: string, name: string | undefined, existing?: stri
   Effect.gen(function* () {
     if (name !== undefined) return sanitizeFlyBucketName(name);
     if (existing !== undefined) return existing;
-    return yield* createFlyAppName(id);
+    return yield* createFlyResourceName(id);
   });
 
 const asRecord = (value: unknown): Record<string, unknown> => {

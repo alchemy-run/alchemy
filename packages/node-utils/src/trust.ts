@@ -24,6 +24,7 @@ const CERTIFICATE = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIF
  * unreadable or not PEM just contributes nothing.
  */
 export const trustedCertificates = (
+  // oxlint-disable-next-line node/no-process-env -- synchronous, outside Effect: workerd's config getter reads the live environment
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string[] => {
   const files = [env.NODE_EXTRA_CA_CERTS, ...(env[DEV_CA_CERTS_ENV]?.split(delimiter) ?? [])];

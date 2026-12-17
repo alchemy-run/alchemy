@@ -4,9 +4,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -80,7 +80,7 @@ const polarAuth = makeStoredAuthProvider<PolarResolvedCredentials>({
   toResolved: (values, source) => ({
     type: "accessToken",
     accessToken: storedSecret(values.accessToken) ?? Redacted.make(""),
-    apiBaseUrl: apiBaseUrlOf(storedValueText(values.server), storedValueText(values.apiBaseUrl)),
+    apiBaseUrl: apiBaseUrlOf(reveal(values.server), reveal(values.apiBaseUrl)),
     source: { type: source },
   }),
   readEnvironment,

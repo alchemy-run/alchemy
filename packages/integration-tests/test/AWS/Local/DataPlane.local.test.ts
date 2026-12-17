@@ -29,6 +29,7 @@ import * as SSM from "@distilled.cloud/aws/ssm";
 import * as Alchemy from "alchemy";
 import { Stack } from "alchemy/Stack";
 import { State, type ResourceState } from "alchemy/State";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { liveContext } from "./fixtures/live.ts";
@@ -287,9 +288,7 @@ test.provider(
         Name: outputs.liveParam.parameterName,
       }).pipe(Effect.provide(liveContext));
       const liveValue = live.Parameter?.Value;
-      expect(typeof liveValue === "string" ? liveValue : Redacted.value(liveValue!)).toBe(
-        "live-value",
-      );
+      expect(reveal(liveValue)).toBe("live-value");
 
       yield* stack.destroy();
 

@@ -15,6 +15,7 @@ import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -409,10 +410,7 @@ describe(
           expect(config?.DefaultRootObject).toEqual("index.html");
           const headers = config?.Origins?.Items?.[0]?.CustomHeaders?.Items?.map((header) => ({
             name: header.HeaderName,
-            value:
-              typeof header.HeaderValue === "string"
-                ? header.HeaderValue
-                : Redacted.value(header.HeaderValue),
+            value: reveal(header.HeaderValue),
           }));
           expect(headers).toEqual([{ name: "x-out-of-band", value: "kept" }]);
 
