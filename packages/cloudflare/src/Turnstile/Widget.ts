@@ -388,7 +388,7 @@ export const WidgetProvider = () =>
       const priorVersion = output?.secretVersion ?? olds?.secretVersion ?? 1;
       const rotated =
         desiredVersion > priorVersion
-          ? yield* turnstile.rotateSecretWidget({
+          ? yield* turnstile.rotateWidgetSecret({
               accountId: observed.accountId,
               sitekey: observed.sitekey,
               invalidateImmediately: news.invalidatePreviousSecret ?? false,
@@ -471,7 +471,7 @@ const toAttributes = (
     | turnstile.GetWidgetResponse
     | turnstile.CreateWidgetResponse
     | turnstile.UpdateWidgetResponse
-    | turnstile.RotateSecretWidgetResponse,
+    | turnstile.RotateWidgetSecretResponse,
   accountId: string,
   secretVersion: number,
 ): WidgetAttributes => ({
