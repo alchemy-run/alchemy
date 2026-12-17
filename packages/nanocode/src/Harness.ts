@@ -28,7 +28,7 @@ import { transcript } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { store } from "./internal/store.ts";
 import { toolset } from "./internal/tools.ts";
-import { failure, Storage } from "./Runtime.ts";
+import { failure, sqlHost, Storage } from "./Runtime.ts";
 
 interface Identity {
   id: string;
@@ -54,7 +54,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
   Effect.gen(function* () {
     const storage = yield* Storage;
     const { waitUntil } = storage;
-    const sql = yield* storage.sql;
+    const sql = yield* sqlHost(storage);
     const { tables, values } = store(sql);
     const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
     const sandboxes = Option.getOrUndefined(yield* Effect.serviceOption(Sandboxes));
@@ -110,7 +110,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
             }
           },
           catch: failure,
-        }).pipe(Effect.uninterruptible, lock.withPermits(1));
+        }).pipe(lock.withPermits(1), Effect.uninterruptible);
       const save = (entry: Identity) => run(values.put(key, JSON.stringify(entry)));
       const identity = async () => {
         if (!current) {

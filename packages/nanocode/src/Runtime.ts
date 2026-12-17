@@ -8,10 +8,13 @@ export class Storage extends Context.Service<
   Storage,
   {
     readonly module: () => Parameters<typeof AgentRuntime.instantiate>[0];
-    readonly sql: Effect.Effect<Contracts.SqlHost>;
+    readonly sql: Contracts.SqlHost | Effect.Effect<Contracts.SqlHost>;
     readonly waitUntil?: (work: Promise<void>) => void;
   }
 >()("Nanocode.Storage") {}
+
+export const sqlHost = ({ sql }: Storage["Service"]) =>
+  Effect.isEffect(sql) ? sql : Effect.succeed(sql);
 
 export const failure = (cause: unknown) =>
   new HarnessError({
@@ -36,7 +39,7 @@ export const open = Effect.fn("Nanocode.open")(function* (
   host: Contracts.HostOptions = {},
 ) {
   const storage = yield* Storage;
-  const sql = yield* storage.sql;
+  const sql = yield* sqlHost(storage);
   const agent = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => AgentRuntime.instantiate(storage.module(), sql, host),
