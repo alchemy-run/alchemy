@@ -30,6 +30,10 @@ const getWidget = (accountId: string, sitekey: string) =>
     }),
   );
 
+/** The SDK types a widget's secret as `string | Redacted<string>`. */
+const secretOf = (secret: string | Redacted.Redacted<string>) =>
+  Redacted.isRedacted(secret) ? Redacted.value(secret) : secret;
+
 const actionOf = (plan: Plan.Plan, fqn: string) => plan.resources[fqn]?.action;
 
 const expectGone = (accountId: string, sitekey: string) =>
@@ -157,7 +161,7 @@ test.provider(
       expect(revoked.secretVersion).toEqual(2);
       expect(Redacted.value(revoked.secret)).not.toEqual(Redacted.value(initial.secret));
       const live = yield* getWidget(accountId, revoked.sitekey);
-      expect(Redacted.value(live.secret)).toEqual(Redacted.value(revoked.secret));
+      expect(secretOf(live.secret)).toEqual(Redacted.value(revoked.secret));
 
       // Redeploying the same version plans nothing.
       expect(
@@ -179,7 +183,7 @@ test.provider(
       expect(rotated.secretVersion).toEqual(3);
       expect(Redacted.value(rotated.secret)).not.toEqual(Redacted.value(revoked.secret));
       const liveRotated = yield* getWidget(accountId, rotated.sitekey);
-      expect(Redacted.value(liveRotated.secret)).toEqual(Redacted.value(rotated.secret));
+      expect(secretOf(liveRotated.secret)).toEqual(Redacted.value(rotated.secret));
 
       // This rotation kept the previous secret valid for two hours, so
       // Cloudflare refuses another one until they pass.
@@ -188,7 +192,7 @@ test.provider(
         .pipe(Effect.flip);
       expect(String(refused)).toContain("A secret rotation is already in progress");
       const unchanged = yield* getWidget(accountId, initial.sitekey);
-      expect(Redacted.value(unchanged.secret)).toEqual(Redacted.value(rotated.secret));
+      expect(secretOf(unchanged.secret)).toEqual(Redacted.value(rotated.secret));
 
       yield* stack.destroy();
 
