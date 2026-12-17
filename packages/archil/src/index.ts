@@ -27,6 +27,7 @@ export {
 } from "./Clients.ts";
 export * from "./ConnectSandbox.ts";
 export * from "./CreateDisk.ts";
+export * from "./CreatePostgresDatabase.ts";
 export * from "./CreateImage.ts";
 export * from "./CreateSandbox.ts";
 export {

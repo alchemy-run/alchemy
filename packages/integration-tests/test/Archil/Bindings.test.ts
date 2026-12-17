@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import pg from "pg";
 import MountContainerLive from "./fixtures/mount-container.ts";
 import { Dataset, Preview, SeedBase } from "./fixtures/resources.ts";
 import ArchilWorker from "./fixtures/worker.ts";
@@ -262,6 +263,71 @@ describe("run-time objects", () => {
         expect(after.some((d) => d.id === body.disk.id && d.status !== "deleted")).toBe(false);
       }),
     { tags, timeout: 300_000 },
+  );
+});
+
+describe("CreatePostgresDatabase", () => {
+  test.provider(
+    "a database is created by name, reachable over TLS, and deleted",
+    () =>
+      Effect.gen(function* () {
+        const { stage } = yield* stack;
+        const body = yield* json<{
+          instanceId: string;
+          name: string;
+          port: number;
+          connectionString: string;
+          again: string;
+          got: string | null;
+          listed: string[];
+          prefix: string;
+        }>("/postgres?name=agent-1");
+        yield* Effect.gen(function* () {
+          const prefix = ownerPrefix({
+            "alchemy::stack": "ArchilBindingsStack",
+            "alchemy::stage": stage,
+            "alchemy::id": "ArchilWorkerPostgres",
+          });
+          expect(body.prefix).toBe(prefix);
+          expect(body.name).toBe(`${prefix}-agent-1`);
+          expect(body.instanceId).toMatch(/^app-/);
+          expect(body.port).toBe(443);
+          // Creating the same name again returns the same database.
+          expect(body.again).toBe(body.instanceId);
+          expect(body.got).toBe(body.instanceId);
+          expect(body.listed).toContain(body.name);
+
+          // Out of band: Archil lists it under the stamped name, and it answers SQL.
+          const { data } = yield* archil.getAppInstance({ instance_id: body.instanceId });
+          expect(data.name).toBe(body.name);
+          expect(data.app).toBe("postgres");
+          const rows = yield* Effect.acquireUseRelease(
+            Effect.tryPromise(async () => {
+              const client = new pg.Client(body.connectionString);
+              await client.connect();
+              return client;
+            }),
+            (client) =>
+              Effect.tryPromise(() => client.query("SELECT 1 AS one").then((r) => r.rows)),
+            (client) => Effect.promise(() => client.end()),
+          );
+          expect(rows).toEqual([{ one: 1 }]);
+        }).pipe(
+          // Destroying the stack leaves run-time databases, so delete it however the test ends.
+          Effect.ensuring(
+            json<{ gone: boolean }>("/postgres-delete?name=agent-1").pipe(
+              Effect.tap(({ gone }) => Effect.sync(() => expect(gone).toBe(true))),
+              Effect.orDie,
+            ),
+          ),
+        );
+        const after = yield* archil.getAppInstance({ instance_id: body.instanceId }).pipe(
+          Effect.map(() => "found" as const),
+          Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
+        );
+        expect(after).toBe("gone");
+      }),
+    { tags: [...tags, "provider:archil:postgres"], timeout: 240_000 },
   );
 });
 

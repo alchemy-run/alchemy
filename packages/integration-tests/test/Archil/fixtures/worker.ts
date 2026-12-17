@@ -20,6 +20,7 @@ const ArchilBindings = Layer.mergeAll(
   Archil.ReadWriteDiskHttp,
   Archil.BranchDiskHttp,
   Archil.CreateDiskHttp,
+  Archil.CreatePostgresDatabaseHttp,
   Archil.CreateImageHttp,
   Archil.CreateSandboxHttp,
   Archil.ConnectSandboxHttp,
@@ -55,6 +56,7 @@ export default class ArchilWorker extends Cloudflare.Worker<ArchilWorker>()(
     const files = yield* Archil.ReadWriteDisk(Dataset);
     const seeds = yield* Archil.BranchDisk(Seed);
     const disks = yield* Archil.CreateDisk();
+    const databases = yield* Archil.CreatePostgresDatabase();
     const images = yield* Archil.CreateImage();
     const sandboxes = yield* Archil.CreateSandbox(Agent);
     const preview = yield* Archil.ConnectSandbox(Preview);
@@ -219,6 +221,30 @@ export default class ArchilWorker extends Cloudflare.Worker<ArchilWorker>()(
               name: disk.name,
               gone,
             });
+          }
+          case "/postgres": {
+            // The test connects with the connection string and deletes it.
+            const db = yield* databases.create(q("name"));
+            const again = yield* databases.create(q("name"));
+            const got = yield* databases.get(q("name"));
+            const listed = (yield* databases.list()).map((d) => d.name);
+            return yield* HttpServerResponse.json({
+              instanceId: db.instanceId,
+              name: db.name,
+              port: db.port,
+              connectionString: Redacted.value(db.connectionString),
+              again: again.instanceId,
+              got: got?.instanceId ?? null,
+              listed,
+              prefix: databases.prefix,
+            });
+          }
+          case "/postgres-delete": {
+            yield* databases.delete(q("name"));
+            // Deleting a missing database succeeds.
+            yield* databases.delete(q("name"));
+            const gone = (yield* databases.get(q("name"))) === undefined;
+            return yield* HttpServerResponse.json({ gone });
           }
           case "/tagged": {
             // The test checks these out of band and deletes them itself.

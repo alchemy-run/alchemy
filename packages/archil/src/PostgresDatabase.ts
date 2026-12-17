@@ -7,23 +7,26 @@ import {
   withPgExecutor,
   type MigrationsInput,
 } from "@alchemy.run/sql/Migrations";
-import * as archil from "@distilled.cloud/archil";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { isAlchemyName } from "./internal/archil.ts";
+import { isAlchemyName, isRuntimeObjectName } from "./internal/archil.ts";
+import {
+  deletePostgresDatabase,
+  ensurePostgresDatabase,
+  findPostgresDatabaseByName,
+  getPostgresDatabase,
+  listPostgresDatabases,
+  toConnection,
+  type PostgresConnection,
+} from "./internal/postgres.ts";
 import type { Providers } from "./Providers.ts";
 
-/** The app id Archil's catalog lists Postgres under. */
-const APP = "postgres";
-
-/** Archil serves every database's TLS endpoint on port 443. */
-const PORT = 443;
+export { PostgresDatabaseUnexpectedResponse } from "./internal/postgres.ts";
 
 export interface PostgresDatabaseProps {
   /**
@@ -50,29 +53,7 @@ export interface PostgresDatabaseProps {
   migrations?: MigrationsInput;
 }
 
-export interface PostgresDatabaseAttributes {
-  /** App instance id (`app-…`). */
-  instanceId: string;
-  /** Database name. */
-  name: string;
-  /** TLS hostname to connect to. */
-  host: string;
-  /** Port to connect to. Always `443`. */
-  port: number;
-  /** Name of the Postgres database to connect to. */
-  database: string;
-  /** Postgres user. */
-  username: string;
-  /** Password of the Postgres user. */
-  password: Redacted.Redacted<string>;
-  /**
-   * A `postgresql://` URL with the password, for any Postgres driver. It
-   * sets `sslmode=verify-full`, so the driver checks the server's
-   * certificate.
-   */
-  connectionString: Redacted.Redacted<string>;
-  /** When the database was created (ISO 8601). */
-  createdAt: string;
+export interface PostgresDatabaseAttributes extends PostgresConnection {
   /** Directory containing migration files, if configured. */
   migrationsDir: string | undefined;
   /** Table used to track applied migrations, if configured. */
@@ -98,13 +79,6 @@ export interface PostgresDatabaseLookup {
   /** Database name. */
   name: string;
 }
-
-/** Archil answered without a connection detail the database needs. */
-export class PostgresDatabaseUnexpectedResponse extends Data.TaggedError(
-  "Archil.PostgresDatabaseUnexpectedResponse",
-)<{
-  readonly message: string;
-}> {}
 
 /**
  * A serverless Postgres database, run by Archil as an
@@ -168,63 +142,16 @@ export const PostgresDatabase = Resource<PostgresDatabase>("Archil.PostgresDatab
 const databaseName = (id: string, name: string | undefined) =>
   name ? Effect.succeed(name) : createPhysicalName({ id, maxLength: 63, delimiter: "-" });
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
-type ConnectionAttributes = Omit<
-  PostgresDatabaseAttributes,
-  "migrationsDir" | "migrationsTable" | "migrationsHashes"
->;
-
-/** Map an app instance, read with its secrets, to attributes. */
-const toAttributes = Effect.fn(function* (instance: archil.AppInstance) {
-  const host = reveal(instance.outputs.host);
-  const database = reveal(instance.outputs.database);
-  const username = reveal(instance.outputs.username);
-  const password = reveal(instance.outputs.password);
-  if (!host || !database || !username || password === undefined) {
-    return yield* new PostgresDatabaseUnexpectedResponse({
-      message: `Archil returned Postgres database ${instance.id} without its host, database, username or password`,
-    });
-  }
-  return {
-    instanceId: instance.id,
-    name: instance.name ?? instance.id,
-    host,
-    port: PORT,
-    database,
-    username,
-    password: Redacted.make(password),
-    connectionString: Redacted.make(
-      `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${PORT}/${encodeURIComponent(database)}?sslmode=verify-full`,
-    ),
-    createdAt: instance.created_at,
-  } satisfies ConnectionAttributes;
-});
-
-/** Get a database with its secrets, or `undefined` when it is gone. */
-const getDatabase = (instanceId: string) =>
-  archil.getAppInstance({ instance_id: instanceId, include_secrets: true }).pipe(
-    Effect.map(({ data }) => data),
-    Effect.catchTag("NotFound", () => Effect.undefined),
-  );
-
-/** Find a database by name, with its secrets. */
-const findDatabaseByName = Effect.fn(function* (name: string) {
-  const { data } = yield* archil.listAppInstancesOfApp({ app: APP });
-  const found = data.instances.find((instance) => instance.name === name);
-  return found ? yield* getDatabase(found.id) : undefined;
-});
-
 /** Observe a database by its known id, falling back to its name. */
 const observeDatabase = Effect.fn(function* (name: string, instanceId: string | undefined) {
   return (
-    (instanceId ? yield* getDatabase(instanceId) : undefined) ?? (yield* findDatabaseByName(name))
+    (instanceId ? yield* getPostgresDatabase(instanceId) : undefined) ??
+    (yield* findPostgresDatabaseByName(name))
   );
 });
 
 /** The `pg` connection Alchemy runs migrations over. */
-const clientConfig = (attrs: ConnectionAttributes) => ({
+const clientConfig = (attrs: PostgresConnection) => ({
   host: attrs.host,
   port: attrs.port,
   database: attrs.database,
@@ -246,16 +173,20 @@ export const PostgresDatabaseProvider = () =>
       return {
         stables: ["instanceId", "name", "host", "port", "database", "username", "createdAt"],
         list: Effect.fn(function* () {
-          const { data } = yield* archil.listAppInstancesOfApp({ app: APP });
+          // Databases a CreatePostgresDatabase binding created carry its
+          // owner prefix, so `pnpm nuke` finds those too.
+          const instances = yield* listPostgresDatabases();
           const databases = yield* Effect.forEach(
-            data.instances.filter((instance) => isAlchemyName(instance.name)),
-            (instance) => getDatabase(instance.id),
+            instances.filter(
+              (instance) => isAlchemyName(instance.name) || isRuntimeObjectName(instance.name),
+            ),
+            (instance) => getPostgresDatabase(instance.id),
             { concurrency: 4 },
           );
           return yield* Effect.forEach(
             databases.filter((instance) => instance !== undefined),
             (instance) =>
-              toAttributes(instance).pipe(Effect.map((attrs) => ({ ...attrs, ...noMigrations }))),
+              toConnection(instance).pipe(Effect.map((attrs) => ({ ...attrs, ...noMigrations }))),
           );
         }),
         diff: Effect.fn(function* ({ id, olds, news, output }) {
@@ -271,16 +202,16 @@ export const PostgresDatabaseProvider = () =>
           return undefined;
         }),
         lookup: Effect.fn(function* ({ name }) {
-          const instance = yield* findDatabaseByName(name);
+          const instance = yield* findPostgresDatabaseByName(name);
           if (!instance) return undefined;
-          return { ...(yield* toAttributes(instance)), ...noMigrations };
+          return { ...(yield* toConnection(instance)), ...noMigrations };
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.name ?? (yield* databaseName(id, olds?.name));
           const instance = yield* observeDatabase(name, output?.instanceId);
           if (!instance) return undefined;
           const attrs = {
-            ...(yield* toAttributes(instance)),
+            ...(yield* toConnection(instance)),
             migrationsDir: output?.migrationsDir,
             migrationsTable: output?.migrationsTable,
             migrationsHashes: output?.migrationsHashes ?? {},
@@ -299,21 +230,13 @@ export const PostgresDatabaseProvider = () =>
           // Observe
           let instance = yield* observeDatabase(name, output?.instanceId);
 
-          // Ensure — the create answers with the secrets. A concurrent
-          // create of the same name conflicts; observe the winner.
+          // Ensure — the create answers with the secrets, and tolerates a
+          // concurrent create of the same name.
           if (!instance) {
             yield* session.note(`Creating Postgres database ${name}...`);
-            instance = yield* archil.createAppInstance({ app: APP, name }).pipe(
-              Effect.map(({ data }) => data),
-              Effect.catchTag("Conflict", () => findDatabaseByName(name)),
-            );
-            if (!instance) {
-              return yield* new PostgresDatabaseUnexpectedResponse({
-                message: `Archil reported a conflict creating Postgres database ${name}, but no database has that name`,
-              });
-            }
+            instance = yield* ensurePostgresDatabase(name);
           }
-          const attrs = yield* toAttributes(instance);
+          const attrs = yield* toConnection(instance);
 
           // Sync schema. The first connection waits while the database
           // starts, so migrations need no readiness wait.
@@ -332,9 +255,7 @@ export const PostgresDatabaseProvider = () =>
           };
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* archil
-            .deleteAppInstance({ instance_id: output.instanceId })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+          yield* deletePostgresDatabase(output.instanceId);
         }),
       };
     }),
