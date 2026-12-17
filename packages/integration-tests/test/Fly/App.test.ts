@@ -125,6 +125,39 @@ describe.concurrent("App", () => {
   );
 
   test.provider(
+    "an explicit org and network redeploy in place",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        // The slug the token names, which Fly's GET may report differently.
+        const token = yield* machines.getCurrentToken({});
+        const orgSlug = token.tokens?.[0]?.org_slug;
+        expect(orgSlug).toEqual(expect.any(String));
+        const network = `alchemy-app-${stack.stage}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+        const app = Fly.App("NetworkSite", { orgSlug, network });
+
+        const created = yield* stack.deploy(app);
+
+        // An unchanged redeploy plans no replacement.
+        const plan = yield* stack.plan(app);
+        expect(plan.resources.NetworkSite?.action).toEqual("noop");
+
+        const redeployed = yield* stack.deploy(app);
+        expect(redeployed.appId).toEqual(created.appId);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(created.appName);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
     "list enumerates the deployed app",
     (stack) =>
       Effect.gen(function* () {
