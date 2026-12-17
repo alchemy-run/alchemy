@@ -9,10 +9,11 @@ import {
 } from "@distilled.cloud/stripe/stripe";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
-import type { Input } from "alchemy/Input";
+import type { Input, InputProps } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { isPlainData } from "alchemy/Util/data";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import {
@@ -35,7 +36,8 @@ export type CouponDuration = "forever" | "once" | "repeating";
 export interface CouponAppliesTo {
   /**
    * Product ids this coupon applies to. Create-only — changing it
-   * replaces the coupon.
+   * replaces the coupon, including when a listed product is created in
+   * the same deploy.
    */
   products?: string[];
 }
@@ -202,6 +204,21 @@ export interface CouponLookup {
  * });
  * ```
  *
+ * ### Restricting to products
+ * Changing `appliesTo` replaces the coupon, so a product added in the same
+ * deploy is covered once it exists.
+ *
+ * **Example:** 15% off two products
+ * ```typescript
+ * const pro = yield* Stripe.Product("pro", { name: "Pro" });
+ * const team = yield* Stripe.Product("team", { name: "Team" });
+ * const launch = yield* Stripe.Coupon("launch", {
+ *   percentOff: 15,
+ *   duration: "once",
+ *   appliesTo: { products: [pro.id, team.id] },
+ * });
+ * ```
+ *
  * ### Updating a Coupon
  * **Example:** Rename and retag
  * ```typescript
@@ -356,10 +373,10 @@ const desiredMetadata = Effect.fn(function* (
  */
 const replaceOnCreateOnlyChange = (
   olds: CouponProps | undefined,
-  news: Input<CouponProps>,
+  news: InputProps<CouponProps>,
   output: CouponAttributes | undefined,
 ): boolean => {
-  const changed = <T>(value: Input<T> | undefined, observed: T | undefined, fallback?: T) =>
+  const changed = <T>(value: Input<T | undefined>, observed: T | undefined, fallback?: T) =>
     !isResolved(value) || (value ?? observed ?? fallback) !== (observed ?? fallback);
   if (!isResolved(news.couponId)) return true;
   if (news.couponId !== undefined && news.couponId !== (output?.id ?? olds?.couponId)) {
@@ -388,6 +405,11 @@ const replaceOnCreateOnlyChange = (
   return false;
 };
 
+// The engine hands `diff` the props record with each field resolved where it
+// can be; only a field, never the whole record, is left unresolved.
+const isPropsRecord = (news: Input<CouponProps>): news is InputProps<CouponProps> =>
+  isPlainData(news) && !Array.isArray(news);
+
 export const CouponProvider = () =>
   Provider.succeed(Coupon, {
     stables: [
@@ -402,6 +424,7 @@ export const CouponProvider = () =>
     ],
 
     diff: Effect.fn(function* ({ olds, news, output }) {
+      if (!isPropsRecord(news)) return undefined;
       if (replaceOnCreateOnlyChange(olds, news, output)) {
         const previousId = output?.id ?? olds?.couponId;
         // An unresolved couponId may still resolve to the current id, which
