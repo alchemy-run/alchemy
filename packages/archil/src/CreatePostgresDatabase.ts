@@ -140,41 +140,29 @@ export const CreatePostgresDatabaseHttp = Layer.effect(
       const fullName = (name: string) => runtimeName(prefix, name, MAX_POSTGRES_NAME);
       return {
         prefix,
-        create: (name) =>
-          authorize(
-            Effect.gen(function* () {
-              return yield* toConnection(yield* ensurePostgresDatabase(fullName(name)));
-            }),
-          ),
-        get: (name) =>
-          authorize(
-            Effect.gen(function* () {
-              const instance = yield* findPostgresDatabaseByName(fullName(name));
-              return instance ? yield* toConnection(instance) : undefined;
-            }),
-          ),
-        list: () =>
-          authorize(
-            Effect.gen(function* () {
-              const instances = yield* listPostgresDatabases();
-              return instances
-                .filter((instance) => instance.name?.startsWith(`${prefix}-`))
-                .map((instance) => ({
-                  instanceId: instance.id,
-                  name: instance.name!,
-                  status: instance.status,
-                  createdAt: instance.created_at,
-                }));
-            }),
-          ),
-        delete: (name) =>
-          authorize(
-            Effect.gen(function* () {
-              const instances = yield* listPostgresDatabases();
-              const found = instances.find((instance) => instance.name === fullName(name));
-              if (found) yield* deletePostgresDatabase(found.id);
-            }),
-          ),
+        create: Effect.fn(function* (name: string) {
+          return yield* toConnection(yield* ensurePostgresDatabase(fullName(name)));
+        }, authorize),
+        get: Effect.fn(function* (name: string) {
+          const instance = yield* findPostgresDatabaseByName(fullName(name));
+          return instance ? yield* toConnection(instance) : undefined;
+        }, authorize),
+        list: Effect.fn(function* () {
+          const instances = yield* listPostgresDatabases();
+          return instances
+            .filter((instance) => instance.name?.startsWith(`${prefix}-`))
+            .map((instance) => ({
+              instanceId: instance.id,
+              name: instance.name!,
+              status: instance.status,
+              createdAt: instance.created_at,
+            }));
+        }, authorize),
+        delete: Effect.fn(function* (name: string) {
+          const instances = yield* listPostgresDatabases();
+          const found = instances.find((instance) => instance.name === fullName(name));
+          if (found) yield* deletePostgresDatabase(found.id);
+        }, authorize),
       } satisfies CreatePostgresDatabaseClient;
     });
   }),
