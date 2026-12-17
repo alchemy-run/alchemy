@@ -372,7 +372,8 @@ describe.concurrent(
     // Cloudflare measures a Worker's startup CPU on every upload, and the
     // reading varies between uploads of the same bundle. Each of these
     // Workers spins forever at startup on half of its uploads, so without a
-    // retry all ten deploy only 1 time in 1024.
+    // retry each step deploys all of them only 1 time in 32 or 1024. The
+    // second step uploads versions, the endpoint a gradual rollout uses.
     test.provider(
       "retries an upload that exceeds the startup CPU limit",
       (stack) =>
@@ -382,12 +383,13 @@ describe.concurrent(
           yield* stack.destroy();
 
           const namespaceName = scriptName(stack, "cpu-ns");
-          const script = [
-            "if (Math.random() < 0.5) for (;;) {}",
-            `export default { fetch() { return new Response("ok"); } };`,
-          ].join("\n");
+          const script = (marker: string) =>
+            [
+              "if (Math.random() < 0.5) for (;;) {}",
+              `export default { fetch() { return new Response(${JSON.stringify(marker)}); } };`,
+            ].join("\n");
           const ids = ["A", "B", "C", "D", "E"] as const;
-          const { account, dispatched } = yield* stack.deploy(
+          const program = (marker: string, traffic?: number) =>
             Effect.gen(function* () {
               const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace(
                 "StartupCpuNamespace",
@@ -396,17 +398,25 @@ describe.concurrent(
               return yield* Effect.all({
                 account: Effect.all(
                   ids.map((id) =>
-                    Cloudflare.Worker(`StartupCpuWorker${id}`, { script, workersDev: false }),
+                    Cloudflare.Worker(`StartupCpuWorker${id}`, {
+                      script: script(marker),
+                      workersDev: false,
+                      version: traffic === undefined ? undefined : { traffic },
+                    }),
                   ),
                 ),
                 dispatched: Effect.all(
                   ids.map((id) =>
-                    Cloudflare.Worker(`StartupCpuTenant${id}`, { script, namespace }),
+                    Cloudflare.Worker(`StartupCpuTenant${id}`, {
+                      script: script("tenant"),
+                      namespace,
+                    }),
                   ),
                 ),
               });
-            }),
-          );
+            });
+
+          const { account, dispatched } = yield* stack.deploy(program("stable"));
           for (const worker of account) {
             yield* expectWorkerExists(worker.workerName, accountId);
           }
@@ -417,6 +427,17 @@ describe.concurrent(
               scriptName: worker.workerName,
             });
             expect(uploaded?.id).toEqual(worker.workerName);
+          }
+
+          const versions = (yield* stack.deploy(program("candidate", 0))).account;
+          for (const worker of versions) {
+            expect(worker.versionId).toBeDefined();
+            const uploaded = yield* workers.getLegacyScriptVersion({
+              accountId,
+              scriptName: worker.workerName,
+              versionId: worker.versionId!,
+            });
+            expect(uploaded.id).toEqual(worker.versionId);
           }
 
           yield* stack.destroy();
