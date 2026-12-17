@@ -7,7 +7,7 @@
 import * as archil from "@distilled.cloud/archil";
 import * as Objects from "@distilled.cloud/archil/Objects";
 import * as Process from "@distilled.cloud/archil/Process";
-import { encodeLabel, InvalidInput } from "@distilled.cloud/core/protocol-http";
+import { encodeLabel } from "@distilled.cloud/core/protocol-http";
 import * as S3 from "@distilled.cloud/s3";
 import * as Presign from "@distilled.cloud/s3/Presign";
 import type * as Upload from "@distilled.cloud/s3/Upload";
@@ -674,8 +674,7 @@ export const makeWriteDiskClient = (
       Effect.gen(function* () {
         const Bucket = bucketOf(yield* ref);
         // S3 takes the source as a URL-encoded `<bucket>/<key>`.
-        const source = encodeLabel("sourceKey", sourceKey, true);
-        if (source instanceof InvalidInput) return yield* source;
+        const source = yield* encodeLabel("sourceKey", sourceKey, true);
         const result = yield* S3.copyObject({
           Bucket,
           Key: key,
