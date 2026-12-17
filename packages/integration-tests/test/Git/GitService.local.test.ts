@@ -1318,7 +1318,7 @@ test(
 );
 
 test(
-  "clone bundles: a small push does not re-cut the bundle",
+  "clone bundles: a small push keeps the bundle; clones get bundle + increment",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const repo = yield* createRepo(url, "acme", "bundle-policy");
@@ -1352,6 +1352,7 @@ test(
             Effect.as(response.arrayBuffer, {
               status: response.status,
               bundle: response.headers["x-git-bundle"],
+              servedBy: response.headers["x-git-served-by"],
             }),
           ),
         );
@@ -1381,11 +1382,85 @@ test(
     expect(after.status).toBe(200);
     expect(after.bundle).toBe(cut.bundle);
 
-    // Clones of the new tip are still complete, served without the bundle.
-    yield* mustGit(tmp, "clone", repo.remote, "clone");
+    // A clone of the new tip is the bundle plus the objects it lacks
+    // (DESIGN §22.18), not a pack the Durable Object builds from scratch.
+    const spliced = yield* want(second);
+    expect(spliced.status).toBe(200);
+    expect(spliced.servedBy).toBe("do-bundle:splice");
+
+    // The spliced pack is valid: no object twice, nothing missing.
+    yield* mustGit(tmp, "-c", "transfer.fsckObjects=true", "clone", repo.remote, "clone");
     const clone = path.join(tmp, "clone");
     yield* mustGit(clone, "fsck", "--strict");
     expect((yield* mustGit(clone, "rev-parse", "HEAD")).stdout).toBe(second);
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+test(
+  "fetch: an incremental fetch sends only what changed, not the whole tree",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const repo = yield* createRepo(url, "acme", "pruned-fetch");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", repo.remote, "work");
+    const work = path.join(tmp, "work");
+    yield* fs.makeDirectory(path.join(work, "dir"));
+    for (let i = 0; i < 20; i++) {
+      yield* fs.writeFileString(path.join(work, `root-${i}.txt`), `root ${i}\n`);
+      yield* fs.writeFileString(path.join(work, "dir", `file-${i}.txt`), `dir ${i}\n`);
+    }
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c1");
+    yield* mustGit(work, "push", "origin", "main");
+    const first = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+
+    // A one-line change in a subdirectory.
+    yield* fs.writeFileString(path.join(work, "dir", "file-3.txt"), "changed\n");
+    yield* mustGit(work, "commit", "-am", "c2");
+    yield* mustGit(work, "push", "origin", "main");
+    const second = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+
+    // A client that has the first commit fetches the second.
+    const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.execute(
+      HttpClientRequest.post(`${url}/acme/pruned-fetch.git/git-upload-pack`).pipe(
+        HttpClientRequest.setHeaders({
+          authorization: `Bearer ${repo.token}`,
+          "content-type": "application/x-git-upload-pack-request",
+        }),
+        HttpClientRequest.bodyText(
+          `${pkt(`want ${second}\n`)}0000${pkt(`have ${first}\n`)}${pkt("done\n")}`,
+        ),
+      ),
+    );
+    expect(response.status).toBe(200);
+    const body = new Uint8Array(yield* response.arrayBuffer);
+    const at = Buffer.from(body).indexOf("PACK");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const count = new DataView(body.buffer, body.byteOffset + at + 8, 4).getUint32(0);
+    // The commit, the root tree, `dir`'s tree and the changed blob. The
+    // 39 unchanged files the client already has are not sent again.
+    expect(count).toBe(4);
+
+    // A real fetch of the same change lands complete.
+    yield* mustGit(tmp, "clone", "--branch", "main", repo.remote, "reader");
+    const reader = path.join(tmp, "reader");
+    yield* mustGit(reader, "reset", "--hard", first);
+    yield* fs.writeFileString(path.join(work, "root-0.txt"), "changed too\n");
+    yield* mustGit(work, "commit", "-am", "c3");
+    yield* mustGit(work, "push", "origin", "main");
+    const third = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+    yield* mustGit(reader, "-c", "transfer.fsckObjects=true", "fetch", "origin");
+    yield* mustGit(reader, "fsck", "--strict");
+    expect((yield* mustGit(reader, "rev-parse", "origin/main")).stdout).toBe(third);
   }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
