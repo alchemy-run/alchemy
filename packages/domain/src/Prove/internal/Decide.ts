@@ -55,7 +55,8 @@ export const run = (
     _tag: "Unpredictable",
     cause: Cause.die(new Error(reason)),
   });
-  const ids = def.keyOf(command);
+  const ids = Decision.keysNow(def, command, options.context);
+  if (ids === undefined) return unpredictable("keyOf reads a context it was not given");
   const read = new Map<
     string,
     { aggregate: Aggregate.Any; id: string; state: unknown; version: number }
