@@ -1266,10 +1266,6 @@ export const ServiceProvider = () =>
           yield* assertHostDisk({ name, mounts: bound.mounts });
           const port = hostedMain !== undefined ? (props.port ?? DEFAULT_PORT) : props.port;
           const rpcToken = plainEnvValue(props.rpcToken) ?? output?.rpcToken ?? "";
-          const registry = yield* registryCredentialsWrite(
-            props.registryCredentials,
-            output?.registryCredentialsHash,
-          );
           const env = {
             ...bound.env,
             ...(hostedMain !== undefined ? hosted.alchemyEnv : {}),
@@ -1331,6 +1327,14 @@ export const ServiceProvider = () =>
               ? { repo: sourceRepo }
               : { image: sourceImage ?? "hashicorp/http-echo" };
           const existed = current !== undefined;
+          // The recorded fingerprint only describes the service it was written
+          // to: a recreated or newly adopted service gets the credentials again.
+          const registry = yield* registryCredentialsWrite(
+            props.registryCredentials,
+            current !== undefined && current.id === output?.serviceId
+              ? output.registryCredentialsHash
+              : undefined,
+          );
           let registryWrite = registry.write;
           if (current === undefined) {
             const created = yield* serviceCreate({

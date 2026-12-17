@@ -69,6 +69,12 @@ const readServiceInstance = Query.fn((environmentId: string, serviceId: string) 
   };
 });
 
+const readLatestDeploymentStatus = Query.fn((environmentId: string, serviceId: string) =>
+  RailwayApi.serviceInstance({ environmentId, serviceId }).latestDeployment.pipe(
+    Query.map((deployment) => deployment.status),
+  ),
+);
+
 const updateServiceInstance = Query.fn(
   (args: { environmentId: string; serviceId: string; railwayConfigFile: string }) =>
     RailwayApi.serviceInstanceUpdate({
@@ -1004,9 +1010,18 @@ test.provider.skipIf(!registryImage || !registryUsername || !registryPassword)(
 
       const created = yield* stack.deploy(program);
       expect(created.api.registryCredentialsHash).toMatch(/^[0-9a-f]{64}$/);
-      // Reconcile fails when the deployment fails, so reaching here means
-      // Railway pulled the private image.
-      expect(created.api.deploymentId).toBeDefined();
+      // Railway pulled the private image and started it.
+      const status = yield* readLatestDeploymentStatus(
+        created.api.environmentId,
+        created.api.serviceId,
+      ).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("5 seconds"),
+          until: (status) => status === "SUCCESS" || status === "FAILED" || status === "CRASHED",
+          times: 24,
+        }),
+      );
+      expect(status).toEqual("SUCCESS");
 
       // Forcing reconcile with unchanged credentials must not rewrite them,
       // which would redeploy the service.
