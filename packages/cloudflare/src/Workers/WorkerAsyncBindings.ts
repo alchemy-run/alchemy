@@ -115,7 +115,7 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
     // then discriminate.
     const access = (
       isYieldableEffectLike(accessInput) && !Output.isOutput(accessInput)
-        ? yield* accessInput as Effect.Effect<unknown>
+        ? yield* yieldDeclared<unknown>(accessInput)
         : accessInput
     ) as AccessApplication | InputProps<WorkerAccessApplication>;
     const application = isApplication(access)
