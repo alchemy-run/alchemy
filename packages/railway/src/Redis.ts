@@ -540,7 +540,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
@@ -772,7 +772,7 @@ export const RedisProvider = () =>
           environmentId,
           name,
           source: { image },
-          variables: env,
+          variables: Redacted.make(env),
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }

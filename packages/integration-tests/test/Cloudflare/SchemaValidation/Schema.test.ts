@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as schemaValidation from "@distilled.cloud/cloudflare/schema-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -37,7 +37,7 @@ const readFixture = (name: string) =>
 // consistently across Cloudflare's edge — ride out 403 blips on the test's
 // own out-of-band calls by retrying the typed `Forbidden` error.
 const getSchemaOob = (zoneId: string, schemaId: string) =>
-  schemaValidation.getSchema({ zoneId, schemaId }).pipe(
+  apiSecurity.getSchemaValidationSchema({ zoneId, schemaId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -106,8 +106,8 @@ test.provider(
       expect(disabled.schemaId).not.toEqual(created.schemaId);
       expect(disabled.validationEnabled).toEqual(false);
 
-      const firstGone = yield* schemaValidation
-        .getSchema({ zoneId, schemaId: created.schemaId })
+      const firstGone = yield* apiSecurity
+        .getSchemaValidationSchema({ zoneId, schemaId: created.schemaId })
         .pipe(Effect.flip);
       expect(firstGone._tag).toEqual("SchemaNotFound");
 
@@ -124,15 +124,15 @@ test.provider(
       expect(replaced.schemaId).not.toEqual(disabled.schemaId);
       expect(replaced.source).toEqual(v2);
 
-      const oldGone = yield* schemaValidation
-        .getSchema({ zoneId, schemaId: disabled.schemaId })
+      const oldGone = yield* apiSecurity
+        .getSchemaValidationSchema({ zoneId, schemaId: disabled.schemaId })
         .pipe(Effect.flip);
       expect(oldGone._tag).toEqual("SchemaNotFound");
 
       yield* stack.destroy();
 
-      const gone = yield* schemaValidation
-        .getSchema({ zoneId, schemaId: replaced.schemaId })
+      const gone = yield* apiSecurity
+        .getSchemaValidationSchema({ zoneId, schemaId: replaced.schemaId })
         .pipe(Effect.flip);
       expect(gone._tag).toEqual("SchemaNotFound");
     }).pipe(logLevel),

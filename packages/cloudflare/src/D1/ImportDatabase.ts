@@ -38,7 +38,7 @@ export class D1ImportError extends Data.TaggedError("D1ImportError")<{
  */
 export const importD1Database = Effect.fn(function* (options: ImportDatabaseOptions) {
   const { accountId, databaseId } = options;
-  const importDb = yield* d1.importDatabase;
+  const importDb = yield* d1.importD1;
   const client = yield* HttpClient.HttpClient;
   const etag = yield* md5(options.sqlData);
 
@@ -74,8 +74,8 @@ export const importD1Database = Effect.fn(function* (options: ImportDatabaseOpti
   }
 
   const poll = (
-    response: d1.ImportDatabaseResponse,
-  ): Effect.Effect<ImportDatabaseResult, d1.ImportDatabaseError | D1ImportError> =>
+    response: d1.ImportD1Response,
+  ): Effect.Effect<ImportDatabaseResult, d1.ImportD1Error | D1ImportError> =>
     Effect.gen(function* () {
       if (response.status === "complete") {
         return {

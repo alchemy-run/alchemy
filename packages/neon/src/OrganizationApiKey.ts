@@ -204,7 +204,7 @@ export const OrganizationApiKeyProvider = () =>
         projectId: news.projectId,
         keyId: created.id,
         name: created.name,
-        key: Redacted.isRedacted(created.key) ? created.key : Redacted.make(created.key),
+        key: created.key,
         createdAt: created.created_at,
       });
     }),

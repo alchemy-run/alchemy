@@ -39,7 +39,7 @@ import { packHeader } from "@alchemy.run/git/Protocol/PackWriter";
 import { StoreError } from "@alchemy.run/git/Protocol/Store";
 import type { ManifestEntry } from "@alchemy.run/git/Protocol/Store";
 import * as Zlib from "@alchemy.run/git/Protocol/Zlib";
-import { packKey, packKeyOf, wirePackId } from "@alchemy.run/git/Store/Keys";
+import { incomingScratchKey, packKey, packKeyOf, wirePackId } from "@alchemy.run/git/Store/Keys";
 import {
   makeObjectStore,
   commitStagedSync,
@@ -1218,14 +1218,17 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       const put = (key: string) => run(s.blobs.put(key, new Uint8Array(100)));
       await put("repo1/packs/pack-deadbeef.pack");
       await put("repo1/incoming/01ABC.pack");
+      // A scratch base a crashed ingest left beside its wire pack (DESIGN §22.16).
+      await put(incomingScratchKey("repo1/incoming/01ABC.pack", 0));
       await put(`repo1/objects/${"e".repeat(40)}`);
       await put("repo1/lfs/abc");
       expect((await gcRun(s, 0)).stats.orphanBlobs).toBe(0);
       s.clock.now += 25 * HOUR;
-      expect((await gcRun(s, 0)).stats.orphanBlobs).toBe(3);
+      expect((await gcRun(s, 0)).stats.orphanBlobs).toBe(4);
       s.clock.now += 2 * HOUR;
       await run(flushPendingDeletes(s.options));
       expect(s.blobs.objects.has("repo1/packs/pack-deadbeef.pack")).toBe(false);
+      expect(s.blobs.objects.has("repo1/incoming/01ABC.s0.pack")).toBe(false);
       expect(s.blobs.objects.has("repo1/lfs/abc")).toBe(true);
     } finally {
       s.cleanup();

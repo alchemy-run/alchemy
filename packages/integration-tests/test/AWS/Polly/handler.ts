@@ -53,7 +53,7 @@ export const PollyFixturesLive = Layer.effect(
     });
     const lexicon = yield* AWS.Polly.Lexicon("BindingsLexicon", {
       lexiconName: LEXICON_NAME,
-      content: PLS_CONTENT,
+      content: Redacted.make(PLS_CONTENT),
     });
     return { bucket, lexicon };
   }),

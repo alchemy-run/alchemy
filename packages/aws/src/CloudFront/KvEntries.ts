@@ -3,9 +3,9 @@ import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import {
-  extractValue,
   getKvsEtag,
   isKvsPreconditionFailed,
   cappedKvsRetrySchedule,
@@ -108,7 +108,7 @@ export const KvEntriesProvider = () =>
           for (const item of resp.Items ?? []) {
             keys.push({
               Key: item.Key,
-              Value: extractValue(item.Value),
+              Value: Redacted.value(item.Value),
             });
           }
           nextToken = resp.NextToken;

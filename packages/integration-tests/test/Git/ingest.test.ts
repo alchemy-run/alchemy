@@ -1,10 +1,23 @@
 import { BlobStore } from "@alchemy.run/git/BlobStore";
 import { HasherInline, Hasher, type HasherShape } from "@alchemy.run/git/Hasher/Hasher";
-import { hashObject, encodeTypeSize, makeSha1 } from "@alchemy.run/git/Protocol/ObjectCodec";
+import {
+  hashObject,
+  encodeTypeSize,
+  hexToBytes,
+  makeSha1,
+} from "@alchemy.run/git/Protocol/ObjectCodec";
 import { bufferRandomAccess } from "@alchemy.run/git/Protocol/PackParser";
 import { packHeader } from "@alchemy.run/git/Protocol/PackWriter";
 import * as Zlib from "@alchemy.run/git/Protocol/Zlib";
-import { ingestPackFrom, ingestStoreOf } from "@alchemy.run/git/RepoObject";
+import {
+  DELTA_RETAIN_BYTES,
+  ingestPackFrom,
+  ingestStoreOf,
+  PUMP_AHEAD_BYTES,
+  RESOLVE_STACK_BYTES,
+} from "@alchemy.run/git/RepoObject";
+import { coalesceRanges, makeSignal, ReadWindow } from "@alchemy.run/git/Store/IngestFlow";
+import { EntryIndex, LocWire, OidMap } from "@alchemy.run/git/Store/IngestIndex";
 import { makeObjectStore } from "@alchemy.run/git/Store/ObjectStore";
 import { sliceRandomAccess } from "@alchemy.run/git/Store/PackSource";
 import { makeStreamingSource } from "@alchemy.run/git/Store/StreamingSource";
@@ -395,4 +408,387 @@ describe("spill by the hasher (DESIGN §22.10)", { tags: ["unit", "local"] }, ()
     },
     { timeout: 30_000 },
   );
+});
+
+const oidOf = (i: number) => i.toString(16).padStart(40, "0");
+
+describe("IngestFlow", { tags: ["unit", "local"] }, () => {
+  test("a Signal waiter wakes only once its condition holds; an interrupted waiter does not break later notifies", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const signal = makeSignal();
+        let ready = false;
+        let woke = false;
+        const waiter = yield* Effect.forkChild(
+          signal.waitUntil(() => ready).pipe(Effect.andThen(Effect.sync(() => (woke = true)))),
+        );
+        yield* Effect.yieldNow;
+        signal.notify();
+        yield* Effect.yieldNow;
+        expect(woke).toBe(false);
+        ready = true;
+        signal.notify();
+        yield* Fiber.join(waiter);
+        expect(woke).toBe(true);
+
+        const abandoned = yield* Effect.forkChild(signal.waitUntil(() => false));
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(abandoned);
+        signal.notify();
+        // Already true: no wait at all.
+        yield* signal.waitUntil(() => true);
+      }),
+    );
+  });
+
+  test("ReadWindow lets the producer read only so far past what is still needed", () => {
+    const window = new ReadWindow(100);
+    expect(window.mayRead(112)).toBe(true);
+    expect(window.mayRead(113)).toBe(false);
+    window.settle(500);
+    expect(window.mayRead(600)).toBe(true);
+    expect(window.mayRead(601)).toBe(false);
+    // A large entry streaming from 520 holds the window there, wherever
+    // the settled boundary is.
+    window.streamTo(520);
+    expect(window.neededFrom()).toBe(520);
+    expect(window.mayRead(621)).toBe(false);
+    // A straddler being stitched may pull the producer past the window.
+    window.want(2000);
+    expect(window.mayRead(1999)).toBe(true);
+    expect(window.mayRead(2000)).toBe(false);
+    window.settle(700);
+    expect(window.neededFrom()).toBe(700);
+    expect(window.mayRead(1999)).toBe(false);
+    window.finish();
+    expect(window.mayRead(1_000_000)).toBe(true);
+  });
+
+  test("coalesceRanges merges neighbours within the gap, up to the read size", () => {
+    const at = (a: number, length: number) => ({ at: a, length, put: () => {} });
+    const groups = coalesceRanges([at(300, 10), at(0, 10), at(15, 10), at(1000, 600)], {
+      gapBytes: 10,
+      maxBytes: 500,
+    });
+    expect(groups.map((g) => [g.start, g.end, g.items.length])).toEqual([
+      [0, 25, 2],
+      [300, 310, 1],
+      // Larger than one read on its own: read alone.
+      [1000, 1600, 1],
+    ]);
+    // Within the gap but past the read size: a new read.
+    expect(coalesceRanges([at(0, 300), at(305, 300)], { gapBytes: 10, maxBytes: 500 }).length).toBe(
+      2,
+    );
+  });
+});
+
+describe("IngestIndex", { tags: ["unit", "local"] }, () => {
+  test("OidMap stores, finds and lists oids across growth", () => {
+    const map = new OidMap();
+    for (let i = 0; i < 5000; i++) map.set(oidOf(i * 7919), i);
+    expect(map.size).toBe(5000);
+    expect(map.get(oidOf(7919 * 1234))).toBe(1234);
+    expect(map.has(oidOf(1))).toBe(false);
+    map.set(oidOf(0), 99);
+    expect(map.get(oidOf(0))).toBe(0);
+    expect(Array.from(map.oids()).length).toBe(5000);
+  });
+
+  test("EntryIndex finds entries by header offset and by oid", () => {
+    const index = new EntryIndex();
+    for (let i = 0; i < 3000; i++) {
+      const at = index.add(12 + i * 100, 14 + i * 100, 50);
+      if (i % 2 === 0) index.identify(at, oidOf(i), 3);
+    }
+    index.locate(10, LocWire);
+    expect(index.atOffset(12 + 10 * 100)).toBe(10);
+    expect(index.atOffset(13)).toBe(-1);
+    expect(index.withOid(oidOf(2998))).toBe(2998);
+    expect(index.withOid(oidOf(1))).toBe(-1);
+    expect(index.oid(2998)).toBe(oidOf(2998));
+    expect(index.loc[10]).toBe(LocWire);
+  });
+});
+
+/** Pushes `pack` behind a fake command section through the spilled pipeline. */
+const ingestSpilled = (pack: Uint8Array, options?: { readonly partBytes?: number }) =>
+  Effect.gen(function* () {
+    const head = new Uint8Array(137).fill(0x20);
+    const body = concat([head, pack]);
+    const blobs = yield* BlobStore;
+    const feeder = makeStreamingSource({ retainBytes: 8 << 20, backpressureBytes: 2 << 20 });
+    const sql = makeTestSqlClient();
+    const store = makeObjectStore({ sql, blobs, repoId: "R" });
+    const hasher = yield* Hasher;
+    const ingest = yield* Effect.forkChild(
+      Effect.result(
+        ingestPackFrom(sliceRandomAccess(feeder.source, head.length), {
+          store: ingestStoreOf(store),
+          pushId: "p",
+          hasher,
+          partBytes: options?.partBytes,
+          spill: {
+            body: feeder.source,
+            feeder,
+            packStart: head.length,
+            blobs,
+            key: "R/incoming/X.pack",
+            packId: "wire-X",
+            repoId: "R",
+            threshold: 0,
+          },
+        }),
+      ),
+    );
+    for (let at = 0; at < body.length; at += 65536)
+      yield* feeder.push(body.subarray(at, at + 65536));
+    feeder.end();
+    const r = yield* Fiber.join(ingest).pipe(Effect.timeout("60 seconds"));
+    if (r._tag === "Failure") throw new Error(r.failure.reason);
+    const rows = yield* sql.all<{ oid: string; location: string }>(
+      `SELECT oid, location FROM objects WHERE staged_push = 'p' ORDER BY oid`,
+    );
+    return { result: r.success, rows, blobs };
+  });
+
+const withBlobs = <A, E>(effect: Effect.Effect<A, E, BlobStore | Hasher | RuntimeContext>) => {
+  const blobs = makeMemoryBlobStore();
+  return effect.pipe(
+    Effect.provide(Layer.provideMerge(HasherInline, Layer.succeed(BlobStore, blobs))),
+    Effect.provide(RuntimeContext.phantom),
+    Effect.map((a) => ({ a, blobs })),
+  );
+};
+
+describe("bounded-memory push ingest (DESIGN §22.16)", { tags: ["unit", "local"] }, () => {
+  test("a spilled ofs-delta pack in 64-byte parts: deltas resolve from ranged reads, scratch is deleted", async () => {
+    const { a, blobs } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = path.join(import.meta.dirname, "fixtures", "packs");
+          const pack = yield* fs.readFile(path.join(dir, "ofs-delta.pack"));
+          const manifest = JSON.parse(
+            yield* fs.readFileString(path.join(dir, "manifest.json")),
+          ) as {
+            packs: Record<string, { oids: ReadonlyArray<string> }>;
+          };
+          const out = yield* ingestSpilled(pack, { partBytes: 64 });
+          return { out, expected: [...manifest.packs["ofs-delta"]!.oids].sort() };
+        }).pipe(Effect.provide(BunServices.layer)),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBeGreaterThan(0);
+    expect(a.out.result.phases?.rangeReads).toBeGreaterThan(0);
+    expect(blobs.gets.some((g) => g.key === "R/incoming/X.pack" && g.offset !== undefined)).toBe(
+      true,
+    );
+    expect([...blobs.objects.keys()].some((key) => /\.s\d+\.pack$/.test(key))).toBe(false);
+  });
+
+  test("runs of chunk-sized blobs past the read-ahead window and a blob too large to hold all stage", async () => {
+    const blob = (bytes: number) => {
+      const content = new Uint8Array(bytes);
+      for (let at = 0; at < bytes; at += 65536) {
+        crypto.getRandomValues(content.subarray(at, Math.min(bytes, at + 65536)));
+      }
+      return content;
+    };
+    // Incompressible blobs about as large as a 1 MiB hash chunk leave whole
+    // chunks without an entry boundary; together they outrun the producer's
+    // read-ahead. The last is larger than STREAM_ENTRY_BYTES.
+    const contents = [
+      ...Array.from({ length: Math.ceil(PUMP_AHEAD_BYTES / (900 * 1024)) + 3 }, () =>
+        blob(900 * 1024),
+      ),
+      blob(5 * 1024 * 1024 + 17),
+    ];
+    const { a } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const pieces: Array<Uint8Array> = [packHeader(contents.length)];
+          for (const content of contents) {
+            pieces.push(encodeTypeSize(3, content.length), yield* Zlib.deflate(content));
+          }
+          const body = concat(pieces);
+          const sha = makeSha1();
+          sha.update(body);
+          const pack = concat([body, sha.digest()]);
+          const expected: Array<string> = [];
+          for (const content of contents) expected.push(yield* hashObject(3, content));
+          return { out: yield* ingestSpilled(pack), expected: expected.sort() };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.rows.every((r) => r.location === "pack")).toBe(true);
+  });
+});
+
+/** Random bytes, filled in pieces (`getRandomValues` takes at most 64 KiB). */
+const randomBytes = (bytes: number) => {
+  const content = new Uint8Array(bytes);
+  for (let at = 0; at < bytes; at += 65536) {
+    crypto.getRandomValues(content.subarray(at, Math.min(bytes, at + 65536)));
+  }
+  return content;
+};
+
+/** A git delta that copies all of `base` and appends `suffix`. */
+const appendDelta = (base: Uint8Array, suffix: Uint8Array): Uint8Array => {
+  const out: Array<number> = [];
+  const varint = (n: number) => {
+    do {
+      const byte = n & 0x7f;
+      n = Math.floor(n / 128);
+      out.push(n > 0 ? byte | 0x80 : byte);
+    } while (n > 0);
+  };
+  varint(base.length);
+  varint(base.length + suffix.length);
+  // One copy from offset 0: the size in three bytes (bases stay under 16 MiB).
+  out.push(0x80 | 0x10 | 0x20 | 0x40);
+  out.push(base.length & 0xff, (base.length >> 8) & 0xff, (base.length >> 16) & 0xff);
+  for (let at = 0; at < suffix.length; at += 127) {
+    const piece = suffix.subarray(at, at + 127);
+    out.push(piece.length, ...piece);
+  }
+  return Uint8Array.from(out);
+};
+
+type PackEntry =
+  | { readonly blob: Uint8Array }
+  | { readonly ofs: number; readonly suffix: Uint8Array }
+  | { readonly ref: number; readonly suffix: Uint8Array };
+
+/**
+ * A pack of blobs and deltas: `ofs` names an earlier entry as an OFS base,
+ * `ref` names any entry by oid as a REF base. Returns the pack and every
+ * blob's oid, sorted.
+ */
+const deltaPack = (entries: ReadonlyArray<PackEntry>) =>
+  Effect.gen(function* () {
+    // A REF base may come later in the pack: contents resolve by dependency.
+    const contents: Array<Uint8Array | undefined> = [];
+    const contentOf = (k: number): Uint8Array => {
+      const e = entries[k]!;
+      return (contents[k] ??=
+        "blob" in e ? e.blob : concat([contentOf("ofs" in e ? e.ofs : e.ref), e.suffix]));
+    };
+    entries.forEach((_, k) => contentOf(k));
+    const oids: Array<string> = [];
+    for (const content of contents) oids.push(yield* hashObject(3, content!));
+    const pieces: Array<Uint8Array> = [packHeader(entries.length)];
+    const offsets: Array<number> = [];
+    let cursor = 12;
+    for (const e of entries) {
+      offsets.push(cursor);
+      let piece: Uint8Array;
+      if ("blob" in e) {
+        piece = concat([encodeTypeSize(3, e.blob.length), yield* Zlib.deflate(e.blob)]);
+      } else {
+        const base = contents["ofs" in e ? e.ofs : e.ref]!;
+        const delta = appendDelta(base, e.suffix);
+        let baseRef: Uint8Array;
+        if ("ofs" in e) {
+          // git's offset encoding: big-endian 7-bit groups, each but the last minus one.
+          let n = cursor - offsets[e.ofs]!;
+          const bytes = [n & 0x7f];
+          while ((n = Math.floor(n / 128)) > 0) {
+            n -= 1;
+            bytes.unshift(0x80 | (n & 0x7f));
+          }
+          baseRef = Uint8Array.from(bytes);
+        } else {
+          baseRef = hexToBytes(oids[e.ref]!);
+        }
+        piece = concat([
+          encodeTypeSize("ofs" in e ? 6 : 7, delta.length),
+          baseRef,
+          yield* Zlib.deflate(delta),
+        ]);
+      }
+      pieces.push(piece);
+      cursor += piece.length;
+    }
+    const body = concat(pieces);
+    const sha = makeSha1();
+    sha.update(body);
+    return { pack: concat([body, sha.digest()]), oids: [...oids].sort() };
+  });
+
+describe("depth-first delta resolution (DESIGN §22.20)", { tags: ["unit", "local"] }, () => {
+  test("a chain whose contents outgrow the stack drops the bottom frames and re-derives them for later children", async () => {
+    // Every content is about a third of RESOLVE_STACK_BYTES, so a chain of
+    // four holds more than the stack allows. B0 → D1 → D2 → D3 → D4 is walked
+    // first; D2 and D1 have later children (F3, F2) and B0 a second one (E1),
+    // reached after their contents were dropped.
+    const big = randomBytes(Math.ceil(RESOLVE_STACK_BYTES / 3) + 1);
+    const suffix = (s: string) => new TextEncoder().encode(s);
+    const { a } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const { pack, oids } = yield* deltaPack([
+            { blob: big }, // 0 B0
+            { ofs: 0, suffix: suffix("d1") }, // 1 D1
+            { ofs: 1, suffix: suffix("d2") }, // 2 D2
+            { ofs: 2, suffix: suffix("d3") }, // 3 D3
+            { ofs: 3, suffix: suffix("d4") }, // 4 D4
+            { ofs: 2, suffix: suffix("f3") }, // 5 F3
+            { ofs: 1, suffix: suffix("f2") }, // 6 F2
+            { ofs: 0, suffix: suffix("e1") }, // 7 E1
+          ]);
+          return { out: yield* ingestSpilled(pack, { partBytes: 65536 }), expected: oids };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBe(7);
+  });
+
+  test("a base with more children than one batch reads leaves the rest to be read as the walk reaches them", async () => {
+    // One base, and incompressible appends against it: more cross-chunk
+    // delta bytes than DELTA_RETAIN_BYTES keeps plus what one batch reads.
+    const count = Math.ceil((3 * DELTA_RETAIN_BYTES) / (96 * 1024));
+    const { a, blobs } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const entries: Array<PackEntry> = [{ blob: randomBytes(1024) }];
+          for (let k = 0; k < count; k++) entries.push({ ofs: 0, suffix: randomBytes(96 * 1024) });
+          const { pack, oids } = yield* deltaPack(entries);
+          return { out: yield* ingestSpilled(pack, { partBytes: 65536 }), expected: oids };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBe(count);
+    expect(a.out.result.phases?.retainedDeltaBytes).toBe(DELTA_RETAIN_BYTES);
+    // The batch stops at its budget: the remaining deltas are read from the
+    // wire pack after resolution has already written a resolved pack.
+    const firstResolved = blobs.ops.findIndex((op) => /^put R\/incoming\/X-r\d+\.pack$/.test(op));
+    expect(firstResolved).toBeGreaterThan(-1);
+    expect(blobs.ops.slice(firstResolved).some((op) => op === "get R/incoming/X.pack")).toBe(true);
+  });
+
+  test("a REF delta on a cross-chunk delta waits for its base's oid, and its own children follow it", async () => {
+    const suffix = (s: string) => new TextEncoder().encode(s);
+    const { a } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const { pack, oids } = yield* deltaPack([
+            { blob: randomBytes(200 * 1024) }, // 0 B0
+            { ref: 3, suffix: suffix("r") }, // 1 R: REF on D2, which is resolved later
+            { ofs: 1, suffix: suffix("s") }, // 2 S: OFS on R
+            { ofs: 0, suffix: suffix("d2") }, // 3 D2
+          ]);
+          return { out: yield* ingestSpilled(pack, { partBytes: 65536 }), expected: oids };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBe(3);
+  });
 });

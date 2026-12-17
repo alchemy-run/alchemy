@@ -5,6 +5,7 @@ import * as Core from "@alchemy.run/test/Core";
 import * as mq from "@distilled.cloud/aws/mq";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import MQBindingsFunctionLive, { MQBindingsFunction } from "./bindings-handler";
 
@@ -39,7 +40,7 @@ test.provider(
         mq.createUser({
           BrokerId: BOGUS_BROKER_ID,
           Username: "alchemyprobe",
-          Password: "SuperSecretPassw0rd!",
+          Password: Redacted.make("SuperSecretPassw0rd!"),
         }),
       );
       expect(error._tag).toBe("NotFoundException");

@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -29,6 +30,12 @@ export interface CustomLocationAuthentication {
   /** The credential value, e.g. a base64-encoded kubeconfig. */
   value: string;
 }
+
+/** The credential as the SDK takes it, with the value `Redacted`. */
+const authenticationBody = (authentication: CustomLocationAuthentication | undefined) =>
+  authentication === undefined
+    ? undefined
+    : { type: authentication.type, value: Redacted.make(authentication.value) };
 
 export interface CustomLocationProps {
   /**
@@ -329,7 +336,7 @@ export const CustomLocationProvider = () =>
             namespace: news.namespace,
             clusterExtensionIds: news.clusterExtensionIds,
             displayName: news.displayName,
-            authentication: news.authentication,
+            authentication: authenticationBody(news.authentication),
           },
         });
       }
@@ -351,7 +358,7 @@ export const CustomLocationProvider = () =>
         (olds.authentication?.type !== news.authentication.type ||
           olds.authentication?.value !== news.authentication.value)
       ) {
-        patch.authentication = news.authentication;
+        patch.authentication = authenticationBody(news.authentication);
       }
       const propsChanged = Object.keys(patch).length > 0;
       const identityChanged = (observed.identity?.type ?? "None") !== identityType;

@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as stream from "@distilled.cloud/cloudflare/stream";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 
@@ -59,6 +60,8 @@ test.provider(
           const output = yield* Cloudflare.Stream.LiveInputOutput("Restream", {
             liveInputId: input.liveInputId,
             ...props,
+            url: Redacted.make(props.url),
+            streamKey: Redacted.make(props.streamKey),
           });
           return { input, output };
         });
@@ -73,8 +76,8 @@ test.provider(
       expect(created.output.outputId).toBeTruthy();
       expect(created.output.liveInputId).toEqual(created.input.liveInputId);
       expect(created.output.accountId).toEqual(accountId);
-      expect(created.output.url).toEqual("rtmps://a.rtmps.youtube.com/live2");
-      expect(created.output.streamKey).toEqual("alchemy-test-stream-key");
+      expect(Redacted.value(created.output.url)).toEqual("rtmps://a.rtmps.youtube.com/live2");
+      expect(Redacted.value(created.output.streamKey)).toEqual("alchemy-test-stream-key");
       expect(created.output.enabled).toBe(true);
 
       // Out-of-band verify via distilled.
@@ -122,7 +125,9 @@ test.provider(
         }),
       );
       expect(replaced.output.outputId).not.toEqual(created.output.outputId);
-      expect(replaced.output.url).toEqual("rtmps://b.rtmps.youtube.com/live2?backup=1");
+      expect(Redacted.value(replaced.output.url)).toEqual(
+        "rtmps://b.rtmps.youtube.com/live2?backup=1",
+      );
       expect(replaced.output.enabled).toBe(true);
 
       // The replaced (old) output is gone; the new one exists.
@@ -159,8 +164,8 @@ test.provider(
           });
           const output = yield* Cloudflare.Stream.LiveInputOutput("HealOutput", {
             liveInputId: input.liveInputId,
-            url: "rtmps://a.rtmps.youtube.com/live2",
-            streamKey: "alchemy-heal-stream-key",
+            url: Redacted.make("rtmps://a.rtmps.youtube.com/live2"),
+            streamKey: Redacted.make("alchemy-heal-stream-key"),
             enabled,
           });
           return { input, output };
@@ -217,8 +222,8 @@ test.provider(
           });
           const output = yield* Cloudflare.Stream.LiveInputOutput("ListOutput", {
             liveInputId: input.liveInputId,
-            url: "rtmps://a.rtmps.youtube.com/live2",
-            streamKey: "alchemy-list-stream-key",
+            url: Redacted.make("rtmps://a.rtmps.youtube.com/live2"),
+            streamKey: Redacted.make("alchemy-list-stream-key"),
           });
           return { input, output };
         }),

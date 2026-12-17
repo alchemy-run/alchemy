@@ -377,7 +377,7 @@ const upsertVariable = (input: {
     projectId: input.projectId,
     environmentId: input.environmentId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
     ...(input.serviceId !== undefined ? { serviceId: input.serviceId } : {}),
   });

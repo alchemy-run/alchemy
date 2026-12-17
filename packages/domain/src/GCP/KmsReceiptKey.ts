@@ -86,7 +86,7 @@ export const KmsReceiptKey = <E = never, R = never>(
         make: Effect.gen(function* () {
           const signing = yield* Effect.sync(() => crypto.getRandomValues(new Uint8Array(32)));
           const sealed = yield* encrypt({
-            plaintext: toBase64(signing),
+            plaintext: Redacted.make(toBase64(signing)),
             additionalAuthenticatedData: PURPOSE,
           }).pipe(Effect.mapError(failed));
           if (sealed.ciphertext === undefined) return yield* missing();
@@ -102,11 +102,8 @@ export const KmsReceiptKey = <E = never, R = never>(
               additionalAuthenticatedData: PURPOSE,
             }).pipe(Effect.mapError(failed));
             if (opened.plaintext === undefined) return yield* missing();
-            // Cloud KMS decodes the plaintext as a secret (`Redacted`).
-            const plaintext: string | Redacted.Redacted<string> = opened.plaintext;
-            return fromBase64(
-              Redacted.isRedacted(plaintext) ? Redacted.value(plaintext) : plaintext,
-            );
+            // Cloud KMS decodes the plaintext as a secret (`Redacted`); the key is used as bytes.
+            return opened.plaintext.pipe(Redacted.value, fromBase64);
           })) as unknown as (
           wrapped: Uint8Array<ArrayBuffer>,
         ) => Effect.Effect<Uint8Array<ArrayBuffer>, ReceiptKeyError>,

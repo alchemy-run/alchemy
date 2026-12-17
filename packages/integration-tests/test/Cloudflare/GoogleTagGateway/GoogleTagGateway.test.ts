@@ -49,7 +49,7 @@ const baseline = {
 } as const;
 
 const setBaseline = (zoneId: string) =>
-  googleTagGateway.putConfig({ zoneId, ...baseline }).pipe(
+  googleTagGateway.updateConfig({ zoneId, ...baseline }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

@@ -128,7 +128,7 @@ export const StageDatabaseProvider = () =>
             port: database.port,
             database: database.engine === "postgres" ? "postgres" : undefined,
             username: database.username,
-            password: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+            password: Redacted.value(value),
           },
         };
       });
@@ -181,7 +181,7 @@ export const StageDatabaseProvider = () =>
           // The SDK hands every parameter value back Redacted, plain strings too.
           Effect.map((found): string | undefined => {
             const value = found.Parameter?.Value;
-            return Redacted.isRedacted(value) ? Redacted.value(value) : value;
+            return value === undefined ? undefined : Redacted.value(value);
           }),
           Effect.catchTag("ParameterNotFound", () => Effect.undefined),
         );
@@ -196,12 +196,17 @@ export const StageDatabaseProvider = () =>
         // Tags only go on with the create; an existing marker is overwritten.
         yield* putParameter({
           Name,
-          Value: instanceId,
+          Value: Redacted.make(instanceId),
           Type: "String",
           Tags: createTagsList(yield* createInternalTags(id)),
         }).pipe(
           Effect.catchTag("ParameterAlreadyExists", () =>
-            putParameter({ Name, Value: instanceId, Type: "String", Overwrite: true }),
+            putParameter({
+              Name,
+              Value: Redacted.make(instanceId),
+              Type: "String",
+              Overwrite: true,
+            }),
           ),
         );
       });

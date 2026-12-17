@@ -194,7 +194,7 @@ describe.sequential("Vectorize account bindings", () => {
         expect(made.dimensions).toBe(64);
         expect(made.metric).toBe("cosine");
         const { accountId } = yield* yield* CloudflareEnvironment;
-        const live = yield* vectorize.getIndex({ accountId, indexName: name });
+        const live = yield* vectorize.getVectorize({ accountId, indexName: name });
         expect(live.config?.dimensions).toBe(64);
         expect((yield* ok("GET", `${url}/indexes/${name}`)).name).toBe(name);
         expect((yield* ok("GET", `${url}/indexes`)).map((i: { name: string }) => i.name)).toContain(
@@ -203,7 +203,7 @@ describe.sequential("Vectorize account bindings", () => {
         yield* ok("DELETE", `${url}/indexes/${name}`);
         expect(yield* ok("GET", `${url}/indexes/${name}`)).toBeNull();
         const gone = yield* vectorize
-          .getIndex({ accountId, indexName: name })
+          .getVectorize({ accountId, indexName: name })
           .pipe(Effect.catchTag(["NotFound", "Gone"], () => Effect.succeed(undefined)));
         expect(gone).toBeUndefined();
         // Deleting a missing index succeeds.
