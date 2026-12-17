@@ -150,6 +150,30 @@ class CallRejected extends Data.TaggedError("CallRejected")<{ readonly cause: un
 
 const referenceTo = (fn: FunctionDeclaration) => makeFunctionReference<FunctionKind>(fn.path);
 
+/** Convex's own reference to a declared function, with the types that Convex sends. */
+export type ReferenceTo<F extends FunctionDeclaration> = FunctionReference<
+  F["kind"],
+  F["internal"] extends true ? "internal" : "public",
+  F["args"]["Encoded"],
+  F["returns"] extends Codec ? F["returns"]["Encoded"] : null
+>;
+
+/**
+ * Convex's own reference to a declared function, as `internal.users.create`
+ * is in an app with generated code. Give it to a library that calls your
+ * function. In a handler, use {@link run} or {@link schedule}.
+ *
+ * **Example:** Convex Auth creates the user with a function of the app
+ * ```typescript
+ * setupUsernamePassword(auth, options).attachUserCallbacks({
+ *   createUser: Convex.reference(CreateUser),
+ * });
+ * ```
+ */
+export const reference = <F extends FunctionDeclaration>(fn: F) =>
+  // Convex names an internal function the same way: the visibility is only a type.
+  makeFunctionReference(fn.path) as FunctionReference<any, any> as ReferenceTo<F>;
+
 /** A thrown `ConvexError`, recognised by name like Convex's own client does. */
 export const convexErrorData = (error: unknown): Option.Option<unknown> =>
   typeof error === "object" &&

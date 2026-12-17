@@ -124,7 +124,7 @@ export const authFunctions = [
 ] as const;
 ```
 
-Spread `authFunctions` into `functions` and put `Auth` in `components`. A sign-in method adds its own functions and components the same way. List every function the library needs: Alchemy can't tell that one is missing.
+Spread `authFunctions` into `functions` and put `Auth` in `components`. A sign-in method adds its own functions and components the same way. Where a library calls a function of yours, give it `Convex.reference` of the declaration, such as `createUser: Convex.reference(CreateUser)`. List every function the library needs: Alchemy can't tell that one is missing.
 
 For tables made with `defineTable`, pass `schema` what Convex's `defineSchema` returns. An Effect table goes in by its `definition`.
 

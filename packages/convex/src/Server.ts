@@ -40,6 +40,8 @@ export {
   decodeSuccess,
   encodeArgs,
   run,
+  type ReferenceTo,
+  reference,
   callQuery,
   callMutation,
   callAction,

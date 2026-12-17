@@ -7,7 +7,7 @@ import type { ComponentApi as UsernameApi } from "@convex-dev/auth/components/us
 import { setupGithub } from "@convex-dev/auth/methods/github/server";
 import { setupUsernamePassword } from "@convex-dev/auth/methods/username-password/server";
 import { setupConvexAuth } from "@convex-dev/auth/server";
-import { anyApi } from "convex/server";
+import { CreateUser } from "./users.ts";
 
 const here = { main: import.meta.url };
 
@@ -37,12 +37,12 @@ export const { signOut, refreshSession } = auth;
 export const { signUpWithUsernamePassword, signInWithUsernamePassword } = setupUsernamePassword(
   auth,
   { component: Password.api, usernameComponent: Username.api },
-).attachUserCallbacks({ createUser: anyApi.users!.create! });
+).attachUserCallbacks({ createUser: Convex.reference(CreateUser) });
 
 export const { startSignInWithGithub, completeSignInWithGithub } = setupGithub(auth, {
   component: GitHub.api,
   allowedRedirectOrigins: ["http://localhost:5173"],
-}).attachUserCallbacks({ createUser: anyApi.users!.create! });
+}).attachUserCallbacks({ createUser: Convex.reference(CreateUser) });
 
 export const authFunctions = [
   Convex.serve("auth:signOut", signOut, here),
