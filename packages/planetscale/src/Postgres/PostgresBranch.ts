@@ -11,9 +11,10 @@ import type { PostgresClusterSize } from "./PostgresClusterSize.ts";
 import type { PostgresDatabase } from "./PostgresDatabase.ts";
 import { runPostgresImports, runPostgresMigrations } from "./PostgresMigrations.ts";
 import {
-  diffParameters,
   fetchPostgresParameters,
+  parametersDrifted,
   syncPostgresParameters,
+  type ObservedPostgresParameters,
   type PostgresParameters,
 } from "./PostgresParameters.ts";
 
@@ -51,12 +52,12 @@ export interface PostgresBranchProps extends BaseBranchProps {
    * Cluster configuration parameters for the branch, grouped by namespace
    * (`pgconf`, `pgbouncer`, `patroni`).
    *
-   * Updates are upsert-only: only parameters listed here are modified, and
-   * removing a key leaves it at its current value in PlanetScale until
-   * explicitly set to a new value. Parameters whose effective value already
-   * matches (including defaults when unset) are skipped.
-   *
-   * @see {@link PostgresParameters}
+   * The branch converges to exactly this set: declared parameters take the
+   * declared value, and every other changeable parameter is reset to
+   * PlanetScale's default, including ones changed outside Alchemy.
+   * Omitting `parameters` resets all of them. Changes apply in place
+   * through a change request; some (e.g. `max_connections`) restart the
+   * cluster.
    */
   parameters?: PostgresParameters;
 }
@@ -66,10 +67,10 @@ export interface PostgresBranchProps extends BaseBranchProps {
  */
 export interface PostgresBranchAttributes extends BaseBranchAttributes {
   /**
-   * Live value of each cluster parameter declared in `parameters`, grouped by
-   * namespace. Absent when `parameters` is not set.
+   * Live cluster parameters, grouped by namespace: each declared parameter's
+   * value, plus any other parameter that differs from its default.
    */
-  parameters?: Record<string, Record<string, string>>;
+  parameters?: ObservedPostgresParameters;
 }
 
 /**
@@ -140,9 +141,9 @@ export interface PostgresBranchLookup {
  *
  * ### Cluster parameters
  * Pass `parameters` to configure PostgreSQL (`pgconf`), local PgBouncer
- * (`pgbouncer`), or Patroni (`patroni`) settings on the branch. Updates are
- * upsert-only: removing a key from `parameters` leaves it at its current value
- * in PlanetScale until explicitly set to a new value.
+ * (`pgbouncer`), or Patroni (`patroni`) settings on the branch. The branch
+ * converges to exactly what you declare: removing a parameter, or changing
+ * one outside Alchemy, resets it to PlanetScale's default on the next deploy.
  *
  * **Example:** Tune PostgreSQL and PgBouncer parameters on a branch
  * ```typescript
@@ -151,11 +152,12 @@ export interface PostgresBranchLookup {
  *   parentBranch: "main",
  *   parameters: {
  *     pgconf: {
- *       max_connections: "200",
+ *       max_connections: 200,
  *       work_mem: "16MB",
+ *       jit: true,
  *     },
  *     pgbouncer: {
- *       default_pool_size: "50",
+ *       default_pool_size: 50,
  *     },
  *   },
  * });
@@ -166,27 +168,22 @@ export interface PostgresBranchLookup {
 export const PostgresBranch = Resource<PostgresBranch>("Planetscale.PostgresBranch");
 
 /**
- * Cluster parameters: only those declared in `parameters` are read, synced
- * and kept in state. Without `parameters` no parameter API is called.
+ * Cluster parameters converge on `parameters`: declared values are set and
+ * every other changeable parameter is reset to its default.
  */
 const parameterSettings: BranchSettingsHooks = {
   drifted: (news: PostgresBranchProps, output: PostgresBranchAttributes | undefined) =>
-    output?.parameters !== undefined &&
-    diffParameters(output.parameters, news.parameters) !== undefined,
+    parametersDrifted(output?.parameters, news.parameters),
   read: ({ organization, database, live, olds, output }) =>
-    !olds?.parameters
-      ? Effect.succeed({})
-      : !live.ready
-        ? Effect.succeed({ parameters: output?.parameters })
-        : fetchPostgresParameters(organization, database, live.name, olds.parameters).pipe(
-            Effect.map((parameters) => ({ parameters })),
-          ),
-  sync: ({ news, ...target }) =>
-    news.parameters
-      ? syncPostgresParameters({ ...target, desired: news.parameters }).pipe(
+    !live.ready
+      ? Effect.succeed({ parameters: output?.parameters })
+      : fetchPostgresParameters(organization, database, live.name, olds?.parameters).pipe(
           Effect.map((parameters) => ({ parameters })),
-        )
-      : Effect.succeed({}),
+        ),
+  sync: ({ news, ...target }) =>
+    syncPostgresParameters({ ...target, declared: news.parameters }).pipe(
+      Effect.map((parameters) => ({ parameters })),
+    ),
 };
 
 export const PostgresBranchProvider = () =>

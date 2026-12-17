@@ -537,6 +537,133 @@ describe
           }).pipe(logLevel),
         5_000_000,
       );
+
+      test.provider(
+        "parameters converge on the declared set on the database and a branch",
+        (stack) =>
+          Effect.gen(function* () {
+            yield* stack.destroy();
+
+            const program = (
+              databaseParameters: Planetscale.PostgresParameters | undefined,
+              branchParameters: Planetscale.PostgresParameters | undefined,
+            ) =>
+              Effect.gen(function* () {
+                const database = yield* Planetscale.PostgresDatabase("ParametersDatabase", {
+                  clusterSize: "PS_10",
+                  parameters: databaseParameters,
+                });
+                const branch = yield* Planetscale.PostgresBranch("ParametersBranch", {
+                  database,
+                  parameters: branchParameters,
+                });
+                return { database, branch };
+              });
+
+            // Every changeable parameter's live value, keyed `namespace.name`.
+            const liveParameters = (organization: string, database: string, branch: string) =>
+              ps
+                .listParameters({ organization, database, branch, internal: false })
+                .pipe(
+                  Effect.map(
+                    (list) =>
+                      new Map(
+                        list.map((p) => [
+                          `${p.namespace}.${p.name}`,
+                          { value: p.value ?? p.default_value, defaultValue: p.default_value },
+                        ]),
+                      ),
+                  ),
+                );
+
+            const first = yield* stack.deploy(
+              program(
+                {
+                  pgconf: { work_mem: "8MB", jit: true },
+                  pgbouncer: { default_pool_size: 30 },
+                },
+                { pgconf: { work_mem: "12MB" } },
+              ),
+            );
+            expect(first.database.parameters).toEqual({
+              pgconf: { work_mem: "8MB", jit: "on" },
+              pgbouncer: { default_pool_size: "30" },
+            });
+            expect(first.branch.parameters).toEqual({ pgconf: { work_mem: "12MB" } });
+
+            const { organization } = first.database;
+            const databaseLive = yield* liveParameters(organization, first.database.name, "main");
+            expect(databaseLive.get("pgconf.work_mem")?.value).toEqual("8MB");
+            expect(databaseLive.get("pgconf.jit")?.value).toEqual("on");
+            expect(databaseLive.get("pgbouncer.default_pool_size")?.value).toEqual("30");
+            const branchLive = yield* liveParameters(
+              organization,
+              first.branch.database,
+              first.branch.name,
+            );
+            expect(branchLive.get("pgconf.work_mem")?.value).toEqual("12MB");
+
+            // Redeploying the same parameters is a no-op.
+            const unchanged = yield* stack.plan(
+              program(
+                {
+                  pgconf: { work_mem: "8MB", jit: true },
+                  pgbouncer: { default_pool_size: 30 },
+                },
+                { pgconf: { work_mem: "12MB" } },
+              ),
+            );
+            expect(unchanged.resources.ParametersDatabase).toMatchObject({ action: "noop" });
+            expect(unchanged.resources.ParametersBranch).toMatchObject({ action: "noop" });
+
+            // Change an undeclared parameter outside Alchemy, as the dashboard would.
+            const outOfBand = yield* ps.updateBranchChangeRequest({
+              organization,
+              database: first.database.name,
+              branch: "main",
+              parameters: { pgconf: { statement_timeout: "30s" } },
+            });
+            yield* Planetscale.waitForPendingPostgresChanges(
+              organization,
+              first.database.name,
+              "main",
+              outOfBand.id,
+            );
+
+            // Drop `jit` and the pgbouncer setting, change `work_mem`, and
+            // remove the branch's parameters entirely: everything undeclared
+            // goes back to its default, including the out-of-band change.
+            const second = yield* stack.deploy(
+              program({ pgconf: { work_mem: "16MB" } }, undefined),
+            );
+            expect(second.database.id).toEqual(first.database.id);
+            expect(second.database.parameters).toEqual({ pgconf: { work_mem: "16MB" } });
+            expect(second.branch.name).toEqual(first.branch.name);
+            expect(second.branch.parameters).toEqual({});
+
+            const databaseReset = yield* liveParameters(organization, second.database.name, "main");
+            expect(databaseReset.get("pgconf.work_mem")?.value).toEqual("16MB");
+            for (const key of [
+              "pgconf.jit",
+              "pgbouncer.default_pool_size",
+              "pgconf.statement_timeout",
+            ]) {
+              expect(databaseReset.get(key)?.value).toEqual(databaseReset.get(key)?.defaultValue);
+            }
+            const branchReset = yield* liveParameters(
+              organization,
+              second.branch.database,
+              second.branch.name,
+            );
+            expect(branchReset.get("pgconf.work_mem")?.value).toEqual(
+              branchReset.get("pgconf.work_mem")?.defaultValue,
+            );
+
+            yield* stack.destroy();
+            yield* waitForDatabaseToBeDeleted(first.database.name, organization);
+          }).pipe(logLevel),
+        5_000_000,
+      );
     },
   );
 
@@ -549,7 +676,7 @@ const waitForDatabaseToBeDeleted = Effect.fn(function* (database: string, organi
     .pipe(
       Effect.flatMap(() => Effect.fail(new DatabaseStillExists())),
       Effect.retry({
-        while: (e): e is DatabaseStillExists => e instanceof DatabaseStillExists,
+        while: (e) => e._tag === "DatabaseStillExists",
         // Bounded so a database that never disappears fails the wait
         // (after about 90 seconds) instead of hanging test cleanup.
         schedule: Schedule.spaced("2 seconds"),
