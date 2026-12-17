@@ -11,6 +11,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { runExpensive, withManagedEnvironment } from "../gates.ts";
 import { reveal } from "../secret.ts";
 import EffectJob from "./fixtures/effect-job.ts";
@@ -534,3 +535,30 @@ describe.sequential("Container Apps job runtime", runtimeTest, () => {
     { ...runtimeTest, timeout: 1_800_000 },
   );
 });
+
+test.provider(
+  "Effect-native job updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      // Runs in the suite's managed environment: a subscription holds few.
+      const { environmentId } = yield* runtime;
+      yield* stack.destroy();
+      const config = yield* ConfigProvider.ConfigProvider;
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-job", import.meta.url),
+        resource: "SourceChangeJob",
+      }).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.orElse(
+            ConfigProvider.fromEnv({ env: { SOURCE_CHANGE_ENVIRONMENT_ID: environmentId } }),
+            config,
+          ),
+        ),
+      );
+      expect(updated.jobName).toBe(created.jobName);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:azure", "provider:azure:containerapps", "live"], timeout: 900_000 },
+);

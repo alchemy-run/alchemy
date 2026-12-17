@@ -6,7 +6,7 @@ import * as blob from "@distilled.cloud/azure/storage-blob";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -1319,7 +1319,8 @@ export const VirtualMachineProvider = () =>
           });
         }),
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
+        diff: Effect.fn(function* ({ news: desired, olds, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || output === undefined) return undefined;
           const props = news as VirtualMachineProps;
           if (

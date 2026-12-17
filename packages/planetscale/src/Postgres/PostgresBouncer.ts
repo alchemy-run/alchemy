@@ -78,9 +78,10 @@ export interface PostgresBouncerProps {
 
   /**
    * PgBouncer settings, keyed by parameter name, e.g.
-   * `{ default_pool_size: "100", max_client_conn: "500" }`. Settings left
-   * out keep their current value. Updates in place with a live reload that
-   * keeps client connections open.
+   * `{ default_pool_size: "100", max_client_conn: "500" }`. The bouncer
+   * converges to exactly this set: a setting left out is reset to
+   * PlanetScale's default, including one changed outside Alchemy. Updates
+   * in place with a live reload that keeps client connections open.
    */
   parameters?: Record<string, string>;
 }
@@ -99,7 +100,10 @@ export interface PostgresBouncerAttributes {
   target: PostgresBouncerTarget;
   /** Number of PgBouncers in each availability zone. */
   replicasPerCell: number;
-  /** Current value of every PgBouncer setting the bouncer reports. */
+  /**
+   * PgBouncer settings: each declared setting's current value, plus any
+   * other setting that differs from its default.
+   */
   parameters: Record<string, string>;
   /** Resolved organization slug. */
   organization: string;
@@ -190,10 +194,14 @@ export const PostgresBouncerProvider = () =>
       if ((yield* resolveName(id, news.name)) !== oldName) {
         return { action: "replace" } as const;
       }
+      // Settings changed outside Alchemy while the props stayed the same.
+      if (output && attributesDrifted(output, desiredShape(news))) {
+        return { action: "update" } as const;
+      }
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ output }) {
+    read: Effect.fn(function* ({ olds, output }) {
       if (!output?.name) return undefined;
       return yield* planetscale
         .getBouncer({
@@ -203,7 +211,7 @@ export const PostgresBouncerProvider = () =>
           bouncer: output.name,
         })
         .pipe(
-          Effect.map((bouncer) => buildAttributes(bouncer, output)),
+          Effect.map((bouncer) => buildAttributes(bouncer, output, olds?.parameters)),
           Effect.catchTag("NotFound", () => Effect.undefined),
         );
     }),
@@ -257,7 +265,7 @@ export const PostgresBouncerProvider = () =>
         live = yield* waitForBouncerShape(ref, desired);
       }
 
-      return buildAttributes(live, context);
+      return buildAttributes(live, context, news.parameters);
     }),
 
     delete: Effect.fn(function* ({ output }) {
@@ -324,51 +332,90 @@ export const PostgresBouncerProvider = () =>
   });
 
 interface BouncerShape {
-  size?: string;
-  target?: PostgresBouncerTarget;
-  replicasPerCell?: number;
-  parameters?: Record<string, string>;
+  size: string;
+  target: PostgresBouncerTarget;
+  replicasPerCell: number;
+  parameters: Record<string, string>;
 }
 
+/** What the bouncer converges to: the props, with unset ones at their defaults. */
 const desiredShape = (news: PostgresBouncerProps): BouncerShape => ({
-  size: news.size,
-  target: news.target,
-  replicasPerCell: news.replicasPerCell,
-  parameters: news.parameters,
+  size: news.size ?? "PGB_5",
+  target: news.target ?? "primary",
+  replicasPerCell: news.replicasPerCell ?? 1,
+  parameters: news.parameters ?? {},
 });
 
-const pgbouncerParameters = (bouncer: planetscale.PostgresBouncer): Record<string, string> =>
+/**
+ * The PgBouncer settings the bouncer converges on: each declared setting's
+ * effective value (`value ?? default_value`), and every undeclared setting
+ * whose value differs from its default.
+ */
+const pgbouncerParameters = (
+  bouncer: planetscale.PostgresBouncer,
+  declared: Record<string, string>,
+): Record<string, string> =>
   Object.fromEntries(
     bouncer.parameters
-      .filter((p) => p.namespace === "pgbouncer")
+      .filter(
+        (p) =>
+          p.namespace === "pgbouncer" &&
+          !p.internal &&
+          (Object.hasOwn(declared, p.name) || (p.value !== null && p.value !== p.default_value)),
+      )
       .map((p) => [p.name, p.value ?? p.default_value ?? ""] as const),
   );
 
 /**
- * The resize request that moves `live` to `desired`, or `undefined` when
- * every aspect the user set already matches. Aspects left unset keep
- * whatever the bouncer runs today.
+ * The settings that move `observed` to `declared`: declared settings whose
+ * value differs, and `null` (reset to default) for every observed setting
+ * that isn't declared.
+ */
+const diffParameters = (
+  observed: Record<string, string>,
+  declared: Record<string, string>,
+): Record<string, string | null> => ({
+  ...Object.fromEntries(
+    Object.entries(declared).filter(([name, value]) => observed[name] !== value),
+  ),
+  ...Object.fromEntries(
+    Object.keys(observed)
+      .filter((name) => !Object.hasOwn(declared, name))
+      .map((name) => [name, null] as const),
+  ),
+});
+
+/** Whether recorded attributes differ from the shape the bouncer converges to. */
+const attributesDrifted = (output: PostgresBouncerAttributes, desired: BouncerShape): boolean =>
+  output.size !== desired.size ||
+  output.target !== desired.target ||
+  output.replicasPerCell !== desired.replicasPerCell ||
+  Object.keys(diffParameters(output.parameters, desired.parameters)).length > 0;
+
+/**
+ * The resize request that moves `live` to `desired`, or `undefined` when it
+ * already matches.
  */
 const diffShape = (
   live: planetscale.PostgresBouncer,
   desired: BouncerShape,
 ): Omit<planetscale.UpdateBouncerResizeRequestRequest, keyof BouncerRef> | undefined => {
   const request: Omit<planetscale.UpdateBouncerResizeRequestRequest, keyof BouncerRef> = {};
-  if (desired.size !== undefined && desired.size !== live.sku.name) {
+  if (desired.size !== live.sku.name) {
     request.bouncer_size = desired.size;
   }
-  if (desired.target !== undefined && desired.target !== live.target) {
+  if (desired.target !== live.target) {
     request.target = desired.target;
   }
-  if (desired.replicasPerCell !== undefined && desired.replicasPerCell !== live.replicas_per_cell) {
+  if (desired.replicasPerCell !== live.replicas_per_cell) {
     request.replicas_per_cell = desired.replicasPerCell;
   }
-  const observed = pgbouncerParameters(live);
-  const changed = Object.entries(desired.parameters ?? {}).filter(
-    ([key, value]) => observed[key] !== value,
+  const parameters = diffParameters(
+    pgbouncerParameters(live, desired.parameters),
+    desired.parameters,
   );
-  if (changed.length > 0) {
-    request.parameters = { pgbouncer: Object.fromEntries(changed) };
+  if (Object.keys(parameters).length > 0) {
+    request.parameters = { pgbouncer: parameters };
   }
   return Object.keys(request).length > 0 ? request : undefined;
 };
@@ -395,13 +442,14 @@ const waitForBouncerShape = (ref: BouncerRef, desired: BouncerShape) =>
 const buildAttributes = (
   bouncer: planetscale.PostgresBouncer,
   context: { organization: string; database: string; branch: string },
+  declared: Record<string, string> = {},
 ): PostgresBouncerAttributes => ({
   id: bouncer.id,
   name: bouncer.name,
   size: bouncer.sku.name,
   target: bouncer.target,
   replicasPerCell: bouncer.replicas_per_cell,
-  parameters: pgbouncerParameters(bouncer),
+  parameters: pgbouncerParameters(bouncer, declared),
   organization: context.organization,
   database: context.database,
   branch: context.branch,
