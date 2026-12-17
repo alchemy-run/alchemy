@@ -35,6 +35,13 @@ export interface ComponentProps {
   readonly from: string;
   /** Use `import.meta.url` in the module declaring the component. Its package resolves `from`. */
   readonly main: string;
+  /** Where the component's HTTP routes are served, such as `/oauth/github`. */
+  readonly httpPrefix?: string | undefined;
+  /**
+   * The component's variables, each with the **name** of the deployment
+   * variable it reads. Set the value in `env` of `Convex.Functions`.
+   */
+  readonly env?: Readonly<Record<string, string>> | undefined;
 }
 
 /**
@@ -182,6 +189,20 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
  * components: [Counter]
  * ```
  *
+ * **Example:** A component with HTTP routes and variables
+ * ```typescript
+ * const GitHub = Convex.Component<GitHubApi>("authGithub", {
+ *   main: import.meta.url,
+ *   from: "@convex-dev/auth/components/github/convex.config",
+ *   httpPrefix: "/oauth/github",
+ *   env: { CLIENT_ID: "AUTH_GITHUB_CLIENT_ID", CLIENT_SECRET: "AUTH_GITHUB_CLIENT_SECRET" },
+ * });
+ *
+ * // In the stack:
+ * components: [GitHub],
+ * env: { AUTH_GITHUB_CLIENT_ID: clientId, AUTH_GITHUB_CLIENT_SECRET: clientSecret },
+ * ```
+ *
  * **Example:** A component that the app defines
  * ```typescript
  * export const Audit = Convex.Component("audit", {
@@ -208,8 +229,7 @@ export function Component(
   if (!("from" in props)) return local(name, props);
   return {
     name,
-    from: props.from,
-    main: props.main,
+    ...props,
     api: componentsGeneric()[name],
   };
 }

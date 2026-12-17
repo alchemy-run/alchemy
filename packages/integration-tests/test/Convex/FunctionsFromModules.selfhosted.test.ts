@@ -632,6 +632,10 @@ test.provider(
           functions: [...authFunctions, createUser, addNote, listNotes],
           schema: authSchema,
           components: authComponents,
+          env: {
+            AUTH_GITHUB_CLIENT_ID: "github-client",
+            AUTH_GITHUB_CLIENT_SECRET: Redacted.make("github-secret"),
+          },
           auth: {
             providers: [
               {
@@ -680,6 +684,21 @@ test.provider(
       expect(yield* notes().pipe(Effect.flip)).toEqual({ _tag: "SignedOut" });
       // The callback is an internal function: only Convex Auth can create a user.
       expect(yield* call("users:create", {}).pipe(Effect.flip)).toContain("users:create");
+
+      // The GitHub component reads its variables, and answers under its own address.
+      const github = yield* call("auth:startGithub", { redirectTo: "http://localhost:5173/" });
+      const callback = `http://127.0.0.1:3211/oauth/github/callback`;
+      expect(Object.fromEntries(new URL(github.redirect).searchParams)).toMatchObject({
+        client_id: "github-client",
+        redirect_uri: callback,
+      });
+      const denied = yield* Effect.tryPromise(() =>
+        fetch(
+          `${backend.siteUrl}/oauth/github/callback?error=access_denied&state=${encodeURIComponent(github.state)}`,
+          { redirect: "manual" },
+        ),
+      );
+      expect(denied.headers.get("location")).toContain("access_denied");
 
       yield* call("auth:signOut", { refreshToken });
       expect(yield* notes(accessToken).pipe(Effect.flip)).toEqual({ _tag: "SignedOut" });

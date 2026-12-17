@@ -132,7 +132,14 @@ For tables made with `defineTable`, pass `schema` what Convex's `defineSchema` r
 schema: defineSchema({ ...libraryTables, messages: Messages.definition }),
 ```
 
-A cron job still needs a declared function, and `components` can't set a component's `env` or `httpPrefix` yet. Convex Auth's Google and GitHub components need both, so use a `convex/` folder for those.
+A cron job needs a declared function. To schedule an ordinary one, declare an internal mutation that calls it:
+
+```typescript
+import { makeFunctionReference } from "convex/server";
+
+// In the handler:
+yield* Convex.callMutation(makeFunctionReference<"mutation">("reports:send"), {});
+```
 
 ## HTTP routes and authentication
 
@@ -185,6 +192,25 @@ export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
   main: import.meta.url,
   from: "@convex-dev/sharded-counter/convex.config",
 });
+```
+
+A package component can serve HTTP routes and read variables. Give it an address in `httpPrefix`. In `env`, map each of its variables to the **name** of a deployment variable, and set the values in the stack.
+
+```typescript title="src/auth.ts"
+const GitHub = Convex.Component<GitHubApi>("authGithub", {
+  main: import.meta.url,
+  from: "@convex-dev/auth/components/github/convex.config",
+  httpPrefix: "/oauth/github",
+  env: { CLIENT_ID: "AUTH_GITHUB_CLIENT_ID", CLIENT_SECRET: "AUTH_GITHUB_CLIENT_SECRET" },
+});
+```
+
+```typescript title="alchemy.run.ts"
+components: [Auth, GitHub],
+env: {
+  AUTH_GITHUB_CLIENT_ID: yield* Config.String("AUTH_GITHUB_CLIENT_ID"),
+  AUTH_GITHUB_CLIENT_SECRET: yield* Config.Redacted("AUTH_GITHUB_CLIENT_SECRET"),
+},
 ```
 
 Inside a mutation handler, call the local component with its declaration and the npm component with its typed reference.

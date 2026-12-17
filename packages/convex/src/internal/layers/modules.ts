@@ -352,15 +352,27 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       components.push({ name, ...(yield* describePart(input, name)) });
       continue;
     }
-    const { from } = input;
+    const { from, httpPrefix, env } = input;
     if (from.startsWith(".") || from.startsWith("/")) {
       return yield* invalid(
         "components",
         `The component "${name}" comes from "${from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config". For a component of the app, pass \`functions\` and \`schema\` to \`Convex.Component\`.`,
       );
     }
+    if (httpPrefix !== undefined && !httpPrefix.startsWith("/")) {
+      return yield* invalid(
+        `components.${name}.httpPrefix`,
+        `"${httpPrefix}" must start with "/".`,
+      );
+    }
     const { real } = yield* source(input.main, `component "${name}"`);
-    components.push({ name, from, main: real });
+    components.push({
+      name,
+      from,
+      main: real,
+      ...(httpPrefix === undefined ? {} : { httpPrefix }),
+      ...(env === undefined ? {} : { env }),
+    });
   }
 
   const memory = app.node?.defaultMemoryMb;
@@ -413,28 +425,48 @@ const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
 
 /**
  * `convex.config` of the functions folder: the app with its components.
- * Convex finds a component only from a static import in this file.
+ * Convex finds a component only from a static import in this file. The app
+ * declares each variable that it passes to a component.
  */
-const configGlue = (components: ReadonlyArray<ComponentSpec>): GlueModule => ({
-  module: "convex.config",
-  node: false,
-  text: [
-    `import { defineApp } from "convex/server";`,
-    ...components.map(
-      (component, index) =>
-        `import component${index} from ${JSON.stringify(isLocalSpec(component) ? componentAddress(localDefinitionPath(component.name)) : `alchemy-component:${index}`)};`,
-    ),
-    ``,
-    `const app = defineApp();`,
-    ...components.map(
-      (component, index) =>
-        `app.use(component${index}, { name: ${JSON.stringify(component.name)} });`,
-    ),
-    ``,
-    `export default app;`,
-    ``,
-  ].join("\n"),
-});
+const configGlue = (components: ReadonlyArray<ComponentSpec>): GlueModule => {
+  const env = (component: ComponentSpec) =>
+    isLocalSpec(component) ? [] : Object.entries(component.env ?? {});
+  const variables = [...new Set(components.flatMap(env).map(([, name]) => name))].sort();
+  const object = (entries: ReadonlyArray<readonly [string, string]>) =>
+    `{ ${entries.map(([key, code]) => `${JSON.stringify(key)}: ${code}`).join(", ")} }`;
+  const options = (component: ComponentSpec) => {
+    const bound = env(component).map(
+      ([key, name]) => [key, `app.env[${JSON.stringify(name)}]`] as const,
+    );
+    return object([
+      ["name", JSON.stringify(component.name)],
+      ...(isLocalSpec(component) || component.httpPrefix === undefined
+        ? []
+        : [["httpPrefix", JSON.stringify(component.httpPrefix)] as const]),
+      ...(bound.length === 0 ? [] : [["env", object(bound)] as const]),
+    ]);
+  };
+  return {
+    module: "convex.config",
+    node: false,
+    text: [
+      `import { defineApp } from "convex/server";`,
+      ...(variables.length === 0 ? [] : [`import { v } from "convex/values";`]),
+      ...components.map(
+        (component, index) =>
+          `import component${index} from ${JSON.stringify(isLocalSpec(component) ? componentAddress(localDefinitionPath(component.name)) : `alchemy-component:${index}`)};`,
+      ),
+      ``,
+      variables.length === 0
+        ? `const app = defineApp();`
+        : `const app = defineApp({ env: ${object(variables.map((name) => [name, "v.string()"]))} });`,
+      ...components.map((component, index) => `app.use(component${index}, ${options(component)});`),
+      ``,
+      `export default app;`,
+      ``,
+    ].join("\n"),
+  };
+};
 
 /**
  * `convex.config` of the folder of a component that the app defines. The app

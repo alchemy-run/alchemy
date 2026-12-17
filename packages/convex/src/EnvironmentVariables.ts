@@ -95,10 +95,12 @@ export const EnvironmentVariablesProvider = () =>
           ),
           // A deployment that has gone took its variables with it.
           Effect.catchTag(GONE, () => Effect.void),
-          // Convex won't remove a variable the pushed auth config reads. That
-          // can't block a destroy, and the deployment usually goes next.
-          Effect.catchTag("AuthConfigMissingEnvironmentVariable", () =>
-            session.note("Left variables in place: the pushed auth config reads them."),
+          // Convex won't remove a variable that the pushed auth config reads or
+          // `convex.config` requires. That can't block a destroy, and the
+          // deployment usually goes next.
+          Effect.catchTag(
+            ["AuthConfigMissingEnvironmentVariable", "RequiredEnvironmentVariable"],
+            () => session.note("Left variables in place: the pushed code needs them."),
           ),
         );
       }),
