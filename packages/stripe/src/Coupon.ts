@@ -9,6 +9,7 @@ import {
 } from "@distilled.cloud/stripe/stripe";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
@@ -339,54 +340,37 @@ const desiredMetadata = Effect.fn(function* (
   };
 });
 
+/**
+ * Whether a create-only prop differs from what the coupon was created with.
+ * A prop that is still unresolved at plan time counts as changed: it names a
+ * value an upstream resource only produces during this apply (a product
+ * created or replaced in it), which the existing coupon cannot already hold.
+ * Updating in place would leave the coupon with its old value, and the next
+ * plan, comparing against the new props, would never correct it (#4444).
+ */
 const replaceOnCreateOnlyChange = (
   olds: CouponProps | undefined,
-  news: CouponProps,
+  news: Input<CouponProps>,
   output: CouponAttributes | undefined,
 ): boolean => {
+  const changed = <T>(value: Input<T> | undefined, observed: T | undefined, fallback?: T) =>
+    !isResolved(value) || (value ?? observed ?? fallback) !== (observed ?? fallback);
+  if (!isResolved(news.couponId)) return true;
   if (news.couponId !== undefined && news.couponId !== (output?.id ?? olds?.couponId)) {
     return true;
   }
   if (
-    (news.percentOff ?? output?.percentOff ?? olds?.percentOff) !==
-    (output?.percentOff ?? olds?.percentOff)
+    changed(news.percentOff, output?.percentOff ?? olds?.percentOff) ||
+    changed(news.amountOff, output?.amountOff ?? olds?.amountOff) ||
+    changed(news.currency, output?.currency ?? olds?.currency) ||
+    changed(news.duration, output?.duration ?? olds?.duration, "once") ||
+    changed(news.durationInMonths, output?.durationInMonths ?? olds?.durationInMonths) ||
+    changed(news.maxRedemptions, output?.maxRedemptions ?? olds?.maxRedemptions) ||
+    changed(news.redeemBy, output?.redeemBy ?? olds?.redeemBy)
   ) {
     return true;
   }
-  if (
-    (news.amountOff ?? output?.amountOff ?? olds?.amountOff) !==
-    (output?.amountOff ?? olds?.amountOff)
-  ) {
-    return true;
-  }
-  if (
-    (news.currency ?? output?.currency ?? olds?.currency) !== (output?.currency ?? olds?.currency)
-  ) {
-    return true;
-  }
-  if (
-    (news.duration ?? output?.duration ?? olds?.duration ?? "once") !==
-    (output?.duration ?? olds?.duration ?? "once")
-  ) {
-    return true;
-  }
-  if (
-    (news.durationInMonths ?? output?.durationInMonths ?? olds?.durationInMonths) !==
-    (output?.durationInMonths ?? olds?.durationInMonths)
-  ) {
-    return true;
-  }
-  if (
-    (news.maxRedemptions ?? output?.maxRedemptions ?? olds?.maxRedemptions) !==
-    (output?.maxRedemptions ?? olds?.maxRedemptions)
-  ) {
-    return true;
-  }
-  if (
-    (news.redeemBy ?? output?.redeemBy ?? olds?.redeemBy) !== (output?.redeemBy ?? olds?.redeemBy)
-  ) {
-    return true;
-  }
+  if (!isResolved(news.appliesTo)) return true;
   if (
     news.appliesTo !== undefined &&
     !deepEqual(news.appliesTo, output?.appliesTo ?? olds?.appliesTo, {
@@ -412,10 +396,11 @@ export const CouponProvider = () =>
     ],
 
     diff: Effect.fn(function* ({ olds, news, output }) {
-      if (!isResolved(news)) return undefined;
       if (replaceOnCreateOnlyChange(olds, news, output)) {
         const previousId = output?.id ?? olds?.couponId;
-        const nextId = news.couponId ?? previousId;
+        // An unresolved couponId may still resolve to the current id, which
+        // Stripe would refuse to create alongside the old coupon.
+        const nextId = isResolved(news.couponId) ? (news.couponId ?? previousId) : previousId;
         return {
           action: "replace" as const,
           deleteFirst: nextId !== undefined && nextId === previousId,
