@@ -159,25 +159,27 @@ export const Document = <S extends DocumentSchema>(
       }),
     ),
     update: (f) =>
-      Effect.flatMap(access, ({ conversationId, commit }) =>
-        commit === undefined
-          ? Effect.fail(
-              new DocumentUnavailable({
-                kind,
-                reason: "read-only",
-                message: `Pi document "${kind}" is written by tools; a section only reads it.`,
-              }),
-            )
-          : fromPi((context) =>
-              commit(async (tx) => {
-                const draft = (await tx.doc(token, conversationId)) as Record<string, unknown>;
-                const next = f(decode(JSON.parse(JSON.stringify(draft))));
-                const encoded = encode(next) as Record<string, unknown>;
-                for (const key of Object.keys(draft)) if (!(key in encoded)) delete draft[key];
-                Object.assign(draft, encoded);
-                return next;
-              }, context),
-            ),
+      Effect.flatMap(
+        access,
+        ({ conversationId, commit }): Effect.Effect<S["Type"], PiError | DocumentUnavailable> =>
+          commit === undefined
+            ? Effect.fail(
+                new DocumentUnavailable({
+                  kind,
+                  reason: "read-only",
+                  message: `Pi document "${kind}" is written by tools; a section only reads it.`,
+                }),
+              )
+            : fromPi((context) =>
+                commit(async (tx) => {
+                  const draft = (await tx.doc(token, conversationId)) as Record<string, unknown>;
+                  const next = f(decode(JSON.parse(JSON.stringify(draft))));
+                  const encoded = encode(next) as Record<string, unknown>;
+                  for (const key of Object.keys(draft)) if (!(key in encoded)) delete draft[key];
+                  Object.assign(draft, encoded);
+                  return next;
+                }, context),
+              ),
       ),
   };
 };
