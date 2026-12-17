@@ -4,7 +4,6 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -68,7 +67,6 @@ test(
   Effect.gen(function* () {
     const { url } = yield* deployed;
     const session = new URL("/sessions/split", url).href;
-    const client = yield* HttpClient.HttpClient;
     const report = HttpClientRequest.get(`${session}/turns/first`);
     expect((yield* requestWorker(report)).status).toBe(401);
     const authorized = HttpClientRequest.bearerToken(report, token);
@@ -83,7 +81,8 @@ test(
       body: JSON.stringify({ error: "request not found" }),
     });
     expect(yield* turn(session)).toMatchObject({ status: 200 });
-    const result = yield* HttpClient.filterStatusOk(client).execute(authorized);
+    const result = yield* requestWorker(authorized);
+    expect(result.status).toBe(200);
     expect(yield* result.json).toMatchObject({
       request_id: "first",
       status: "completed",
