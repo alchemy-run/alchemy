@@ -16,7 +16,7 @@ import {
 } from "./Function.ts";
 import { splitPath } from "./internal/layers/glue.ts";
 import { type DeclarationsOf, FunctionSource, type ServedFunction } from "./Serve.ts";
-import type { Table } from "./Table.ts";
+import type { SchemaInput } from "./Table.ts";
 
 /**
  * A Convex component from a package that the app mounts: `app.use(...)` in a
@@ -47,7 +47,7 @@ export interface LocalComponentProps<Fns extends ReadonlyArray<ServedFunction>> 
   /** The component's functions use their own paths, without a component prefix. */
   readonly functions: Fns;
   /** Only the component's functions can access these tables. */
-  readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
+  readonly schema?: SchemaInput | undefined;
   /** A scheduled job calls a mutation or action in this component. */
   readonly crons?: ReadonlyArray<CronJob<DeclarationsOf<Fns>["path"]>> | undefined;
 }
@@ -67,7 +67,7 @@ type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
 /** The app can call only the public functions served by this component. */
 export type ComponentFunctions<Fns extends ReadonlyArray<ServedFunction>> = Extract<
   DeclarationsOf<Fns>,
-  { readonly internal: false }
+  FunctionDeclaration & { readonly internal: false }
 >;
 
 /** A component defined by the app. */

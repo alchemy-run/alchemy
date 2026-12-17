@@ -57,6 +57,7 @@
     "@cloudflare/puppeteer": "catalog:",
     "@cloudflare/vite-plugin": "catalog:",
     "@cloudflare/workers-types": "catalog:",
+    "@convex-dev/auth": "2.1.0",
     "@convex-dev/sharded-counter": "0.2.4",
     "@distilled.cloud/acme": "workspace:*",
     "@distilled.cloud/archil": "workspace:*",

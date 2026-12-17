@@ -10,6 +10,7 @@ import type { Stack } from "alchemy/Stack";
 import { StackContext } from "alchemy/StackContext";
 import { Stage } from "alchemy/Stage";
 import type {
+  FunctionVisibility,
   GenericActionCtx,
   GenericMutationCtx,
   GenericQueryCtx,
@@ -168,17 +169,35 @@ export interface ServeOptions {
 /** @internal */
 export const FunctionSource = Symbol.for("@alchemy.run/convex/FunctionSource");
 
+/** Where a function is served, and what it is. An ordinary Convex function has no schemas. */
+export type FunctionEntry = Pick<FunctionDeclaration, "kind" | "path" | "internal">;
+
 /** A registered function that Alchemy can locate and bundle for a direct push. */
-export interface ServedFunction<F extends FunctionDeclaration = FunctionDeclaration> {
+export interface ServedFunction<F extends FunctionEntry = FunctionEntry> {
   readonly [FunctionSource]: ServeOptions & {
     readonly fn: F;
-    readonly layer: Layer.Layer<any, ConfigError, DeclarationServices>;
+    /** Absent for an ordinary Convex function. */
+    readonly layer?: Layer.Layer<any, ConfigError, DeclarationServices>;
   };
 }
+
+/** A function made with Convex's own `query`, `mutation` or `action`. */
+export type ConvexFunction =
+  | RegisteredQuery<FunctionVisibility, any, any>
+  | RegisteredMutation<FunctionVisibility, any, any>
+  | RegisteredAction<FunctionVisibility, any, any>;
 
 /** The declarations in a list of served functions, including their literal paths. */
 export type DeclarationsOf<Fns extends ReadonlyArray<ServedFunction>> =
   Fns[number][typeof FunctionSource]["fn"];
+
+const isConvexFunction = (value: unknown): value is ConvexFunction =>
+  Predicate.hasProperty(value, "isQuery") ||
+  Predicate.hasProperty(value, "isMutation") ||
+  Predicate.hasProperty(value, "isAction");
+
+const kindOf = (fn: ConvexFunction): FunctionKind =>
+  "isQuery" in fn ? "query" : "isMutation" in fn ? "mutation" : "action";
 
 /** @internal */
 export const isServedFunction = (value: unknown): value is ServedFunction =>
@@ -220,6 +239,22 @@ export const isServedFunction = (value: unknown): value is ServedFunction =>
  * export const messageFunctions = [add, list] as const;
  * ```
  *
+ * ### Serving ordinary Convex functions
+ * Give a function from a library, or one you have not moved to Effect yet,
+ * the path to serve it under. It runs unchanged. Export it from the file
+ * that supplies `main`.
+ *
+ * **Example:** Convex Auth in `src/auth.ts`
+ * ```typescript
+ * const here = { main: import.meta.url };
+ * const Auth = Convex.Component<AuthApi>("auth", { ...here, from: "@convex-dev/auth/convex.config" });
+ * export const { signOut, refreshSession } = setupConvexAuth({ component: Auth.api });
+ * export const authFunctions = [
+ *   Convex.serve("auth:signOut", signOut, here),
+ *   Convex.serve("auth:refreshSession", refreshSession, here),
+ * ] as const;
+ * ```
+ *
  * @primitive
  * @product Functions
  */
@@ -229,11 +264,25 @@ export function serve<F extends Declaration>(
   layer: Implementation<F>,
   options: ServeOptions,
 ): Served<F> & ServedFunction<F>;
-export function serve<F extends Declaration>(
+export function serve<const Path extends string, F extends ConvexFunction>(
+  path: Path,
   fn: F,
-  layer: Implementation<F>,
+  options: ServeOptions,
+): F & ServedFunction<FunctionEntry & { readonly path: Path }>;
+export function serve<F extends Declaration>(
+  fn: F | string,
+  layer: Implementation<F> | ConvexFunction,
   options?: ServeOptions,
-): Served<F> {
+): Served<F> | ConvexFunction {
+  if (typeof fn === "string" || !Layer.isLayer(layer)) {
+    if (typeof fn !== "string" || !isConvexFunction(layer)) {
+      throw new Error(
+        "Pass `Convex.serve` a declaration and its Layer, or a path and a Convex query, mutation or action.",
+      );
+    }
+    const entry: FunctionEntry = { path: fn, kind: kindOf(layer), internal: "isInternal" in layer };
+    return Object.defineProperty(layer, FunctionSource, { value: { ...options, fn: entry } });
+  }
   // Built once per isolate, on first use: it reads the deployment's variables.
   let provided: Layer.Layer<F["Identifier"], ConfigError, never> | undefined;
   const program = (ctx: AnyCtx, rawArgs: unknown) =>
@@ -241,7 +290,6 @@ export function serve<F extends Declaration>(
       // A binding's constructor reads what it bound at deploy from these.
       // Declaring a resource needs its provider only at deploy.
       provided ??= Layer.provide(
-        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- providers are type-only at runtime: a declaration never calls one
         layer as Layer.Layer<F["Identifier"], ConfigError, Stack | Stage>,
         runtimeServices(),
       );

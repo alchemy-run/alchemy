@@ -50,7 +50,9 @@ export { type HttpRoutes, type ServedHttp, http } from "./Http.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
 export {
+  type ConvexFunction,
   type DeclarationServices,
+  type FunctionEntry,
   type Served,
   type ServedFunction,
   type ServeOptions,

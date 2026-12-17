@@ -6,7 +6,8 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
 import { ConvexHttpClient } from "convex/browser";
-import { anyApi } from "convex/server";
+import { anyApi, makeFunctionReference } from "convex/server";
+import { ConvexError } from "convex/values";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -22,6 +23,9 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Audit, AuditWithJob } from "./fixtures/effect-modules/src/audit/component.ts";
 import { auditFunctions } from "./fixtures/effect-modules/src/audited.ts";
+import { authComponents, authFunctions } from "./fixtures/effect-modules/src/convex-auth/auth.ts";
+import { addNote, listNotes } from "./fixtures/effect-modules/src/convex-auth/notes.ts";
+import { authSchema, createUser } from "./fixtures/effect-modules/src/convex-auth/users.ts";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { digest } from "./fixtures/effect-modules/src/digest.ts";
 import { Counter, hitFunctions } from "./fixtures/effect-modules/src/hits.ts";
@@ -506,7 +510,7 @@ test.provider(
         )
         .pipe(Effect.exit);
       expect(Exit.isFailure(routes) ? Cause.pretty(routes.cause) : "").toContain(
-        "Each entry in `functions` must be an export of Convex.serve",
+        "Each entry in `functions` must come from Convex.serve",
       );
       yield* stack.destroy();
     }),
@@ -609,6 +613,76 @@ test.provider(
         expect(answers.otherAudience).toContain("NoAuthProvider");
         expect(answers.otherKey).toContain("InvalidAuthHeader");
       }
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "the ordinary functions of Convex Auth sign a user up, in and out, and Effect functions know who it is",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "convex-auth", backend);
+      // The address that the backend puts in its tokens, seen from inside the container.
+      const origin = "http://127.0.0.1:3210";
+      yield* stack.deploy(
+        app("convex-auth", backend, {
+          functions: [...authFunctions, createUser, addNote, listNotes],
+          schema: authSchema,
+          components: authComponents,
+          auth: {
+            providers: [
+              {
+                type: "customJwt",
+                applicationID: "convex-auth",
+                issuer: `${origin}/components/auth`,
+                jwks: `${origin}/.well-known/jwks.json`,
+                algorithm: "ES256",
+              },
+            ],
+          },
+        }),
+      );
+
+      const call = (name: string, args: Record<string, string>, token?: string) =>
+        Effect.tryPromise({
+          try: (): Promise<any> => {
+            const client = new ConvexHttpClient(backend.url);
+            if (token !== undefined) client.setAuth(token);
+            return client.mutation(makeFunctionReference<"mutation">(name), args);
+          },
+          catch: String,
+        });
+      const notes = (token?: string) =>
+        Effect.tryPromise({
+          try: (): Promise<any> => {
+            const client = new ConvexHttpClient(backend.url);
+            if (token !== undefined) client.setAuth(token);
+            return client.query(anyApi.notes!.list!, {});
+          },
+          catch: (cause) => (cause instanceof ConvexError ? cause.data : String(cause)),
+        });
+      const ada = { username: "ada", password: "correct horse battery" };
+
+      const signedUp = yield* call("auth:signUp", ada);
+      yield* call("notes:add", { body: "from Ada" }, signedUp.tokens.accessToken);
+      const signedIn = yield* call("auth:signIn", ada);
+      const { accessToken, refreshToken } = signedIn.tokens;
+      expect(yield* notes(accessToken)).toEqual(["from Ada"]);
+
+      const bob = yield* call("auth:signUp", { ...ada, username: "bob" });
+      expect(yield* notes(bob.tokens.accessToken)).toEqual([]);
+      expect(yield* call("auth:signIn", { ...ada, password: "wrong password" })).toMatchObject({
+        userError: { error: "INVALID_CREDENTIALS" },
+      });
+      expect(yield* notes().pipe(Effect.flip)).toEqual({ _tag: "SignedOut" });
+      // The callback is an internal function: only Convex Auth can create a user.
+      expect(yield* call("users:create", {}).pipe(Effect.flip)).toContain("users:create");
+
+      yield* call("auth:signOut", { refreshToken });
+      expect(yield* notes(accessToken).pipe(Effect.flip)).toEqual({ _tag: "SignedOut" });
       yield* stack.destroy();
     }),
   options,

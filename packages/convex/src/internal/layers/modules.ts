@@ -12,10 +12,10 @@ import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import type { AnyComponent, ComponentProps, LocalComponentProps } from "../../Component.ts";
 import { type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
-import type { FunctionDeclaration, FunctionKind } from "../../Function.ts";
+import type { FunctionKind } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
-import { FunctionSource, type ServedFunction } from "../../Serve.ts";
-import { schema as schemaOf, type Table } from "../../Table.ts";
+import { type FunctionEntry, FunctionSource, type ServedFunction } from "../../Serve.ts";
+import { schema as schemaOf, type SchemaInput } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import type { BuildOptions } from "../bundle/projectConfig.ts";
 import { type GlueModule, IDENTIFIER, isModuleName, RESERVED_MODULES, splitPath } from "./glue.ts";
@@ -95,12 +95,11 @@ export interface AppInput extends PartInput, BuildOptions {
 }
 
 /**
- * The schema of `tables` as Convex exports it: the JSON text that the
+ * The schema as Convex exports it: the JSON text that the
  * backend reads from a schema module, by a call of `export` on its default
  * export. Convex's types hide that method, so it is looked up here.
  */
-const exportedSchema = (tables: ReadonlyArray<Table<any, any, any>>): string => {
-  const definition: object = schemaOf(...tables);
+const exportedSchema = (definition: object): string => {
   const exported: unknown =
     "export" in definition && typeof definition.export === "function"
       ? definition.export()
@@ -113,12 +112,15 @@ const exportedSchema = (tables: ReadonlyArray<Table<any, any, any>>): string => 
   return exported;
 };
 
+const tableNames = (schema: SchemaInput): ReadonlyArray<string> =>
+  "tables" in schema ? Object.keys(schema.tables) : schema.map((table) => table.name);
+
 /** Check paths and implementations, locate their exports, and keep only plain data in state. */
 export const describeModules = Effect.fn(function* (app: AppInput) {
   const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
   if (
     app.functions.length === 0 &&
-    !app.schema?.length &&
+    !(app.schema && tableNames(app.schema).length) &&
     !app.crons?.length &&
     !app.components?.length &&
     app.http === undefined &&
@@ -206,7 +208,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     const owner = component === undefined ? "" : ` of the component "${component}"`;
     const at = (prop: string) =>
       component === undefined ? prop : `components.${component}.${prop}`;
-    const declarations = new Map<string, FunctionDeclaration>();
+    const declarations = new Map<string, FunctionEntry>();
     const groups = new Map<string, { module: string; node: boolean; functions: FunctionSpec[] }>();
     for (const served of part.functions) {
       const { main, fn, runtime } = served[FunctionSource];
@@ -260,7 +262,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     let schema: PartSpec["schema"];
     if (part.schema !== undefined) {
       const tables = part.schema;
-      const names = tables.map((table) => table.name);
+      const names = tableNames(tables);
       const twice = names.find((name, index) => names.indexOf(name) !== index);
       if (twice !== undefined) {
         return yield* invalid(
@@ -270,7 +272,9 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       }
       schema = {
         tables: names,
-        exported: yield* evaluated(at("schema"), () => exportedSchema(tables)),
+        exported: yield* evaluated(at("schema"), () =>
+          exportedSchema("tables" in tables ? tables : schemaOf(...tables)),
+        ),
       };
     }
 

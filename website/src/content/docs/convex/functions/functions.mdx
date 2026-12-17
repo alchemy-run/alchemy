@@ -102,6 +102,38 @@ yield* Convex.Functions("Functions", {
 
 Keep Node.js actions in a separate file. The `digest` export serves `digest:sha256` using `Convex.serve(Sha256, DigestLive, { main: import.meta.url, runtime: "node" })`.
 
+## Use ordinary Convex functions
+
+`Convex.serve` also takes a path and a function made with Convex's own `query`, `mutation` or `action`. It runs unchanged. Use it for a library that gives you functions, such as Convex Auth, or for functions you haven't moved to Effect yet.
+
+```typescript title="src/auth.ts"
+import * as Convex from "@alchemy.run/convex/Server";
+import type { ComponentApi } from "@convex-dev/auth/_generated/component.js";
+import { setupConvexAuth } from "@convex-dev/auth/server";
+
+const here = { main: import.meta.url };
+export const Auth = Convex.Component<ComponentApi>("auth", {
+  ...here,
+  from: "@convex-dev/auth/convex.config",
+});
+export const { signOut, refreshSession } = setupConvexAuth({ component: Auth.api });
+
+export const authFunctions = [
+  Convex.serve("auth:signOut", signOut, here),
+  Convex.serve("auth:refreshSession", refreshSession, here),
+] as const;
+```
+
+Spread `authFunctions` into `functions` and put `Auth` in `components`. A sign-in method adds its own functions and components the same way. List every function the library needs: Alchemy can't tell that one is missing.
+
+For tables made with `defineTable`, pass `schema` what Convex's `defineSchema` returns. An Effect table goes in by its `definition`.
+
+```typescript
+schema: defineSchema({ ...libraryTables, messages: Messages.definition }),
+```
+
+A cron job still needs a declared function, and `components` can't set a component's `env` or `httpPrefix` yet. Convex Auth's Google and GitHub components need both, so use a `convex/` folder for those.
+
 ## HTTP routes and authentication
 
 Effect matches each route inside a Convex HTTP action. Convex registers one catch-all path per method, so the dashboard shows `/*`. The request supplies the Convex context. Here `Convex.run` uses its `runQuery` to call `messages:list` with the declared argument and result types.

@@ -68,7 +68,7 @@ import {
   isServedFunction,
   type ServedFunction,
 } from "./Serve.ts";
-import type { Table } from "./Table.ts";
+import type { SchemaInput } from "./Table.ts";
 
 export {
   ConvexPackageNotFound,
@@ -586,14 +586,14 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
   /** Compare the deployed modules and config. Set to false to always push. */
   memo?: boolean;
   /**
-   * List the exports made with `Convex.serve(fn, layer, { main: import.meta.url })`.
+   * List what `Convex.serve` returned with `{ main: import.meta.url }`.
    * A push replaces all functions, so include every path you want to keep.
    * Multiple functions can share a Layer. Alchemy builds it once at deploy
    * to capture resource bindings and config, and only exposes the paths listed here.
    */
   functions?: Fns;
-  /** The tables that make up the generated schema. */
-  schema?: ReadonlyArray<Table<any, any, any>>;
+  /** The tables of the app, or a schema made with Convex's own `defineSchema`. */
+  schema?: SchemaInput;
   /**
    * `crons.ts` of an app without a `convex/` folder: every scheduled job,
    * made with `Convex.cronJob`. Give each job a unique name. Its target must
@@ -654,16 +654,18 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
         if (!isServedFunction(served)) {
           return yield* invalid(
             "functions",
-            "Each entry in `functions` must be an export of Convex.serve(fn, layer, { main: import.meta.url }). Pass HTTP routes as `http`.",
+            "Each entry in `functions` must come from Convex.serve with { main: import.meta.url }. Pass HTTP routes as `http`.",
           );
         }
-        layers.add(served[FunctionSource].layer);
+        const { layer } = served[FunctionSource];
+        if (layer !== undefined) layers.add(layer);
       }
     }
     const { boundEnv, implementations } = yield* constructed(id, layers);
     for (const { name, functions } of parts) {
       for (const served of functions) {
         const { fn, layer } = served[FunctionSource];
+        if (layer === undefined) continue;
         const { context, bound } = implementations.get(layer)!;
         if (!Context.isKey(fn) || Context.getOrUndefined(context, fn) === undefined) {
           const owner = name === undefined ? "" : ` of the component "${name}"`;

@@ -1,9 +1,11 @@
 import type {
+  GenericSchema,
   GenericTableInfo,
   OrderedQuery,
   PaginationOptions,
   Query as ConvexQuery,
   QueryInitializer,
+  SchemaDefinition,
 } from "convex/server";
 import { defineSchema, defineTable, type TableDefinition } from "convex/server";
 import type { GenericId } from "convex/values";
@@ -241,6 +243,18 @@ export function Table(
     delete: (documentId) => write((db) => db.delete(name, documentId)),
   };
 }
+
+/**
+ * The schema of an app or a component: its tables, or what Convex's own
+ * `defineSchema` returns. Use the second for the tables of a library.
+ *
+ * ```typescript
+ * schema: defineSchema({ ...authTables, messages: Messages.definition })
+ * ```
+ */
+export type SchemaInput =
+  | ReadonlyArray<Table<any, any, any>>
+  | SchemaDefinition<GenericSchema, boolean>;
 
 type TablesOf<Tables extends ReadonlyArray<Table<any, any, any>>> = {
   [T in Tables[number] as T["name"]]: T["definition"];
