@@ -1,9 +1,22 @@
 import { Resource } from "alchemy/Resource";
-import { type BaseBranchAttributes, type BaseBranchProps, makeBranchProvider } from "../Branch.ts";
+import * as Effect from "effect/Effect";
+import {
+  type BaseBranchAttributes,
+  type BaseBranchProps,
+  type BranchSettingsHooks,
+  makeBranchProvider,
+} from "../Branch.ts";
 import type { Providers } from "../Providers.ts";
 import type { PostgresClusterSize } from "./PostgresClusterSize.ts";
 import type { PostgresDatabase } from "./PostgresDatabase.ts";
 import { runPostgresImports, runPostgresMigrations } from "./PostgresMigrations.ts";
+import {
+  fetchPostgresParameters,
+  parametersDrifted,
+  syncPostgresParameters,
+  type ObservedPostgresParameters,
+  type PostgresParameters,
+} from "./PostgresParameters.ts";
 
 /**
  * Properties for creating or updating a {@link PostgresBranch}.
@@ -34,12 +47,31 @@ export interface PostgresBranchProps extends BaseBranchProps {
    * @default "main"
    */
   parentBranch?: string | PostgresBranch;
+
+  /**
+   * Cluster configuration parameters for the branch, grouped by namespace
+   * (`pgconf`, `pgbouncer`, `patroni`).
+   *
+   * The branch converges to exactly this set: declared parameters take the
+   * declared value, and every other changeable parameter is reset to
+   * PlanetScale's default, including ones changed outside Alchemy.
+   * Omitting `parameters` resets all of them. Changes apply in place
+   * through a change request; some (e.g. `max_connections`) restart the
+   * cluster.
+   */
+  parameters?: PostgresParameters;
 }
 
 /**
  * Output attributes of a deployed {@link PostgresBranch}.
  */
-export interface PostgresBranchAttributes extends BaseBranchAttributes {}
+export interface PostgresBranchAttributes extends BaseBranchAttributes {
+  /**
+   * Live cluster parameters, grouped by namespace: each declared parameter's
+   * value, plus any other parameter that differs from its default.
+   */
+  parameters?: ObservedPostgresParameters;
+}
 
 /**
  * A PlanetScale branch of a {@link PostgresDatabase}. For MySQL branches
@@ -127,9 +159,52 @@ export interface PostgresBranchLookup {
  * const main = Planetscale.PostgresBranch.lookup({ database: "app", name: "main" });
  * ```
  *
+ * ### Cluster parameters
+ * Pass `parameters` to configure PostgreSQL (`pgconf`), local PgBouncer
+ * (`pgbouncer`), or Patroni (`patroni`) settings on the branch. The branch
+ * converges to exactly what you declare: removing a parameter, or changing
+ * one outside Alchemy, resets it to PlanetScale's default on the next deploy.
+ *
+ * **Example:** Tune PostgreSQL and PgBouncer parameters on a branch
+ * ```typescript
+ * const branch = yield* Planetscale.PostgresBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   parameters: {
+ *     pgconf: {
+ *       max_connections: 200,
+ *       work_mem: "16MB",
+ *       jit: true,
+ *     },
+ *     pgbouncer: {
+ *       default_pool_size: 50,
+ *     },
+ *   },
+ * });
+ * ```
+ *
  * @resource
  */
 export const PostgresBranch = Resource<PostgresBranch>("Planetscale.PostgresBranch");
+
+/**
+ * Cluster parameters converge on `parameters`: declared values are set and
+ * every other changeable parameter is reset to its default.
+ */
+const parameterSettings: BranchSettingsHooks = {
+  drifted: (news: PostgresBranchProps, output: PostgresBranchAttributes | undefined) =>
+    parametersDrifted(output?.parameters, news.parameters),
+  read: ({ organization, database, live, olds, output }) =>
+    !live.ready
+      ? Effect.succeed({ parameters: output?.parameters })
+      : fetchPostgresParameters(organization, database, live.name, olds?.parameters).pipe(
+          Effect.map((parameters) => ({ parameters })),
+        ),
+  sync: ({ news, ...target }) =>
+    syncPostgresParameters({ ...target, declared: news.parameters }).pipe(
+      Effect.map((parameters) => ({ parameters })),
+    ),
+};
 
 export const PostgresBranchProvider = () =>
   makeBranchProvider({
@@ -140,4 +215,5 @@ export const PostgresBranchProvider = () =>
       runMigrations: runPostgresMigrations,
       runImports: runPostgresImports,
     },
+    settings: parameterSettings,
   });
