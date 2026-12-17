@@ -959,3 +959,86 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV === "1")(
     timeout: 600_000,
   },
 );
+
+// With `earlySuccessCriteria` and DEFERRED source revision cleanup, ECS marks
+// a rollout SUCCESSFUL while the old revision's tasks still drain — here they
+// can't, because they're under task scale-in protection. DescribeServices
+// keeps the deployment IN_PROGRESS with both revisions listed until the old
+// task stops, so the update must converge on the SUCCESSFUL service
+// deployment instead of failing with `ServiceDidNotStabilize`.
+test.provider(
+  "update converges with deferred source revision cleanup while old tasks are protected",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const clusterName = "alchemy-test-ecs-service-deferred";
+      const deployService = (command: string[]) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const cluster = yield* Cluster("DeferredCleanupCluster", { clusterName });
+            return yield* Service("DeferredCleanupService", {
+              cluster,
+              image: "busybox:stable",
+              command,
+              port: 80,
+              desiredCount: 1,
+              deploymentConfiguration: {
+                earlySuccessCriteria: {
+                  enable: true,
+                  sourceServiceRevisionCleanup: "DEFERRED",
+                },
+              },
+              deploymentStabilizationTimeout: "4 minutes",
+            });
+          }),
+        );
+
+      const unprotect = (tasks: string[]) =>
+        tasks.length === 0
+          ? Effect.void
+          : ecs
+              .updateTaskProtection({ cluster: clusterName, tasks, protectionEnabled: false })
+              .pipe(Effect.ignore);
+
+      const created = yield* deployService(["sh", "-c", "while true; do sleep 30; done"]);
+
+      const oldTasks =
+        (yield* ecs.listTasks({ cluster: clusterName, serviceName: created.serviceName }))
+          .taskArns ?? [];
+      expect(oldTasks.length).toBe(1);
+      yield* ecs.updateTaskProtection({
+        cluster: clusterName,
+        tasks: oldTasks,
+        protectionEnabled: true,
+        expiresInMinutes: 15,
+      });
+      yield* Effect.addFinalizer(() => unprotect(oldTasks));
+
+      // A new command registers a new task definition revision and rolls it out.
+      const updated = yield* deployService(["sh", "-c", "while true; do sleep 31; done"]);
+      expect(updated.serviceArn).toBe(created.serviceArn);
+      expect(updated.taskDefinitionArn).not.toBe(created.taskDefinitionArn);
+
+      // Out of band: the protected old task is still running, so the deploy
+      // returned before ECS finished cleaning up the source revision.
+      const described = yield* ecs.describeTasks({ cluster: clusterName, tasks: oldTasks });
+      expect(described.tasks?.[0]?.lastStatus).toBe("RUNNING");
+      const services = yield* ecs.describeServices({
+        cluster: clusterName,
+        services: [updated.serviceName],
+      });
+      const primary = services.services?.[0]?.deployments?.find((d) => d.status === "PRIMARY");
+      expect(primary?.taskDefinition).toBe(updated.taskDefinitionArn);
+
+      yield* unprotect(oldTasks);
+      yield* stack.destroy();
+
+      const after = yield* ecs.describeClusters({ clusters: [clusterName] });
+      expect((after.clusters ?? []).some((c) => c.status === "ACTIVE")).toBe(false);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:ecs", "live"],
+    timeout: 900_000,
+  },
+);
