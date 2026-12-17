@@ -554,6 +554,38 @@ class ExternalRpcTarget extends RpcTarget {
 }
 
 /**
+ * Each storage request opens a connection of its own to the owner's debug
+ * port, and workerd listens with a backlog of `SOMAXCONN`: 128 on macOS. A
+ * burst of a few hundred requests (Workers writing concurrently) overflows the
+ * owner's accept queue while it is busy, and the kernel resets the connections
+ * it drops, so the binding throws "Network connection lost." Bounding the
+ * requests each runtime has in flight keeps the queue short.
+ *
+ * A request its client cancels never runs its `finally`, so a slot is also
+ * freed once it is older than `STORAGE_SLOT_TTL_MS`.
+ */
+const MAX_STORAGE_REQUESTS_IN_FLIGHT = 32;
+const STORAGE_SLOT_TTL_MS = 10_000;
+const storageSlots = new Set<{ readonly acquired: number }>();
+
+async function acquireStorageSlot(): Promise<{ readonly acquired: number }> {
+  // Poll rather than queue on a promise: a promise another request resolves
+  // would cross request contexts, which workerd forbids.
+  for (;;) {
+    const now = Date.now();
+    for (const slot of storageSlots) {
+      if (now - slot.acquired > STORAGE_SLOT_TTL_MS) storageSlots.delete(slot);
+    }
+    if (storageSlots.size < MAX_STORAGE_REQUESTS_IN_FLIGHT) {
+      const slot = { acquired: now };
+      storageSlots.add(slot);
+      return slot;
+    }
+    await scheduler.wait(1);
+  }
+}
+
+/**
  * Forwards a storage simulator binding (D1, R2, KV, ...) to the runtime that
  * owns the storage directory, so only one workerd process opens its SQLite
  * files (Miniflare's shared storage `ExternalServiceProxy` with
@@ -583,7 +615,10 @@ export class ExternalStorage extends WorkerEntrypoint<Env, StorageTarget> {
         if (Reflect.has(this, prop)) {
           return Reflect.get(this, prop);
         }
-        if (typeof prop === "string" && HANDLER_RESERVED_KEYS.has(prop)) {
+        // workerd probes `scheduled` on every request it delivers here.
+        // Resolving the owner for it would open a debug-port connection that
+        // nothing uses, doubling the connections a burst opens.
+        if (typeof prop === "string" && (HANDLER_RESERVED_KEYS.has(prop) || prop === "scheduled")) {
           return undefined;
         }
         if (typeof prop === "string" && rpcProperties?.includes(prop)) {
@@ -602,12 +637,17 @@ export class ExternalStorage extends WorkerEntrypoint<Env, StorageTarget> {
     });
   }
 
-  fetch(request: Request): Promise<Response> | Response {
-    const fetcher = this.storageOwner.resolve();
-    if (!fetcher) {
-      return new Response(this.notFoundMessage(), { status: 503 });
+  async fetch(request: Request): Promise<Response> {
+    const slot = await acquireStorageSlot();
+    try {
+      const fetcher = this.storageOwner.resolve();
+      if (!fetcher) {
+        return new Response(this.notFoundMessage(), { status: 503 });
+      }
+      return await fetcher.fetch(request);
+    } finally {
+      storageSlots.delete(slot);
     }
-    return fetcher.fetch(request);
   }
 
   private resolveOwner(): Fetcher {
