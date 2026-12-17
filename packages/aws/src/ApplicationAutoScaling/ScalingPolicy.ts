@@ -103,17 +103,17 @@ export interface ScalingPolicy extends Resource<
      * Target-tracking configuration, as observed. Lets `alchemy drift`
      * detect out-of-band changes.
      */
-    targetTracking?: unknown;
+    targetTracking?: aas.TargetTrackingScalingPolicyConfiguration;
     /**
      * Step-scaling configuration, as observed. Lets `alchemy drift` detect
      * out-of-band changes.
      */
-    stepScaling?: unknown;
+    stepScaling?: aas.StepScalingPolicyConfiguration;
     /**
      * Predictive-scaling configuration, as observed. Lets `alchemy drift`
      * detect out-of-band changes.
      */
-    predictiveScaling?: unknown;
+    predictiveScaling?: aas.PredictiveScalingPolicyConfiguration;
   },
   never,
   Providers
