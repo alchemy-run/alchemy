@@ -4,9 +4,11 @@
  *
  * @module
  */
+import type { HttpEffect } from "alchemy/HttpEffect";
 import { entrypointLayer, entrypointTag } from "alchemy/Runtime/Bootstrap";
 import { gateExclusive, InputGate } from "alchemy/Workers/InputGate";
 import {
+  ATTACHMENT_HEADER,
   type ListOptions,
   type Namespace,
   type ObjectImpl,
@@ -23,6 +25,8 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Headers from "effect/http/Headers";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
@@ -41,18 +45,9 @@ import { upgrade } from "./WebSocket.ts";
 /** An object's storage over a Rivet Durable Object's. */
 const objectStorage = (storage: DurableObjectStorage): ObjectStorage => {
   const put = (keyOrEntries: string | Record<string, unknown>, value?: unknown) =>
-    typeof keyOrEntries === "string"
-      ? storage.put(keyOrEntries, value)
-      : Effect.forEach(Object.entries(keyOrEntries), ([key, entry]) => storage.put(key, entry), {
-          discard: true,
-        });
+    typeof keyOrEntries === "string" ? storage.put(keyOrEntries, value) : storage.put(keyOrEntries);
   const del = (keyOrKeys: string | ReadonlyArray<string>) =>
-    typeof keyOrKeys === "string"
-      ? storage.delete(keyOrKeys)
-      : Effect.map(
-          Effect.forEach(keyOrKeys, (key) => storage.delete(key)),
-          (deleted) => deleted.filter(Boolean).length,
-        );
+    typeof keyOrKeys === "string" ? storage.delete(keyOrKeys) : storage.delete(keyOrKeys);
   return {
     get: (key) => storage.get(key),
     put: put as ObjectStorage["put"],
@@ -136,6 +131,24 @@ const hostClassPhase = (name: string, classes: ReadonlyMap<string, ObjectImpl>) 
     });
   });
 
+/**
+ * Forward a WebSocket upgrade (the current request) to the instance that
+ * owns `key`, carrying `attachment`. The header is set here, overwriting any
+ * a client sent, so the instance can trust it.
+ */
+export const connectObject = (namespace: Namespace, key: string, attachment: string): HttpEffect =>
+  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- erases RuntimeContext, which the caller's runtime provides at call time
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest;
+    const forwarded = request.modify({
+      headers: Headers.set(request.headers, ATTACHMENT_HEADER, attachment),
+    });
+    const stub = namespace.getByName(key) as unknown as ReturnType<
+      DurableObjectNamespace<{}>["getByName"]
+    >;
+    return yield* stub.fetch(forwarded).pipe(Effect.orDie);
+  }) as HttpEffect;
+
 /** Options for {@link layerObjectHost}. */
 export interface ObjectHostOptions<PoolReq> {
   /**
@@ -159,7 +172,7 @@ export interface ObjectHostOptions<PoolReq> {
  *
  * It is the entrypoint of everything built on objects: provide it once, to
  * the Layer the module exports as its default. `DomainRivet.layerDurableObjects()`
- * puts a Domain model on it, and `AI.layerObjects` a process's sessions.
+ * puts a Domain model on it, and `AI.ObjectSessions` a process's sessions.
  *
  * **Example:** A model and a process's sessions on one class
  * ```typescript
@@ -177,7 +190,7 @@ export interface ObjectHostOptions<PoolReq> {
  *
  * const BoardLive = Board.layer(IssueWorkLive).pipe(Layer.provide(DomainRivet.layerDurableObjects()));
  *
- * const TriageSessions = AI.layerObjects(
+ * const TriageSessions = AI.ObjectSessions(
  *   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
  * );
  *
@@ -236,6 +249,7 @@ export const layerObjectHost = <PoolReq>(
               return remote(self, cls);
             }),
           lookup: (cls) => remote(self, cls),
+          connect: connectObject,
         });
       }
       // A caller: deploy the class, and reach it through the gateway.
@@ -244,6 +258,7 @@ export const layerObjectHost = <PoolReq>(
         name,
         declare: (cls) => Effect.succeed(remote(namespace, cls)),
         lookup: (cls) => remote(namespace, cls),
+        connect: connectObject,
       });
     }),
   ) as Layer.Layer<ObjectHost, never, PoolReq | Providers>;

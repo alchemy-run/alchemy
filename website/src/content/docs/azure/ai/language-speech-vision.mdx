@@ -1,0 +1,142 @@
+---
+title: Language, speech & vision
+description: Call Azure AI Language, Translator, Speech and Vision from a Function — sentiment, entities and PII, translation, transcription and image analysis — each with one Entra role on your Azure AI services account.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+Azure AI services are pretrained models behind APIs: **Language** for
+sentiment, entities, PII and key phrases, **Translator** for text in
+other languages, **Speech** for transcription, and **Vision** for tags,
+captions and text in images. One Azure AI services account serves all of
+them, and each binding assigns only the one action it calls.
+
+<Tree
+  areas={["api ai"]}
+  phoneAreas={["api", "ai"]}
+  colGap={4}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    {
+      id: "ai", label: "Ai", type: "Azure AI services account", icon: "bot",
+      areas: ["lang tr", "speech vision"], colGap: 1,
+    },
+    { id: "lang", label: "Language", type: "AnalyzeText", parent: "ai", icon: "messages-square" },
+    { id: "tr", label: "Translator", type: "TranslateText", parent: "ai", icon: "languages" },
+    { id: "speech", label: "Speech", type: "TranscribeAudio", parent: "ai", icon: "mic" },
+    { id: "vision", label: "Vision", type: "AnalyzeImageFromUrl", parent: "ai", icon: "eye" },
+  ]}
+  links={[{ from: "api", to: "ai", label: "binds" }]}
+  caption="One account serves every service. The Function binds the account once per operation it calls, and each binding assigns a role with only that operation's data action."
+/>
+
+## Create an account
+
+```typescript
+// src/ai.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Ai = Azure.CognitiveServices.Account("Ai");
+```
+
+You get an `AIServices` account on the `S0` tier, billed per call. The
+same account serves [Azure OpenAI](/azure/ai/openai),
+[Document Intelligence](/azure/ai/document-intelligence) and
+[Content Safety](/azure/ai/content-safety).
+
+## Analyze text
+
+`AnalyzeText` runs one Language analysis, chosen by `kind`, over a few
+documents:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Ai } from "./ai.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const account = yield* Ai;
+    const analyzeText = yield* Azure.CognitiveServices.AnalyzeText(account);
+    return {
+      fetch: Effect.gen(function* () {
+        const sentiment = yield* analyzeText({
+          kind: "SentimentAnalysis",
+          analysisInput: { documents: [{ id: "1", text: "I love this", language: "en" }] },
+        });
+        return yield* HttpServerResponse.json(sentiment.results);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Azure.CognitiveServices.AnalyzeTextHttp)),
+) {}
+```
+
+Other kinds are `EntityRecognition`, `PiiEntityRecognition`,
+`KeyPhraseExtraction`, `LanguageDetection` and `EntityLinking`.
+`DetectTextLanguage` detects a language on its own.
+
+## Translate
+
+```typescript
+// init
+const translateText = yield* Azure.CognitiveServices.TranslateText(account);
+
+// runtime
+const [result] = yield* translateText({ to: ["de", "fr"], body: [{ text: "Hello" }] });
+// result.translations[0].text → "Hallo"
+```
+
+Provide `Azure.CognitiveServices.TranslateTextHttp`.
+
+## Transcribe audio
+
+`TranscribeAudio` uses fast transcription: send the bytes, get the text
+back in the same call:
+
+```typescript
+// init
+const transcribeAudio = yield* Azure.CognitiveServices.TranscribeAudio(account);
+
+// runtime
+const result = yield* transcribeAudio({
+  definition: { locales: ["en-US"] },
+  audio: wavBytes,
+});
+// result.combinedPhrases[0].text
+```
+
+Provide `Azure.CognitiveServices.TranscribeAudioHttp`. For long
+recordings, `SubmitTranscription` starts a batch transcription that you
+poll with `GetTranscription`.
+
+## Analyze an image
+
+```typescript
+// init
+const analyzeImage = yield* Azure.CognitiveServices.AnalyzeImageFromUrl(account);
+
+// runtime
+const result = yield* analyzeImage({
+  url: "https://example.com/photo.jpg",
+  features: "tags,read",
+});
+```
+
+Provide `Azure.CognitiveServices.AnalyzeImageFromUrlHttp`. `features`
+picks what to return: `tags`, `caption`, `read` for text, `objects`,
+`people`. `AnalyzeImageData` takes the bytes instead of a URL.
+
+## Faces
+
+The Face bindings (`DetectFacesFromSessionImage`, `CreateLivenessSession`,
+`CreatePersonGroup`, …) need Microsoft's approval for identification and
+verification. Without it, Azure rejects those calls.
+
+## Where next
+
+- [Azure OpenAI](/azure/ai/openai) — models on the same account.
+- [CognitiveServices reference](/providers/azure/cognitiveservices) — every
+  binding.

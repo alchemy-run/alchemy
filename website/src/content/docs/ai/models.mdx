@@ -14,10 +14,10 @@ A model is a class with a name:
 import * as AI from "@alchemy.run/ai";
 
 export class Fast extends AI.Model<Fast>()("fast") {}
-export class Smart extends AI.Model<Smart>()("smart", { contextWindow: 200_000, images: true }) {}
+export class Smart extends AI.Model<Smart>()("smart") {}
 ```
 
-The options tell the harness what the model can take: `contextWindow` (128,000 tokens unless you say otherwise), `maxTokens` for one answer (8,192) and whether it accepts `images` (no).
+The class says nothing of the LLM. Its window, its key and its provider are all said where it is backed.
 
 ## Back it with an LLM
 
@@ -68,7 +68,7 @@ See [AI Gateway](/cloudflare/ai/ai-gateway).
 import * as AI from "@alchemy.run/ai";
 import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
 
-export class Smart extends AI.Model<Smart>()("smart", { contextWindow: 200_000 }) {}
+export class Smart extends AI.Model<Smart>()("smart") {}
 
 export const SmartLive = AIAnthropic.Model(Smart, { model: "claude-opus-5-5" });
 ```
@@ -80,7 +80,7 @@ import * as AI from "@alchemy.run/ai";
 import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
 import * as Config from "effect/Config";
 
-export class Smart extends AI.Model<Smart>()("smart", { contextWindow: 200_000 }) {}
+export class Smart extends AI.Model<Smart>()("smart") {}
 
 export const SmartLive = AIAnthropic.Model(Smart, {
   model: "claude-opus-5-5",
@@ -119,6 +119,25 @@ export const FastLive = AIOpenAI.Model(Fast, {
   parameters: { temperature: 0 },
 });
 ```
+
+## Say what the LLM can take
+
+A harness plans a conversation around the LLM's limits: how much context it accepts, how long one answer may be, and whether it reads images. Say them on the Layer, beside the LLM they describe:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIAnthropic.Model(Smart, {
+  model: "claude-opus-5-5",
+  contextWindow: 200_000,
+  images: true,
+});
+```
+
+`contextWindow` is 128,000 tokens unless you say otherwise, `maxTokens` for one answer is 8,192, and `images` is off. `AIOpenAI.Model`, `AICloudflare.Model` and `Fast.layer`, as its second argument, take the same three.
 
 ## Use another provider
 
@@ -173,6 +192,18 @@ export class Engineer extends AI.Process<Engineer>()("Engineer", {
 ```
 
 Each mentioned model's Layer is a requirement of the process. See [Mention a model](/ai/process-graphs#mention-a-model).
+
+## Run every round through middleware
+
+A model may list Effect RPC middleware. Each round, one call of its `LanguageModel`, runs through it as the round's session acts, so a usage meter or a spend cap counts it against the right person:
+
+```typescript
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+export const SmartLive = Smart.layer(languageModel).pipe(Layer.provide(SpendCapLive));
+```
+
+A refusal fails the round. See [Delegation](/ai/delegation#meter-or-cap-each-users-spend).
 
 ## List models on a harness
 

@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as certificatemanager from "@distilled.cloud/gcp/certificatemanager_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -157,7 +158,18 @@ test.provider(
       expect(created.labels).toMatchObject({ env: "test" });
       expect(created.pemCertificate).toEqual(expect.any(String));
       expect(created.sanDnsnames).toContain("alchemy-ssl-a.test");
-      expect(created.expireTime).toEqual(expect.any(String));
+      // Service-mutated lifecycle fields are left out so managed provisioning,
+      // map attachment, and renewals do not read as drift.
+      expect(created).not.toHaveProperty("expireTime");
+      expect(created).not.toHaveProperty("managedState");
+      expect(created).not.toHaveProperty("provisioningIssue");
+      expect(created).not.toHaveProperty("usedBy");
+      expect(created).not.toHaveProperty("updateTime");
+
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.FrontendTls?.action).toEqual("unchanged");
 
       const fetched = yield* certificatemanager.getProjectsLocationsCertificates({
         name: created.name,
@@ -167,6 +179,7 @@ test.provider(
       expect(fetched.description).toEqual("frontend tls a");
       expect(fetched.pemCertificate).toContain("BEGIN CERTIFICATE");
       expect(fetched.sanDnsnames).toContain("alchemy-ssl-a.test");
+      expect(fetched.expireTime).toEqual(expect.any(String));
       expect(Object.keys(fetched.labels ?? {}).some((key) => key.startsWith("alchemy-"))).toEqual(
         true,
       );

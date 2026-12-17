@@ -1,5 +1,6 @@
 import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -36,7 +37,7 @@ export default class ExternalHostWorker extends Cloudflare.Worker<ExternalHostWo
     const receiveMessage = yield* AWS.SQS.ReceiveMessage(queue);
     const validatePolicy = yield* AWS.AccessAnalyzer.ValidatePolicy();
 
-    const respond = (effect: Effect.Effect<unknown, unknown>) =>
+    const respond = (effect: Effect.Effect<unknown, unknown, RuntimeContext>) =>
       effect.pipe(
         Effect.flatMap((result) => HttpServerResponse.json({ ok: true, result })),
         Effect.catchCause((cause) =>

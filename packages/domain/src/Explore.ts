@@ -23,6 +23,7 @@ import * as ModelSearch from "./Explore/internal/ModelSearch.ts";
 import * as Script from "./Explore/internal/Script.ts";
 import type { Found, Move, Story } from "./Explore/internal/Search.ts";
 import * as Search from "./Explore/internal/Search.ts";
+import type * as Implemented from "./Implemented.ts";
 import type * as Model from "./Model.ts";
 import * as Interpreter from "./Prove/internal/Interpreter.ts";
 import * as Paths from "./Prove/internal/Paths.ts";
@@ -59,6 +60,12 @@ export interface ModelOptions extends Source.Reading {
   readonly source: URL | string;
   /** The Apis callers reach the model through: their commands are the ones a sequence is made of. */
   readonly apis: ReadonlyArray<Api.Any>;
+  /**
+   * Where the implementations of the Layer under test were written (see
+   * `Implemented`). Given, each policy and saga is read from there. Without
+   * it, they are looked for in the files the model's file imports.
+   */
+  readonly implemented?: Implemented.Sites;
   /**
    * The most commands callers send in a sequence. What the policies send in
    * reaction does not count.
@@ -230,7 +237,13 @@ const reportModel = (
     const solver = yield* Smt.solver;
     const interpreter = Interpreter.make(loader, new Value.Run([]));
     loader.adopt(model);
-    const located = yield* ModelSearch.locate(loader, interpreter, model, file);
+    const located = yield* ModelSearch.locate(
+      loader,
+      interpreter,
+      model,
+      file,
+      options.implemented,
+    );
     if (located.missing.length > 0)
       return yield* new ExploreError({
         message: `${file} does not import the file that declares ${located.missing.join(", ")}`,

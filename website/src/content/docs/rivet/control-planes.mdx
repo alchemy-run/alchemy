@@ -56,7 +56,7 @@ export const Cluster = RivetAWS.Ec2ControlPlane("Rivet", {
 });
 ```
 
-Each engine gets a disk of its own, and they share the durable copy of every room's data through object storage: S3 on AWS, Cloud Storage on GCP, Tigris on Fly. On Kubernetes and Hetzner you bring the bucket, as `objectStorage`. Each platform page lists its defaults.
+Each engine gets a disk of its own, and they share the durable copy of every room's data through object storage: S3 on AWS, Cloud Storage on GCP, Tigris on Fly. On Kubernetes and Hetzner you bring the bucket, as `objectStorage`. Railway runs one engine, on its volume or a bucket you bring. Each platform page lists its defaults.
 
 <Tree
   nodes={[

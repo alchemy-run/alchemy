@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { Railway as RailwayApi } from "@distilled.cloud/railway";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
@@ -96,5 +97,88 @@ test.provider(
       "live",
     ],
     timeout: 120_000,
+  },
+);
+
+const createService = Query.fn(
+  (input: { projectId: string; environmentId: string; name: string }) => ({
+    id: RailwayApi.serviceCreate({
+      input: {
+        projectId: input.projectId,
+        environmentId: input.environmentId,
+        name: input.name,
+        source: { image: "hashicorp/http-echo" },
+      },
+    }).id,
+  }),
+);
+
+const setStartCommand = Query.fn(
+  (input: { environmentId: string; serviceId: string; startCommand: string }) =>
+    RailwayApi.serviceInstanceUpdate({
+      environmentId: input.environmentId,
+      serviceId: input.serviceId,
+      input: { startCommand: input.startCommand },
+    }),
+);
+
+const readStartCommand = Query.fn((environmentId: string, serviceId: string) => ({
+  startCommand: RailwayApi.serviceInstance({ environmentId, serviceId }).startCommand,
+}));
+
+test.provider(
+  "StaticSite takes over a service and clears its start command",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const cwd = yield* cloneFixture(fixtureDir, {
+        prefix: "alchemy-staticsite-railway-",
+        tempRoot,
+        entries: ["src", "build.sh"],
+      });
+
+      // A service the site takes over, still starting a command of its own.
+      const { environment } = yield* stack.deploy(suitePartition);
+      const name = `site-${environment.environmentId.slice(0, 8)}`;
+      const existing = yield* createService({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        name,
+      });
+      yield* setStartCommand({
+        environmentId: environment.environmentId,
+        serviceId: existing.id,
+        startCommand: "/http-echo -text=stale",
+      });
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Website.StaticSite("Blog", {
+            project,
+            environment,
+            name,
+            cwd,
+            command: "bash build.sh",
+            shell: true,
+            outdir: "dist",
+          });
+        }).pipe(adopt(true)),
+      );
+
+      expect(deployed.service!.serviceId).toEqual(existing.id);
+      const instance = yield* readStartCommand(environment.environmentId, existing.id);
+      expect(instance.startCommand ?? "").toEqual("");
+      yield* expectUrlContains(`${deployed.url!}/`, "StaticSite fixture v1", {
+        timeout: "2 minutes",
+      });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(existing.id)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:railway", "provider:railway:service", "provider:railway:website", "live"],
+    timeout: 300_000,
   },
 );

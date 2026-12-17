@@ -9,7 +9,9 @@ import * as RivetNode from "@alchemy.run/rivet/Node";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import * as Namespaces from "@distilled.cloud/rivet/namespaces";
 import * as Pools from "@distilled.cloud/rivet/pools";
+import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -34,6 +36,7 @@ const sharedStack = Core.scratchStack(testOptions, "RivetGcpConformance", import
 
 let baseUrl = "";
 let rust: RustTarget;
+let joinable: { endpoint: string; token: Redacted.Redacted<string> };
 
 // A Rust Durable Object on a pool of its own, reading a secret of the
 // stack's besides the control plane's token, and run as a service account
@@ -53,8 +56,20 @@ const program = (named: boolean) =>
         }).pipe(Layer.provide(Cluster)),
       ),
     );
-    return { url: front.uri, rust: rustTarget(actors), extra: extra.name, account };
-  }).pipe(Effect.provide(CounterLive.pipe(Layer.provide(ClassSecretConfig))));
+    // What another stack joins the control plane with.
+    const cluster = yield* Rivet.Cluster;
+    return {
+      url: front.uri,
+      rust: rustTarget(actors),
+      extra: extra.name,
+      account,
+      endpoint: cluster.endpoint,
+      token: cluster.token,
+    };
+  }).pipe(
+    // One Layer, so the pool's control plane and this one are built once.
+    Effect.provide(Layer.mergeAll(CounterLive.pipe(Layer.provide(ClassSecretConfig)), Cluster)),
+  );
 const accessor = "roles/secretmanager.secretAccessor";
 /** Out-of-band reads run with the GCP credentials and project the stack deploys with. */
 const gcp = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -94,6 +109,10 @@ describe.skipIf(!!process.env.FAST)(
         const out = yield* sharedStack.deploy(program(false));
         const url = out.url;
         rust = out.rust as RustTarget;
+        joinable = {
+          endpoint: String(out.endpoint),
+          token: out.token as Redacted.Redacted<string>,
+        };
         expect(url).toBeTruthy();
         baseUrl = String(url).replace(/\/+$/, "");
         yield* waitForReady(baseUrl, { attempts: 40, base: "3 seconds" });
@@ -137,6 +156,44 @@ describe.skipIf(!!process.env.FAST)(
         }),
       ),
       { timeout: 120_000, ...rustPool },
+    );
+
+    test(
+      "another stack joins by referencing the control plane's namespace and token",
+      Effect.gen(function* () {
+        // The app's stack declares none of the control plane's resources: it
+        // references the two that hold the endpoint and the token, and
+        // creates its namespace with them.
+        const app = Core.scratchStack(testOptions, "RivetGcpJoin", import.meta.url);
+        yield* app.destroy();
+        const from = { stack: sharedStack.name };
+        const joined = yield* app.deploy(
+          Effect.gen(function* () {
+            const cluster = yield* Rivet.Cluster;
+            return { namespace: cluster.namespace };
+          }).pipe(
+            Effect.provide(
+              Layer.unwrap(
+                Effect.gen(function* () {
+                  const namespace = yield* Rivet.Namespace.ref("RivetNamespace", from);
+                  const token = yield* Alchemy.Random.ref("RivetAdminToken", from);
+                  return Rivet.ControlPlane("Joined", {
+                    endpoint: namespace.endpoint,
+                    token: token.text,
+                  });
+                }),
+              ),
+            ),
+          ),
+        );
+        expect(joined.namespace).not.toBe("default");
+        const found = yield* Namespaces.listNamespaces({ name: String(joined.namespace) }).pipe(
+          withConnection(joinable),
+        );
+        expect(found.namespaces.map((ns) => ns.name)).toEqual([joined.namespace]);
+        yield* app.destroy();
+      }),
+      { timeout: 300_000 },
     );
 
     test(

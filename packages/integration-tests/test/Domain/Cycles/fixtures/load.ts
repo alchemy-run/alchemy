@@ -51,7 +51,7 @@ const desk = Effect.gen(function* () {
         Effect.sync(() => {
           // The desk needs a Helper, and the Helper's prose needs the desk.
           const DeskLive = Desk.layer(HandoverLive).pipe(Layer.provide(InMemory));
-          const HelperHosted = AI.layerInMemory(
+          const HelperHosted = AI.MemorySessions(
             HelperLive.pipe(Layer.provide(Layer.mergeAll(layer, DeskLive))),
           );
           return DeskLive.pipe(Layer.provideMerge(HelperHosted));
@@ -74,7 +74,7 @@ const studio = Effect.gen(function* () {
   }).pipe(
     // Each needs the other: hosted together, each is given the other's client.
     Effect.provide(
-      AI.layerInMemory(Layer.mergeAll(AuthorLive, ReviewerLive).pipe(Layer.provide(layer))),
+      AI.MemorySessions(Layer.mergeAll(AuthorLive, ReviewerLive).pipe(Layer.provide(layer))),
     ),
   );
 });

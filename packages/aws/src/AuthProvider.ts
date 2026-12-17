@@ -55,18 +55,11 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Endpoint from "./Endpoint.ts";
-import * as Floci from "./Local/Floci.ts";
 import * as Region from "./Region.ts";
 
-export const AWS_AUTH_PROVIDER_NAME = "AWS";
-export const DEFAULT_LOCAL_ENDPOINT = `http://localhost:${Floci.DEFAULT_FLOCI_PORT}`;
-
-/**
- * Dummy account stamped on every floci environment.
- * A custom `AWS_ENDPOINT_URL` on env/sso/login credentials does NOT use this —
- * those keep the real account from STS / `AWS_ACCOUNT_ID`.
- */
-export const LOCAL_ACCOUNT_ID = "000000000000";
+export { AWS_AUTH_PROVIDER_NAME } from "./AuthConstants.ts";
+export { DEFAULT_LOCAL_ENDPOINT, LOCAL_ACCOUNT_ID } from "./Local/FlociConstants.ts";
+import { AWS_AUTH_PROVIDER_NAME } from "./AuthConstants.ts";
 
 /**
  * distilled's SSO credential loader `Console.log`s its expired-token

@@ -331,6 +331,17 @@ export const ConsumerProviderLive = () =>
     }),
     diff: Effect.fn(function* ({ olds, news, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
+      // A consumer is bound to its queue and the API has no "move consumer"
+      // verb, so a different queue means a replace. `queueId` is a stable
+      // attribute of the Queue, so it normally stays unresolved only when the
+      // queue is replaced in this deploy (#3960). Check it before the
+      // whole-props bailout below, which other unresolved props would hit.
+      if (
+        isLiveId(output?.queueId) &&
+        (!("queueId" in news) || !isResolved(news.queueId) || news.queueId !== output.queueId)
+      ) {
+        return { action: "replace", deleteFirst: true } as const;
+      }
       if (!isResolved(news)) return undefined;
       // If either contain `dev:` IDs, we need to update to live ones.
       // The live resource doesn't exist yet, so there's no need to replace even when we otherwise would.
@@ -339,11 +350,6 @@ export const ConsumerProviderLive = () =>
       }
       if ((output?.accountId ?? accountId) !== accountId) {
         return { action: "replace" } as const;
-      }
-      // Queue change requires replacement — consumerId is bound
-      // to a queue and the API has no "move consumer" verb.
-      if (output?.queueId && news.queueId !== output.queueId) {
-        return { action: "replace", deleteFirst: true } as const;
       }
       // Settings / DLQ / script drift is an update. We DON'T
       // escalate scriptName changes to `replace` because the
@@ -602,13 +608,14 @@ export const ConsumerProviderLive = () =>
       // If the consumerId is a `dev:` ID, the resource only exists locally, so we don't need to delete it from Cloudflare.
       if (!isLiveId(output.consumerId)) return;
 
+      // A deleted queue takes its consumers with it (#3960).
       yield* queues
         .deleteConsumer({
           accountId: output.accountId,
           queueId: output.queueId,
           consumerId: output.consumerId,
         })
-        .pipe(Effect.catchTag("ConsumerNotFound", () => Effect.void));
+        .pipe(Effect.catchTag(["ConsumerNotFound", "QueueNotFound"], () => Effect.void));
 
       // Block until Cloudflare's worker subsystem stops claiming
       // the script as a queue consumer. Without this the

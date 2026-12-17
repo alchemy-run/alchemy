@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { reveal } from "../../Utils/Reveal.ts";
 
 /**
  * A `Redacted` env value of a Cloud Run host lives in a Secret Manager
@@ -43,7 +44,9 @@ const readVersion = (project: string, secret: string, version: string) =>
     .accessProjectsSecretsVersions({
       name: `${secretName(project, secret)}/versions/${version}`,
     })
-    .pipe(Effect.map((res) => Buffer.from(res.payload?.data ?? "", "base64").toString("utf8")));
+    .pipe(
+      Effect.map((res) => Buffer.from(reveal(res.payload?.data ?? ""), "base64").toString("utf8")),
+    );
 
 const versionState = (project: string, secret: string, version: string) =>
   secretmanager

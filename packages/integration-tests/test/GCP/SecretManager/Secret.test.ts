@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { reveal } from "../../Utils/Reveal.ts";
 import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -66,7 +67,7 @@ test.provider(
       const accessed = yield* secretmanager.accessProjectsSecretsVersions({
         name: `${created.name}/versions/latest`,
       });
-      expect(accessed.payload?.data).toEqual(payload);
+      expect(reveal(accessed.payload?.data)).toEqual(payload);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -166,7 +167,7 @@ test.provider(
           .pipe(
             Effect.flatMap((response) =>
               Effect.sync(() =>
-                Buffer.from(response.payload?.data ?? "", "base64").toString("utf8"),
+                Buffer.from(reveal(response.payload?.data ?? ""), "base64").toString("utf8"),
               ),
             ),
           );

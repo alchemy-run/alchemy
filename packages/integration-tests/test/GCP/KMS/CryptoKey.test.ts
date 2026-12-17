@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as kms from "@distilled.cloud/gcp/cloudkms_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
+import { reveal } from "../../Utils/Reveal.ts";
 import { expectFound } from "../lookup.ts";
 import { KEY_RING_ID, kmsTestId } from "./common.ts";
 
@@ -121,7 +122,7 @@ const roundTrip = (name: string, text: string) =>
       name,
     });
     const decrypted = yield* kms.decryptProjectsLocationsKeyRingsCryptoKeys({ ciphertext, name });
-    return decrypted.plaintext === plaintext;
+    return reveal(decrypted.plaintext ?? "") === plaintext;
   });
 
 test.provider(

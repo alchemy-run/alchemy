@@ -29,6 +29,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
   grantFromUrl,
+  projectDomain,
   refreshGrant,
   revokeGrant,
   startLogin,
@@ -54,6 +55,8 @@ export const E2BAuthConfigSchema = Schema.Union([
     refresh: Schema.String,
     expires: Schema.Number,
     domain: Schema.optional(Schema.String),
+    /** The project's own control-plane domain (`api.<projectDomain>`); looked up at login. */
+    projectDomain: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     method: Schema.Literal("stored"),
@@ -154,6 +157,23 @@ const oauthTeamId = (values: StoredValues) => {
     : Effect.succeed(teamId);
 };
 
+/**
+ * The domain to call: the one set, else the project's own, which E2B
+ * reports for an access token and its team id; an API key alone gets the
+ * default domain.
+ */
+const resolveDomain = Effect.fn(function* (
+  domain: string | undefined,
+  accessToken: Redacted.Redacted<string> | undefined,
+  teamId: string | undefined,
+) {
+  if (domain !== undefined) return domain;
+  if (accessToken === undefined || teamId === undefined) return DEFAULT_DOMAIN;
+  return yield* projectDomain(accessToken, DEFAULT_DOMAIN, teamId).pipe(
+    Effect.mapError((cause) => AuthError.make({ message: `E2B: ${cause.message}`, cause })),
+  );
+});
+
 const readEnvironment = Effect.gen(function* () {
   const apiKey = yield* getEnvRedacted("E2B_API_KEY");
   const accessToken = yield* getEnvRedacted("E2B_ACCESS_TOKEN");
@@ -163,11 +183,12 @@ const readEnvironment = Effect.gen(function* () {
         "E2B CI credentials not found. Set E2B_ACCESS_TOKEN (or E2B_API_KEY for resources only).",
     });
   }
+  const teamId = yield* getEnv("E2B_TEAM_ID");
   return {
     apiKey,
     accessToken,
-    teamId: yield* getEnv("E2B_TEAM_ID"),
-    domain: (yield* getEnv("E2B_DOMAIN")) ?? DEFAULT_DOMAIN,
+    teamId,
+    domain: yield* resolveDomain(yield* getEnv("E2B_DOMAIN"), accessToken, teamId),
     source: { type: "env" as const },
   } satisfies E2BResolvedCredentials;
 });
@@ -197,6 +218,7 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
           });
         }),
       );
+      const project = yield* projectDomain(grant.access, domain, teamId);
       yield* Interaction.success(`E2B: logged in as ${grant.email} (team ${teamId}).`);
       const login = {
         method: "oauth" as const,
@@ -209,6 +231,7 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
         refresh: Redacted.value(grant.refresh),
         expires: grant.expires,
         ...(domain === DEFAULT_DOMAIN ? {} : { domain }),
+        projectDomain: project,
       } satisfies OAuthConfig;
       // Widened, so the configure branches (oauth | stored) unify.
       const config: E2BAuthConfig = login;
@@ -302,6 +325,21 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
       );
     });
 
+    /** A login saved before E2B split projects onto their own domains looks its domain up once. */
+    const withProjectDomain = Effect.fn(function* (config: OAuthConfig) {
+      if (config.projectDomain !== undefined) return config;
+      return {
+        ...config,
+        projectDomain: yield* projectDomain(
+          Redacted.make(config.access),
+          config.domain ?? DEFAULT_DOMAIN,
+          config.teamId,
+        ).pipe(
+          Effect.mapError((cause) => AuthError.make({ message: `E2B: ${cause.message}`, cause })),
+        ),
+      };
+    });
+
     const read = (
       profileName: string,
       config: E2BAuthConfig,
@@ -309,24 +347,28 @@ export const E2BAuth = AuthProviderLayer<E2BAuthConfig, E2BResolvedCredentials>(
     ): Effect.Effect<E2BResolvedCredentials, AuthError | NeedsReauth> =>
       Match.value(config).pipe(
         Match.when({ method: "stored" }, (stored) =>
-          Effect.succeed({
-            apiKey: storedSecret(stored.apiKey),
-            accessToken: storedSecret(stored.accessToken),
-            teamId: stored.teamId,
-            domain: stored.domain ?? DEFAULT_DOMAIN,
-            source: { type: "stored" as const },
-          } satisfies E2BResolvedCredentials),
+          Effect.gen(function* () {
+            const accessToken = storedSecret(stored.accessToken);
+            return {
+              apiKey: storedSecret(stored.apiKey),
+              accessToken,
+              teamId: stored.teamId,
+              domain: yield* resolveDomain(stored.domain, accessToken, stored.teamId),
+              source: { type: "stored" as const },
+            } satisfies E2BResolvedCredentials;
+          }),
         ),
         Match.when({ method: "oauth" }, (oauth) =>
           Effect.gen(function* () {
-            const fresh = yield* refreshAndSave(freshGrant(profileName, oauth), (fresh) =>
-              fresh === oauth ? Effect.void : (updateConfig?.(fresh) ?? Effect.void),
+            const fresh = yield* refreshAndSave(
+              freshGrant(profileName, oauth).pipe(Effect.flatMap(withProjectDomain)),
+              (fresh) => (fresh === oauth ? Effect.void : (updateConfig?.(fresh) ?? Effect.void)),
             );
             return {
               apiKey: undefined,
               accessToken: Redacted.make(fresh.access),
               teamId: fresh.teamId,
-              domain: fresh.domain ?? DEFAULT_DOMAIN,
+              domain: fresh.projectDomain ?? fresh.domain ?? DEFAULT_DOMAIN,
               expires: fresh.expires,
               source: { type: "oauth" as const, details: fresh.email },
             } satisfies E2BResolvedCredentials;

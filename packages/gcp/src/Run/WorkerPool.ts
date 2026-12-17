@@ -5,16 +5,13 @@ import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
@@ -37,8 +34,12 @@ import {
 } from "../Host.ts";
 import {
   alchemyRuntimeEnv,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  hasBoundVolumes,
   isManagedServiceAccount,
   mergeContainerEnv,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -936,7 +937,8 @@ const makeWorkerPoolProvider = () =>
   WorkerPool.Provider.of({
     stables: ["name", "workerPoolId", "project", "location", "uid", "createTime"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
+    diff: Effect.fn(function* ({ news: desired, olds, output }) {
+      const news = stripExportEffects(desired);
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
       const previousId = olds?.workerPoolId ?? output?.workerPoolId;
@@ -1061,6 +1063,14 @@ const makeWorkerPoolProvider = () =>
         }
       }
 
+      const mounted = mountBoundVolumes(template, hostBindings);
+      template.volumes = mounted.volumes;
+      template.containers = mounted.containers;
+      // Worker pools have no execution environment to choose.
+      template.vpcAccess = (yield* connectBoundVolumes(template, hostBindings, {
+        executionEnvironment: false,
+      })).vpcAccess;
+
       // `Redacted` env values go to Secret Manager before the service
       // account is granted to read them, and both before the revision.
       const secretHost = { project: env.project, hostType: HOST_TYPE, resourceName: name };
@@ -1142,11 +1152,16 @@ const makeWorkerPoolProvider = () =>
       // The template of a pool Alchemy builds (or that reads secrets Alchemy
       // keeps) is desired state too, so a new image or secret version rolls
       // out.
+      const synced = clearStaleBoundVolumes(template, current.template);
+      const staleVolumes = synced !== template;
+      Object.assign(template, synced);
       const templateChanged =
         (news.template !== undefined ||
           news.main !== undefined ||
           news.context !== undefined ||
-          hasSecretEnv(secretEnv.secrets, output?.secretEnv)) &&
+          hasSecretEnv(secretEnv.secrets, output?.secretEnv) ||
+          hasBoundVolumes(hostBindings) ||
+          staleVolumes) &&
         templateNeedsSync(template, current.template);
 
       if (

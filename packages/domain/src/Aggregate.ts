@@ -6,6 +6,7 @@ import * as Data from "effect/Data";
 import type * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Annotations } from "./Annotations.ts";
@@ -13,7 +14,14 @@ import type * as Command from "./Command.ts";
 import type * as Compaction from "./Compaction.ts";
 import { DefinitionError, UnhandledCommand } from "./DefinitionError.ts";
 import type * as Event from "./Event.ts";
-import { decidedAt, judge, settle, targetId as internalTargetId } from "./internal.ts";
+import {
+  decidedAt,
+  judge,
+  NeverSettles,
+  runInstantly,
+  settle,
+  targetId as internalTargetId,
+} from "./internal.ts";
 import * as RequestContext from "./RequestContext.ts";
 import type * as Rewrite from "./Rewrite.ts";
 import type * as Telemetry from "./Telemetry.ts";
@@ -242,7 +250,10 @@ export interface Key<Name extends string> {
  * Options for {@link Client.send}.
  */
 export interface SendOptions {
-  /** Idempotency key. A command with an already-seen id returns the original receipt. */
+  /**
+   * Idempotency key. A command with an already-seen id returns the original
+   * receipt; with another input, it fails with `CommandIdReused`.
+   */
   readonly commandId?: string;
 }
 
@@ -363,6 +374,12 @@ export interface SendMeta {
   readonly trace?: Telemetry.TraceJson;
   /** Link to `trace` instead of continuing it: the command runs later (scheduled). */
   readonly link?: boolean;
+  /**
+   * A fingerprint of the encoded command, when the caller named the
+   * command id. The instance keeps it with the receipt, and a resend under
+   * that id whose fingerprint differs answers `Reused` instead of the receipt.
+   */
+  readonly fingerprint?: string;
 }
 
 type AnyHandlers = { readonly [tag: string]: (...args: never[]) => unknown };
@@ -414,16 +431,19 @@ type ReplyOf<C> = C extends { readonly reply: infer R }
 export interface Client<Def extends AnyDefinition> {
   /**
    * Send a command. Succeeds with a {@link Receipt} once the resulting events
-   * are committed, or fails with one of the command's declared rejections.
+   * are committed, or fails with one of the command's declared rejections,
+   * or with `CommandIdReused` when `commandId` was sent before with another input.
    * Requires the context the command's middleware provides (e.g. the current
    * actor): an Api's middleware provides it, other senders provide it.
    */
-  readonly send: <Cmd extends InstanceOf<Def["commands"][number]>>(
+  readonly send: <Cmd extends InstanceOf<Def["commands"][number]>, O extends SendOptions = {}>(
     command: Cmd,
-    options?: SendOptions,
+    options?: O,
   ) => Effect.Effect<
     Receipt<InstanceOf<Def["events"][number]>, ReplyOf<CommandClassOf<Def, Cmd>>>,
-    InstanceOf<CommandClassOf<Def, Cmd>["rejects"][number]>,
+    | InstanceOf<CommandClassOf<Def, Cmd>["rejects"][number]>
+    // Only a caller that may name the id can reuse it.
+    | (O extends { readonly commandId?: undefined } ? never : Command.CommandIdReused),
     Command.ContextOf<CommandClassOf<Def, Cmd>>
   >;
   /**
@@ -692,11 +712,13 @@ export const predict = (
     };
   }
   if (Effect.isEffect(decision)) {
-    const settled = decidedAt(decision, options.now).pipe(
-      Effect.provideContext((options.context ?? Context.empty()) as Context.Context<unknown>),
-      Effect.runSyncExit,
-      settle,
+    // A handler that sleeps or runs fibers is run on time that passes at once.
+    const exit = runInstantly(
+      decidedAt(decision, options.now).pipe(
+        Effect.provideContext((options.context ?? Context.empty()) as Context.Context<unknown>),
+      ),
     );
+    const settled = settle(exit ?? Exit.die(new NeverSettles()));
     if (settled._tag === "Failed") return { _tag: "Unpredictable", cause: settled.cause };
     decision = settled.decision;
   }
@@ -943,7 +965,7 @@ export const make = <
   name: Name,
   definition: Thunk<Definition<Id, S, C, X> & Decides<C>>,
   annotations: Annotations = {},
-): AggregateClass<Name, Resolved<Id, S, C, X>> => {
+): AggregateClass<Name, Resolved<Id, S, C, X>> & IdCodec<Id> => {
   const Tag = Context.Service<Key<Name>, Client<Resolved<Id, S, C, X>>>()(
     `alchemy/Domain/Aggregate/${name}`,
   );
@@ -966,12 +988,41 @@ export const make = <
       ],
     } as unknown as Resolved<Id, S, C, X>;
   });
+  const idSchema = (): Id => given().id;
   return class extends Tag {
     static readonly kind = "Aggregate" as const;
     static readonly annotations: Annotations = annotations;
     static readonly aggregateName: Name = name;
     static get definition(): Resolved<Id, S, C, X> {
       return resolved();
+    }
+    // The class is also the Schema of its id, so `Schema.Array(Account)`
+    // reads as "several Accounts" in a decision's `reads`. Read lazily: the
+    // definition may be a thunk.
+    static readonly [SchemaTypeId] = SchemaTypeId;
+    static get ast() {
+      return idSchema().ast;
+    }
+    static make(input: never, options?: never) {
+      return idSchema().make(input, options);
+    }
+    static makeEffect(input: never, options?: never) {
+      return idSchema().makeEffect(input, options);
+    }
+    static makeOption(input: never, options?: never) {
+      return idSchema().makeOption(input, options);
+    }
+    static annotate(annotations: never) {
+      return idSchema().annotate(annotations);
+    }
+    static annotateKey(annotations: never) {
+      return idSchema().annotateKey(annotations);
+    }
+    static check(check: never, ...checks: ReadonlyArray<never>) {
+      return idSchema().check(check, ...checks);
+    }
+    static rebuild(ast: never) {
+      return idSchema().rebuild(ast);
     }
     /** Address one instance of this aggregate. */
     static ref<Self extends Any>(this: Self, id: Self["definition"]["id"]["Encoded"]): Ref<Self> {
@@ -986,8 +1037,17 @@ export const make = <
     ) {
       return predict(this, state, command, options);
     }
-  } as unknown as AggregateClass<Name, Resolved<Id, S, C, X>>;
+  } as unknown as AggregateClass<Name, Resolved<Id, S, C, X>> & IdCodec<Id>;
 };
+
+/**
+ * An aggregate class is also the Schema of its id, so a decision can read
+ * several instances with `Schema.Array(Account)`.
+ */
+export type IdCodec<Id extends IdSchema> = Schema.ConstraintCodec<Id["Type"], Id["Encoded"]>;
+
+/** What `Schema.isSchema` looks for. Effect doesn't export it. */
+const SchemaTypeId = "~effect/Schema/Schema";
 
 /** An aggregate with commands says which instance each is for, and decides each. */
 export type Decides<C extends ReadonlyArray<Command.Any>> = [C[number]] extends [never]

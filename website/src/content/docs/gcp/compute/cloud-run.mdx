@@ -281,6 +281,47 @@ Containers after the first run next to `main` and reach it on
 [Sidecars](/gcp/compute/sidecars) covers start order, running your own
 program as a sidecar, and binding it for a typed client.
 
+## Mount volumes
+
+A mount binding attaches a volume to the service and returns its path.
+Read and write it with `FileSystem` like any directory:
+
+```typescript
+Effect.gen(function* () {
+  const uploads = yield* GCP.Storage.MountBucket(Uploads, { path: "/uploads", readOnly: true });
+  const scratch = yield* GCP.Run.MountInMemoryVolume({ path: "/scratch", sizeLimit: "512Mi" });
+  const fs = yield* FileSystem.FileSystem;
+
+  return {
+    fetch: Effect.gen(function* () {
+      const files = yield* fs.readDirectory(uploads.path);
+      yield* fs.writeFileString(`${scratch.path}/index.json`, JSON.stringify(files));
+      return yield* HttpServerResponse.json(files);
+    }).pipe(Effect.orDie),
+  };
+}).pipe(
+  Effect.provide(Layer.mergeAll(GCP.Storage.MountBucketLive, GCP.Run.MountInMemoryVolumeLive)),
+),
+```
+
+There is one binding per kind of Cloud Run volume. Each grants the
+service what its source needs:
+
+| Binding | Mounts |
+| --- | --- |
+| `GCP.Run.MountInMemoryVolume` | Scratch space in the instance's memory |
+| `GCP.Run.MountEphemeralDisk` | Scratch space on the instance's disk |
+| `GCP.Storage.MountBucket` | A bucket's objects as files (Cloud Storage FUSE) |
+| `GCP.SecretManager.MountSecret` | A secret's value as a file |
+| `GCP.Filestore.MountInstance` | A Filestore share over NFS |
+| `GCP.NetApp.MountVolume` | A NetApp volume over NFS |
+
+An NFS mount also gives the service
+[Direct VPC egress](/gcp/networking/vpc#direct-vpc-egress) on the share's
+network. Remove a mount from the program and the next deploy removes
+the volume. Mounts work the same in [jobs](/gcp/compute/jobs#mount-volumes)
+and [worker pools](/gcp/compute/worker-pools).
+
 ## Receive events
 
 Event sources make Google call your service. Each one creates the

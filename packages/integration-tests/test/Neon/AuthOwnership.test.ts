@@ -395,13 +395,11 @@ test.provider(
       expect((yield* SDKUnstable.getNeonAuth(request)).name).toBe("Owned managed auth");
       expect((yield* SDK.getNeonAuthAllowLocalhost(request)).allow_localhost).toBe(false);
       yield* SDKUnstable.disableNeonAuth(request);
-      const refused = yield* stack.deploy(application(false)).pipe(
-        Effect.as(undefined),
-        Effect.catchTag("Conflict", (error) => Effect.succeed(error.message)),
-      );
-      expect(refused).toBe(
-        "The `neon_auth` schema already exists and cannot be automatically provisioned. Please drop the existing `neon_auth` schema before provisioning Neon Auth.",
-      );
+      // Since 2026-11-29 Neon provisions over the `neon_auth` schema an
+      // external disable left behind, keeping its data, rather than refusing
+      // with Conflict: the owned resource converges again.
+      yield* stack.deploy(application(false));
+      expect((yield* SDKUnstable.getNeonAuth(request)).name).toBe("Owned managed auth");
       yield* stack.destroy();
       expect(
         yield* SDKUnstable.getNeonAuth(request).pipe(

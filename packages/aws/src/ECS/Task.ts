@@ -3,7 +3,7 @@ import * as ecr from "@distilled.cloud/aws/ecr";
 import * as ecs from "@distilled.cloud/aws/ecs";
 import * as iam from "@distilled.cloud/aws/iam";
 import { Region } from "@distilled.cloud/aws/Region";
-import { isResolved, stripEffects } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import {
   checkMountSupport,
   collectMountCapabilities,
@@ -15,11 +15,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
@@ -1409,15 +1406,7 @@ export const TaskProvider = () =>
           "taskFamily",
         ],
         diff: Effect.fn(function* ({ id, olds, news: desired, output, newBindings }) {
-          // Effect-native runtime exports remain unevaluated during planning.
-          // Their identity is represented by the image hash, so they must not
-          // prevent source changes from reaching the hash comparison below.
-          const declared =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? (Object.assign({}, desired, {
-                  exports: stripEffects(desired.exports),
-                }) as typeof desired)
-              : desired;
+          const declared = stripExportEffects(desired);
           if (!isResolved(declared)) return;
           const news = isResolved(newBindings)
             ? withMountInstall(declared, yield* taskMountCapabilities(id, declared, newBindings))

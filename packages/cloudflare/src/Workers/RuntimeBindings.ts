@@ -15,6 +15,7 @@ import {
   Images,
   Json,
   KvNamespace,
+  Media,
   MtlsCertificate,
   Pipelines,
   Queue,
@@ -139,6 +140,10 @@ export const toRuntimeBinding = Effect.fn(function* (
             mode: isInstantNamespaceLocalId(b.namespaceId) ? "instant" : undefined,
           })
         : KvNamespace.remote(b.name, b.namespaceId);
+    case "media":
+      // Media Transformations has no local simulation, so the dev worker
+      // always proxies to the real service through the remote-binding bridge.
+      return Media.remote(b.name);
     case "mtls_certificate":
       return MtlsCertificate.remote(b.name, b.certificateId);
     case "pipelines":

@@ -17,7 +17,7 @@ It includes a core IaC engine built with Effect. Effect provides the foundation 
 
 A Resource Provider implements the following Lifecycle Operations:
 
-- **Diff** - compares new props with old props and determines if the Resource needs to be updated or replaced. For updates, it can also specify a list of Stable Properties that will not be changed by the update.
+- **Diff** - compares new props with old props and determines if the Resource needs to be updated or replaced. For updates, it can also specify a list of Stable Properties that will not be changed by the update, and `deletes`: what the in-place update destroys inside the resource (stored data, a sub-resource), which the plan lists under the resource's row.
 - **Read** - reads the current state of a Resource and returns the current Output Attributes. May return `Unowned(attrs)` to signal an existing-but-foreign resource that the engine should refuse to take over unless `--adopt` is set.
 - **Pre-Create** - an optional operation that creates a stub of a Resource before reconcile runs. Used to resolve circular dependencies — e.g. Function A and B depend on each other, so we create a stub of Function A first and then `reconcile` later wires up the real dependency.
 - **Observe** - an optional, read-only companion to Pre-Create. A cycle pre-creates on unresolved props, before Read can check ownership, so the engine first asks Observe what exists at the identity Pre-Create would claim. It returns the same shape as Read (`undefined`, attributes, or `Unowned(attrs)`), or `Unresolved` when that identity depends on props that haven't resolved yet; the engine refuses an `Unowned` result unless `--adopt` is set, and checks an `Unresolved` identity once it resolves, before Reconcile. Implement it whenever Pre-Create can write to a resource that already exists.
@@ -386,6 +386,28 @@ Include the following information:
 You should almost never use `no-op` in the Diff. No-op should be explicitly designed as a way to say "i know this property changed, but i don't want it to trigger an update". This is an edge-case and not the norm. Usually you want diff to return `undefined` or `void` to let the engine apply the default update logic. Diff is usually just use as an optimization or to identify replacement instead of update.
 :::
 
+An update that destroys something inside the resource (a Worker dropping a Durable Object class deletes that namespace and every object in it; a table dropped from a database's schema) must say so: return `deletes`, one `{ name, type }` item per destroyed thing, `name` written for a person reading the plan. The plan draws each under the resource's row like a deleted resource, so the user sees the data loss before applying:
+
+```ts
+diff: Effect.fn(function* ({ news, olds, output }) {
+  if (!isResolved(news)) return undefined;
+  const dropped = droppedTables(olds, news); // the same rule reconcile uses
+  if (dropped.length) {
+    return {
+      action: "update",
+      deletes: dropped.map((t) => ({ name: `table ${t}`, type: "Neon.Table" })),
+    } as const;
+  }
+}),
+```
+
+```
+~ Db (Neon.Database)
+  - table reports (Neon.Table)
+```
+
+Compute `deletes` with the same function `reconcile` uses to decide what to delete, so the plan and the deploy never disagree. Work it out from props and `output` only: no API calls at plan time. Return it from every `diff` path that plans an update, including the one taken while other props are unresolved. A `replace` destroys the whole resource and needs no `deletes`. Reference: `durableObjectClassChanges` in [WorkerProvider.ts](./packages/cloudflare/src/Workers/WorkerProvider.ts).
+
 - **Read** - determine which API calls are required to read the Output Attributes of a Resource from the Cloud Provider state (otherwise known as refresh or synchronize resource state). This is usually a single Get{Resource} API call, but can be a complex set of calls depending on the Service. Read can also be called without the current Output Attributes because of past state persistence failures. These cases are handled by computing the deterministic Physical Name and looking it up or by searching for Resources using tags (if the Cloud Provider supports it). Read may return `Unowned(attrs)` when the resource exists but lacks our ownership tags, signalling the engine to gate adoption behind `--adopt` or `adopt(true)`.
 - **Pre-Create** - determine if the Resource needs a pre-create operation. This is usually only the case for the special Function/Runtime Resources like AWS Lambda Functions. If it is required, then document which API call(s) should be called and what the empty (unit) input properties are. E.g. a Lambda Function takes a simple script that exports a no-op handler function.
 - **Reconcile** - determine the API calls needed to converge the cloud's actual state to the desired state described by the new Input Properties. Reconcile must be a single flow that works whether the resource is missing (greenfield create), pre-existing under our ownership (update), or freshly adopted (`output` defined but `olds` absent). See the **Reconciler doctrine** section below.
@@ -487,7 +509,8 @@ migrationsDir: string | undefined;
 migrationsTable: string | undefined;
 migrationsHashes: Record<string, string>;
 
-// diff: pending files or a table move update in place, never replace
+// diff: pending files or a table move update in place, never replace; a directory
+// the deploy couldn't read (its layout, its records) fails the plan here
 if (yield* diffMigrations({ news, output })) return { action: "update" } as const;
 
 // reconcile: last, once the database is ready and every other aspect is synced
@@ -709,6 +732,33 @@ The same order applies when one runtime calls another. Authorize the caller by a
 
 Scope every trust to the one workload: match the token's subject, App, or role, never just the issuer or the organization. An account-level trust anchor that many stacks share (one IAM OIDC provider per issuer per account) is declared with `RemovalPolicy.retain()`, so destroying one stack never breaks another. Before writing a key path for a new host or provider, check the platform's docs for workload identity, OIDC, or signed-request support, and record the answer in the catalog.
 
+### Sandbox gateways
+
+A sandbox's bindings run in a **gateway** beside it, so no credential enters the sandbox ([Gateway.ts](./packages/alchemy/src/Gateway.ts)). The sandbox's program is unchanged: its Construction runs at deploy, in the gateway, and in the sandbox, and `Binding.Service` decides what each run does. A binding written as this file describes needs nothing more: at deploy what it binds lands on the gateway, in the gateway it is built for real, and in the sandbox it is a stand-in that calls the gateway.
+
+Write gateway code in a binding only for these cases:
+
+- **It configures the sandbox itself and holds no credential** (a mount): declare it `Binding.Service(id, { local: true })`, so it is built on the sandbox.
+- **A program in the sandbox speaks to the service by itself** (a CLI such as `git`, an SDK that reads its environment): return the origin `yield* Gateway.proxy(id, upstream)` gives. In a gateway it is the gateway's URL and a token that opens that origin alone for 15 minutes; set `allow` on the upstream to the requests the gateway may forward.
+- **An agent's sandbox should use it without a tool**: put a `SandboxGrant` on the client under `SandboxGrantTypeId` (`alchemy/Sandbox`). `mention` is what the model reads; `sandbox(env)` returns the command's environment with the binding's variables added. A variable several bindings share is the binding's to combine. Without a gateway it must refuse: there its credential is the real one.
+
+`globalThis.__ALCHEMY_GATEWAY__` is a bundler define like `__ALCHEMY_RUNTIME__`: `true` in a gateway's bundle, `false` in every other, `undefined` in unbundled source. Put everything only a gateway runs behind **one** `if (globalThis.__ALCHEMY_GATEWAY__)` at the top of the binding's function, and return the gateway's client from it, so that code and its helpers are removed from every other bundle. Never test the flag inside a nested expression or a helper, and never assign it.
+
+A gateway keeps no module-level state, and what must change lives in an Effect `Ref`, never in an exported `Map`, a mutable object, or a field on the runtime context. What an instance holds is the `Gateway.Held` service its entry provides to Construction: a binding reaches it through `Gateway.bind` and `Gateway.proxy`. What gateway Layers decide about a host (its gateway, `Gateway.only`'s scope, `Gateway.Unprotected`) is one `Ref` in the `Gateway.Host` service, which `Platform` provides to every host's program beside its `RuntimeContext`: read the gateway with `yield* Gateway.installed`, and change the state with `Ref.update` on the service's `state`. A platform whose hosts run untrusted code sets `sandbox: {}` on its `Platform`. The request being answered is `Gateway.Serving`.
+
+```ts
+return Effect.fn(function* (repo: Repository) {
+  const upstream = /* the real URL and its credential */;
+  if (globalThis.__ALCHEMY_GATEWAY__) {
+    const origin = yield* Gateway.proxy(`GitHub.PushRepository(${repo.LogicalId})`, upstream);
+    return { remote: /* from origin */, [SandboxGrantTypeId]: { mention, sandbox: /* from origin */ } };
+  }
+  return { remote: /* from upstream */, [SandboxGrantTypeId]: { mention, sandbox: /* refuse */ } };
+});
+```
+
+A binding that reads its credential when its Layer is built must not fail there in a gateway: a gateway builds the host's whole program, and holds the credentials only of the bindings it serves (`Gateway.only`). Fail when the binding is called. Reference: [GitHub PushRepositoryHttp.ts](./packages/github/src/PushRepositoryHttp.ts), [ModalBindings.ts](./packages/modal/src/ModalBindings.ts).
+
 ### Isolate scope vs request scope (runtime bridges)
 
 **Layer construction is isolate-scoped; the effects built services expose are request-scoped.**
@@ -765,6 +815,13 @@ Build an engine from the shared pieces, never a private copy:
 Every engine passes one shared conformance suite, [`test/Workflows/conformance/`](./packages/integration-tests/test/Workflows/conformance/), driven over HTTP against a deployed fixture. Don't copy it. The suite owns the workflows (`workflows.ts`), the routes (`app.ts`), and the cases (`conformance.ts`), drawn from Effect's own engine tests and from bugs found here: results, idempotent starts, durable sleeps that wake on time (between and inside activities), signals (early, repeated, late), compensations (on failures and interrupts), defects (captured, caught, retried, `SuspendOnFailure` with resume), `Activity.retry`, `Activity.raceAll`, finalizers and `ensuring` across suspensions, parallel activities, interrupts (while waiting, sleeping, on the way to a wait, after finishing), and child workflows (waiting and failing). An engine supplies a fixture that serves `app` over `WorkflowsLive` with its engine and a `Journal` layer over its cloud's storage, then calls `conformance({ test, url, napsWithinMillis, recoveryWithinMillis, timeout, unsupported })` from its suite. See [WorkflowEngines.test.ts](./packages/integration-tests/test/Cloudflare/Workers/WorkflowEngines.test.ts) (a Durable Object journal) and [WorkflowFunction.test.ts](./packages/integration-tests/test/AWS/Lambda/WorkflowFunction.test.ts) (a DynamoDB journal). A case an engine fails is an engine bug, not a reason to skip it. What the platform genuinely can't do goes in `unsupported`, and the engine dies with a clear defect the case checks for, never a hang: Cloudflare Workflows and Lambda durable functions can't look a step's result up before running it, so neither supports `raceAll`. An engine with a local provider runs the cases in dev too.
 
 Each engine gets a docs page at `website/src/content/docs/{cloud}/compute/effect-workflows.mdx` with the same headings as the AWS and Cloudflare pages (define a workflow, implement its steps, run it on the engine, start and read a run, sleep durably, wait for a signal, undo a step, use bindings in a step), and an `examples/{cloud}-effect-workflows` example.
+
+### Domain platforms
+
+`@alchemy.run/domain` runs one model on several platforms (in memory, Cloudflare Durable Objects, Effect Cluster, Rivet, AWS), and each platform's store reads, pages and serializes on its own terms: a Durable Object turns a cursor into a zero-padded storage key and hands `take` to storage as a `limit`, while the in-memory store compares numbers. A test against the in-memory platform cannot see those differences.
+
+- **Test read, write and paging behaviour in the conformance suite.** Add the case to [`test/Domain/conformance/`](./packages/integration-tests/test/Domain/conformance/) (`model.ts`, `app.ts`, `conformance.ts`) so every platform runs it, and run at least `test/Cloudflare/Domain/Conformance.local.test.ts` before proposing a merge. A suite like `test/Domain/LiveReads.test.ts` covers the transports (in process, HTTP, WebSockets) on the in-memory platform. It is not a substitute.
+- **Every number a client sends is untrusted.** Cursors (`after`, a live read's resume `cursor`), page sizes (`take`) and versions arrive as `Schema.Number`, and the JSON codecs decode `NaN` and `±Infinity`. Normalize them in shared code before any store sees one, never in a platform store, and give the read the same outcome as a valid input: a refused caller is refused, never left hanging. Over a WebSocket, a non-finite number in a frame becomes `null` and the frame no longer decodes. Cover negative, fractional, `NaN` and `±Infinity` values in conformance ([#4039](https://github.com/alchemy-run/alchemy/issues/4039)).
 
 :::tip
 If you need to know what AWS region or account ID the resource is being created/updated in, you can use this inside any of the lifecycle operations.

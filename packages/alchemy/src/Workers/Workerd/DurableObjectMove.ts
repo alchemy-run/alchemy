@@ -1,7 +1,9 @@
 import type * as cf from "@cloudflare/workers-types";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 
 /**
  * Move a SQLite-backed Durable Object's storage to another object while it
@@ -12,7 +14,10 @@ import * as Effect from "effect/Effect";
  * write itself. The **target** (the object the data moves to) copies the
  * source's key-value entries in the background, page by page, then reads the
  * log to catch up on what changed meanwhile. When little is left it holds its
- * own calls and asks the source to **seal**: the source stops taking calls,
+ * own calls and asks the source to **seal**. A source running an alarm (a
+ * saga's run is one alarm callback, which can last minutes) answers that it
+ * is busy and keeps serving, and the target asks again once the alarm may
+ * have ended. Otherwise the source stops taking calls,
  * waits for the ones under way and its background work to finish, cancels
  * its alarm, and refuses any write after. The target then reads the last of
  * the log and the SQL tables (alarm callbacks live there) and owns the data.
@@ -62,6 +67,8 @@ export class SealTimeout extends Data.TaggedError("SealTimeout")<{ readonly mess
 // ---------------------------------------------------------------- source
 
 interface Source {
+  /** The storage this source logs the writes of. */
+  readonly raw: cf.DurableObjectStorage;
   seq: number;
   /** Set when a seal starts: new calls go to the target. */
   sealing: boolean;
@@ -70,53 +77,88 @@ interface Source {
   readonly proxy: cf.DurableObjectStorage;
 }
 
-const sources = new WeakMap<cf.DurableObjectStorage, Source>();
+/**
+ * What one Durable Object instance knows of its part in a move: the calls,
+ * alarms and background work under way, counted from the moment it is
+ * constructed (a call that began before its move did must hold up the seal
+ * as much as one that began after), and, once a move began on it, the source
+ * that logs its writes.
+ */
+export interface MoveTracker {
+  /** Calls, alarms and background work under way. */
+  inflight: number;
+  /** Alarms under way, counted in `inflight` too. */
+  alarms: number;
+  source: Source | undefined;
+}
+
+export const makeMoveTracker = (): MoveTracker => ({ inflight: 0, alarms: 0, source: undefined });
 
 /**
- * Calls, alarms and background work under way on each object that may become
- * a source, counted from the moment it is constructed (see `watchSource`): a
- * call that began before its move did must hold up the seal as much as one
- * that began after.
+ * The tracker of the Durable Object instance a fiber runs in. The bridge
+ * provides one per instance to its construction and every event; outside a
+ * bridge there is none, and nothing is tracked.
  */
-const activity = new WeakMap<cf.DurableObjectStorage, { inflight: number }>();
+export const MoveTracking = Context.Reference<MoveTracker | undefined>(
+  "alchemy/Cloudflare/DurableObjectMoveTracking",
+  { defaultValue: () => undefined },
+);
+
+/** The tracker of the instance the current fiber runs in, read synchronously. */
+const currentTracker = (): MoveTracker | undefined => Fiber.getCurrent()?.getRef(MoveTracking);
 
 /**
  * The storage an object's code should write through: the raw storage, or, on
  * a source being moved, a view that logs every key-value write. Read on every
- * call, so a wrapper made before the move began logs too.
+ * call, from the fiber making it, so a wrapper made before the move began
+ * (or by `fromDurableObjectState(state.raw)`) logs too.
  */
-export const liveStorage = (raw: cf.DurableObjectStorage): cf.DurableObjectStorage =>
-  sources.get(raw)?.proxy ?? raw;
+export const liveStorage = (raw: cf.DurableObjectStorage): cf.DurableObjectStorage => {
+  const source = currentTracker()?.source;
+  return source !== undefined && source.raw === raw ? source.proxy : raw;
+};
 
 /** Count `promise` as work under way on a source (its `waitUntil` work): a seal waits for it. */
-export const trackWork = <A>(raw: cf.DurableObjectStorage, promise: Promise<A>): Promise<A> => {
-  const counter = activity.get(raw);
-  if (counter === undefined) return promise;
-  counter.inflight += 1;
+export const trackWork = <A>(tracker: MoveTracker | undefined, promise: Promise<A>): Promise<A> => {
+  if (tracker === undefined) return promise;
+  tracker.inflight += 1;
   return promise.finally(() => {
-    counter.inflight -= 1;
+    tracker.inflight -= 1;
   });
 };
 
 /** Run `effect` as a call under way on a source: a seal waits for it. */
-export const counted = <A, E, R>(raw: cf.DurableObjectStorage, effect: Effect.Effect<A, E, R>) =>
+export const counted = <A, E, R>(tracker: MoveTracker, effect: Effect.Effect<A, E, R>) =>
   Effect.suspend(() => {
-    const counter = activity.get(raw);
-    if (counter === undefined) return effect;
-    counter.inflight += 1;
+    tracker.inflight += 1;
     return Effect.ensuring(
       effect,
       Effect.sync(() => {
-        counter.inflight -= 1;
+        tracker.inflight -= 1;
+      }),
+    );
+  });
+
+/**
+ * Run `effect` as an alarm under way on this instance: a seal waits for it,
+ * and while it runs a seal answers that the source is busy (see `seal`).
+ */
+export const countedAlarm = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const tracker = yield* MoveTracking;
+    if (tracker === undefined) return yield* effect;
+    tracker.alarms += 1;
+    return yield* Effect.ensuring(
+      counted(tracker, effect),
+      Effect.sync(() => {
+        tracker.alarms -= 1;
       }),
     );
   });
 
 /** Whether calls to this object should go to its target: a seal has started. */
-export const isSealing = (raw: cf.DurableObjectStorage) => {
-  const source = sources.get(raw);
-  return source !== undefined && (source.sealing || source.sealed);
-};
+export const isSealing = (tracker: MoveTracker) =>
+  tracker.source !== undefined && (tracker.source.sealing || tracker.source.sealed);
 
 const moved = () =>
   new ObjectMoved({ message: "This Durable Object's data has moved to another object" });
@@ -262,22 +304,21 @@ const tracked = (raw: cf.DurableObjectStorage, source: () => Source): cf.Durable
  * restart keeps logging. Call when the object is constructed: it reads
  * storage synchronously.
  */
-export const watchSource = (raw: cf.DurableObjectStorage) => {
-  if (!activity.has(raw)) activity.set(raw, { inflight: 0 });
-  if (sources.has(raw) || raw.kv.get(TRACKING) !== true) return;
-  register(raw, raw.kv.get<boolean>(SEALED) === true);
+export const watchSource = (tracker: MoveTracker, raw: cf.DurableObjectStorage) => {
+  if (tracker.source !== undefined || raw.kv.get(TRACKING) !== true) return;
+  register(tracker, raw, raw.kv.get<boolean>(SEALED) === true);
 };
 
-const register = (raw: cf.DurableObjectStorage, sealed: boolean) => {
+const register = (tracker: MoveTracker, raw: cf.DurableObjectStorage, sealed: boolean) => {
   let source: Source;
   source = {
+    raw,
     seq: raw.kv.get<number>(SEQ) ?? 0,
     sealing: sealed,
     sealed,
     proxy: tracked(raw, () => source),
   };
-  if (!activity.has(raw)) activity.set(raw, { inflight: 0 });
-  sources.set(raw, source);
+  tracker.source = source;
   return source;
 };
 
@@ -285,13 +326,13 @@ const register = (raw: cf.DurableObjectStorage, sealed: boolean) => {
  * Start logging writes, if not already: from here on, every change is in the
  * log. Answers where the log is now, which the target's copy starts after.
  */
-export const beginSource = (raw: cf.DurableObjectStorage) =>
+export const beginSource = (tracker: MoveTracker, raw: cf.DurableObjectStorage) =>
   Effect.sync(() => {
     if (raw.kv.get(TRACKING) !== true) {
       raw.kv.put(TRACKING, true);
       raw.kv.put(SEQ, 0);
     }
-    return (sources.get(raw) ?? register(raw, raw.kv.get<boolean>(SEALED) === true)).seq;
+    return (tracker.source ?? register(tracker, raw, raw.kv.get<boolean>(SEALED) === true)).seq;
   });
 
 /** Where a snapshot page starts: after this key. */
@@ -355,19 +396,31 @@ export const changesPage = (raw: cf.DurableObjectStorage, after: number) =>
     };
   });
 
+/** What a seal answers: the source's alarm, which the target takes over, or that an alarm is running. */
+export type Sealed = { readonly alarm: number | null } | { readonly busy: true };
+
 /**
  * Seal the source: from here every call goes to the target, and once the
  * calls and background work under way have finished, every write is refused.
  * Answers the source's alarm, which the target takes over. Repeating it
  * answers the same.
+ *
+ * A source running an alarm isn't sealed: it answers `busy` and keeps
+ * serving. An alarm can run far longer than a seal can wait (a saga's run is
+ * one alarm callback), and calls to a sealing source wait for the target.
  */
-export const seal = (raw: cf.DurableObjectStorage, sockets: () => ReadonlyArray<WebSocketLike>) =>
+export const seal = (
+  tracker: MoveTracker,
+  raw: cf.DurableObjectStorage,
+  sockets: () => ReadonlyArray<WebSocketLike>,
+) =>
   Effect.gen(function* () {
-    const source = sources.get(raw) ?? register(raw, false);
+    const source = tracker.source ?? register(tracker, raw, false);
     if (!source.sealed) {
+      if (tracker.alarms > 0) return { busy: true } as Sealed;
       source.sealing = true;
       const started = yield* Clock.currentTimeMillis;
-      const counter = activity.get(raw)!;
+      const counter = tracker;
       // This call itself isn't counted (see `counted`): wait for everything else.
       while (counter.inflight > 0) {
         if ((yield* Clock.currentTimeMillis) - started > SEAL_WAIT_MS) {
@@ -390,7 +443,7 @@ export const seal = (raw: cf.DurableObjectStorage, sockets: () => ReadonlyArray<
     }
     return {
       alarm: (yield* Effect.promise(() => raw.get<number | null>(`${MOVE_PREFIX}alarm`))) ?? null,
-    };
+    } as Sealed;
   });
 
 /** What `seal` closes: an accepted WebSocket. */
@@ -574,7 +627,7 @@ export interface SourceCalls {
   readonly begin: () => Effect.Effect<number, unknown>;
   readonly snapshot: (after: SnapshotCursor) => Effect.Effect<SnapshotPage, unknown>;
   readonly changes: (after: number) => Effect.Effect<ChangesPage, unknown>;
-  readonly seal: () => Effect.Effect<{ readonly alarm: number | null }, unknown>;
+  readonly seal: () => Effect.Effect<Sealed, unknown>;
   readonly sql: (at: SqlCursor | null) => Effect.Effect<SqlPage, unknown>;
   readonly finish: () => Effect.Effect<void, unknown>;
 }
@@ -635,6 +688,9 @@ export const copyFor = (raw: cf.DurableObjectStorage, source: SourceCalls, budge
  * tables, and own the data. Run with the target's own calls held, so none is
  * served between the source's last write and the target's first. Safe to
  * repeat: a seal answers the same, and pages are written over.
+ *
+ * Answers `"busy"` when the source is running an alarm: nothing is sealed,
+ * the source keeps serving, and the caller takes over later.
  */
 export const takeOver = (raw: cf.DurableObjectStorage, source: SourceCalls) =>
   Effect.gen(function* () {
@@ -642,8 +698,9 @@ export const takeOver = (raw: cf.DurableObjectStorage, source: SourceCalls) =>
     if (state === undefined || state.phase === "owned") return;
     if (state.phase === "copy") return yield* Effect.die(new Error("take over before the copy"));
     if (state.phase === "catchup") {
-      const { alarm } = yield* source.seal();
-      state = { phase: "seal", through: state.through, sql: null, alarm };
+      const sealed = yield* source.seal();
+      if ("busy" in sealed) return "busy" as const;
+      state = { phase: "seal", through: state.through, sql: null, alarm: sealed.alarm };
       yield* setState(raw, state);
     }
     // Sealed: nothing changes on the source any more.

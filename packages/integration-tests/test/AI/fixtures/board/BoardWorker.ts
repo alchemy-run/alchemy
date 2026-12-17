@@ -66,15 +66,16 @@ const Resettable = Layer.effect(
 ).pipe(Layer.provide(TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive)))));
 
 /** Each Triage session in a Durable Object of this Worker, with the board its prose mentions. */
-const TriageSessions = AICloudflare.ProcessSessions(Resettable);
+const TriageSessions = AICloudflare.DurableObjectSessions(Resettable);
 
 const Live = BoardLive.pipe(Layer.provideMerge(TriageSessions));
 
 /**
  * Stands in for a webhook: `POST /report/<issue>` and `POST /comment/<issue>`
  * become commands on the board, `POST /issue/<issue>` reads it,
- * `POST /session/<issue>` reads where the issue's session stands and its transcript, and
- * `POST /ask/<issue>` sends its session a message and waits for the answer.
+ * `POST /session/<issue>` reads where the issue's session stands and its transcript,
+ * `POST /ask/<issue>` sends its session a message and waits for the answer, and
+ * `POST /forget/<issue>` deletes its session.
  */
 export default class BoardWorker extends Cloudflare.Worker<BoardWorker>()(
   "BoardWorker",
@@ -144,6 +145,8 @@ export default class BoardWorker extends Cloudflare.Worker<BoardWorker>()(
               return { status, queued, items: page.items };
             }),
           ),
+          // Delete the issue's session, from outside its object.
+          Match.when("forget", () => Effect.as(triage.delete(issueId), { ok: true as const })),
           Match.orElse(() => Effect.succeed(undefined)),
         );
         return answer === undefined

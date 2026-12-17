@@ -18,7 +18,13 @@ import * as Redacted from "effect/Redacted";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import { Activity } from "effect/workflow";
-import { latencyAggregates, latencyViews } from "./latency-model.ts";
+import {
+  latencyAggregates,
+  latencyProjections,
+  latencyStreams,
+  latencyViews,
+  LoggedWriterLive,
+} from "./latency-model.ts";
 
 export class Incremented extends Domain.Event("Incremented", { by: Schema.Int }) {}
 export class TooBig extends Domain.Rejection("TooBig", { max: Schema.Int }) {}
@@ -392,9 +398,12 @@ export const HOLD_WINDOW = "4 seconds";
 /**
  * How long every platform's front keeps command receipts: short, so the
  * retention case sees one expire. Long enough that nothing else in the
- * suite sends a command again after it.
+ * suite sends a command again after it: a saga step that a killed runner
+ * left unfinished runs again, and sends its commands again, only once
+ * Effect Cluster gives the runner's shards to another, after its shard
+ * locks expire (`shardLockExpiration`, 35 seconds).
  */
-export const RECEIPT_RETENTION = "30 seconds";
+export const RECEIPT_RETENTION = "60 seconds";
 /** The command id a hold's expiry is scheduled under. */
 export const EXPIRY = "expire";
 
@@ -566,8 +575,8 @@ export class Conformance extends Domain.Model("Conformance", {
   aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
   decisions: [Giving],
   views: [CounterTotal, CounterTimes, HiddenTotal, TicketedTotal, MemoText, ...latencyViews],
-  projections: [TotalWriter, TallyWriter, BacklogWriter],
-  streams: [Recorded, Tallies, Drained],
+  projections: [TotalWriter, TallyWriter, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
@@ -590,8 +599,8 @@ export class ConformanceV1 extends Domain.Model("Conformance", {
     CounterReplay,
     ...latencyViews,
   ],
-  projections: [TotalWriter, TallyWriterV1, BacklogWriter],
-  streams: [Recorded, Tallies, Drained],
+  projections: [TotalWriter, TallyWriterV1, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
@@ -622,6 +631,7 @@ const handlers = Layer.mergeAll(
   TotalWriterLive,
   BacklogWriterLive,
   MemoForwardLive,
+  LoggedWriterLive,
 );
 
 /**

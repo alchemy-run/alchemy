@@ -101,6 +101,8 @@ export const SecretsStoreLive = Layer.effect(
     return SecretsStore.of(
       Effect.sync(() => {
         let used = false;
+        // Whether a secret is bound, so the secret service is needed.
+        let secretBound = false;
         // The store the local secret service reads, reached through the
         // storage owner (see `SharedStorage`). Routed while binding hooks
         // run, since `defer` is too late to subscribe to the registry proxy.
@@ -112,6 +114,7 @@ export const SecretsStoreLive = Layer.effect(
               SharedStorage.route({ name: SERVICE_SECRETS_STORE }).pipe(
                 Effect.map((service) => {
                   used = true;
+                  secretBound = true;
                   storeService = service;
                   return {
                     name: SERVICE_SECRETS_STORE_SECRET,
@@ -133,10 +136,10 @@ export const SecretsStoreLive = Layer.effect(
               ),
           },
           defer: Effect.gen(function* () {
-            // A candidate storage owner hosts the store even unbound, so it
-            // can serve other runtimes' secrets (see `SharedStorage`).
-            const hosting = yield* SharedStorage.hosting;
-            if (!used && !hosting) return {};
+            // The storage host serves every runtime's stores (see
+            // `SharedStorage`); the secret service stays with the binding.
+            const hostsStore = yield* SharedStorage.hosts(used);
+            if (!hostsStore && !secretBound) return {};
             const storageService = yield* makeStorageService;
             const storeSimulator: WorkerdConfig.Service = {
               name: SERVICE_SECRETS_STORE,
@@ -193,7 +196,12 @@ export const SecretsStoreLive = Layer.effect(
                 ],
               },
             };
-            return { services: [storageService, storeSimulator, secretService] };
+            return {
+              services: [
+                ...(hostsStore ? [storageService, storeSimulator] : []),
+                ...(secretBound ? [secretService] : []),
+              ],
+            };
           }),
         };
       }),

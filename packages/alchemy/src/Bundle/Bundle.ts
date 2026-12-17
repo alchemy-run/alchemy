@@ -175,6 +175,14 @@ const ALCHEMY_DEFINE: Record<string, string> = {
 };
 
 /**
+ * `globalThis.__ALCHEMY_GATEWAY__` says whether the bundle is a sandbox
+ * gateway's. It is folded to `false` in every bundle but a gateway's, whose
+ * build sets it to `true` (`Gateway.programPlugin`), so the half of a
+ * binding that runs only in a gateway ships only there.
+ */
+const GATEWAY_DEFINE = "globalThis.__ALCHEMY_GATEWAY__";
+
+/**
  * Default rolldown `moduleTypes` applied to every bundle, mirroring the
  * `Text` module rules Wrangler applies to Workers (and alchemy's own
  * {@link defaultModuleRules} for prebuilt bundles): importing a `.sql`,
@@ -210,6 +218,7 @@ const withAlchemyDefine = (inputOptions: rolldown.InputOptions): rolldown.InputO
   transform: {
     ...inputOptions.transform,
     define: {
+      [GATEWAY_DEFINE]: "false",
       ...inputOptions.transform?.define,
       ...ALCHEMY_DEFINE,
     },
@@ -463,6 +472,26 @@ const frameworkSourceGlobs = (() => {
   return [`${repoRoot}/packages/*/src/**`, `${repoRoot}/submodules/**`];
 })();
 
+/**
+ * Rolldown watches only the files its own loader reads: a module whose
+ * contents a plugin's `load` hook returned (a `.sql` or `.graphql` loader)
+ * would never trigger a rebuild when edited. Watch every module's file,
+ * whoever loaded it, as Rollup does. The watcher's `exclude` still applies,
+ * so dependencies and the framework's sources stay unwatched.
+ */
+const watchLoadedFiles: rolldown.Plugin = {
+  name: "alchemy:watch-loaded-files",
+  transform: {
+    filter: { id: { exclude: [/^\0/, /[\\/]node_modules[\\/]/] } },
+    handler(_code, id) {
+      // `./schema.sql?raw` is the file `./schema.sql`.
+      const file = id.replace(/\?.*$/s, "");
+      if (pathe.isAbsolute(file)) this.addWatchFile(file);
+      return null;
+    },
+  },
+};
+
 const watchResolved =
   (inputOptions: rolldown.InputOptions, extra: BundleExtraOptions | undefined) =>
   (outputOptions: rolldown.OutputOptions): Stream.Stream<BundleWatchEvent> =>
@@ -481,6 +510,7 @@ const watchResolved =
           plugins: [
             inputOptions.plugins,
             await builtInPlugins(extra),
+            watchLoadedFiles,
             // The watcher event listener does not receive the bundle output, so we grab it using a plugin.
             {
               name: "alchemy:watch-bundle",

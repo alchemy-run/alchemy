@@ -30,6 +30,7 @@ import {
   updateRole,
   type KindCluster,
 } from "./fixtures/kind.ts";
+import { slowApiServer } from "./fixtures/slow-apiserver.ts";
 import { expectFound } from "./lookup.ts";
 
 const testOptions = {
@@ -108,20 +109,20 @@ test.provider(
         )
         .pipe(Effect.forkChild);
 
-      // The first attempt hangs; the 10s attempt deadline aborts it and the
+      // The first apply hangs; the 60s write deadline aborts it and the
       // retry opens a second connection.
       const seen = yield* Ref.get(arrivals).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("1 second"),
           until: (all) => all.length >= 2,
-          times: 40,
+          times: 90,
         }),
       );
       expect(seen.length).toBeGreaterThanOrEqual(2);
       const gap = seen[1]! - seen[0]!;
-      // 10s attempt deadline + 5s retry spacing.
-      expect(gap).toBeGreaterThan(8_000);
-      expect(gap).toBeLessThan(22_000);
+      // 60s write deadline + 5s retry spacing.
+      expect(gap).toBeGreaterThan(58_000);
+      expect(gap).toBeLessThan(75_000);
 
       // Interrupting the stalled deploy returns promptly instead of waiting
       // out the attempt.
@@ -143,7 +144,7 @@ test.provider(
 
       yield* stack.destroy();
     }).pipe(Effect.scoped),
-  { tags: [...tags, "local"], timeout: 90_000 },
+  { tags: [...tags, "local"], timeout: 150_000 },
 );
 
 test.provider(
@@ -190,6 +191,34 @@ test.provider(
       expect(elapsed).toBeGreaterThan(8_000);
       expect(elapsed).toBeLessThan(25_000);
       expect(yield* fs.exists(marker)).toBe(true);
+
+      yield* stack.destroy();
+    }).pipe(Effect.scoped),
+  { tags: [...tags, "local"], timeout: 90_000 },
+);
+
+test.provider(
+  "an apply the API server takes longer than 10s to accept succeeds on its first attempt",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      // Server-side apply of a CRD with a multi-megabyte schema (Argo
+      // Workflows' `workflows.argoproj.io`) takes the API server well over
+      // 10s to validate before it answers.
+      const { endpoint, applies } = yield* slowApiServer("15 seconds");
+      const cluster: Connection = {
+        endpoint,
+        insecureSkipTlsVerify: true,
+        auth: { kind: "token", token: "unused" },
+      };
+      const applied = yield* stack.deploy(
+        Kubernetes.Manifest("SlowApply", {
+          cluster,
+          manifest: configMap("slow-apply", { key: "value" }),
+        }),
+      );
+      expect(applied.uid).toBe("slow-apply-uid");
+      expect(yield* applies).toBe(1);
 
       yield* stack.destroy();
     }).pipe(Effect.scoped),

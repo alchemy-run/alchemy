@@ -1,7 +1,7 @@
 import { HttpServer, type HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import { serveRpc } from "alchemy/Rpc";
-import type { ProcessContext } from "alchemy/Runtime/Process";
+import type { ProcessContext } from "alchemy/Runtime/ServerHost";
 import { packEnvValueKeepRedacted, unpackEnvValue } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

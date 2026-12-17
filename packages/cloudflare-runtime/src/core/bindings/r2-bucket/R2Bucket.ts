@@ -164,9 +164,11 @@ export const R2BucketLive = Layer.effect(
               ),
           },
           defer: Effect.gen(function* () {
-            // A candidate storage owner hosts the simulator even unbound, so
-            // it can serve other runtimes' buckets (see `SharedStorage`).
-            if (!used && !(yield* SharedStorage.hosting)) return {};
+            // The storage host serves every runtime's buckets (see
+            // `SharedStorage`); the S3 endpoint stays with the bucket's
+            // binding, on routed buckets.
+            const hostsSimulator = yield* SharedStorage.hosts(used);
+            if (!hostsSimulator && s3Buckets.size === 0) return {};
             if (s3Conflicts.size > 0) {
               return yield* ConfigError.make({
                 subtag: "R2Bucket",
@@ -175,6 +177,8 @@ export const R2BucketLive = Layer.effect(
                 detail: { buckets: [...s3Conflicts] },
               });
             }
+            const middlewares = s3Buckets.size > 0 ? [yield* makeS3Middleware(s3Buckets)] : [];
+            if (!hostsSimulator) return { middlewares };
             const storageService = yield* makeStorageService;
             const r2Service: WorkerdConfig.Service = {
               name: SERVICE_R2,
@@ -205,10 +209,7 @@ export const R2BucketLive = Layer.effect(
                 ],
               },
             };
-            return {
-              services: [storageService, r2Service],
-              middlewares: s3Buckets.size > 0 ? [yield* makeS3Middleware(s3Buckets)] : [],
-            };
+            return { services: [storageService, r2Service], middlewares };
           }),
         };
       }),

@@ -6,11 +6,15 @@ import { StateStoreError } from "./State.ts";
  * version of alchemy can refuse a store written in a format it doesn't know.
  *
  * - 1: records may hold secrets sealed by a `StateEncryption`.
+ * - 2: resource records hold `refs`: where their props and binding data came
+ *   from other resources. A version from before it rewrites a record without
+ *   them, and `drift --repair` would then recreate that resource from the ids
+ *   of resources that no longer exist.
  *
  * Bump it whenever stored records change in a way an older version would
- * misread, and every version since format 1 refuses the store.
+ * misread, and every version since format 1 then refuses the store.
  */
-export const STATE_STORE_FORMAT = 1;
+export const STATE_STORE_FORMAT = 2;
 
 /** The file a file- or object-based store keeps its format record in. */
 export const STORE_FORMAT_FILE = "__alchemy_store__.json";

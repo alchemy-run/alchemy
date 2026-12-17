@@ -4,16 +4,13 @@ import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
@@ -36,8 +33,12 @@ import {
 } from "../Host.ts";
 import {
   alchemyRuntimeEnv,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  hasStaleBoundNetwork,
   isManagedServiceAccount,
   mergeContainerEnv,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -253,6 +254,14 @@ export type JobProps = PlatformProps & {
    * VPC Access configuration for the task.
    */
   vpcAccess?: JobVpcAccess;
+  /**
+   * Volumes to make available to containers (for example Cloud SQL instances,
+   * secrets, `emptyDir`, GCS, or NFS). Names match
+   * `containers[*].volumeMounts[*].name`. Changing them updates the job in
+   * place; `[]` removes every volume.
+   * @default the job's existing volumes are left unmanaged
+   */
+  volumes?: cloudrun.GoogleCloudRunV2VolumeList;
 };
 
 export type Job = Resource<
@@ -279,14 +288,8 @@ export type Job = Resource<
     reconciling: boolean;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
-    /** Number of executions created for this job. */
-    executionCount: number | undefined;
     /** Terminal condition state (`CONDITION_SUCCEEDED`, …). */
     terminalConditionState: string | undefined;
-    /** Latest created execution name, if any. */
-    latestCreatedExecutionName: string | undefined;
     /** Image of the first container. */
     image: string | undefined;
     /** Retries per task. */
@@ -383,6 +386,37 @@ export type JobShape =
  *     {
  *       image: "us-docker.pkg.dev/cloudrun/container/job:latest",
  *       env: [{ name: "STAGE", value: "prod" }],
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * ### Mounting volumes
+ * Declare volumes on the job and mount them by name in a container. Leaving
+ * `volumes` out keeps whatever volumes the job already has; `volumes: []`
+ * removes them.
+ *
+ * **Example:** In-memory scratch space
+ * ```typescript
+ * const job = yield* GCP.Run.Job("Migrate", {
+ *   volumes: [{ name: "scratch", emptyDir: { medium: "MEMORY", sizeLimit: "128Mi" } }],
+ *   containers: [
+ *     {
+ *       image: "us-docker.pkg.dev/cloudrun/container/job:latest",
+ *       volumeMounts: [{ name: "scratch", mountPath: "/scratch" }],
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * **Example:** Cloud SQL socket
+ * ```typescript
+ * const job = yield* GCP.Run.Job("Migrate", {
+ *   volumes: [{ name: "cloudsql", cloudSqlInstance: { instances: [db.connectionName] } }],
+ *   containers: [
+ *     {
+ *       image,
+ *       volumeMounts: [{ name: "cloudsql", mountPath: "/cloudsql" }],
  *     },
  *   ],
  * });
@@ -563,10 +597,7 @@ const toAttrs = (
     generation: job.generation,
     reconciling: job.reconciling === true,
     createTime: job.createTime,
-    updateTime: job.updateTime,
-    executionCount: job.executionCount,
     terminalConditionState: job.terminalCondition?.state,
-    latestCreatedExecutionName: job.latestCreatedExecution?.name,
     image: container?.image,
     maxRetries: task?.maxRetries,
     timeout: task?.timeout,
@@ -655,6 +686,23 @@ const comparableEnv = (env: cloudrun.GoogleCloudRunV2EnvVarList | undefined) =>
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
 
+const comparableVolumeMounts = (
+  mounts:
+    | readonly {
+        name?: string | undefined;
+        mountPath?: string | undefined;
+        subPath?: string | undefined;
+      }[]
+    | undefined,
+) =>
+  [...(mounts ?? [])]
+    .map((mount) => ({
+      name: mount.name ?? "",
+      mountPath: mount.mountPath ?? "",
+      subPath: mount.subPath ?? "",
+    }))
+    .sort((left, right) => left.mountPath.localeCompare(right.mountPath));
+
 const comparableContainers = (containers: JobContainer[] | undefined) =>
   (containers ?? []).map((container) => ({
     name: container.name ?? "",
@@ -664,6 +712,10 @@ const comparableContainers = (containers: JobContainer[] | undefined) =>
     env: comparableEnv(toApiContainers([container])[0]?.env),
     workingDir: container.workingDir ?? "",
     limits: container.resources?.limits ? tagRecord(container.resources.limits) : {},
+    volumeMounts:
+      container.volumeMounts !== undefined
+        ? comparableVolumeMounts(container.volumeMounts)
+        : undefined,
   }));
 
 const comparableObservedContainers = (
@@ -680,6 +732,10 @@ const comparableObservedContainers = (
       env: comparableEnv(container.env),
       workingDir: container.workingDir ?? "",
       limits: user?.resources?.limits ? tagRecord(container.resources?.limits) : {},
+      volumeMounts:
+        user?.volumeMounts !== undefined
+          ? comparableVolumeMounts(container.volumeMounts)
+          : undefined,
     };
   });
 
@@ -702,12 +758,19 @@ const desiredTemplate = (
       executionEnvironment: news.executionEnvironment ?? task?.executionEnvironment,
       encryptionKey: news.encryptionKey ?? task?.encryptionKey,
       vpcAccess: news.vpcAccess ?? task?.vpcAccess,
-      volumes: task?.volumes,
+      volumes: news.volumes ?? task?.volumes,
       gpuZonalRedundancyDisabled: task?.gpuZonalRedundancyDisabled,
       nodeSelector: task?.nodeSelector,
     },
   };
 };
+
+const withoutVpcAccess = (
+  template: cloudrun.GoogleCloudRunV2ExecutionTemplate,
+): cloudrun.GoogleCloudRunV2ExecutionTemplate => ({
+  ...template,
+  template: { ...template.template, vpcAccess: undefined },
+});
 
 /** Waits on a Cloud Run long-running operation (revisions roll out in minutes). */
 const waitForOperation = (
@@ -802,7 +865,8 @@ const makeJobProvider = () =>
   Job.Provider.of({
     stables: ["name", "jobId", "project", "location", "uid", "createTime"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
+    diff: Effect.fn(function* ({ news: desired, olds, output }) {
+      const news = stripExportEffects(desired);
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
 
@@ -968,13 +1032,41 @@ const makeJobProvider = () =>
         grants: secretEnv.grants,
       });
       const serviceAccount = identity.serviceAccount;
-      const effectiveNews: JobProps = { ...news, containers, serviceAccount };
-
       let current = yield* getByName(name);
       if (current?.deleteTime !== undefined) {
         yield* waitUntilGone(name);
         current = undefined;
       }
+
+      // Volumes the bindings mount (`Mount*`, `GCP.SQL.Connect`) join the
+      // declared ones. Left undeclared, the job's other volumes stay as
+      // they are.
+      const observedTask = current?.template?.template;
+      const mounted = clearStaleBoundVolumes(
+        mountBoundVolumes(
+          {
+            volumes: news.volumes ?? observedTask?.volumes,
+            containers: containers as cloudrun.GoogleCloudRunV2Container[] | undefined,
+          },
+          hostBindings,
+        ),
+        observedTask,
+      );
+      const connected = yield* connectBoundVolumes(
+        { vpcAccess: news.vpcAccess, executionEnvironment: news.executionEnvironment },
+        hostBindings,
+      );
+      // Egress a removed NFS mount added goes by sending the template
+      // without `vpcAccess` (Cloud Run rejects an empty one).
+      const staleNetwork = hasStaleBoundNetwork(connected, observedTask);
+      const effectiveNews: JobProps = {
+        ...news,
+        containers: mounted.containers as JobContainer[] | undefined,
+        volumes: mounted.volumes,
+        vpcAccess: connected.vpcAccess,
+        executionEnvironment: connected.executionEnvironment,
+        serviceAccount,
+      };
 
       if (current === undefined) {
         const created = yield* cloudrun
@@ -1038,14 +1130,19 @@ const makeJobProvider = () =>
       const serviceAccountChanged =
         (current.template?.template?.serviceAccount ?? "") !== serviceAccount;
       const executionEnvironmentChanged =
-        news.executionEnvironment !== undefined &&
-        (current.template?.template?.executionEnvironment ?? "") !== news.executionEnvironment;
+        effectiveNews.executionEnvironment !== undefined &&
+        (current.template?.template?.executionEnvironment ?? "") !==
+          effectiveNews.executionEnvironment;
       const encryptionKeyChanged =
         news.encryptionKey !== undefined &&
         (current.template?.template?.encryptionKey ?? "") !== news.encryptionKey;
       const vpcChanged =
-        news.vpcAccess !== undefined &&
-        stable(news.vpcAccess) !== stable(current.template?.template?.vpcAccess);
+        staleNetwork ||
+        (effectiveNews.vpcAccess !== undefined &&
+          stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess));
+      const volumesChanged =
+        effectiveNews.volumes !== undefined &&
+        stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);
       const launchStageChanged =
         news.launchStage !== undefined && (current.launchStage ?? "GA") !== news.launchStage;
       const binaryAuthorizationChanged =
@@ -1071,6 +1168,7 @@ const makeJobProvider = () =>
         executionEnvironmentChanged ||
         encryptionKeyChanged ||
         vpcChanged ||
+        volumesChanged ||
         launchStageChanged ||
         binaryAuthorizationChanged ||
         executionLabelsChanged ||
@@ -1081,7 +1179,9 @@ const makeJobProvider = () =>
           annotations: news.annotations !== undefined ? desiredAnnotations : current.annotations,
           launchStage: news.launchStage ?? current.launchStage,
           binaryAuthorization: news.binaryAuthorization ?? current.binaryAuthorization,
-          template: desiredTemplate(effectiveNews, current),
+          template: staleNetwork
+            ? withoutVpcAccess(desiredTemplate(effectiveNews, current))
+            : desiredTemplate(effectiveNews, current),
           name,
         });
         yield* waitForOperation(operation);

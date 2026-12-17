@@ -28,7 +28,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { Activity, Workflow, WorkflowEngine } from "effect/workflow";
 import * as AWSBindings from "../AWSBindings.ts";
-import { DurableStep } from "./Durable.ts";
+import { DurableStep, type DurableOperations } from "./Durable.ts";
 import {
   DurableFunction,
   type DurableFunctionImpl,
@@ -335,7 +335,9 @@ const makeWorkflowRunner = <ROut, E, RIn>(
         if (!registration) {
           return yield* Effect.die(new Error(`Workflow ${invocation.workflow} is not hosted here`));
         }
-        const durable = yield* DurableStep;
+        // Activities run concurrently, so each operation is identified by its
+        // name: the order they start in can differ on replay.
+        const durable = yield* (yield* DurableStep).byName;
         const runContext = yield* Effect.context<never>();
         const { workflow, execute } = registration;
         const payload = yield* Schema.decodeEffect(payloadCodec(workflow))(invocation.payload).pipe(
@@ -391,7 +393,7 @@ interface Registration {
 class CurrentRun extends Context.Service<
   CurrentRun,
   {
-    readonly durable: DurableStep["Service"];
+    readonly durable: DurableOperations;
     readonly context: Context.Context<never>;
     readonly clocks: Map<string, Duration.Duration>;
     readonly instance: WorkflowEngine.WorkflowInstance["Service"];

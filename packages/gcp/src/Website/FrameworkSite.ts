@@ -3,6 +3,7 @@ import type { MemoOptions } from "alchemy/Command/Memo";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
+import { isResource } from "alchemy/Resource";
 import type { ExtraFile } from "alchemy/Util/extraFiles";
 import { initialCwd } from "alchemy/Util/Node";
 import {
@@ -19,8 +20,10 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import {
   Service,
+  type ContainerSpec,
   type ResourceRequirements,
   type RevisionScaling,
+  type RevisionTemplate,
   type ServiceProps,
 } from "../Run/Service.ts";
 
@@ -37,54 +40,89 @@ export type WebsiteEnvValue =
   | Output.Output<string | undefined>;
 
 /**
- * Cloud Run knobs shared by every GCP website composite (framework sites
- * and `StaticSite`).
+ * Cloud Run service props shared by every GCP website composite (framework
+ * sites and `StaticSite`).
+ *
+ * Extends `GCP.Run.ServiceProps` (omitting keys managed by the website build
+ * and serve entry — `isExternal`, `main`, `handler`, `runtime`, `port`,
+ * `build`, `extraFiles` — plus `env` and `scaling`, which websites type
+ * separately) and keeps website-level shorthands (`public`, `scaling`,
+ * `resources`, `timeout`, `maxInstanceRequestConcurrency`, `serviceAccount`,
+ * `tags`).
  */
-export interface WebsiteServiceProps {
+export interface WebsiteServiceProps extends Omit<
+  ServiceProps,
+  | "isExternal"
+  | "main"
+  | "handler"
+  | "runtime"
+  | "port"
+  | "build"
+  | "extraFiles"
+  | "env"
+  | "scaling"
+> {
   /**
    * Allow unauthenticated requests. `true` disables Cloud Run's invoker IAM
-   * check so anyone can load the site; `false` requires a Google-signed
-   * identity token on every request.
+   * check (`invokerIamDisabled: true`) so anyone can load the site; `false`
+   * requires a Google-signed identity token on every request. Overridden by
+   * an explicit `invokerIamDisabled`.
    * @default true
    */
   public?: boolean;
   /**
-   * Ingress (`INGRESS_TRAFFIC_ALL`, `INGRESS_TRAFFIC_INTERNAL_ONLY`,
-   * `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`).
-   * @default "INGRESS_TRAFFIC_ALL"
-   */
-  ingress?: ServiceProps["ingress"];
-  /**
-   * Revision scaling. Set `minInstanceCount: 1` to avoid cold starts.
+   * Revision scaling shorthand for `template.scaling`. Set
+   * `minInstanceCount: 1` to avoid cold starts. Merged beneath
+   * `template.scaling` when both are set.
    */
   scaling?: RevisionScaling;
   /**
-   * CPU / memory for the server container, e.g.
-   * `{ limits: { cpu: "1", memory: "1Gi" } }`.
+   * CPU / memory shorthand for the server container
+   * (`template.containers[0].resources`), e.g.
+   * `{ limits: { cpu: "1", memory: "1Gi" } }`. Merged beneath
+   * `template.containers[0].resources` when both are set.
    * @default Cloud Run's default (1 vCPU, 512Mi)
    */
   resources?: ResourceRequirements;
   /**
-   * Request timeout (e.g. `"60s"`).
+   * Request timeout shorthand for `template.timeout` (e.g. `"60s"`).
+   * Overridden by `template.timeout` when both are set.
    * @default "300s"
    */
   timeout?: string;
   /**
-   * Max concurrent requests per instance.
+   * Max concurrent requests per instance shorthand for
+   * `template.maxInstanceRequestConcurrency`. Overridden by
+   * `template.maxInstanceRequestConcurrency` when both are set.
    * @default 80
    */
   maxInstanceRequestConcurrency?: number;
   /**
-   * Runtime service account email. When omitted, Alchemy mints a
-   * dedicated service account with no roles (deleted on destroy).
+   * Runtime service account email shorthand for `template.serviceAccount`.
+   * When omitted, Alchemy mints a dedicated service account with no roles
+   * (deleted on destroy). Overridden by `template.serviceAccount` when both
+   * are set.
    */
   serviceAccount?: string;
   /**
-   * User labels applied to the Cloud Run service. Alchemy ownership labels
-   * are merged in automatically.
+   * User labels applied to the Cloud Run service (alias for `labels`).
+   * Merged beneath `labels` when both are set; Alchemy ownership labels are
+   * merged in automatically.
    */
   tags?: Record<string, string>;
 }
+
+type WebsiteServiceShorthands =
+  | "public"
+  | "scaling"
+  | "resources"
+  | "timeout"
+  | "maxInstanceRequestConcurrency"
+  | "serviceAccount"
+  | "tags";
+
+type ForwardedServiceProps = Omit<WebsiteServiceProps, WebsiteServiceShorthands>;
+type Complete<T> = Record<keyof T, unknown> & T;
 
 /**
  * Props shared by every GCP framework website composite.
@@ -188,6 +226,68 @@ export const websiteEnv = (
   );
 };
 
+const mergeLabels = (
+  tags: Record<string, string> | undefined,
+  labels: Record<string, string> | undefined,
+): Record<string, string> | undefined => {
+  if (tags === undefined) return labels;
+  if (labels === undefined) return tags;
+  return { ...tags, ...labels };
+};
+
+const mergeResources = (
+  shorthand: ResourceRequirements,
+  explicit: ResourceRequirements | undefined,
+): ResourceRequirements => {
+  if (explicit === undefined) return shorthand;
+  return {
+    ...shorthand,
+    ...explicit,
+    limits:
+      shorthand.limits !== undefined || explicit.limits !== undefined
+        ? { ...shorthand.limits, ...explicit.limits }
+        : undefined,
+  };
+};
+
+const mergeContainers = (
+  containers: RevisionTemplate["containers"],
+  resources: ResourceRequirements | undefined,
+): RevisionTemplate["containers"] => {
+  if (resources === undefined) return containers;
+  if (containers === undefined || containers.length === 0) {
+    return [{ resources }];
+  }
+  const [first, ...rest] = containers;
+  if (first === undefined || isResource(first)) {
+    return [{ resources }, ...containers];
+  }
+  const main: ContainerSpec = {
+    ...first,
+    resources: mergeResources(resources, first.resources),
+  };
+  return [main, ...rest];
+};
+
+const mergeTemplate = (props: WebsiteServiceProps): RevisionTemplate => {
+  const base = props.template;
+  const scaling =
+    props.scaling === undefined
+      ? base?.scaling
+      : base?.scaling === undefined
+        ? props.scaling
+        : { ...props.scaling, ...base.scaling };
+  return {
+    ...base,
+    timeout: base?.timeout ?? props.timeout,
+    maxInstanceRequestConcurrency:
+      base?.maxInstanceRequestConcurrency ?? props.maxInstanceRequestConcurrency,
+    scaling,
+    serviceAccount: base?.serviceAccount ?? props.serviceAccount,
+    containers: mergeContainers(base?.containers, props.resources),
+  };
+};
+
 /**
  * Cloud Run service props for a website whose image is the unbundled Node
  * program `main` plus `extraFiles`.
@@ -201,30 +301,40 @@ export const websiteServiceProps = (
     extraFiles: ReadonlyArray<ExtraFile>;
     install?: string[] | undefined;
   },
-): ServiceProps => ({
-  main: program.main,
-  // The Node serve entry is a complete program, not an Effect-native one.
-  isExternal: true,
-  extraFiles: program.extraFiles,
-  port: WEBSITE_PORT,
-  // A `Redacted` value stays `Redacted`, so the service keeps it in Secret
-  // Manager instead of its revision's plain env.
-  env: props.env,
-  labels: props.tags,
-  ingress: props.ingress,
-  invokerIamDisabled: props.public ?? true,
-  template: {
-    timeout: props.timeout,
-    maxInstanceRequestConcurrency: props.maxInstanceRequestConcurrency,
-    scaling: props.scaling,
-    serviceAccount: props.serviceAccount,
-    containers: props.resources !== undefined ? [{ resources: props.resources }] : undefined,
-  },
-  build:
-    program.install !== undefined && program.install.length > 0
-      ? { install: program.install }
-      : undefined,
-});
+): ServiceProps => {
+  const forwarded = {
+    serviceId: props.serviceId,
+    location: props.location,
+    labels: mergeLabels(props.tags, props.labels),
+    annotations: props.annotations,
+    description: props.description,
+    ingress: props.ingress,
+    invokerIamDisabled: props.invokerIamDisabled ?? props.public ?? true,
+    defaultUriDisabled: props.defaultUriDisabled,
+    iapEnabled: props.iapEnabled,
+    customAudiences: props.customAudiences,
+    traffic: props.traffic,
+    template: mergeTemplate(props),
+    startupProbe: props.startupProbe,
+    livenessProbe: props.livenessProbe,
+  } satisfies Complete<ForwardedServiceProps>;
+
+  return {
+    ...forwarded,
+    main: program.main,
+    // The Node serve entry is a complete program, not an Effect-native one.
+    isExternal: true,
+    extraFiles: program.extraFiles,
+    port: WEBSITE_PORT,
+    // A `Redacted` value stays `Redacted`, so the service keeps it in Secret
+    // Manager instead of its revision's plain env.
+    env: props.env,
+    build:
+      program.install !== undefined && program.install.length > 0
+        ? { install: program.install }
+        : undefined,
+  };
+};
 
 const runFrameworkSite = Effect.fn("GCP.Website.FrameworkSite")(function* (
   _id: string,

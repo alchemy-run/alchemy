@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { isKnownError, PlanetscaleConflict, waitForBranchReady } from "../Util.ts";
+import type { PostgresBouncer } from "./PostgresBouncer.ts";
 import type { PostgresBranch } from "./PostgresBranch.ts";
 import type { PostgresDatabase } from "./PostgresDatabase.ts";
 import type { PostgresOrigin } from "./PostgresOrigin.ts";
@@ -96,6 +97,15 @@ export interface PostgresRoleProps {
    * @default "postgres"
    */
   successor?: string | PostgresRole;
+
+  /**
+   * Dedicated {@link PostgresBouncer} — string name or resource — that
+   * `pooledOrigin` and `connectionUrlPooled` connect through. PlanetScale
+   * picks the bouncer from the username, so this appends `|<bouncer>` to it
+   * and changes nothing on the role itself. Without it, pooled connections
+   * use the branch's local PgBouncer.
+   */
+  bouncer?: string | PostgresBouncer;
 }
 
 /**
@@ -120,7 +130,10 @@ export interface PostgresRoleAttributes {
   databaseName: string;
   /** Parsed direct (port 5432) connection components ready to feed into Cloudflare Hyperdrive. */
   origin: PostgresOrigin;
-  /** Parsed pooled (PSBouncer, port 6432) connection components, e.g. for a Hyperdrive `dev` origin. */
+  /**
+   * Parsed pooled (PgBouncer, port 6432) connection components, e.g. for a
+   * Hyperdrive `dev` origin. Goes through `bouncer` when one is set.
+   */
   pooledOrigin: PostgresOrigin;
   /**
    * Private connection host or DNS zone for this branch, supplied by
@@ -135,8 +148,10 @@ export interface PostgresRoleAttributes {
   privateConnectionServiceName: string | null;
   /** Direct connection URL for the database (Redacted). */
   connectionUrl: Redacted.Redacted<string>;
-  /** Pooled connection URL via PSBouncer (port 6432, Redacted). */
+  /** Pooled connection URL via PgBouncer (port 6432, Redacted). Goes through `bouncer` when one is set. */
   connectionUrlPooled: Redacted.Redacted<string>;
+  /** Name of the dedicated bouncer pooled connections go through, or `null` for the local PgBouncer. */
+  bouncer: string | null;
   /** Inherited roles. */
   inheritedRoles: InheritedRole[];
   /** Whether the role carries the REPLICATION attribute. */
@@ -236,6 +251,9 @@ export const PostgresRoleProvider = () =>
       if (newName !== oldName) {
         return { action: "update" } as const;
       }
+      if (resolveBouncerName(news.bouncer) !== (output?.bouncer ?? null)) {
+        return { action: "update" } as const;
+      }
 
       return undefined;
     }),
@@ -258,6 +276,7 @@ export const PostgresRoleProvider = () =>
               organization: output.organization,
               database: output.database,
               branch: token.branch.name,
+              bouncer: output.bouncer ?? null,
             }),
           ),
           Effect.catchTag("NotFound", () => Effect.undefined),
@@ -357,6 +376,7 @@ export const PostgresRoleProvider = () =>
         organization,
         database: databaseName,
         branch: branchName,
+        bouncer: resolveBouncerName(news.bouncer),
       });
     }),
 
@@ -427,6 +447,7 @@ export const PostgresRoleProvider = () =>
                                 organization,
                                 database: db.name,
                                 branch: branch.name,
+                                bouncer: null,
                               }),
                             ),
                         ),
@@ -454,6 +475,12 @@ export const PostgresRoleProvider = () =>
 type DatabaseRef = string | { name: string; organization?: string };
 type BranchRef = string | { name: string };
 type RoleRef = string | { name: string; inheritedRoles: InheritedRole[] };
+type BouncerRef = string | { name: string };
+
+const resolveBouncerName = (bouncer: string | PostgresBouncer | undefined): string | null => {
+  const ref = bouncer as unknown as BouncerRef | undefined;
+  return !ref ? null : typeof ref === "string" ? ref : ref.name;
+};
 
 const resolveDatabaseName = (database: string | PostgresDatabase): string => {
   const ref = database as unknown as DatabaseRef;
@@ -511,11 +538,14 @@ const buildAttributes = (
     organization: string;
     database: string;
     branch: string;
+    bouncer: string | null;
   },
 ): PostgresRoleAttributes => {
   const passwordValue = Redacted.value(password);
+  // A dedicated bouncer is picked by appending `|<name>` to the username.
+  const pooledUser = context.bouncer ? `${role.username}|${context.bouncer}` : role.username;
   const connectionUrl = `postgresql://${role.username}:${passwordValue}@${role.access_host_url}:5432/${role.database_name}?sslmode=verify-full`;
-  const connectionUrlPooled = `postgresql://${role.username}:${passwordValue}@${role.access_host_url}:6432/${role.database_name}?sslmode=verify-full`;
+  const connectionUrlPooled = `postgresql://${encodeURIComponent(pooledUser)}:${passwordValue}@${role.access_host_url}:6432/${role.database_name}?sslmode=verify-full`;
 
   return {
     id: role.id,
@@ -547,10 +577,11 @@ const buildAttributes = (
       host: role.access_host_url,
       port: 6432,
       database: role.database_name,
-      user: role.username,
+      user: pooledUser,
       password,
     },
     branch: context.branch,
+    bouncer: context.bouncer,
     ttl: role.ttl,
   };
 };

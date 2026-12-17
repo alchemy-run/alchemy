@@ -10,7 +10,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { PiError } from "../Errors.ts";
 import { fromPi } from "../internal/promise.ts";
-import { Storage } from "../Storage.ts";
+import { removeFromSqlite, type SqlDatabase } from "../internal/remove.ts";
+import { Storage, type InstanceStorage } from "../Storage.ts";
 
 /**
  * Keep a harness's conversations in the SQLite of the Durable Object that
@@ -54,10 +55,28 @@ export const DurableObjectStorage: Layer.Layer<Storage> = Layer.succeed(Storage,
                   }
                 ).storage.put(`alchemy:${key}`, value),
               ),
+            delete: (key: string) =>
+              Effect.promise(() =>
+                (
+                  state.value.raw as unknown as {
+                    storage: { delete(key: string): Promise<boolean> };
+                  }
+                ).storage.delete(`alchemy:${key}`),
+              ).pipe(Effect.asVoid),
           },
         }
       : {}),
-    open: (prefix: string) =>
+    ...opening(state),
+  })),
+});
+
+/** Opening the object's SQLite for Pi, and removing a conversation from the tables Pi keeps in it. */
+const opening = (
+  state: Option.Option<DurableObjectState["Service"]>,
+): Pick<InstanceStorage, "open" | "remove"> => {
+  let opened: { readonly database: SqlDatabase; readonly prefix: string } | undefined;
+  return {
+    open: (prefix) =>
       Option.isNone(state)
         ? Effect.fail(
             new PiError({
@@ -66,12 +85,24 @@ export const DurableObjectStorage: Layer.Layer<Storage> = Layer.succeed(Storage,
             }),
           )
         : fromPi(async () => {
-            const { openDurableObjectSqliteStorage } =
-              await import("@earendil-works/pi-durable/storage/sqlite/cloudflare");
-            return openDurableObjectSqliteStorage(
+            const [{ DurableObjectSqliteDatabase }, { SqliteStorage }] = await Promise.all([
+              import("@earendil-works/pi-durable/storage/sqlite/cloudflare"),
+              import("@earendil-works/pi-durable/storage/sqlite"),
+            ]);
+            // The database is kept: a removal runs on it, in line with Pi's own writes.
+            const database = new DurableObjectSqliteDatabase(
               (state.value.raw as unknown as { storage: never }).storage,
-              { prefix },
             );
+            opened = { database, prefix };
+            return SqliteStorage.open(database, { prefix });
           }),
-  })),
-});
+    remove: (conversationId) =>
+      Effect.suspend(() =>
+        opened === undefined
+          ? Effect.fail(
+              new PiError({ message: "The storage is not open: nothing is stored in it yet." }),
+            )
+          : removeFromSqlite(opened.database, opened.prefix, conversationId),
+      ),
+  };
+};

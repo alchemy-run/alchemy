@@ -199,8 +199,9 @@ export const FlociServiceProvider = () =>
       Effect.gen(function* () {
         if (taskRefOf(ctx.news) !== undefined) {
           // BYO task reference: the image (and its hot reload) belongs to
-          // the referenced `AWS.ECS.Task` resource.
-          return;
+          // the referenced `AWS.ECS.Task` resource. Park instead of returning:
+          // a watch loop that ends counts as dead and replans an update.
+          return yield* Effect.never;
         }
         const imageSource = yield* makeImageSource;
         const trigger = yield* imageSourceTrigger({

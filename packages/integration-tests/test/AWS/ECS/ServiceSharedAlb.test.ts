@@ -273,3 +273,70 @@ test.provider.skipIf(!!process.env.FAST)(
     timeout: 900_000,
   },
 );
+
+// ── ingress ordering (plan only) ────────────────────────────────────────────
+//
+// ECS registers a service only with a target group that a load balancer
+// already forwards to (#4020). Every listener rule and listener that
+// forwards to a service's target group must therefore be planned upstream
+// of the service: a path rule on an owned listener, a rule on a shared
+// listener, and a secondary owned listener whose default action forwards.
+test.provider(
+  "the service waits for every rule and listener forwarding to its target groups",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const net = yield* getDefaultVpcNetwork;
+      const base = {
+        cluster: "arn:aws:ecs:us-east-1:000000000000:cluster/ingress-order" as const,
+        image: "nginx:alpine",
+        mirror: false,
+        port: 80,
+        vpcId: net.vpcId as string,
+        subnets: [...net.subnetIds],
+      };
+      const plan = yield* stack.plan(
+        Effect.gen(function* () {
+          yield* Service("OwnedRule", {
+            ...base,
+            loadBalancer: { rules: [{ path: "/api/*" }] },
+          });
+          yield* Service("SecondaryListener", {
+            ...base,
+            loadBalancer: {
+              rules: [{ listen: "80/http", redirect: "81/http" }, { listen: "81/http" }],
+            },
+          });
+          const alb = yield* LoadBalancer("OrderAlb", {
+            type: "application",
+            scheme: "internet-facing",
+            subnets: net.subnetIds as `subnet-${string}`[],
+          });
+          const listener = yield* Listener("OrderHttp", {
+            loadBalancerArn: alb.loadBalancerArn,
+            port: 80,
+            protocol: "HTTP",
+            defaultActions: [
+              {
+                type: "fixedResponse",
+                statusCode: "404",
+                contentType: "text/plain",
+                messageBody: "no rule",
+              },
+            ],
+          });
+          yield* Service("SharedRule", {
+            ...base,
+            loadBalancer: { listener, rules: [{ path: "/api/*" }, {}] },
+          });
+        }),
+      );
+      expect(plan.resources["OwnedRule/Rule-0"]?.downstream).toContain("OwnedRule");
+      expect(plan.resources["SecondaryListener/Listener-81"]?.downstream).toContain(
+        "SecondaryListener",
+      );
+      expect(plan.resources["SharedRule/Rule-0"]?.downstream).toContain("SharedRule");
+      expect(plan.resources["SharedRule/Rule-1"]?.downstream).toContain("SharedRule");
+    }),
+  { tags: ["provider:aws", "provider:aws:ecs", "live"] },
+);

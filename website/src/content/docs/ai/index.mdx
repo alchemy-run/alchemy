@@ -8,7 +8,7 @@ import PackageManagers from "../../../components/PackageManagers.astro";
 
 `@alchemy.run/ai` models agentic processes in code. A **process** is prose that describes a piece of work, and everything it mentions is a real reference: a tool, an LLM, another process, a command of your [Domain model](/domain).
 
-Processes, tools, your business rules and your infrastructure are one declarative program that the compiler checks and Alchemy deploys. The **harness** that runs a process, [Pi](/pi) or [OpenCode](/opencode), is one Layer.
+Processes, tools, your business rules and your infrastructure are one declarative program that the compiler checks and Alchemy deploys. The **harness** that runs a process, [Pi](/ai/pi) or [OpenCode](/ai/opencode), is one Layer.
 
 **New to this?** Start with [What is Alchemy AI?](/ai/what-is-alchemy-ai).
 
@@ -73,7 +73,7 @@ const Harness = Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Fast), AddLive).p
   Layer.provide(Layer.mergeAll(PiCloudflare.DurableObjectStorage, FastLive)),
 );
 
-export const AccountantSessions = AICloudflare.ProcessSessions(
+export const AccountantSessions = AICloudflare.DurableObjectSessions(
   AccountantLive.pipe(Layer.provide(Harness)),
 );
 ```

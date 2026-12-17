@@ -341,6 +341,23 @@ it(
 );
 
 it(
+  "prints long stack output arrays and strings in full",
+  () => {
+    const output = formatStatic(
+      stackOutputsView({
+        items: [...Array.from({ length: 100 }, (_, index) => index), "last array item"],
+        text: `${"x".repeat(10_000)}last string characters`,
+      }),
+      { columns: 120 },
+    );
+
+    expect(output).toContain("last array item");
+    expect(output).toContain("last string characters");
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
   "renders detailed plans as nested YAML",
   () => {
     const { service } = makeStatic();
@@ -355,6 +372,29 @@ it(
     expect(output).toContain("│ -     retries: 2");
     expect(output).toContain("│ +     retries: 3");
     expect(output).toContain("(Test.Resource)");
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "names what an update deletes under its row in the plan review, one line each",
+  () => {
+    const classes = ["Counter", "Sessions", "Rooms", "Presence", "RateLimiter", "Jobs"];
+    const deletes = classes.map((name) => ({
+      name: `app_${name}`,
+      type: "Cloudflare.DurableObject",
+    }));
+    const tree = new PlanTree(
+      planWith([{ ...updateNode({ classes }, { classes: [] }, "App"), deletes }]),
+      { viewport: "full" },
+    );
+    const lines = formatStatic(<Plan tree={tree} />, { columns: 80 }).split("\n");
+    // The row keeps its name and type whole however many things it deletes,
+    // and each deletion is drawn under it like a deleted resource.
+    expect(lines).toContain("~ App (Test.Resource)");
+    for (const name of classes) {
+      expect(lines).toContain(`  - app_${name} (Cloudflare.DurableObject)`);
+    }
   },
   { tags: ["unit", "local"] },
 );

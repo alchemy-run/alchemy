@@ -38,6 +38,7 @@ import {
   reviseInputs,
   type StoredViewInput,
   revisionKey,
+  reusedBy,
   sendResultOf,
   stampRevisions,
   storedDecisionReceipt,
@@ -462,11 +463,11 @@ export const make = (
 
   const enqueue = (
     deliveries: ReadonlyArray<Delivery>,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) =>
     enqueueWork(
       deliveries.map((delivery) => ({
-        run: deliver(delivery),
+        run: deliver([delivery]),
         label: `${delivery.target.kind} ${delivery.target.name} ← ${delivery.tag} (${delivery.source}#${delivery.seq})`,
         // Only policies write; views and projections keep their queue order.
         lane:
@@ -880,6 +881,9 @@ export const make = (
             Effect.gen(function* () {
               const current = instance(id);
               const duplicate = current.receipts.get(meta.commandId);
+              if (duplicate && reusedBy(duplicate, meta)) {
+                return { _tag: "Reused", commandId: meta.commandId } satisfies SendResult;
+              }
               if (duplicate) return sendResultOf(`${kit.name}/${id}`, duplicate, current.events);
               const result = yield* kit.handle({
                 id,
@@ -920,7 +924,7 @@ export const make = (
               };
               current.receipts.set(
                 meta.commandId,
-                storedResult(result.version, result.events.length, result.reply),
+                storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
               );
               yield* announce(id);
               yield* enqueue(live.send, kit.deliver);
@@ -1953,13 +1957,18 @@ export const make = (
             kit.history(target, ref.source, ref.id, rows),
           );
           return {
-            receive: (delivery) =>
-              Effect.gen(function* () {
-                // A rewrite's revisions are taken apart from the key's other inputs.
-                if (delivery.revision !== undefined) return yield* intake(delivery);
-                if (yield* consumer(delivery.key).admit(target, [delivery]))
-                  yield* intake(delivery);
-              }),
+            receive: (deliveries) =>
+              Effect.forEach(
+                deliveries,
+                (delivery) =>
+                  Effect.gen(function* () {
+                    // A rewrite's revisions are taken apart from the key's other inputs.
+                    if (delivery.revision !== undefined) return yield* intake(delivery);
+                    if (yield* consumer(delivery.key).admit(target, [delivery]))
+                      yield* intake(delivery);
+                  }),
+                { discard: true },
+              ),
             checkpoints: (key) => Effect.sync(() => ({ ...partition(key).checkpoints })),
             revised: (key, root, source) =>
               Effect.sync(() => partition(key).settled.has(`${root}|${source}`)),
@@ -1988,41 +1997,46 @@ export const make = (
               }).pipe(Effect.tap((created) => Effect.sync(() => keys.set(key, created))));
             });
           return {
-            append: (key, write) =>
-              lock.withPermits(1)(
-                Effect.gen(function* () {
-                  const current = yield* get(key);
-                  const before = yield* SubscriptionRef.get(current.meta);
-                  const { meta, appends } = admitStreamWrite(before, write);
-                  if (!appends) {
-                    // A rebuilt writer's first write still starts its generation.
-                    if (meta !== before) yield* SubscriptionRef.set(current.meta, meta);
-                    return;
-                  }
-                  const added: Array<StreamEntry> = write.events.map((event, index) => {
-                    const seq = meta.seq + index + 1;
-                    return {
-                      seq,
-                      event,
-                      envelope: {
-                        id: key,
-                        stream: `${kit.name}/${key}`,
-                        seq,
-                        at: write.at,
-                        commandId: write.commandId,
-                      },
-                      from: { source: write.source, seq: write.sourceSeq },
-                    };
-                  });
-                  yield* SubscriptionRef.update(current.entries, (entries) => [
-                    ...entries,
-                    ...added,
-                  ]);
-                  yield* SubscriptionRef.set(current.meta, {
-                    ...meta,
-                    seq: meta.seq + added.length,
-                  });
-                }),
+            append: (key, writes) =>
+              Effect.forEach(
+                writes,
+                (write) =>
+                  lock.withPermits(1)(
+                    Effect.gen(function* () {
+                      const current = yield* get(key);
+                      const before = yield* SubscriptionRef.get(current.meta);
+                      const { meta, appends } = admitStreamWrite(before, write);
+                      if (!appends) {
+                        // A rebuilt writer's first write still starts its generation.
+                        if (meta !== before) yield* SubscriptionRef.set(current.meta, meta);
+                        return;
+                      }
+                      const added: Array<StreamEntry> = write.events.map((event, index) => {
+                        const seq = meta.seq + index + 1;
+                        return {
+                          seq,
+                          event,
+                          envelope: {
+                            id: key,
+                            stream: `${kit.name}/${key}`,
+                            seq,
+                            at: write.at,
+                            commandId: write.commandId,
+                          },
+                          from: { source: write.source, seq: write.sourceSeq },
+                        };
+                      });
+                      yield* SubscriptionRef.update(current.entries, (entries) => [
+                        ...entries,
+                        ...added,
+                      ]);
+                      yield* SubscriptionRef.set(current.meta, {
+                        ...meta,
+                        seq: meta.seq + added.length,
+                      });
+                    }),
+                  ),
+                { discard: true },
               ),
             revise: (key, revision) =>
               lock.withPermits(1)(
@@ -2121,18 +2135,23 @@ export const make = (
             return found;
           };
           return {
-            receive: (delivery) =>
-              Effect.suspend(() =>
-                exclusively(lockFor(delivery.key))(kit.run(delivery).pipe(pollsWait)).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.sync(() => failures.push(cause)).pipe(
-                      Effect.andThen(Effect.logError(`policy ${kit.name} failed`, cause)),
+            receive: (deliveries) =>
+              Effect.forEach(
+                deliveries,
+                (delivery) =>
+                  Effect.suspend(() =>
+                    exclusively(lockFor(delivery.key))(kit.run(delivery).pipe(pollsWait)).pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.sync(() => failures.push(cause)).pipe(
+                          Effect.andThen(Effect.logError(`policy ${kit.name} failed`, cause)),
+                        ),
+                      ),
+                      tracked,
+                      Effect.forkDetach,
+                      Effect.asVoid,
                     ),
                   ),
-                  tracked,
-                  Effect.forkDetach,
-                  Effect.asVoid,
-                ),
+                { discard: true },
               ),
           };
         }),

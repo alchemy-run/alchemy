@@ -84,8 +84,8 @@ The view is right, but the story fails:
 committed events no step asserts (assert them with then): Account/a-1: MoneyDeposited { amount: 100, balanceAfter: 100 }, MoneyWithdrawn { amount: 30,… (from step 2)
 
   ✓ 1 Given      Account/a-1: AccountOpened { owner: "sam" }
-  ✓ 2 When       Account/a-1: DepositMoney { amount: 100 }
-  ✓ 3 When       Account/a-1: WithdrawMoney { amount: 30 }
+  ✓ 2 When       DepositMoney { accountId: "a-1", amount: 100 }
+  ✓ 3 When       WithdrawMoney { accountId: "a-1", amount: 30 }
   ✓ 4 View       AccountSummary(a-1): { owner: "sam", balance: 70 }
   ✗   end        Account/a-1: MoneyDeposited { amount: 100, balanceAfter: 100 }, MoneyWithdrawn { amount: 30,… (from step 2)
   events so far
