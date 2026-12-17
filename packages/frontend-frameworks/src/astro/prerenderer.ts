@@ -35,6 +35,7 @@ import { hasNodejsAls, hasNodejsCompat } from "@alchemy.run/cloudflare-runtime/r
  */
 import type { CloudflareVitePluginOptions } from "@alchemy.run/cloudflare-runtime/vite";
 import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
+import { optionalEnv } from "alchemy/Util/Env";
 import type { AstroConfig, AstroPrerenderer, StaticPathsResult } from "astro";
 import { deserializeRouteData, serializeRouteData } from "astro/app/manifest";
 import type * as Context from "effect/Context";
@@ -305,11 +306,11 @@ const moduleForFile = async (absolute: string, relative: string): Promise<Module
 const buildDefaultContext = (
   scope: Scope.Scope,
 ): Promise<Context.Context<RuntimeServices.RuntimeServices>> =>
-  RuntimeServices.layerRuntime({
-    api: {
-      accountId: process.env.CLOUDFLARE_ACCOUNT_ID!,
-    },
-  }).pipe(
+  Layer.unwrap(
+    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
+    ),
+  ).pipe(
     Layer.provideMerge(PlatformServices),
     Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
     Layer.buildWithScope(scope),
