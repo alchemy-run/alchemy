@@ -6,11 +6,15 @@ import {
   ROUTABLE_HTTP_METHODS,
 } from "convex/server";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import { flow } from "effect/Function";
 import type * as Etag from "effect/http/Etag";
 import type * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import type { ServicesOf } from "./Function.ts";
@@ -35,6 +39,22 @@ export type HttpRoutes = Layer.Layer<
   | HttpRouter.Request<"GlobalError", any>
 >;
 
+/** The path Convex routes by. In a component it has no `httpPrefix`, and the URL of the request does. */
+const RoutedPath = Context.Reference<string | undefined>("Convex.RoutedPath", {
+  defaultValue: () => undefined,
+});
+
+/** Match routes on {@link RoutedPath}. `originalUrl` of the request keeps the whole URL. */
+const atRoutedPath = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest;
+    const path = yield* RoutedPath;
+    const query = request.url.indexOf("?");
+    const url =
+      (path ?? request.url) + (path === undefined || query === -1 ? "" : request.url.slice(query));
+    return yield* Effect.provideService(effect, HttpServerRequest, request.modify({ url }));
+  });
+
 /** A Convex router exported from a source file for a direct push. */
 export type ServedHttp = ConvexHttpRouter & { readonly main: string };
 
@@ -58,15 +78,25 @@ export function http(routes: HttpRoutes, options?: { main: string }): ConvexHttp
   );
   // Made at the first request: Convex evaluates the module to list its routes.
   const makeHandler = () =>
-    HttpRouter.toWebHandler(app, { disableLogger: true, middleware: safeHttpEffect }).handler;
+    HttpRouter.toWebHandler(app, {
+      disableLogger: true,
+      middleware: flow(atRoutedPath, safeHttpEffect),
+    }).handler;
   let handler: ReturnType<typeof makeHandler> | undefined;
-  const action = httpActionGeneric((ctx, request) => {
-    // Bindings check this to skip their deploy-time wiring.
-    globalThis.__ALCHEMY_RUNTIME__ = true;
-    handler ??= makeHandler();
-    return handler(request, actionServices(ctx));
-  });
+  const actionAt = (path?: string) =>
+    httpActionGeneric((ctx, request) => {
+      // Bindings check this to skip their deploy-time wiring.
+      globalThis.__ALCHEMY_RUNTIME__ = true;
+      handler ??= makeHandler();
+      return handler(request, Context.add(actionServices(ctx), RoutedPath, path));
+    });
+  const action = actionAt();
   const router = httpRouter();
+  const { lookup } = router;
+  router.lookup = (path, method) => {
+    const match = lookup(path, method);
+    return match && [actionAt(path), match[1], match[2]];
+  };
   for (const method of ROUTABLE_HTTP_METHODS) {
     router.route({ pathPrefix: "/", method, handler: action });
   }

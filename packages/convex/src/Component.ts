@@ -14,6 +14,7 @@ import {
   QueryRunner,
   type Success,
 } from "./Function.ts";
+import type { ServedHttp } from "./Http.ts";
 import { splitPath } from "./internal/layers/glue.ts";
 import { type DeclarationsOf, FunctionSource, type ServedFunction } from "./Serve.ts";
 import type { SchemaInput } from "./Table.ts";
@@ -29,34 +30,46 @@ export interface Component<Api> extends ComponentProps {
   readonly api: Api;
 }
 
-/** What {@link Component} takes for a component from a package. */
-export interface ComponentProps {
-  /** The import specifier of the component's definition: its `convex.config` file. */
-  readonly from: string;
-  /** Use `import.meta.url` in the module declaring the component. Its package resolves `from`. */
-  readonly main: string;
+/** How an app or another component mounts a component: the options of `app.use(...)`. */
+export interface MountProps {
   /** Where the component's HTTP routes are served, such as `/oauth/github`. */
   readonly httpPrefix?: string | undefined;
   /**
-   * The component's variables, each with the **name** of the deployment
-   * variable it reads. Set the value in `env` of `Convex.Functions`.
+   * The component's variables, each with the **name** of the variable that it
+   * reads from the app or component that mounts it. Set the value in `env` of
+   * `Convex.Functions`.
    */
   readonly env?: Readonly<Record<string, string>> | undefined;
 }
 
+/** What {@link Component} takes for a component from a package. */
+export interface ComponentProps extends MountProps {
+  /** The import specifier of the component's definition: its `convex.config` file. */
+  readonly from: string;
+  /** Use `import.meta.url` in the module declaring the component. Its package resolves `from`. */
+  readonly main: string;
+}
+
 /**
  * What {@link Component} takes for a component that the app defines: the
- * props that `Convex.Functions` has for the app. A component has no auth
- * config and no Node.js module, and it reads no variable of the deployment.
- * It cannot have HTTP routes or mount a component yet.
+ * props that `Convex.Functions` has for the app. Convex gives a component no
+ * auth config and no Node.js module.
+ *
+ * A variable that a Layer reads with `Config` in its constructor reaches the
+ * component by itself, as in the app. Name one that is only read in a handler
+ * or a route in `env`.
  */
-export interface LocalComponentProps<Fns extends ReadonlyArray<ServedFunction>> {
+export interface LocalComponentProps<Fns extends ReadonlyArray<ServedFunction>> extends MountProps {
   /** The component's functions use their own paths, without a component prefix. */
   readonly functions: Fns;
   /** Only the component's functions can access these tables. */
   readonly schema?: SchemaInput | undefined;
   /** A scheduled job calls a mutation or action in this component. */
   readonly crons?: ReadonlyArray<CronJob<DeclarationsOf<Fns>["path"]>> | undefined;
+  /** The routes of the component, made with `Convex.http`. They are served under `httpPrefix`. */
+  readonly http?: ServedHttp | undefined;
+  /** The components inside this one. Only this component can call them. */
+  readonly components?: ReadonlyArray<AnyComponent> | undefined;
 }
 
 /** The component's mount name and the code and data it owns. */
@@ -149,9 +162,7 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
   });
   return {
     name,
-    functions: props.functions,
-    schema: props.schema,
-    crons: props.crons,
+    ...props,
     // The kind of the declaration picks the runner. The types of the generic call cannot follow that.
     run: run as LocalComponent<Fns>["run"],
   };
@@ -167,7 +178,7 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
  * `api`, with `Convex.callQuery` and its siblings.
  *
  * A component that the app defines has the props of the app: `functions`,
- * `schema` and `crons`. Its tables are its own: the app reads and writes
+ * `schema`, `crons`, `http` and `components` of its own. Its tables are its own: the app reads and writes
  * them only through the functions of the component. A handler calls a
  * function with `run` and the declaration. A declaration does not hold the
  * name of the component, so its path is `log:append`, not
@@ -215,6 +226,16 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
  *
  * // In the stack:
  * components: [Audit]
+ * ```
+ *
+ * **Example:** A component with routes and a component inside it
+ * ```typescript
+ * export const Shop = Convex.Component("shop", {
+ *   functions: [order],
+ *   http: ShopHttp,
+ *   httpPrefix: "/shop",
+ *   components: [Audit],
+ * });
  * ```
  */
 export function Component<Api>(name: string, props: ComponentProps): Component<Api>;

@@ -38,6 +38,8 @@ import { messageFunctions } from "./fixtures/effect-modules/src/messages.live.ts
 import { Messages } from "./fixtures/effect-modules/src/messages.ts";
 import { camelCase as camelCaseAction } from "./fixtures/effect-modules/src/names.ts";
 import { insertRaw as rawMutation } from "./fixtures/effect-modules/src/raw.ts";
+import { tillFunctions } from "./fixtures/effect-modules/src/shop/buy.ts";
+import { Shop, ShopHttp } from "./fixtures/effect-modules/src/shop/component.ts";
 import { countMessages } from "./fixtures/effect-modules/src/stats.ts";
 import {
   DeclaredMessages,
@@ -952,27 +954,75 @@ test.provider(
 );
 
 test.provider(
-  "a module of a component whose Layer reads `Config` at deploy, and a Node.js module in a component, stop the deploy",
+  "a component has routes, variables and components of its own, and `api` types the functions of the app",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      // The constructor of this Layer reads MESSAGE_PREFIX, which Alchemy would set on the deployment.
-      const bound = yield* stack
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "shop", backend);
+      yield* stack
         .deploy(
-          Convex.Functions("Functions-invalid-component", {
-            backend: NOWHERE,
-            components: [Convex.Component("bound", { functions: declaredFunctions })],
+          app("shop", backend, {
+            functions: tillFunctions,
+            components: [Shop],
+            env: { SHOP_MOTTO: "always open" },
           }),
         )
         .pipe(
           Effect.provideService(
             ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({ MESSAGE_PREFIX: "> " }),
+            ConfigProvider.fromUnknown({ SHOP_NAME: "Corner", VAULT_MARK: "#" }),
           ),
-          Effect.exit,
         );
-      expect(Exit.isFailure(bound) ? Cause.pretty(bound.cause) : "").toContain(
-        'The Layer for "messages:list" of the component "bound" reads `Config` or binds a resource at deploy (MESSAGE_PREFIX).',
+
+      const api = Convex.api<typeof tillFunctions>();
+      const client = new ConvexHttpClient(backend.url);
+      const sold = yield* Effect.tryPromise(() =>
+        client.mutation(api.shop.till.buy, { item: "tea" }),
+      );
+      expect(sold satisfies number).toBe(1);
+      const receipts = yield* Effect.tryPromise(() => client.query(api.shop.till.receipts, {}));
+      expect(receipts satisfies ReadonlyArray<string>).toEqual(["#Corner: tea"]);
+      const echo = yield* Effect.tryPromise(() => client.query(api.plain.echo, { text: "hi" }));
+      expect(echo satisfies string).toBe("hi");
+      // @ts-expect-error -- an internal function is not in `api`
+      void api.plain.hidden;
+      // @ts-expect-error -- `item` is a string
+      void (() => client.mutation(api.shop.till.buy, { item: 1 }));
+
+      const orders = yield* Effect.tryPromise(async (): Promise<unknown> =>
+        (await fetch(`${backend.siteUrl}/shop/orders`)).json(),
+      );
+      expect(orders).toEqual({ motto: "always open", orders: ["#Corner: tea"] });
+      const posted = yield* Effect.tryPromise(async () =>
+        (
+          await fetch(`${backend.siteUrl}/shop/orders/green%20tea?size=large`, {
+            method: "POST",
+            body: "two cups",
+          })
+        ).text(),
+      );
+      expect(posted).toBe("green tea, large, two cups");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a Node.js module in a component, and routes without an `httpPrefix`, stop the deploy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const unmounted = yield* stack
+        .deploy(
+          Convex.Functions("Functions-invalid-component", {
+            backend: NOWHERE,
+            components: [Convex.Component("site", { functions: [], http: ShopHttp })],
+          }),
+        )
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(unmounted) ? Cause.pretty(unmounted.cause) : "").toContain(
+        'The component "site" has HTTP routes and no address.',
       );
 
       const node = yield* stack

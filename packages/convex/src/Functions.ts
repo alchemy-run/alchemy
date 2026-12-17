@@ -56,7 +56,12 @@ import {
   resolveEnv,
   writeEnv,
 } from "./internal/env.ts";
-import { type AppSpec, describeModules } from "./internal/layers/modules.ts";
+import {
+  type AppSpec,
+  type ComponentSpec,
+  describeModules,
+  mountPath,
+} from "./internal/layers/modules.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
 import { runPush } from "./internal/runPush.ts";
@@ -615,7 +620,7 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
    * `convex.config.ts` of an app without a `convex/` folder: each component
    * that the app mounts. Give each `Convex.Component` a unique name. A
    * component comes from a package, or the app defines it with `functions`,
-   * `schema` and `crons` of its own.
+   * `schema`, `crons`, `http` and `components` of its own.
    */
   components?: ReadonlyArray<AnyComponent>;
   /**
@@ -626,6 +631,17 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
   /** The `bundler` object of `convex.json`, for an app without a `convex/` folder. */
   bundler?: BuildOptions["bundler"];
 };
+
+/** The components that the app defines, at any depth, by mount path. */
+const localParts = (
+  components: ReadonlyArray<AnyComponent> = [],
+  parent?: string,
+): ReadonlyArray<{ readonly name: string; readonly functions: ReadonlyArray<ServedFunction> }> =>
+  components.flatMap((component) => {
+    if (!("functions" in component)) return [];
+    const name = mountPath(parent, component.name);
+    return [{ name, functions: component.functions }, ...localParts(component.components, name)];
+  });
 
 /** Build shared Layers once. Only the explicit list determines what Convex exports. */
 const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>) =>
@@ -645,10 +661,7 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
       );
     }
     const layers = new Set<FunctionsLayer>();
-    const parts = [
-      { name: undefined, functions },
-      ...(components ?? []).filter((part) => "functions" in part),
-    ];
+    const parts = [{ name: undefined, functions }, ...localParts(components)];
     for (const part of parts) {
       for (const served of part.functions) {
         if (!isServedFunction(served)) {
@@ -666,7 +679,7 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
       for (const served of functions) {
         const { fn, layer } = served[FunctionSource];
         if (layer === undefined) continue;
-        const { context, bound } = implementations.get(layer)!;
+        const { context } = implementations.get(layer)!;
         if (!Context.isKey(fn) || Context.getOrUndefined(context, fn) === undefined) {
           const owner = name === undefined ? "" : ` of the component "${name}"`;
           return yield* invalid(
@@ -674,24 +687,17 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
             `The Layer for "${fn.path}"${owner} does not implement that function.`,
           );
         }
-        if (name !== undefined && bound.length > 0) {
-          return yield* invalid(
-            `components.${name}.functions`,
-            `The Layer for "${fn.path}" of the component "${name}" reads \`Config\` or binds a resource at deploy (${bound.join(", ")}). Read it in a function of the app and pass it to the component as an argument.`,
-          );
-        }
       }
     }
-    const app = yield* describeModules({
-      functions,
-      schema,
-      crons,
-      http,
-      auth,
-      components,
-      node,
-      bundler,
-    });
+    const app = yield* describeModules(
+      { functions, schema, crons, http, auth, components, node, bundler },
+      (served) => {
+        const { layer } = served[FunctionSource];
+        const bound = layer === undefined ? [] : (implementations.get(layer)?.bound ?? []);
+        // A resource that the Layer binds resolves against the stack.
+        return bound.length === 0 ? [] : ["ALCHEMY_STACK_NAME", "ALCHEMY_STAGE", ...bound];
+      },
+    );
     return {
       ...rest,
       boundEnv,
@@ -882,8 +888,15 @@ const namesToDelete = Effect.fn(function* (fqn: string, instanceId: string, save
   return saved.envNames.filter((name) => !active.has(name));
 });
 
-const componentNames = (app: AppSpec | undefined) =>
-  app ? (app.components ?? []).map((component) => component.name) : null;
+/** The mount path of every component in the app's declarations, such as `shop/audit`. */
+const componentNames = (
+  components: ReadonlyArray<ComponentSpec> = [],
+  parent?: string,
+): Array<string> =>
+  components.flatMap((component) => {
+    const name = mountPath(parent, component.name);
+    return [name, ...("modules" in component ? componentNames(component.components, name) : [])];
+  });
 
 /** The project's default variables for this deployment's type, which it took on creation. */
 const inheritedOf = Effect.fn(function* (deploymentName: string) {
@@ -981,7 +994,7 @@ export const FunctionsProvider = () =>
             });
           }
           if (previous && app && "modules" in app && isResolved(app.components)) {
-            const names = new Set(app.components?.map((c) => c.name));
+            const names = new Set(componentNames(app.components));
             for (const name of previous) {
               if (!names.has(name))
                 deletes.push({ name: "component " + name, type: "Convex.Component" });
@@ -1124,7 +1137,7 @@ export const FunctionsProvider = () =>
             url,
             envNames: Object.keys(envHashes).toSorted(),
             envHashes,
-            componentNames: componentNames(news.app),
+            componentNames: news.app ? componentNames(news.app.components) : null,
             hash,
             salt,
           } satisfies FunctionsState;

@@ -9,6 +9,7 @@
  * ```
  */
 export * from "./Action.ts";
+export * from "./Api.ts";
 export type { AuthConfig, AuthProvider } from "convex/server";
 export {
   Component,

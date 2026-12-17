@@ -173,9 +173,11 @@ export const FunctionSource = Symbol.for("@alchemy.run/convex/FunctionSource");
 export type FunctionEntry = Pick<FunctionDeclaration, "kind" | "path" | "internal">;
 
 /** A registered function that Alchemy can locate and bundle for a direct push. */
-export interface ServedFunction<F extends FunctionEntry = FunctionEntry> {
+export interface ServedFunction<F extends FunctionEntry = FunctionEntry, Registered = unknown> {
   readonly [FunctionSource]: ServeOptions & {
     readonly fn: F;
+    /** Only a type: what Convex registered, which `Convex.api` takes the arguments and the result from. */
+    readonly registered?: Registered;
     /** Absent for an ordinary Convex function. */
     readonly layer?: Layer.Layer<any, ConfigError, DeclarationServices>;
   };
@@ -263,12 +265,12 @@ export function serve<F extends Declaration>(
   fn: F,
   layer: Implementation<F>,
   options: ServeOptions,
-): Served<F> & ServedFunction<F>;
+): Served<F> & ServedFunction<F, Served<F>>;
 export function serve<const Path extends string, F extends ConvexFunction>(
   path: Path,
   fn: F,
   options: ServeOptions,
-): F & ServedFunction<FunctionEntry & { readonly path: Path }>;
+): F & ServedFunction<FunctionEntry & { readonly path: Path }, F>;
 export function serve<F extends Declaration>(
   fn: F | string,
   layer: Implementation<F> | ConvexFunction,

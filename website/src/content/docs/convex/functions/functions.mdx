@@ -141,6 +141,29 @@ import { makeFunctionReference } from "convex/server";
 yield* Convex.callMutation(makeFunctionReference<"mutation">("reports:send"), {});
 ```
 
+## Call the functions from React
+
+Without a `convex/` folder there is no generated `api`. `Convex.api` gives the same typed `api` from your list of functions. Import only the type of the list, so no server code reaches the browser.
+
+```typescript title="src/functions.ts"
+export const functions = [add, list, ...authFunctions] as const;
+```
+
+```tsx title="src/App.tsx"
+import { api as apiOf } from "@alchemy.run/convex/Api";
+import { useQuery } from "convex/react";
+import type { functions } from "./functions.ts";
+
+const api = apiOf<typeof functions>();
+
+export const Channel = () => {
+  const messages = useQuery(api.messages.list, { channel: "general" });
+  return <ul>{messages?.map((message) => <li key={message._id}>{message.body}</li>)}</ul>;
+};
+```
+
+Internal functions are left out. The types are the encoded ones that Convex sends, so a date stored as a number is a number here.
+
 ## HTTP routes and authentication
 
 Effect matches each route inside a Convex HTTP action. Convex registers one catch-all path per method, so the dashboard shows `/*`. The request supplies the Convex context. Here `Convex.run` uses its `runQuery` to call `messages:list` with the declared argument and result types.
@@ -219,6 +242,20 @@ Inside a mutation handler, call the local component with its declaration and the
 yield* Audit.run(Append, { action: "page.view", detail: "home" });
 yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
 ```
+
+A component can hold everything an app can, except `auth` and Node.js actions, which Convex gives only to the app. That includes its own HTTP routes and components. Routes need an `httpPrefix`: with `/shop`, the component's `/orders` is served at `/shop/orders`.
+
+```typescript title="src/shop/component.ts"
+export const Shop = Convex.Component("shop", {
+  functions: [order, listOrders],
+  schema: [Orders],
+  http: ShopHttp,
+  httpPrefix: "/shop",
+  components: [Audit, Counter],
+});
+```
+
+Only the shop can call its `Audit` and `Counter`, and their tables are separate from any the app mounts under the same names. When a Layer in a component reads `Config` in its constructor, Alchemy passes the variable down to it. For one that a handler or route reads, add it to the component's `env`.
 
 Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component.
 

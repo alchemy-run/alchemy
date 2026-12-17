@@ -10,7 +10,12 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
-import type { AnyComponent, ComponentProps, LocalComponentProps } from "../../Component.ts";
+import type {
+  AnyComponent,
+  ComponentProps,
+  LocalComponentProps,
+  MountProps,
+} from "../../Component.ts";
 import { type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
@@ -40,7 +45,7 @@ interface ModuleSpec {
 
 /**
  * What the app and a component that the app defines both hold: files of
- * functions, tables and jobs.
+ * functions, tables, jobs, routes and components.
  */
 interface PartSpec {
   readonly modules: ReadonlyArray<ModuleSpec>;
@@ -50,6 +55,8 @@ interface PartSpec {
     readonly exported: string;
   };
   readonly crons?: { readonly jobs: ReadonlyArray<CronJobSpec> };
+  readonly http?: SourceExport;
+  readonly components?: ReadonlyArray<ComponentSpec>;
 }
 
 /** A component from a package: its name and the import specifier of its definition. */
@@ -58,7 +65,7 @@ interface PackageComponentSpec extends ComponentProps {
 }
 
 /** A component that the app defines: its name and what it holds. */
-interface LocalComponentSpec extends PartSpec {
+interface LocalComponentSpec extends PartSpec, MountProps {
   readonly name: string;
 }
 
@@ -72,26 +79,33 @@ const isLocalSpec = (component: ComponentSpec): component is LocalComponentSpec 
 /**
  * The folder of a component that the app defines, seen from the functions
  * folder of the app. Convex names a component definition in a push by this
- * path.
+ * path. `mount` has the names of the components around it, such as
+ * `shop/audit`.
  */
-export const localDefinitionPath = (name: string) => `../components/${name}`;
+const localDefinitionPath = (mount: string) => `../components/${mount}`;
+
+/** The mount path of the component `name` inside `owner`, or inside the app. */
+export const mountPath = (owner: string | undefined, name: string) =>
+  owner === undefined ? name : `${owner}/${name}`;
 
 /** What a deploy learns about the app. Plain data, so it can be a resource prop. */
 export interface AppSpec extends PartSpec, BuildOptions {
-  readonly http?: SourceExport;
   readonly auth?: AuthConfig;
-  readonly components?: ReadonlyArray<ComponentSpec>;
 }
 
-/** The functions, tables and jobs of the app or a local component. */
-type PartInput = LocalComponentProps<ReadonlyArray<ServedFunction>>;
+/** What the app and a local component have in common. */
+type PartInput = Omit<LocalComponentProps<ReadonlyArray<ServedFunction>>, keyof MountProps>;
+
+/** A component can hold components, so the type of this function cannot come from its body. */
+type DescribePart = (
+  part: PartInput,
+  component?: string,
+) => Effect.Effect<PartSpec, InvalidConvexProject, FileSystem.FileSystem | Path.Path>;
 
 /** The app as `Convex.Functions` gets it. */
 export interface AppInput extends PartInput, BuildOptions {
-  readonly http?: ServedHttp | undefined;
   /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
   readonly auth?: unknown;
-  readonly components?: ReadonlyArray<AnyComponent> | undefined;
 }
 
 /**
@@ -115,8 +129,18 @@ const exportedSchema = (definition: object): string => {
 const tableNames = (schema: SchemaInput): ReadonlyArray<string> =>
   "tables" in schema ? Object.keys(schema.tables) : schema.map((table) => table.name);
 
-/** Check paths and implementations, locate their exports, and keep only plain data in state. */
-export const describeModules = Effect.fn(function* (app: AppInput) {
+/** The variables that `components` read from the app or component that mounts them. */
+const variablesFor = (components: ReadonlyArray<ComponentSpec> = []): ReadonlyArray<string> =>
+  [...new Set(components.flatMap(({ env }) => Object.values(env ?? {})))].sort();
+
+/**
+ * Check paths and implementations, locate their exports, and keep only plain
+ * data in state. `boundTo` names the variables that a function's Layer read at deploy.
+ */
+export const describeModules = Effect.fn(function* (
+  app: AppInput,
+  boundTo: (served: ServedFunction) => ReadonlyArray<string> = () => [],
+) {
   const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
   if (
     app.functions.length === 0 &&
@@ -201,10 +225,10 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     });
 
   /**
-   * The modules, the schema and the jobs of the app, or of the component
-   * that the app defines under the name `component`.
+   * What the app holds, or the component that the app defines and mounts
+   * under the path `component`.
    */
-  const describePart = Effect.fn(function* (part: PartInput, component?: string) {
+  const describePart: DescribePart = Effect.fn(function* (part, component) {
     const owner = component === undefined ? "" : ` of the component "${component}"`;
     const at = (prop: string) =>
       component === undefined ? prop : `components.${component}.${prop}`;
@@ -309,83 +333,107 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       crons = { jobs: yield* evaluated(at("crons"), () => cronJobSpecs(jobs)) };
     }
 
-    const spec: PartSpec = {
+    const http =
+      part.http === undefined
+        ? undefined
+        : yield* place(part.http.main, `HTTP router${owner}`, false, part.http);
+    const components = yield* describeComponents(part.components ?? [], component);
+
+    return {
       modules,
       ...(schema === undefined ? {} : { schema }),
       ...(crons === undefined ? {} : { crons }),
+      ...(http === undefined ? {} : { http }),
+      ...(components.length === 0 ? {} : { components }),
     };
-    return spec;
+  });
+
+  const describeComponents = Effect.fn(function* (
+    inputs: ReadonlyArray<AnyComponent>,
+    parent: string | undefined,
+  ) {
+    const components: Array<ComponentSpec> = [];
+    const mountNames = new Set<string>();
+    for (const input of inputs) {
+      const { name, httpPrefix } = input;
+      const mount = mountPath(parent, name);
+      if (mountNames.has(name)) {
+        return yield* invalid(
+          "components",
+          `Two components have the mount name "${mount}". Give each component a unique name.`,
+        );
+      }
+      mountNames.add(name);
+      if (httpPrefix !== undefined && !httpPrefix.startsWith("/")) {
+        return yield* invalid(
+          `components.${mount}.httpPrefix`,
+          `"${httpPrefix}" must start with "/".`,
+        );
+      }
+      if ("functions" in input) {
+        // Convex's rule for the name of a component. It is also the name of a folder.
+        if (!COMPONENT_NAME.test(name)) {
+          return yield* invalid(
+            "components",
+            `"${name}" cannot be the name of a component: use letters, digits and _.`,
+          );
+        }
+        if (input.functions.length === 0 && !input.http && !input.components?.length) {
+          return yield* invalid(
+            `components.${mount}.functions`,
+            `The component "${mount}" has no functions. List at least one served function.`,
+          );
+        }
+        if (input.http && httpPrefix === undefined) {
+          return yield* invalid(
+            `components.${mount}.httpPrefix`,
+            `The component "${mount}" has HTTP routes and no address. Give it an \`httpPrefix\` such as "/${name}".`,
+          );
+        }
+        const part = yield* describePart(input, mount);
+        // Its own variables, and the ones that it hands to the components inside it.
+        const passed = [...input.functions.flatMap(boundTo), ...variablesFor(part.components)];
+        const env = {
+          ...Object.fromEntries(passed.map((variable) => [variable, variable])),
+          ...input.env,
+        };
+        components.push({
+          name,
+          ...part,
+          ...(httpPrefix === undefined ? {} : { httpPrefix }),
+          ...(Object.keys(env).length === 0 ? {} : { env }),
+        });
+        continue;
+      }
+      const { from, env } = input;
+      if (from.startsWith(".") || from.startsWith("/")) {
+        return yield* invalid(
+          "components",
+          `The component "${name}" comes from "${from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config". For a component of the app, pass \`functions\` and \`schema\` to \`Convex.Component\`.`,
+        );
+      }
+      const { real } = yield* source(input.main, `component "${name}"`);
+      components.push({
+        name,
+        from,
+        main: real,
+        ...(httpPrefix === undefined ? {} : { httpPrefix }),
+        ...(env === undefined ? {} : { env }),
+      });
+    }
+    // The mount name determines identity. Keep list order out of the deployment hash.
+    return components.sort((a, b) => Order.String(a.name, b.name));
   });
 
   const part = yield* describePart(app);
-
-  const http =
-    app.http === undefined
-      ? undefined
-      : yield* place(app.http.main, "HTTP router", false, app.http);
-
-  const components: Array<ComponentSpec> = [];
-  const mountNames = new Set<string>();
-  for (const input of app.components ?? []) {
-    const { name } = input;
-    if (mountNames.has(name)) {
-      return yield* invalid(
-        "components",
-        `Two components have the mount name "${name}". Give each component a unique name.`,
-      );
-    }
-    mountNames.add(name);
-    if ("functions" in input) {
-      // Convex's rule for the name of a component. It is also the name of a folder.
-      if (!COMPONENT_NAME.test(name)) {
-        return yield* invalid(
-          "components",
-          `"${name}" cannot be the name of a component: use letters, digits and _.`,
-        );
-      }
-      if (input.functions.length === 0) {
-        return yield* invalid(
-          `components.${name}.functions`,
-          `The component "${name}" has no functions. List at least one served function.`,
-        );
-      }
-      components.push({ name, ...(yield* describePart(input, name)) });
-      continue;
-    }
-    const { from, httpPrefix, env } = input;
-    if (from.startsWith(".") || from.startsWith("/")) {
-      return yield* invalid(
-        "components",
-        `The component "${name}" comes from "${from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config". For a component of the app, pass \`functions\` and \`schema\` to \`Convex.Component\`.`,
-      );
-    }
-    if (httpPrefix !== undefined && !httpPrefix.startsWith("/")) {
-      return yield* invalid(
-        `components.${name}.httpPrefix`,
-        `"${httpPrefix}" must start with "/".`,
-      );
-    }
-    const { real } = yield* source(input.main, `component "${name}"`);
-    components.push({
-      name,
-      from,
-      main: real,
-      ...(httpPrefix === undefined ? {} : { httpPrefix }),
-      ...(env === undefined ? {} : { env }),
-    });
-  }
 
   const memory = app.node?.defaultMemoryMb;
   if (memory !== undefined && !Number.isInteger(memory)) {
     return yield* invalid("node", "`node.defaultMemoryMb` must be an integer.");
   }
 
-  // The mount name determines identity. Keep list order out of the deployment hash.
-  components.sort((a, b) => Order.String(a.name, b.name));
   const spec: AppSpec = {
     ...part,
-    ...(http === undefined ? {} : { http }),
-    ...(components.length === 0 ? {} : { components }),
     ...(app.node === undefined ? {} : { node: app.node }),
     ...(app.bundler === undefined ? {} : { bundler: app.bundler }),
   };
@@ -400,14 +448,43 @@ export const componentAddress = (path: string) => "./_componentDeps/" + Base64Ur
 /** Build virtual entries after resource outputs have resolved. */
 export const glueOf = Effect.fn(function* (spec: AppSpec) {
   yield* checkAuth(spec.auth);
-  return {
-    app: moduleGlue(spec),
-    components: (spec.components ?? []).filter(isLocalSpec).map((component) => ({
-      name: component.name,
-      modules: [...partGlue(component), definitionGlue(component.name)],
-    })),
-  };
+  return { app: moduleGlue(spec), components: componentGlue(spec.components) };
 });
+
+/** The modules of every component that the app defines, at any depth, by definition path. */
+const componentGlue = (
+  components: ReadonlyArray<ComponentSpec> = [],
+  parent?: string,
+): ReadonlyArray<{
+  readonly path: string;
+  readonly mount: string;
+  readonly mounts: ReadonlyArray<ComponentSpec>;
+  readonly modules: ReadonlyArray<GlueModule>;
+}> =>
+  components.filter(isLocalSpec).flatMap((component) => {
+    const mount = mountPath(parent, component.name);
+    return [
+      {
+        path: localDefinitionPath(mount),
+        mount,
+        mounts: component.components ?? [],
+        modules: [
+          ...partGlue(component),
+          configGlue(component.components, { ...component, mount }),
+        ],
+      },
+      ...componentGlue(component.components, mount),
+    ];
+  });
+
+/** The definitions that a part with these `mounts` imports, for the components that the app defines. */
+export const localDependencies = (
+  mounts: ReadonlyArray<ComponentSpec> = [],
+  parent?: string,
+): ReadonlyArray<string> =>
+  mounts
+    .filter(isLocalSpec)
+    .map((component) => localDefinitionPath(mountPath(parent, component.name)));
 
 /** Resource outputs resolve at push time. Only public strings belong in the auth module. */
 const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
@@ -424,64 +501,59 @@ const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
 });
 
 /**
- * `convex.config` of the functions folder: the app with its components.
- * Convex finds a component only from a static import in this file. The app
- * declares each variable that it passes to a component.
+ * `convex.config` of the app, or of the component `self` that the app
+ * defines. Convex finds a component only from a static import in this file.
+ * Each part declares the variables that it passes to its components, and a
+ * component also the ones that it reads.
  */
-const configGlue = (components: ReadonlyArray<ComponentSpec>): GlueModule => {
-  const env = (component: ComponentSpec) =>
-    isLocalSpec(component) ? [] : Object.entries(component.env ?? {});
-  const variables = [...new Set(components.flatMap(env).map(([, name]) => name))].sort();
+const configGlue = (
+  components: ReadonlyArray<ComponentSpec> = [],
+  self?: { readonly name: string; readonly mount: string; readonly env?: MountProps["env"] },
+): GlueModule => {
+  const variables =
+    self === undefined ? variablesFor(components) : Object.keys(self.env ?? {}).sort();
   const object = (entries: ReadonlyArray<readonly [string, string]>) =>
     `{ ${entries.map(([key, code]) => `${JSON.stringify(key)}: ${code}`).join(", ")} }`;
   const options = (component: ComponentSpec) => {
-    const bound = env(component).map(
-      ([key, name]) => [key, `app.env[${JSON.stringify(name)}]`] as const,
+    const bound = Object.entries(component.env ?? {}).map(
+      ([key, name]) => [key, `definition.env[${JSON.stringify(name)}]`] as const,
     );
     return object([
       ["name", JSON.stringify(component.name)],
-      ...(isLocalSpec(component) || component.httpPrefix === undefined
+      ...(component.httpPrefix === undefined
         ? []
         : [["httpPrefix", JSON.stringify(component.httpPrefix)] as const]),
       ...(bound.length === 0 ? [] : [["env", object(bound)] as const]),
     ]);
   };
+  const define = self === undefined ? "defineApp" : "defineComponent";
+  const args = [
+    ...(self === undefined ? [] : [JSON.stringify(self.name)]),
+    ...(variables.length === 0
+      ? []
+      : [`{ env: ${object(variables.map((name) => [name, "v.string()"]))} }`]),
+  ];
   return {
     module: "convex.config",
     node: false,
     text: [
-      `import { defineApp } from "convex/server";`,
+      `import { ${define} } from "convex/server";`,
       ...(variables.length === 0 ? [] : [`import { v } from "convex/values";`]),
       ...components.map(
         (component, index) =>
-          `import component${index} from ${JSON.stringify(isLocalSpec(component) ? componentAddress(localDefinitionPath(component.name)) : `alchemy-component:${index}`)};`,
+          `import component${index} from ${JSON.stringify(isLocalSpec(component) ? componentAddress(localDefinitionPath(mountPath(self?.mount, component.name))) : `alchemy-component:${index}`)};`,
       ),
       ``,
-      variables.length === 0
-        ? `const app = defineApp();`
-        : `const app = defineApp({ env: ${object(variables.map((name) => [name, "v.string()"]))} });`,
-      ...components.map((component, index) => `app.use(component${index}, ${options(component)});`),
+      `const definition = ${define}(${args.join(", ")});`,
+      ...components.map(
+        (component, index) => `definition.use(component${index}, ${options(component)});`,
+      ),
       ``,
-      `export default app;`,
+      `export default definition;`,
       ``,
     ].join("\n"),
   };
 };
-
-/**
- * `convex.config` of the folder of a component that the app defines. The app
- * mounts it under the same name.
- */
-const definitionGlue = (name: string): GlueModule => ({
-  module: "convex.config",
-  node: false,
-  text: [
-    `import { defineComponent } from "convex/server";`,
-    ``,
-    `export default defineComponent(${JSON.stringify(name)});`,
-    ``,
-  ].join("\n"),
-});
 
 /**
  * `schema` of the functions folder, from the schema as Convex exports it. The
@@ -526,8 +598,14 @@ const cronsGlue = (jobs: ReadonlyArray<CronJobSpec>): GlueModule => {
   };
 };
 
+const httpGlue = ({ name, main }: SourceExport): GlueModule => ({
+  module: "http",
+  node: false,
+  text: `export { ${name} as default } from ${JSON.stringify(main)};\n`,
+});
+
 /**
- * The modules of functions, the schema and the jobs of the app or of a
+ * The modules of functions, the schema, the jobs and the routes of the app or of a
  * component. Only listed functions become exports of the generated module.
  */
 const partGlue = (spec: PartSpec): ReadonlyArray<GlueModule> => {
@@ -543,19 +621,14 @@ const partGlue = (spec: PartSpec): ReadonlyArray<GlueModule> => {
     ...modules,
     ...(spec.schema === undefined ? [] : [schemaGlue(spec.schema.exported)]),
     ...(spec.crons === undefined ? [] : [cronsGlue(spec.crons.jobs)]),
+    ...(spec.http === undefined ? [] : [httpGlue(spec.http)]),
   ];
 };
 
 /** The modules of the functions folder of the app for `spec`. */
 function moduleGlue(spec: AppSpec): ReadonlyArray<GlueModule> {
-  const http = ({ name, main }: SourceExport): GlueModule => ({
-    module: "http",
-    node: false,
-    text: `export { ${name} as default } from ${JSON.stringify(main)};\n`,
-  });
   return [
     ...partGlue(spec),
-    ...(spec.http === undefined ? [] : [http(spec.http)]),
     ...(spec.auth === undefined
       ? []
       : [
@@ -565,6 +638,6 @@ function moduleGlue(spec: AppSpec): ReadonlyArray<GlueModule> {
             text: `export default ${JSON.stringify({ providers: spec.auth.providers })};\n`,
           },
         ]),
-    configGlue(spec.components ?? []),
+    configGlue(spec.components),
   ];
 }
