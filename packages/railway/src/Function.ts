@@ -40,6 +40,7 @@ import {
   type RailwayBuildOptions,
   type RailwayHostRuntimeContext,
 } from "./hosted.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { assertHostDisk, type MountSpec, type ServiceBinding } from "./MountVolume.ts";
 import { ownedProjects, projectEnvironmentIds, type Project } from "./Project.ts";
@@ -1350,6 +1351,9 @@ export const FunctionProvider = () =>
             getById(serviceId).pipe(Effect.map((service) => service === undefined)),
           );
         }),
+
+        logs: ({ output, options }) => serviceLogs(output, options),
+        tail: ({ output }) => serviceTail(output),
       });
     }),
   );

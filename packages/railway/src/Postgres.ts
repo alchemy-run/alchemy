@@ -32,6 +32,7 @@ import {
   sharedWithOtherEnvironments,
   waitUntilDeleted,
 } from "./GraphQL.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
@@ -1422,4 +1423,7 @@ export const PostgresProvider = () =>
         yield* waitUntilDeleted("Volume", output.volumeId, check);
       }
     }),
+
+    logs: ({ output, options }) => serviceLogs(output, options),
+    tail: ({ output }) => serviceTail(output),
   });

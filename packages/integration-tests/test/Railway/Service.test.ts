@@ -537,6 +537,100 @@ test.provider(
   },
 );
 
+// Prints one marker line, then a tick every second, and serves no HTTP.
+const printerProps = {
+  image: "alpine:3.20",
+  publicDomain: false,
+  startCommand:
+    "sh -c 'echo alchemy-logs-ready; while true; do echo alchemy-logs-tick; sleep 1; done'",
+} as const;
+
+test.provider(
+  "logs and tail read a service's runtime output",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const printer = yield* Railway.Service("Printer", {
+            project,
+            environment,
+            ...printerProps,
+          });
+          return { printer };
+        }),
+      );
+
+      const provider = yield* Provider.findProvider(Railway.Service);
+      const request = {
+        id: "Printer",
+        fqn: "Printer",
+        instanceId: "00000000000000000000000000000000",
+        // The log hooks read only `output`; `alchemy logs` passes the stored props.
+        props: {} as Railway.ServiceProps,
+        output: created.printer,
+      };
+
+      // Railway indexes runtime logs a few seconds after they are printed.
+      // Wait for a few ticks so the marker isn't the newest line.
+      const recent = yield* provider.logs!({ ...request, options: { limit: 500 } }).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("3 seconds"),
+          until: (lines) =>
+            lines.some((line) => line.message === "alchemy-logs-ready") &&
+            lines.filter((line) => line.message === "alchemy-logs-tick").length >= 5,
+          times: 30,
+        }),
+      );
+      const ready = recent.find((line) => line.message === "alchemy-logs-ready")!;
+      expect(ready).toBeDefined();
+      expect(
+        recent.filter((line) => line.message === "alchemy-logs-tick").length,
+      ).toBeGreaterThanOrEqual(5);
+      const times = recent.map((line) => line.timestamp.getTime());
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+
+      // `since` reads forward from it: the oldest lines in range come back,
+      // not the newest ones.
+      const since = yield* provider.logs!({
+        ...request,
+        options: { since: ready.timestamp, limit: 3 },
+      });
+      expect(since.map((line) => line.message)).toEqual([
+        "alchemy-logs-ready",
+        "alchemy-logs-tick",
+        "alchemy-logs-tick",
+      ]);
+      for (const line of since) {
+        expect(line.timestamp.getTime()).toBeGreaterThanOrEqual(ready.timestamp.getTime());
+      }
+
+      // The tail starts at the newest line and emits only what comes after it.
+      const newest = recent.at(-1)!.timestamp.getTime();
+      const tailed = Array.from(
+        yield* provider.tail!(request).pipe(
+          Stream.filter((line) => line.message === "alchemy-logs-tick"),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.timeout("60 seconds"),
+        ),
+      );
+      expect(tailed).toHaveLength(3);
+      const tailTimes = tailed.map((line) => line.timestamp.getTime());
+      expect(tailTimes[0]).toBeGreaterThan(newest);
+      expect(new Set(tailTimes).size).toBe(3);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.printer.serviceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:railway", "provider:railway:service", "live"],
+    timeout: 210_000,
+  },
+);
+
 test.provider(
   "deleting one environment's service keeps its instances in other environments",
   (stack) =>
