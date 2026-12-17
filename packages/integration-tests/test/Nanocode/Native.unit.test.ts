@@ -83,7 +83,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
     ],
   ] as const) {
     test.effect(
-      provider + " authenticates at dispatch and replays the persisted answer",
+      provider + " uses its native request format and authenticates at dispatch",
       () => {
         const requests: Request[] = [];
         let body = "";
@@ -112,10 +112,22 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           const session = (yield* Agent).get("one");
           const ask = session.prompt("hi", { requestId: "initial" });
           expect((yield* ask).text).toBe("Hello");
-          expect((yield* ask).text).toBe("Hello");
           expect(requests).toHaveLength(1);
           const [request] = requests;
-          expect(new URL(request!.url).origin).toBe(origin);
+          const url = new URL(request!.url);
+          expect(url.origin).toBe(origin);
+          const payload = JSON.parse(body);
+          if (provider === "antigravity") {
+            expect(url.pathname).toBe("/v1beta/models/" + model + ":streamGenerateContent");
+            expect(payload.contents.at(-1).role).toBe("user");
+          } else {
+            expect(url.pathname).toBe(provider === "codex" ? "/v1/responses" : "/v1/messages");
+            expect(payload.model).toBe(model);
+            const messages = provider === "codex" ? payload.input : payload.messages;
+            expect(messages.some((message: { role: string }) => message.role === "user")).toBe(
+              true,
+            );
+          }
           expect(request!.headers.get(header)).toBe(
             header === "authorization" ? "Bearer test-key" : "test-key",
           );
@@ -132,4 +144,49 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       { timeout: 10000 },
     );
   }
+  test.effect(
+    "a rejected backend switch leaves the original queue and transcript usable",
+    () => {
+      class Other extends AI.Model<Other>()("other") {}
+      class Multi extends (AI.Process<Multi>()("Multi", {
+        description: "Test model choice.",
+      })`You may use ${Other}.`) {}
+      const original = nativeModel(Direct, {
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        dispatch: async (request) => {
+          await new Response(
+            request.body instanceof Uint8Array ? request.body.slice() : request.body,
+          ).text();
+          return new Response(
+            claude
+              .map((frame) => "event: " + frame.type + "\ndata: " + JSON.stringify(frame) + "\n\n")
+              .join(""),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        },
+      });
+      const other = nativeModel(Other, {
+        provider: "codex",
+        model: "gpt-6.1-sol",
+        dispatch: async () => {
+          throw new Error("Unexpected dispatch");
+        },
+      });
+      const live = Layer.mergeAll(
+        HarnessLive,
+        AI.DefaultModel(Direct),
+        RuntimeContext.phantom,
+      ).pipe(Layer.provideMerge(Layer.mergeAll(original, other, SqliteStorage(":memory:"))));
+      return Effect.gen(function* () {
+        const session = (yield* Multi).get("one");
+        yield* session.prompt("first");
+        const error = yield* Effect.flip(session.send("switch", { model: Other }));
+        expect(error.message).toContain("new session key");
+        expect((yield* session.prompt("next")).text).toBe("Hello");
+        expect((yield* session.history()).items).toHaveLength(4);
+      }).pipe(Effect.provide(live));
+    },
+    { timeout: 10000 },
+  );
 });

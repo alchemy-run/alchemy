@@ -56,9 +56,14 @@ test(
       }),
     );
     expect(attempts).toBe(2);
-    const history = yield* client
-      .get(new URL("/result", url).href)
-      .pipe(Effect.flatMap((response) => response.json));
+    const history = yield* client.get(new URL("/result", url).href).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.repeat({
+        while: (entries) => Array.isArray(entries) && entries.length < 2,
+        times: 5,
+        schedule: Schedule.spaced("500 millis"),
+      }),
+    );
     expect(history).toMatchObject([
       { item: { type: "user", text: "resume this" } },
       { item: { type: "assistant", text: "resumed" } },

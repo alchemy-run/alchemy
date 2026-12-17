@@ -37,6 +37,7 @@ export const Split = (id: string, props: SplitProps) =>
     const objects = yield* Worker(`${id}Objects`, {
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/SessionObjects"),
       workersDev: false,
+      compatibility: props.compatibility,
       env: {
         AgentSession: DurableObject("AgentSession"),
         RUNNER: WorkerEntrypoint(yield* Worker.ref(id), "SessionRunner"),

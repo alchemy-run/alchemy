@@ -100,14 +100,24 @@ export function store(sql: Contracts.SqlHost) {
       return rows!;
     };
     return {
-      begin: (turn: string, name: string, context: Contracts.ToolCallContext) =>
-        execute([
-          "INSERT INTO " + table + " VALUES (?,?,?,?,NULL)",
+      begin: async (turn: string, name: string, context: Contracts.ToolCallContext) => {
+        const inserted = await execute([
+          "INSERT INTO " + table + " VALUES (?,?,?,?,NULL) ON CONFLICT(id) DO NOTHING RETURNING id",
           context.call_id,
           turn,
           name,
           JSON.stringify(context),
-        ]),
+        ]);
+        if (inserted.length) return true;
+        const matching = await execute([
+          "SELECT id FROM " + table + " WHERE id=? AND turn=? AND name=?",
+          context.call_id,
+          turn,
+          name,
+        ]);
+        if (!matching.length) throw new Error("Nanocode reused a tool call ID");
+        return false;
+      },
       receipt: (id: string, result: string) =>
         execute(["UPDATE " + table + " SET receipt=? WHERE id=?", result, id]),
       finish: (turn: string) =>

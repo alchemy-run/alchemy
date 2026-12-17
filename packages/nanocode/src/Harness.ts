@@ -38,6 +38,7 @@ import { failure, sqlHost, Storage } from "./Runtime.ts";
 interface Identity {
   id: string;
   model: string;
+  native?: { provider: Contracts.ModelProvider; model: string };
   active?: string;
 }
 const accepted = Effect.succeed({ text: "" });
@@ -75,9 +76,7 @@ function makeEngine(
             "nanocode:resume",
             Effect.fn(function* (name: string) {
               const session = yield* restore(name);
-              if (session.state && (yield* session.state).status === "working" && alarm) {
-                yield* alarm.schedule(name, { after: "10 seconds", payload: name });
-              }
+              if (session.state) yield* session.state;
             }, Effect.orDie),
           ).pipe(Effect.provide(callbacks));
         }),
@@ -165,21 +164,36 @@ function makeEngine(
           throw new Error(result.submitted);
         }
       };
+      const resolveModel = async (name: string, entry?: Identity) => {
+        const model = await run(findModel(name));
+        const native = model.options instanceof Native ? model.options : undefined;
+        if (
+          entry &&
+          ((entry.native && entry.model !== name) ||
+            entry.native?.provider !== native?.identity.provider ||
+            entry.native?.model !== native?.identity.model)
+        )
+          throw new Error(
+            "Choose a new session key to change the Nanocode backend or native model",
+          );
+        return { model, native };
+      };
       const ensureIdentity = async (model?: AnyModel) => {
         const existing = await identity();
         if (existing) return existing;
+        const selected = (model ?? options.model).modelName;
         const entry = {
           id: Contracts.sessionUuid(),
-          model: findModel((model ?? options.model).modelName).modelName,
+          model: selected,
+          native: (await resolveModel(selected)).native?.identity,
         };
         await save(entry);
         current = entry;
         return entry;
       };
       const connect = async (entry: Identity) => {
+        const { model, native } = await resolveModel(entry.model, entry);
         const { host, inbox, calls } = tables(entry.id);
-        const model = await run(findModel(entry.model));
-        const native = model.options instanceof Native ? model.options : undefined;
         const acting = await run(storedAs(values, name));
         const { specs, tools } = await run(
           toolset(options.tools, name, "nc-" + entry.id, sandboxes, grants, (tool) => {
@@ -199,7 +213,8 @@ function makeEngine(
           const body = await new Response(
             request.body instanceof Uint8Array ? request.body.slice() : request.body,
           ).json();
-          return run(messagesStream(model, acting, body, specs, live, signal), { signal });
+          const selected = await run(findModel(entry.model));
+          return run(messagesStream(selected, acting, body, specs, live, signal), { signal });
         };
         const bridge = recover
           ? await recoverCalls(calls, recover, tools, specs, () => entry.active, dispatch)
@@ -305,7 +320,7 @@ function makeEngine(
         while (!deleted) {
           const step = await run(
             task(async () => {
-              let session = await open();
+              const session = await open();
               const { runtime, entry } = session;
               if (entry.active) {
                 const previous = await runtime.turn(name, entry.active);
@@ -323,18 +338,14 @@ function makeEngine(
                 update(stopped);
                 return;
               }
-              entry.active = next.report.request_id;
               const { model } = next.metadata as { model?: string };
-              const switching = model && model !== entry.model;
+              if (model && model !== entry.model) await resolveModel(model, entry);
+              entry.active = next.report.request_id;
               if (model) entry.model = model;
               await save(entry);
-              if (switching) {
-                await runtime.dispose();
-                session = await open();
-              }
               update({ status: "working", queued: queued(turns) });
               wake = Deferred.makeUnsafe<void>();
-              inFlight = session.runtime.drive(entry.active);
+              inFlight = runtime.drive(entry.active);
               return { session, result: inFlight };
             }),
           );
@@ -367,6 +378,7 @@ function makeEngine(
                 inFlight = undefined;
                 rejectAll(error);
                 update({ ...idle, stopReason: "error", error: String(error) });
+                if (alarm) await run(alarm.cancel(name));
               }),
             );
           })
@@ -388,14 +400,17 @@ function makeEngine(
               ? Effect.succeed(await reply(runtime, existing.report))
               : accepted;
           if (!existing) {
+            if (sent.model) await resolveModel(sent.model.modelName, entry);
             if (
               delivery === "steer" &&
               ((await runtime.steered(id, text)) ||
                 (driving && entry.active && (await runtime.steer(id, text, entry.active))))
             )
               return accepted;
-            if (alarm && !driving)
-              await run(alarm.schedule(name, { after: "5 seconds", payload: name }));
+          }
+          if (alarm && !driving)
+            await run(alarm.schedule(name, { every: "10 seconds", payload: name }));
+          if (!existing) {
             await inbox.add(id, text, sent.model?.modelName);
             await submit(session, id, text, sent.model?.modelName);
           }
@@ -456,6 +471,7 @@ function makeEngine(
           }),
         state: task(async () => {
           await resume();
+          if (!driving && alarm) await run(alarm.cancel(name));
           return state;
         }),
         history: ({ after, take = 50, order }: HistoryOptions = {}) =>

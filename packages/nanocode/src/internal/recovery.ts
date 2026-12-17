@@ -32,7 +32,13 @@ export async function recoverCalls(
       recover,
       async call(name, input, signal, context) {
         const turn = active();
-        if (turn && external.has(name)) await calls.begin(turn, name, context);
+        if (turn && external.has(name) && !(await calls.begin(turn, name, context))) {
+          signal.throwIfAborted();
+          const receipt =
+            prior.get(context.call_id)?.receipt ?? (await recover(name, signal, context));
+          if (receipt === undefined) throw new Error("Tool already dispatched, outcome unknown");
+          return receipt;
+        }
         return tools.call(name, input, signal, context);
       },
     },
