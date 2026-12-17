@@ -69,9 +69,9 @@ const readServiceInstance = Query.fn((environmentId: string, serviceId: string) 
   };
 });
 
-const readLatestDeploymentStatus = Query.fn((environmentId: string, serviceId: string) =>
+const readLatestDeployment = Query.fn((environmentId: string, serviceId: string) =>
   RailwayApi.serviceInstance({ environmentId, serviceId }).latestDeployment.pipe(
-    Query.map((deployment) => deployment.status),
+    Query.map((deployment) => ({ id: deployment.id, status: deployment.status })),
   ),
 );
 
@@ -1011,23 +1011,27 @@ test.provider.skipIf(!registryImage || !registryUsername || !registryPassword)(
       const created = yield* stack.deploy(program);
       expect(created.api.registryCredentialsHash).toMatch(/^[0-9a-f]{64}$/);
       // Railway pulled the private image and started it.
-      const status = yield* readLatestDeploymentStatus(
+      const latest = yield* readLatestDeployment(
         created.api.environmentId,
         created.api.serviceId,
       ).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
-          until: (status) => status === "SUCCESS" || status === "FAILED" || status === "CRASHED",
+          until: (deployment) =>
+            deployment?.status === "SUCCESS" ||
+            deployment?.status === "FAILED" ||
+            deployment?.status === "CRASHED",
           times: 24,
         }),
       );
-      expect(status).toEqual("SUCCESS");
+      expect(latest?.status).toEqual("SUCCESS");
 
       // Forcing reconcile with unchanged credentials must not rewrite them,
       // which would redeploy the service.
       const again = yield* stack.deploy(program, { force: true });
-      expect(again.api.deploymentId).toEqual(created.api.deploymentId);
       expect(again.api.registryCredentialsHash).toEqual(created.api.registryCredentialsHash);
+      const after = yield* readLatestDeployment(again.api.environmentId, again.api.serviceId);
+      expect(after?.id).toEqual(latest?.id);
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(created.api.serviceId)).toEqual("gone");

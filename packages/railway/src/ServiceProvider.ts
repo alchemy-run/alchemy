@@ -136,6 +136,8 @@ export {
 export class ServiceNotCreated extends Data.TaggedError("Railway.ServiceNotCreated")<{
   resourceName: string;
   projectId: string;
+  /** Railway's rejection of `serviceCreate`, when there was one. */
+  cause?: unknown;
 }> {}
 
 export class ServiceProjectRequired extends Data.TaggedError("Railway.ServiceProjectRequired")<{
@@ -1336,6 +1338,7 @@ export const ServiceProvider = () =>
               : undefined,
           );
           let registryWrite = registry.write;
+          let createRejected: unknown;
           if (current === undefined) {
             const created = yield* serviceCreate({
               projectId,
@@ -1346,7 +1349,15 @@ export const ServiceProvider = () =>
               ...(sourceRepo !== undefined && props.branch !== undefined
                 ? { branch: props.branch }
                 : {}),
-            }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
+            }).pipe(
+              // A concurrent create of the same name; findByName picks it up.
+              Effect.catchTag("RailwayValidationError", (error) =>
+                Effect.sync(() => {
+                  createRejected = error;
+                  return undefined;
+                }),
+              ),
+            );
             current = created ?? (yield* findByName(projectId, name));
             // serviceCreate already stored them; writing them again would
             // redeploy the new service.
@@ -1354,7 +1365,11 @@ export const ServiceProvider = () =>
           }
 
           if (current === undefined || isGoneService(current)) {
-            return yield* new ServiceNotCreated({ resourceName: name, projectId });
+            return yield* new ServiceNotCreated({
+              resourceName: name,
+              projectId,
+              cause: createRejected,
+            });
           }
 
           if (current.name !== name) {

@@ -560,6 +560,23 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  * // api.url is the service's existing https://api-production.up.railway.app
  * ```
  *
+ * ### Private registry image
+ * Railway pulls a private `image` with `registryCredentials` (a Pro plan
+ * feature). Railway never returns them, so Alchemy records a fingerprint and
+ * writes them only when they change; writing them redeploys the service.
+ *
+ * **Example:** Private GHCR image
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   image: "ghcr.io/acme/api:latest",
+ *   registryCredentials: {
+ *     username: "acme-bot",
+ *     password: Redacted.make(process.env.GHCR_TOKEN!),
+ *   },
+ * });
+ * ```
+ *
  * ### Private service
  * `publicDomain: false` skips the generated `*.up.railway.app` hostname.
  * `url` / `domain` stay unset. Reach it on the private mesh at
