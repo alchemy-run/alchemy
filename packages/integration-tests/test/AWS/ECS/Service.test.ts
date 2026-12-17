@@ -1001,6 +1001,18 @@ test.provider(
               .updateTaskProtection({ cluster: clusterName, tasks, protectionEnabled: false })
               .pipe(Effect.ignore);
 
+      // On failure, unprotect before destroying, or the destroy waits out the
+      // protection for the old task to drain.
+      let protectedTasks: string[] = [];
+      yield* Effect.addFinalizer((exit) =>
+        exit._tag === "Success"
+          ? Effect.void
+          : Effect.suspend(() => unprotect(protectedTasks)).pipe(
+              Effect.andThen(stack.destroy()),
+              Effect.ignore,
+            ),
+      );
+
       const created = yield* deployService(["sh", "-c", "while true; do sleep 30; done"]);
 
       const oldTasks =
@@ -1013,7 +1025,7 @@ test.provider(
         protectionEnabled: true,
         expiresInMinutes: 15,
       });
-      yield* Effect.addFinalizer(() => unprotect(oldTasks));
+      protectedTasks = oldTasks;
 
       // A new command registers a new task definition revision and rolls it out.
       const updated = yield* deployService(["sh", "-c", "while true; do sleep 31; done"]);
@@ -1032,11 +1044,12 @@ test.provider(
       expect(primary?.taskDefinition).toBe(updated.taskDefinitionArn);
 
       yield* unprotect(oldTasks);
+      protectedTasks = [];
       yield* stack.destroy();
 
       const after = yield* ecs.describeClusters({ clusters: [clusterName] });
       expect((after.clusters ?? []).some((c) => c.status === "ACTIVE")).toBe(false);
-    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+    }),
   {
     tags: ["provider:aws", "provider:aws:ecs", "live"],
     timeout: 900_000,
