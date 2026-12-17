@@ -287,8 +287,13 @@ const toAttrs = (coupon: StripeCoupon): CouponAttributes => ({
 
 const isMissingCoupon = isMissingStripeResource;
 
+// Stripe returns a coupon's `applies_to` only when it is expanded.
+const EXPAND = ["applies_to"];
+
 const getById = (coupon: string) =>
-  GetCoupon({ coupon }).pipe(Effect.catchIf(isMissingCoupon, () => Effect.undefined));
+  GetCoupon({ coupon, expand: EXPAND }).pipe(
+    Effect.catchIf(isMissingCoupon, () => Effect.undefined),
+  );
 
 const listAllCoupons = Effect.fn(function* () {
   const coupons: StripeCoupon[] = [];
@@ -296,6 +301,7 @@ const listAllCoupons = Effect.fn(function* () {
   for (let page = 0; page < LIST_MAX_PAGES; page++) {
     const response = yield* GetCoupons({
       limit: LIST_PAGE_SIZE,
+      expand: ["data.applies_to"],
       ...(startingAfter !== undefined ? { starting_after: startingAfter } : {}),
     });
     coupons.push(...response.data);
@@ -461,6 +467,7 @@ export const CouponProvider = () =>
             ? { applies_to: { products: news.appliesTo.products } }
             : {}),
           metadata,
+          expand: EXPAND,
           idempotencyKey: `alchemy-coupon-${instanceId}`,
         });
       }
@@ -486,6 +493,7 @@ export const CouponProvider = () =>
 
       const updated = yield* UpdateCoupon({
         coupon: current.id,
+        expand: EXPAND,
         ...(nameChanged ? { name: news.name } : {}),
         ...(currencyOptionsChanged ? { currency_options: currencyOptions } : {}),
         ...(metadataChanged
