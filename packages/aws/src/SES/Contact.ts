@@ -116,9 +116,8 @@ export const Contact = Resource<Contact>("AWS.SES.Contact");
 // SES stores contact metadata as an opaque JSON string. Serialize only at the
 // API boundary, and compare on a canonical (sorted-key) form so a re-ordered
 // object is not mistaken for a change.
-const stringifyAttributes = (
-  attributes: Record<string, unknown> | undefined,
-): string | undefined => (attributes === undefined ? undefined : JSON.stringify(attributes));
+const stringifyAttributes = (attributes: Record<string, unknown> | undefined): string | undefined =>
+  attributes === undefined ? undefined : JSON.stringify(attributes);
 
 // AWS marks `AttributesData` sensitive, so distilled types it as
 // `Redacted<string>` (alchemy-run/distilled#3259); older distilled releases
