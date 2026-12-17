@@ -5,7 +5,7 @@ import * as authorization from "@distilled.cloud/azure/authorization";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
@@ -54,7 +54,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   secretsMatch,
   toIdentity,
@@ -1034,7 +1033,7 @@ const toDesired = (props: ContainerAppProps, ctx: DesiredContext) => {
           {
             server: registry.loginServer,
             username: registry.tokenName,
-            passwordSecretRef: REGISTRY_SECRET,
+            passwordSecretRef: Redacted.make(REGISTRY_SECRET),
           },
         ],
       };
@@ -1091,7 +1090,7 @@ const withPlainSecretRefs = (properties: app.GetContainerAppResponse["properties
           ...properties.configuration,
           registries: registries.map((registry) => ({
             ...registry,
-            passwordSecretRef: reveal(registry.passwordSecretRef),
+            passwordSecretRef: registry.passwordSecretRef,
           })),
         },
       };
@@ -1248,7 +1247,8 @@ export const ContainerAppProvider = () =>
           });
         }),
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
+        diff: Effect.fn(function* ({ news: desired, olds, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || output === undefined) return undefined;
           const props = news as ContainerAppProps;
           if (

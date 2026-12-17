@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -37,7 +37,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getConfiguration = (zoneId: string) =>
-  apiGateway.getConfiguration({ zoneId }).pipe(
+  apiSecurity.getSessionIdentifier({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -49,7 +49,7 @@ const setBaseline = (
   zoneId: string,
   authIdCharacteristics: { name: string; type: "header" | "cookie" }[],
 ) =>
-  apiGateway.putConfiguration({ zoneId, authIdCharacteristics }).pipe(
+  apiSecurity.updateSessionIdentifier({ zoneId, authIdCharacteristics }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -67,7 +67,7 @@ test.provider(
 
       // The standard testing zone lacks the API Shield entitlement — the
       // distilled call must fail with the typed entitlement tag.
-      const error = yield* apiGateway.getConfiguration({ zoneId }).pipe(
+      const error = yield* apiSecurity.getSessionIdentifier({ zoneId }).pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
           schedule: forbiddenRetrySchedule,

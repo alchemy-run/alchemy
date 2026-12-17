@@ -31,6 +31,12 @@ import {
 } from "./Common.ts";
 
 /** Active Directory connection used by SMB and dual-protocol volumes. */
+/** An Active Directory connection as the SDK takes it. */
+const activeDirectoryBody = (directory: NetAppActiveDirectory) => ({
+  ...directory,
+  serverRootCACertificate: directory.serverRootCACertificate,
+});
+
 export interface NetAppActiveDirectory {
   /** Name of an Active Directory machine-account admin. */
   username: string;
@@ -57,7 +63,7 @@ export interface NetAppActiveDirectory {
   /** Name of the Active Directory machine account for Kerberos. */
   adName?: string;
   /** Base64 PEM root CA certificate for LDAP over TLS. */
-  serverRootCACertificate?: string;
+  serverRootCACertificate?: Redacted.Redacted<string>;
   /** Use AES encryption for SMB communication. */
   aesEncryption?: boolean;
   /** Require LDAP signing. */
@@ -349,7 +355,7 @@ export const AccountProvider = () =>
             tags,
             identity,
             properties: {
-              activeDirectories: news.activeDirectories,
+              activeDirectories: news.activeDirectories?.map(activeDirectoryBody),
               encryption,
               nfsV4IDDomain: news.nfsV4IDDomain,
             },
@@ -372,7 +378,7 @@ export const AccountProvider = () =>
         if (!matchesObserved(news.activeDirectories.map(visibleDirectory), observedDirectories)) {
           // Keep Azure's directory IDs so the connection is updated in place.
           changed.activeDirectories = news.activeDirectories.map((directory, i) => ({
-            ...directory,
+            ...activeDirectoryBody(directory),
             activeDirectoryId: observedDirectories[i]?.activeDirectoryId,
           }));
         }

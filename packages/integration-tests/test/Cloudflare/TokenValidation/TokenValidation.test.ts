@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as tokenValidation from "@distilled.cloud/cloudflare/token-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -38,7 +38,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const listConfigurations = (zoneId: string) =>
-  tokenValidation.listConfigurations({ zoneId }).pipe(
+  apiSecurity.listTokenValidationConfigurations({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -47,7 +47,7 @@ const listConfigurations = (zoneId: string) =>
   );
 
 const getConfiguration = (zoneId: string, configId: string) =>
-  tokenValidation.getConfiguration({ zoneId, configId }).pipe(
+  apiSecurity.getTokenValidationConfiguration({ zoneId, configId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -56,7 +56,7 @@ const getConfiguration = (zoneId: string, configId: string) =>
   );
 
 const getRule = (zoneId: string, ruleId: string) =>
-  tokenValidation.getRule({ zoneId, ruleId }).pipe(
+  apiSecurity.getTokenValidationRule({ zoneId, ruleId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

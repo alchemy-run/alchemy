@@ -625,19 +625,21 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
             Name: summary!.Name,
             IfMatch: described.ETag!,
             Stage: "DEVELOPMENT",
-            EventObject: new TextEncoder().encode(
-              JSON.stringify({
-                version: "1.0",
-                context: { eventType: "viewer-request" },
-                viewer: { ip: "127.0.0.1" },
-                request: {
-                  method: "GET",
-                  uri: "/docs/__echo",
-                  querystring: { q: { value: "1" } },
-                  headers: { host: { value: host } },
-                  cookies: {},
-                },
-              }),
+            EventObject: Redacted.make(
+              new TextEncoder().encode(
+                JSON.stringify({
+                  version: "1.0",
+                  context: { eventType: "viewer-request" },
+                  viewer: { ip: "127.0.0.1" },
+                  request: {
+                    method: "GET",
+                    uri: "/docs/__echo",
+                    querystring: { q: { value: "1" } },
+                    headers: { host: { value: host } },
+                    cookies: {},
+                  },
+                }),
+              ),
             ),
           });
         }).pipe(Effect.provide(flociServices()));
@@ -696,7 +698,7 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
           const created = yield* cloudfront.createFunction({
             Name: `${name}-${suffix}`,
             FunctionConfig: { Comment: "parity", Runtime: "cloudfront-js-2.0" },
-            FunctionCode: new TextEncoder().encode(code),
+            FunctionCode: Redacted.make(new TextEncoder().encode(code)),
           });
           // Always delete the scratch function, even when the test call fails,
           // so a failed run never leaves a function behind (or blocks a rerun
@@ -706,7 +708,7 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
               Name: `${name}-${suffix}`,
               IfMatch: created.ETag!,
               Stage: "DEVELOPMENT",
-              EventObject: event,
+              EventObject: Redacted.make(event),
             })
             .pipe(
               Effect.ensuring(

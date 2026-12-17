@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -60,7 +61,7 @@ export type ChannelConnectionProps = {
    * during create to bind the channel to this provider project, then
    * discarded. Omit when the API no longer requires it.
    */
-  activationToken?: string;
+  activationToken?: Redacted.Redacted<string>;
   /**
    * User labels. Alchemy ownership labels are merged in automatically.
    * The ChannelConnection API has no update method, so changing labels

@@ -5,7 +5,7 @@ import * as Cluster from "@alchemy.run/effect-cluster";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
-import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as observability from "@distilled.cloud/cloudflare/observability";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
@@ -28,7 +28,7 @@ let deployedAt = 0;
 const logEvents = (accountId: string, text: string) =>
   // Re-evaluate the timeframe per poll: rows are keyed by ingestion time.
   Effect.suspend(() =>
-    workers.queryObservabilityTelemetry({
+    observability.queryTelemetry({
       accountId,
       queryId: "adhoc-cluster-domain-durable-objects",
       view: "events",

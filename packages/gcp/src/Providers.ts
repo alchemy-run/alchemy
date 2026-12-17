@@ -1510,6 +1510,7 @@ import {
   ProjectAuditConfig as IamProjectAuditConfig,
   ProjectAuditConfigProvider as IamProjectAuditConfigProvider,
 } from "./IAM/ProjectAuditConfig.ts";
+import { Role as IamRole, RoleProvider as IamRoleProvider } from "./IAM/Role.ts";
 import {
   ServiceAccount as IamServiceAccount,
   ServiceAccountProvider as IamServiceAccountProvider,
@@ -3577,6 +3578,7 @@ const makeProviders = () =>
           HostServiceAccount,
           IamMember,
           IamProjectAuditConfig,
+          IamRole,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       Object.assign(
@@ -4703,6 +4705,7 @@ const makeProviders = () =>
                 HostServiceAccountProvider(),
                 IamMemberProvider(),
                 IamProjectAuditConfigProvider(),
+                IamRoleProvider(),
                 IamServiceAccountProvider(),
                 IamServiceAccountKeyProvider(),
                 WorkloadIdentityPoolProvider(),
