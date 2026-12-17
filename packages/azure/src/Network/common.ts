@@ -117,7 +117,7 @@ export const waitNetworkGone = <A, E, R>(label: string, get: Effect.Effect<A | u
  * replace the whole subnet collection, so they must carry every observed
  * subnet with its associations intact.
  */
-export const subnetInput = (subnet: network.Subnet_6): network.SubnetInput_4 => {
+export const subnetInput = (subnet: network.Subnet): network.SubnetInput => {
   const p = subnet.properties;
   return {
     id: subnet.id,

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import { conformance, waitForReady } from "../Domain/conformance/conformance.ts";
+import { lag } from "../Domain/conformance/lag.ts";
 import { throughput } from "../Domain/conformance/throughput.ts";
 import DomainDurableObjectsFront from "./fixtures/domain-cloudflare/front.ts";
 import { ENTITY } from "./fixtures/domain-cloudflare/live.ts";
@@ -68,6 +69,12 @@ describe.skipIf(!!process.env.FAST)(
 
     conformance({ test, url: Effect.sync(() => baseUrl), kind: "live" });
     throughput({
+      kind: "live",
+      test,
+      label: "Effect Cluster (Durable Objects)",
+      url: Effect.sync(() => baseUrl),
+    });
+    lag({
       kind: "live",
       test,
       label: "Effect Cluster (Durable Objects)",
