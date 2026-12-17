@@ -1,3 +1,4 @@
+import type { InputStream, OutputStream } from "@alchemy.run/sigil/stream";
 /**
  * The capability to talk to the human driving this process.
  *
@@ -376,9 +377,9 @@ const loadSigilRuntime = importOnce(() => import("./Cli/components/view/Runtime.
 const loadCapabilities = importOnce(() => import("./Cli/components/capabilities.ts"));
 
 export interface TerminalOptions {
-  readonly stdin?: NodeJS.ReadStream;
-  readonly stdout?: NodeJS.WriteStream;
-  readonly stderr?: NodeJS.WriteStream;
+  readonly stdin?: InputStream;
+  readonly stdout?: OutputStream;
+  readonly stderr?: OutputStream;
   /** Override automatic TTY input detection. Primarily useful for tests. */
   readonly input?: boolean;
   readonly colors?: boolean;
