@@ -41,6 +41,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import type { Rpc, RpcGroup } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import type { Workflow as EffectWorkflow } from "effect/workflow";
 import type { HostedCron } from "../Cron.ts";
 import { databaseMaxConnections } from "../Database.ts";
@@ -65,7 +66,15 @@ const env = (name: string) => readEnvString(name);
 const clusterDatabase = Layer.unwrap(
   Effect.map(
     Effect.all([databaseMaxConnections, env("CLUSTER_DATABASE_URL")]),
-    ([maxConnections, url]) => PgClient.layer({ url: Redacted.make(url!), maxConnections }),
+    ([maxConnections, url]) =>
+      PgClient.layer({
+        url: Redacted.make(url!),
+        maxConnections,
+        connectRetrySchedule: Schedule.exponential("250 millis").pipe(
+          Schedule.jittered,
+          Schedule.upTo({ times: 2 }),
+        ),
+      }),
   ),
 );
 
