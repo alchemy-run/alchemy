@@ -191,28 +191,67 @@ export const rows = Effect.fn(function* (
         }
       }
       if (outcome._tag !== "Changed" || !taken.inputs) continue;
+      // A rule already broken stays broken: the first counterexample is the one reported.
+      // Rules still proved are tried together in one query; any rule already failing or
+      // trivial ("true") stays out of the batch.
+      const proved = within({ _tag: "Proved" }, taken.run);
+      const batched: Array<{ readonly name: string; readonly condition: string }> = [];
+      const solo: Array<{ readonly name: string; readonly condition: string }> = [];
       for (const check of outcome.checks) {
-        const verdict: Verdict = Result.isFailure(check.condition)
-          ? notRead(check.condition.failure)
-          : yield* Check.check(
-              solver,
-              aggregate,
-              Check.invariant(aggregate, check.name),
-              taken.run,
-              taken.inputs,
-              check.condition.success,
-            );
+        const current = verdicts.get(check.name)!;
+        if (current._tag === "Violated") continue;
+        if (Result.isFailure(check.condition)) {
+          verdicts.set(check.name, worse(current, within(notRead(check.condition.failure), taken.run)));
+        } else if (check.condition.success === "true") {
+          verdicts.set(check.name, worse(current, proved));
+        } else if (current._tag === "Proved" || current._tag === "Bounded") {
+          batched.push({ name: check.name, condition: check.condition.success });
+        } else {
+          solo.push({ name: check.name, condition: check.condition.success });
+        }
+      }
+      let checkFits = false;
+      let batchFits = false;
+      if (fits._tag !== "Violated") {
+        if (outcome.fits === "true") {
+          fits = worse(fits, proved);
+        } else if (fits._tag === "Proved" || fits._tag === "Bounded") {
+          batchFits = true;
+        } else {
+          checkFits = true;
+        }
+      }
+      const conditions = [...batched.map((c) => c.condition), ...(batchFits ? [outcome.fits] : [])];
+      if (yield* Check.holdsAll(solver, taken.run, conditions)) {
+        for (const check of batched)
+          verdicts.set(check.name, worse(verdicts.get(check.name)!, proved));
+        if (batchFits) fits = worse(fits, proved);
+      } else {
+        solo.unshift(...batched);
+        if (batchFits) checkFits = true;
+      }
+      for (const check of solo) {
+        const verdict = yield* Check.check(
+          solver,
+          aggregate,
+          Check.invariant(aggregate, check.name),
+          taken.run,
+          taken.inputs,
+          check.condition,
+        );
         verdicts.set(check.name, worse(verdicts.get(check.name)!, within(verdict, taken.run)));
       }
-      const fitting = yield* Check.check(
-        solver,
-        aggregate,
-        Check.schema(aggregate),
-        taken.run,
-        taken.inputs,
-        outcome.fits,
-      );
-      fits = worse(fits, within(fitting, taken.run));
+      if (checkFits) {
+        const fitting = yield* Check.check(
+          solver,
+          aggregate,
+          Check.schema(aggregate),
+          taken.run,
+          taken.inputs,
+          outcome.fits,
+        );
+        fits = worse(fits, within(fitting, taken.run));
+      }
       // A part the command writes, with a check the prover does not read: nothing
       // says the new value passes it. The proofs never assume such a check, so
       // they stand; the report says the check is not proved kept.
@@ -441,30 +480,74 @@ export const decisionRow = Effect.fn(function* (
       }
     }
     if (taken.step.applied._tag !== "Changed") continue;
+    const proved = within({ _tag: "Proved" }, run);
+    const batched: Array<{
+      readonly name: string;
+      readonly kept: Check.Keeping<Check.DecisionKept>;
+      readonly condition: string;
+    }> = [];
+    const solo: Array<{
+      readonly name: string;
+      readonly kept: Check.Keeping<Check.DecisionKept>;
+      readonly condition: string;
+    }> = [];
     for (const check of taken.checks) {
-      const verdict: Verdict = Result.isFailure(check.condition)
-        ? notRead(check.condition.failure)
-        : yield* Check.checkDecision(
-            solver,
-            impl.cls,
-            sorted,
-            check.kept,
-            run,
-            taken.step,
-            check.condition.success,
-          );
+      const current = verdicts.get(check.name)!;
+      if (current._tag === "Violated") continue;
+      if (Result.isFailure(check.condition)) {
+        verdicts.set(check.name, worse(current, within(notRead(check.condition.failure), run)));
+      } else if (check.condition.success === "true") {
+        verdicts.set(check.name, worse(current, proved));
+      } else if (current._tag === "Proved" || current._tag === "Bounded") {
+        batched.push({ name: check.name, kept: check.kept, condition: check.condition.success });
+      } else {
+        solo.push({ name: check.name, kept: check.kept, condition: check.condition.success });
+      }
+    }
+    let checkFits = false;
+    let batchFits = false;
+    if (fits._tag !== "Violated") {
+      if (taken.fits === "true") {
+        fits = worse(fits, proved);
+      } else if (fits._tag === "Proved" || fits._tag === "Bounded") {
+        batchFits = true;
+      } else {
+        checkFits = true;
+      }
+    }
+    const conditions = [...batched.map((c) => c.condition), ...(batchFits ? [taken.fits] : [])];
+    if (yield* Check.holdsAll(solver, run, conditions)) {
+      for (const check of batched)
+        verdicts.set(check.name, worse(verdicts.get(check.name)!, proved));
+      if (batchFits) fits = worse(fits, proved);
+    } else {
+      solo.unshift(...batched);
+      if (batchFits) checkFits = true;
+    }
+    for (const check of solo) {
+      const verdict = yield* Check.checkDecision(
+        solver,
+        impl.cls,
+        sorted,
+        check.kept,
+        run,
+        taken.step,
+        check.condition,
+      );
       verdicts.set(check.name, worse(verdicts.get(check.name)!, within(verdict, run)));
     }
-    const fitting = yield* Check.checkDecision(
-      solver,
-      impl.cls,
-      sorted,
-      Check.schemas,
-      run,
-      taken.step,
-      taken.fits,
-    );
-    fits = worse(fits, within(fitting, run));
+    if (checkFits) {
+      const fitting = yield* Check.checkDecision(
+        solver,
+        impl.cls,
+        sorted,
+        Check.schemas,
+        run,
+        taken.step,
+        taken.fits,
+      );
+      fits = worse(fits, within(fitting, run));
+    }
     for (const check of taken.unread)
       unkept.add(`${tag} writes ${check.at}, which has to be ${check.check}`);
     if (accepted !== true) {

@@ -305,18 +305,20 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
   const answered = new Map<string, Answer>();
 
   const check = Effect.fn(function* (query: Query) {
-    const sorts = sortsOf(query.declarations);
     const reads: Array<string> = [];
-    for (const [index, value] of query.values.entries()) {
-      const sort = sorts.get(headOf(value) ?? "");
-      if (sort === undefined)
-        return yield* new SolverError({
-          message: `z3 cannot read back ${value}: nothing declares it`,
-        });
-      reads.push(
-        `(declare-const ${READ}${index} ${sort})`,
-        `(assert (= ${READ}${index} ${value}))`,
-      );
+    if (query.values.length > 0) {
+      const sorts = sortsOf(query.declarations);
+      for (const [index, value] of query.values.entries()) {
+        const sort = sorts.get(headOf(value) ?? "");
+        if (sort === undefined)
+          return yield* new SolverError({
+            message: `z3 cannot read back ${value}: nothing declares it`,
+          });
+        reads.push(
+          `(declare-const ${READ}${index} ${sort})`,
+          `(assert (= ${READ}${index} ${value}))`,
+        );
+      }
     }
     const text = [
       ...query.declarations,
@@ -338,6 +340,7 @@ export const solver: Effect.Effect<Solver, SolverError, Scope.Scope> = Effect.ge
             Z3.solver_get_reason_unknown(context, handle),
           ),
         } as const;
+      if (query.values.length === 0) return { _tag: "Sat", values: [], fractions: [] } as const;
       const printed = yield* call("z3 gave no model", text, () => {
         const model = Z3.solver_get_model(context, handle);
         Z3.model_inc_ref(context, model);

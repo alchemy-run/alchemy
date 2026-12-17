@@ -112,6 +112,17 @@ const safe = (run: Run, declarations: ReadonlyArray<string>): ReadonlyArray<stri
     return match && !run.bigs.has(match[1]!) ? [`(<= (- ${SAFE}) ${match[1]} ${SAFE})`] : [];
   });
 
+/** Equal results of a function that never repeats one mean equal arguments. */
+const injective = (run: Run): ReadonlyArray<string> => {
+  const applications = [...run.applications.values()];
+  const equalities: Array<string> = [];
+  for (const [index, a] of applications.entries())
+    for (const b of applications.slice(index + 1))
+      if (a.injective && b.injective && functionOf(a) === functionOf(b))
+        equalities.push(`(=> (= ${a.term} ${b.term}) (= ${a.argument} ${b.argument}))`);
+  return equalities;
+};
+
 /**
  * Ask the solver for inputs on this path that make `condition` false: with an
  * invariant, inputs that break it; with `"false"`, any inputs that take the path. A function
@@ -150,12 +161,8 @@ export const solve = Effect.fn(function* (
     Smt.not(condition),
     ...safe(run, declarations),
     ...named.map((read) => `(= ${read.name} ${read.term.text})`),
+    ...injective(run),
   ];
-  // Equal results of a function that never repeats one mean equal arguments.
-  for (const [index, a] of applications.entries())
-    for (const b of applications.slice(index + 1))
-      if (a.injective && b.injective && functionOf(a) === functionOf(b))
-        base.push(`(=> (= ${a.term} ${b.term}) (= ${a.argument} ${b.argument}))`);
   const values = [
     ...run.constants,
     ...applications.flatMap((a) =>
@@ -267,6 +274,39 @@ export const solve = Effect.fn(function* (
     ].join(", ")} to return something it does not`,
   } as const;
 });
+
+const HAS_STRING_THEORY = /\((?:str\.(?!len\b)|seq\.|re\.)/;
+
+/**
+ * Ask in one query whether every condition holds on this path. Only `Unsat`
+ * proves all of them under the same path constraints; `Sat`, `Unknown`, a
+ * solver error, or string-theory formulas (where a disjunctive negation can
+ * stall Z3's sequence solver) return `false` so the caller checks each rule on
+ * its own.
+ */
+export const holdsAll = (
+  solver: Smt.Solver,
+  run: Run,
+  conditions: ReadonlyArray<string>,
+): Effect.Effect<boolean> => {
+  if (conditions.length <= 1) return Effect.succeed(false);
+  const declarations = [...run.declarations.values()];
+  const assertions = [
+    ...run.conditions,
+    Smt.not(`(and ${conditions.join(" ")})`),
+    ...safe(run, declarations),
+    ...injective(run),
+  ];
+  if (
+    assertions.some((a) => HAS_STRING_THEORY.test(a)) ||
+    declarations.some((d) => HAS_STRING_THEORY.test(d))
+  )
+    return Effect.succeed(false);
+  return solver.check({ declarations, assertions, values: [] }).pipe(
+    Effect.map((answer) => answer._tag === "Unsat"),
+    Effect.orElseSucceed(() => false),
+  );
+};
 
 const attempt = <A>(what: string, evaluate: () => A): Effect.Effect<A, Verdict> =>
   Effect.try({ try: evaluate, catch: (cause) => unconfirmed(`${what}: ${String(cause)}`) });
