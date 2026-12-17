@@ -30,16 +30,18 @@ const b = AccountId.make("b");
  * calls between them. With `inputGate`, each instance has the gate Rivet and
  * Effect Cluster run storage behind.
  */
-const hostOn = (inputGate: boolean) => (intercept?: Intercept) =>
-  Bank.layer(Layer.empty).pipe(
-    Layer.provideMerge(
-      DurableObjects.makePlatform(
-        simHost({ rowsRead: 0 }, { inputGate, ...(intercept === undefined ? {} : { intercept }) })
-          .host,
+const hostOn =
+  (inputGate: boolean) => (intercept?: Intercept, options?: DurableObjects.PlatformOptions) =>
+    Bank.layer(Layer.empty).pipe(
+      Layer.provideMerge(
+        DurableObjects.makePlatform(
+          simHost({ rowsRead: 0 }, { inputGate, ...(intercept === undefined ? {} : { intercept }) })
+            .host,
+          options,
+        ),
       ),
-    ),
-    Layer.provideMerge(SecureRandom.layerWebCrypto),
-  );
+      Layer.provideMerge(SecureRandom.layerWebCrypto),
+    );
 
 /** Account `a` with 100. */
 const funded = Effect.gen(function* () {
@@ -337,6 +339,29 @@ for (const inputGate of [false, true]) {
           expect(yield* accounts.get(a)).toEqual({ balance: 70 });
           yield* eventually(Effect.map(accounts.get(b), (state) => state.balance === 30));
         }).pipe(Effect.scoped, Effect.provide(onSimHost(crash.intercept)));
+      },
+      { timeout: 60_000 },
+    );
+
+    it.live(
+      "a participant can finish a transfer if its first outcome query never returns",
+      () => {
+        const commit = dieAt("txCommit", "b");
+        const outcome = dieAt("txOutcome", "a");
+        const intercept: Intercept = (call, run) =>
+          commit.intercept(call, outcome.intercept(call, run));
+        return Effect.gen(function* () {
+          const accounts = yield* funded;
+          yield* detached("t-1");
+          yield* eventually(Effect.sync(commit.died));
+          yield* accounts.send(new Deposit({ accountId: b, amount: 1 }));
+          expect(outcome.died()).toBe(true);
+          expect(yield* accounts.get(a)).toEqual({ balance: 70 });
+          expect(yield* accounts.get(b)).toEqual({ balance: 31 });
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(onSimHost(intercept, { serializedCalls: { statusTimeout: "2 seconds" } })),
+        );
       },
       { timeout: 60_000 },
     );

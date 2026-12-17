@@ -23,6 +23,9 @@
       "path": "../cloudflare/tsconfig.json"
     },
     {
+      "path": "../dbos/tsconfig.json"
+    },
+    {
       "path": "../effect-cluster/tsconfig.json"
     },
     {

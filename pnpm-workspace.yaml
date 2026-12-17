@@ -67,6 +67,8 @@ catalog:
   "@cloudflare/unenv-preset": "^2.16.2"
   "@cloudflare/vitest-plugin": "^1.4.0"
   "@cloudflare/workers-types": "5.20261117.1"
+  "@dbos-inc/dbos-sdk": "^5.8.0"
+  "@dbos-inc/node-pg-datasource": "^5.8.0"
   "@effect/ai-anthropic": "~4.2.0"
   "@effect/ai-openai": "~4.2.0"
   "@effect/atom-react": "~4.2.0"
@@ -393,6 +395,8 @@ minimumReleaseAgeExclude:
   - "@cloudflare/build-output-utils@1.0.0-rc.1"
   - "@cloudflare/config@1.0.0-rc.1"
   - "@cloudflare/runtime-types@0.1.30"
+  - "@dbos-inc/dbos-sdk@5.8.0"
+  - "@dbos-inc/node-pg-datasource@5.8.0"
 
 catalogPrune: true
 

@@ -30,6 +30,7 @@
     ".": "./src/index.ts",
     "./AWS": "./src/AWS/index.ts",
     "./Cloudflare": "./src/Cloudflare/index.ts",
+    "./DBOS": "./src/DBOS/index.ts",
     "./EffectCluster": "./src/EffectCluster/index.ts",
     "./GCP": "./src/GCP/index.ts",
     "./Rivet": "./src/Rivet/index.ts",
@@ -53,6 +54,11 @@
         "types": "./lib/Cloudflare/index.d.ts",
         "bun": "./src/Cloudflare/index.ts",
         "default": "./lib/Cloudflare/index.js"
+      },
+      "./DBOS": {
+        "types": "./lib/DBOS/index.d.ts",
+        "bun": "./src/DBOS/index.ts",
+        "default": "./lib/DBOS/index.js"
       },
       "./EffectCluster": {
         "types": "./lib/EffectCluster/index.d.ts",
@@ -102,6 +108,7 @@
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/dbos": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/rivet": "workspace:*",
@@ -123,6 +130,7 @@
   "peerDependencies": {
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/dbos": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/rivet": "workspace:*",
@@ -138,6 +146,9 @@
       "optional": true
     },
     "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "@alchemy.run/dbos": {
       "optional": true
     },
     "@alchemy.run/effect-cluster": {

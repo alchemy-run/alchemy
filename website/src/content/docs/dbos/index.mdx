@@ -1,0 +1,91 @@
+---
+title: DBOS
+description: Run Durable Objects and Effect workflows on Postgres. Manage DBOS queues, schedules and worker pools with Alchemy.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+[DBOS Durable Objects](https://docs.dbos.dev/typescript/tutorials/durable-objects) give each named object its own state in Postgres. A method call runs as a DBOS workflow. Calls and scheduled callbacks for the same object run one at a time, even when several workers share the database.
+
+Write [Effect workflows](/dbos/compute/effect-workflows) once and run them on the native DBOS engine or on Durable Objects. A [producer](/dbos/compute/native-workflows) can queue work from another process, even inside a Postgres transaction. The stack can [manage queues, schedules and workers](/dbos/compute/workers). Existing DBOS applications can keep their startup and shutdown code.
+
+## Install
+
+Use Node.js 24 and a Postgres database where the application can create the DBOS schema. The Alchemy CLI uses `@effect/platform-node` to deploy stacks from Node.js.
+
+<PackageManagers add="alchemy @alchemy.run/dbos @dbos-inc/dbos-sdk effect @effect/platform-node" />
+
+## Declare a counter
+
+Each call builds a fresh instance. Keep the count in `DurableObjectState.storage` so the next call can read it, even in another process.
+
+```typescript title="src/index.ts"
+import * as DBOS from "@alchemy.run/dbos";
+import * as Config from "effect/Config";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+
+class Counter extends DBOS.DurableObject<Counter>()(
+  "Counter",
+  Effect.gen(function* () {
+    const { storage } = yield* DBOS.DurableObjectState;
+    const read = () => storage.get<number>("count").pipe(Effect.map((n) => n ?? 0));
+
+    return {
+      read,
+      increment: Effect.fn(function* (by = 1) {
+        const count = (yield* read()) + by;
+        yield* storage.put("count", count);
+        return count;
+      }),
+    };
+  }),
+) {}
+```
+
+## Call it by name
+
+Add the following to the same file. `yield* Counter` registers the class and returns its typed namespace. Every worker must register the same classes before `DBOS.launch`.
+
+```typescript title="src/index.ts"
+const main = Effect.gen(function* () {
+  const counters = yield* Counter;
+  yield* DBOS.launch(
+    { name: "counters", systemDatabaseUrl: yield* Config.Redacted("DATABASE_URL") },
+    { applicationVersion: "counters-v1" },
+  );
+
+  const visits = counters.getByName("visits");
+  yield* Effect.all([visits.increment(), visits.increment()], { concurrency: 2 });
+  yield* Console.log(yield* visits.read());
+});
+
+await main.pipe(Effect.provide(DBOS.layerObjectHost("App")), Effect.scoped, Effect.runPromise);
+```
+
+Both increments target `Counter/visits`, one partition of the `alchemy/App` queue. The second increment reads the value the first one stored. Another key, like `Counter/signups`, can run in parallel.
+
+## Restart the process
+
+Set `DATABASE_URL` to the connection string for an empty database and run the program twice.
+
+```sh
+node src/index.ts
+node src/index.ts
+```
+
+The first process prints `2` and the second prints `4`. The complete project is in [`examples/dbos-counter`](https://github.com/alchemy-run/alchemy/tree/main/examples/dbos-counter).
+
+## Run multiple workers
+
+Let one worker finish the initial DBOS migrations before starting the others. Workers for the same application share a host name. Give independent applications sharing a DBOS schema distinct host names. Keep calls between objects acyclic, since a call holds its partition until it and its `waitUntil` work finish.
+
+When managing workers yourself, give each one a distinct `executorID` in `DBOS.launch` and reuse it on restart. One worker can still be serving another's calls when its own calls finish. The example gives those workflows ten seconds to finish before shutdown. Set `workflowCompletionTimeoutMS` to fit your shutdown window.
+
+DBOS may replay a workflow after a crash. Put external I/O in DBOS steps, use idempotency keys for writes to other systems, and change `applicationVersion` when you change the implementation. Keep callback names and payloads compatible across versions.
+
+## Use the host with other Layers
+
+- The [Durable Object workflow engine](/dbos/compute/effect-workflows) gives each run one object to record its progress.
+- [Domain models](/domain/dbos) use the same host for aggregates and views.
+- [AI sessions](/ai/hosting) can use `AI.ObjectSessions` with `DBOS.layerObjectHost`. The [harness](/ai/harnesses) must persist and restore its own session history across calls. An in-memory transcript lasts only for one instance.

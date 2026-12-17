@@ -193,6 +193,11 @@ const sourceRoots: SourceRoot[] = [
   },
   { srcRoot: "packages/sql/src", providerPrefix: "SQL", sourceDisplayPrefix: "packages/sql/src" },
   {
+    srcRoot: "packages/dbos/src",
+    providerPrefix: "DBOS",
+    sourceDisplayPrefix: "packages/dbos/src",
+  },
+  {
     srcRoot: "packages/rivet/src",
     providerPrefix: "Rivet",
     sourceDisplayPrefix: "packages/rivet/src",

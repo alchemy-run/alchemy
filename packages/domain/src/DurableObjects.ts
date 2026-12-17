@@ -136,6 +136,7 @@ import {
   withoutRevision,
 } from "./Platform.ts";
 import * as TwoPhase from "./TwoPhase.ts";
+import { serveSocket } from "./Watch.ts";
 
 // ---------------------------------------------------------------- the host
 
@@ -408,6 +409,18 @@ export interface PlatformOptions {
    * @default { receipts: "30 days", deliveries: "7 days", cancelled: "7 days" }
    */
   readonly retention?: Retention | false;
+  /**
+   * When objects cannot hold sockets, let the process serving the Api keep
+   * each live read's WebSocket and poll its key. A host's own `connect`
+   * always takes precedence.
+   */
+  readonly pollWebSockets?: boolean;
+  /**
+   * Hosts that serialize a whole call must yield to an incoming commit or
+   * backfill delivery while waiting for its coordinator. Other hosts can
+   * accept the delivery during the call and need no timeout.
+   */
+  readonly serializedCalls?: Backfill.Network["serializedCalls"];
 }
 
 type AgedKind = keyof Retention;
@@ -979,18 +992,17 @@ const deliverPush = <R>(socket: ObjectSocket, key: string, push: Effect.Effect<P
     Effect.catchCause(() => socket.close(1011, "Domain could not push to this read")),
   );
 
+type LiveRead = (
+  key: string,
+  subscription: Subscription,
+) => Effect.Effect<Push, never, ObjectState | RuntimeContext>;
+
 /**
  * Accept a live read's WebSocket (the current request, forwarded by the
  * host's `connect`), and send what it starts with. Runs exclusively, so no
  * commit's push interleaves with the first one.
  */
-const accept = Effect.fn(function* (
-  initial: (
-    key: string,
-    subscription: Subscription,
-  ) => Effect.Effect<Push, never, ObjectState | RuntimeContext>,
-  expiry: Expiry,
-) {
+const accept = Effect.fn(function* (initial: LiveRead, expiry: Expiry) {
   const state = yield* ObjectState;
   const request = yield* HttpServerRequest;
   const header = request.headers[SUBSCRIPTION_HEADER];
@@ -1105,6 +1117,15 @@ const socketHandlers = {
   webSocketClose: (socket: ObjectSocket) => socket.close(1000, "").pipe(Effect.ignoreCause),
   webSocketError: (socket: ObjectSocket) => socket.close(1011, "").pipe(Effect.ignoreCause),
 };
+
+/** Each poll reads and judges the key in one call, just like the first push on a socket. */
+const liveReads = (poll: boolean, read: LiveRead, expiry: Expiry) =>
+  poll
+    ? {
+        poll: (key: string, subscription: Subscription) =>
+          read(key, subscription).pipe(exclusively, reportDefects),
+      }
+    : { fetch: accept(read, expiry), ...socketHandlers };
 
 // ---------------------------------------------------------------- backfill
 
@@ -2448,8 +2469,13 @@ const aggregateObject = Effect.fn(function* (
       }
       const primary = peer(intent.primary);
       if (primary === undefined) return false;
-      const outcome = yield* callOnce<TwoPhase.Outcome | "Pending">(
+      // The primary may be waiting for this very instance to accept its
+      // commit. Yield the turn to that delivery and ask again on the next wake.
+      const query = callOnce<TwoPhase.Outcome | "Pending">(
         primary.txOutcome(intent.primary.id, intent.txId),
+      );
+      const outcome = yield* (
+        net.serializedCalls ? query.pipe(Effect.timeout(net.serializedCalls.statusTimeout)) : query
       ).pipe(Effect.catchCause(() => Effect.succeed("Pending" as const)));
       if (outcome === "Pending") return false;
       if (outcome === "Aborted") {
@@ -2712,6 +2738,7 @@ const viewObject = Effect.fn(function* (
   model: () => ReadonlyArray<string>,
   planOf: PlanOf,
   random: Random,
+  pollWebSockets: boolean,
 ) {
   const state = withRows(yield* ObjectState, ENTRY_ROWS);
   const expiry = yield* makeExpiry;
@@ -3185,17 +3212,18 @@ const viewObject = Effect.fn(function* (
           return yield* consumerFor(key).ready(target, waitMillis);
         }),
       ),
-    // A live read of this key: accept its WebSocket, then push on every commit.
-    fetch: accept(
+    ...liveReads(
+      pollWebSockets,
       Effect.fn(function* (key, subscription) {
         const snapshot = yield* read;
         const entries =
-          subscription.mode === "events" ? yield* entriesAfter(subscription.cursor) : [];
+          subscription.mode === "events" && snapshot.seq > subscription.cursor
+            ? yield* entriesAfter(subscription.cursor)
+            : [];
         return yield* kit.push(key, subscription, snapshot, entries);
       }),
       expiry,
     ),
-    ...socketHandlers,
   };
 });
 
@@ -3393,9 +3421,10 @@ const projectionObject = Effect.fn(function* (
   });
   const size = kit.options.batch?.size ?? 1;
   const waitMillis = kit.options.batch?.waitMillis ?? 0;
-  // A pass takes up to this many inputs at once: the handler still gets them
-  // `size` at a time, while what a pass records is written once.
-  const take = Math.max(size, CALL_ROWS);
+  // A serialized call holds the source's turn too. Check the pass deadline
+  // between handler batches so a slow projection can't stall reads of its
+  // source for the entire backlog. Other hosts can checkpoint many at once.
+  const take = net.serializedCalls ? size : Math.max(size, CALL_ROWS);
   const lease = yield* drainLease(state, "drain-lease");
   const acquire = lease.acquire;
   // Re-run the drain later: when a short batch has waited long enough, or after a failure.
@@ -3859,7 +3888,12 @@ const projectionObject = Effect.fn(function* (
 /** Where a stream key indexes the entries it appended for one source event. */
 const fromPrefix = (source: string, seq: number) => `from:${source}|${pad(seq)}:`;
 
-const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network, random: Random) {
+const streamObject = Effect.fn(function* (
+  kit: StreamKit,
+  net: Backfill.Network,
+  random: Random,
+  pollWebSockets: boolean,
+) {
   const state = withRows(yield* ObjectState, STREAM_ROWS);
   const expiry = yield* makeExpiry;
   const ref = (key: string) => ({ source: registryName("Stream", kit.name), id: key });
@@ -3987,22 +4021,31 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
     read: () => reportDefects(readMeta),
     after: (after: number) => reportDefects(entriesAfter(after)),
     page: (range: ListRange | undefined) => reportDefects(entriesIn(range)),
-    // A live read of this key: accept its WebSocket, then push on every append.
-    fetch: accept(
+    ...liveReads(
+      pollWebSockets,
       Effect.fn(function* (key, subscription) {
         const meta = yield* readMeta;
         const entries =
-          subscription.mode === "events" ? yield* entriesAfter(subscription.cursor) : [];
+          subscription.mode === "events" && meta.seq > subscription.cursor
+            ? yield* entriesAfter(subscription.cursor)
+            : [];
         return yield* kit.push(key, subscription, meta, entries, yield* latest(meta));
       }),
       expiry,
     ),
-    ...socketHandlers,
   };
 });
 
 /** How often a subscription re-reads the Durable Object that owns a key. */
 const POLL = Schedule.spaced("300 millis");
+
+/** The Api holds the socket. Each poll starts where the previous push left off. */
+const pollSocket = (namespace: Namespace, key: string, subscription: Subscription) =>
+  serveSocket(
+    subscription,
+    (current) => unwrapDefects<Push>(namespace.getByName(key).poll(key, current)),
+    Stream.fromEffectSchedule(Effect.void, POLL).pipe(Stream.drop(1)),
+  );
 
 /** Entries after a cursor, then new ones, by polling the object that owns them. */
 const pollAfter = <A>(
@@ -4128,6 +4171,8 @@ export const makePlatform = <R>(
     Platform,
     Effect.gen(function* () {
       const aging = makeAging(options.retention ?? {});
+      const pollWebSockets = host.connect === undefined && options.pollWebSockets === true;
+      const connect = host.connect ?? (pollWebSockets ? pollSocket : undefined);
       // Factories run while the Domain's Layer is built, inside the host's
       // construction phase; declaring a class needs that context.
       const init = yield* captureContext<R>();
@@ -4217,6 +4262,7 @@ export const makePlatform = <R>(
         /** Runs this isolate has seen complete: a key asks once per isolate, not on every first delivery. */
         const complete = new Set<string>();
         const net: Backfill.Network = {
+          serializedCalls: options.serializedCalls,
           node: {
             register: (path, ref) => unwrapDefects(nodeStub(path).register(path, ref)),
             child: (path, child) => unwrapDefects(nodeStub(path).child(path, child)),
@@ -4559,7 +4605,7 @@ export const makePlatform = <R>(
                 const cls = consumerClass("view", view.viewName, kit.classGeneration);
                 const namespace = yield* object(
                   cls,
-                  viewObject(kit, net, current, consumerPlans, random),
+                  viewObject(kit, net, current, consumerPlans, random, pollWebSockets),
                 );
                 sources.set(cls, namespace);
                 viewGenerations.set(view.viewName, kit.classGeneration);
@@ -4568,7 +4614,7 @@ export const makePlatform = <R>(
                   runClass(cls),
                   yield* object(
                     runClass(cls),
-                    viewObject(kit, net, current, consumerPlans, random),
+                    viewObject(kit, net, current, consumerPlans, random, pollWebSockets),
                   ),
                 );
                 const target = kit.target;
@@ -4639,7 +4685,6 @@ export const makePlatform = <R>(
                     (result) => result.entries.filter((entry) => entry.seq > cursor),
                     key,
                   );
-                const connect = host.connect;
                 return {
                   receive: (key, deliveries) =>
                     unwrapDefects(namespace.getByName(key).receive(key, deliveries)),
@@ -4648,7 +4693,6 @@ export const makePlatform = <R>(
                       namespace.getByName(key).revised(root, source),
                     ).pipe(Effect.map((sent) => sent ?? undefined)),
                   read,
-                  // Streamed responses poll; WebSocket reads (`connect`) are pushed on commit.
                   changes: (key) =>
                     Stream.fromEffectSchedule(read(key), POLL).pipe(
                       Stream.changesWith((a, b) => a.version === b.version),
@@ -4722,13 +4766,12 @@ export const makePlatform = <R>(
               Effect.gen(function* () {
                 const namespace = yield* object(
                   `${stream.streamName}Stream`,
-                  streamObject(kit, net, random),
+                  streamObject(kit, net, random, pollWebSockets),
                 );
                 const read = (key: string) =>
                   unwrapDefects<StreamMeta>(namespace.getByName(key).read());
                 const after = (key: string, cursor: number) =>
                   unwrapDefects<ReadonlyArray<StreamEntry>>(namespace.getByName(key).after(cursor));
-                const connect = host.connect;
                 return {
                   append: (key, writes, handled) =>
                     unwrapDefects(namespace.getByName(key).append(key, writes, handled)),
@@ -4737,7 +4780,6 @@ export const makePlatform = <R>(
                   revise: (key, revision) =>
                     unwrapDefects(namespace.getByName(key).revise(key, revision)),
                   read,
-                  // Streamed responses poll; WebSocket reads (`connect`) are pushed on append.
                   changes: (key) =>
                     Stream.fromEffectSchedule(read(key), POLL).pipe(
                       Stream.changesWith((a, b) => a.seq === b.seq),

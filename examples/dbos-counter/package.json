@@ -1,0 +1,21 @@
+{
+  "name": "dbos-counter-example",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "examples/dbos-counter"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.ts"
+  },
+  "dependencies": {
+    "@alchemy.run/dbos": "workspace:*",
+    "@dbos-inc/dbos-sdk": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  }
+}

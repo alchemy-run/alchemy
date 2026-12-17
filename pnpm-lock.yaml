@@ -226,6 +226,12 @@ catalogs:
     '@cloudflare/vitest-plugin':
       specifier: ^1.4.0
       version: 1.4.0
+    '@dbos-inc/dbos-sdk':
+      specifier: ^5.8.0
+      version: 5.8.0
+    '@dbos-inc/node-pg-datasource':
+      specifier: ^5.8.0
+      version: 5.8.0
     '@effect/ai-anthropic':
       specifier: ~4.2.0
       version: 4.2.0
@@ -5939,6 +5945,54 @@ importers:
         specifier: workspace:*
         version: link:../../packages/alchemy-test
 
+  examples/dbos-counter:
+    dependencies:
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../../packages/dbos
+      '@dbos-inc/dbos-sdk':
+        specifier: 'catalog:'
+        version: 5.8.0
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
+  examples/dbos-effect-workflows:
+    dependencies:
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../../packages/dbos
+      '@dbos-inc/dbos-sdk':
+        specifier: 'catalog:'
+        version: 5.8.0
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
+  examples/dbos-orders:
+    dependencies:
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../../packages/dbos
+      '@dbos-inc/dbos-sdk':
+        specifier: 'catalog:'
+        version: 5.8.0
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
   examples/dev-stress:
     dependencies:
       '@alchemy.run/aws':
@@ -11303,6 +11357,24 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
 
+  packages/dbos:
+    devDependencies:
+      '@dbos-inc/dbos-sdk':
+        specifier: 'catalog:'
+        version: 5.8.0
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
   packages/digitalocean:
     dependencies:
       '@alchemy.run/docker':
@@ -11392,6 +11464,9 @@ importers:
       '@alchemy.run/cloudflare':
         specifier: workspace:*
         version: link:../cloudflare
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../dbos
       '@alchemy.run/effect-cluster':
         specifier: workspace:*
         version: link:../effect-cluster
@@ -12652,6 +12727,9 @@ importers:
       '@alchemy.run/daytona':
         specifier: workspace:*
         version: link:../daytona
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../dbos
       '@alchemy.run/digitalocean':
         specifier: workspace:*
         version: link:../digitalocean
@@ -12760,6 +12838,12 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261117.1
         version: 5.20261117.1
+      '@dbos-inc/dbos-sdk':
+        specifier: 'catalog:'
+        version: 5.8.0
+      '@dbos-inc/node-pg-datasource':
+        specifier: 'catalog:'
+        version: 5.8.0(@dbos-inc/dbos-sdk@5.8.0)
       '@distilled.cloud/acme':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/acme
@@ -18432,6 +18516,21 @@ packages:
       tailwind-merge: '>=2.6.0'
       tailwindcss: '>=3.0.0'
       zod: 4.5.4
+
+  '@dbos-inc/dbos-sdk@5.8.0':
+    resolution: {integrity: sha512-NPS7krX5pZ4q12oJEZRHmMTabE5QF6/aOObGATIhVFxJ7ixcOolFT7JbVJxXKjlpujuBNPi3sA3BwumpG4zHDQ==}
+    engines: {node: '>=20'}
+    hasBin: true
+    peerDependencies:
+      '@dbos-inc/dbos-enterprise': ~5.8.0
+    peerDependenciesMeta:
+      '@dbos-inc/dbos-enterprise':
+        optional: true
+
+  '@dbos-inc/node-pg-datasource@5.8.0':
+    resolution: {integrity: sha512-Vu5/5RGimV8jlsG2yjjtq8u5Ii4DtZxzfb1hVrjvvIDA9JvmIRTQk1h/cyyRvBeJvQaByjCiHmPEQ6CIbVksXA==}
+    peerDependencies:
+      '@dbos-inc/dbos-sdk': '*'
 
   '@distilled.cloud/aws@1.0.0-rc.6':
     resolution: {integrity: sha512-WI0KK4mCdIvclKH7kbK/geY9iIRiSN6v067OdvuLUOEHA19GdQj88lUBSbtwdmIG0sm61zm2JKHwXO+RKseuIg==}
@@ -27560,6 +27659,10 @@ packages:
     resolution: {integrity: sha512-yPVavfyCcRhmorC7rWlkHn15b4wDVgVmBA7kV4QVBsF7kv/9TKJAbAXVTxvTnwP8HHKjRCJDClKbciiYS7p0DQ==}
     engines: {node: '>=16'}
 
+  commander@12.1.0:
+    resolution: {integrity: sha512-Vw8qHK3bZM9y/P10u3Vib8o/DdkvA2OtPtZvD871QKjy74Wj1WSKFILMPRPSdUSx5RFK1arlJzEtA4PkFgnbuA==}
+    engines: {node: '>=18'}
+
   commander@13.1.0:
     resolution: {integrity: sha512-/rFeCpNJQbhSZjGVwO9RFV3xPqbnERS8MmIQzCtD/zl6gpJuV/bMLuN92oG3F7d8oDEHHRrujSXNUr8fpjntKw==}
     engines: {node: '>=18'}
@@ -27678,6 +27781,10 @@ packages:
   cookie@2.0.1:
     resolution: {integrity: sha512-yuToqVvRrj6pfDXREyQAAv8SkAEk/8GS3jQRTiUMm66TVtBYmqQeoEjL2Lmq8Rpo6271vH76InTChTitEAm65w==}
     engines: {node: '>=22'}
+
+  copy-anything@3.0.5:
+    resolution: {integrity: sha512-yCEafptTtb4bk7GLEQoM8KVJpxAfdBJYaXyzQEgQQQgYrZiDp8SJmGKlYza6CYjEDNstAdNdKA3UuoULlEbS6w==}
+    engines: {node: '>=12.13'}
 
   copy-anything@4.1.0:
     resolution: {integrity: sha512-ufbM3smX/Jbnpk5wcQjzd1MgBpzmqfNETUAyZNrGwU9foRlyHoGzMMBBCRzEhQLBjZfFDE1W2ufPXX2vdWkV8Q==}
@@ -32290,6 +32397,10 @@ packages:
     resolution: {integrity: sha512-1gnZf7DFcoIcajTjTwjwuDjzuz4PPcY2StKPlsGAQ1+YH20IRVrBaXSWmdjowTJ6u8Rc01PoYOGHXfP1mYcZNQ==}
     engines: {node: '>= 18'}
 
+  serialize-error@8.1.0:
+    resolution: {integrity: sha512-3NnuWfM6vBYoy5gZFvHiYsVbafvI9vZv/+jlIigFn4oP4zjNPK3LhcY0xSCgeb1a5L8jO71Mit9LlNoi2UfDDQ==}
+    engines: {node: '>=10'}
+
   serialize-javascript@7.1.0:
     resolution: {integrity: sha512-RNEqWOyhhUQYN9V1GfHwu9AR/g+NTciH6Z5u3/no6X3/w+04J2lVDL+svFQVXgXrEGBMG2puMVN3gq2SNGuTGw==}
     engines: {node: '>=20.0.0'}
@@ -32711,6 +32822,10 @@ packages:
     resolution: {integrity: sha512-WHkws2ZflZe41zj6AolvvmaTrWds/VuyeYr9iPVv/oQeaIoVxMKaushfFWpOGDT+GuBrM/sVqF8KUCYQlSSTdQ==}
     engines: {node: '>=18'}
 
+  superjson@1.13.3:
+    resolution: {integrity: sha512-mJiVjfd2vokfDxsQPOwJ/PtanO87LhpYY88ubI5dUB1Ab58Txbyje3+jpm+/83R/fevaq/107NNhtYBLuoTrFg==}
+    engines: {node: '>=10'}
+
   superjson@2.2.6:
     resolution: {integrity: sha512-H+ue8Zo4vJmV2nRjpx86P35lzwDT3nItnIsocgumgr0hHMQ+ZGq5vrERg9kJBo5AWGmxZDhzDo+WVIJqkB0cGA==}
     engines: {node: '>=16'}
@@ -33087,6 +33202,10 @@ packages:
 
   typanion@3.14.0:
     resolution: {integrity: sha512-ZW/lVMRabETuYCd9O9ZvMhAh8GslSqaUjxmK/JLPCh6l73CvLBiuXswj/+7LdnWOgYsQ130FqLzFz5aGT4I3Ug==}
+
+  type-fest@0.20.2:
+    resolution: {integrity: sha512-Ne+eE4r0/iWnpAxD852z3A+N0Bt5RN//NjJwRd2VFHEmrywxf5vsZlh4R6lixl6B+wz/8d+maTSAkN1FIkI3LQ==}
+    engines: {node: '>=10'}
 
   type-fest@4.41.0:
     resolution: {integrity: sha512-TeTSQ6H5YHvpqVwBRcnLDCBnDOHWYu7IvGbHT6N8AOymcr9PJGjc1GTtiWZTYg0NCgYwvnYWEkVChQAr9bjfwA==}
@@ -37002,6 +37121,24 @@ snapshots:
       - '@better-auth/utils'
       - '@types/react'
       - '@types/react-dom'
+
+  '@dbos-inc/dbos-sdk@5.8.0':
+    dependencies:
+      commander: 12.1.0
+      pg: 8.23.1
+      serialize-error: 8.1.0
+      superjson: 1.13.3
+      yaml: 2.9.1
+    transitivePeerDependencies:
+      - pg-native
+
+  '@dbos-inc/node-pg-datasource@5.8.0(@dbos-inc/dbos-sdk@5.8.0)':
+    dependencies:
+      '@dbos-inc/dbos-sdk': 5.8.0
+      pg: 8.23.1
+      superjson: 1.13.3
+    transitivePeerDependencies:
+      - pg-native
 
   '@distilled.cloud/aws@1.0.0-rc.6(effect@4.2.0)':
     dependencies:
@@ -49787,6 +49924,8 @@ snapshots:
 
   commander@11.1.0: {}
 
+  commander@12.1.0: {}
+
   commander@13.1.0: {}
 
   commander@2.20.3: {}
@@ -49862,6 +50001,10 @@ snapshots:
   cookie@1.1.1: {}
 
   cookie@2.0.1: {}
+
+  copy-anything@3.0.5:
+    dependencies:
+      is-what: 4.1.16
 
   copy-anything@4.1.0: {}
 
@@ -57033,6 +57176,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  serialize-error@8.1.0:
+    dependencies:
+      type-fest: 0.20.2
+
   serialize-javascript@7.1.0: {}
 
   seroval-plugins@1.6.9(seroval@1.6.9):
@@ -57591,6 +57738,10 @@ snapshots:
       make-asynchronous: 1.1.0
       time-span: 5.1.0
 
+  superjson@1.13.3:
+    dependencies:
+      copy-anything: 3.0.5
+
   superjson@2.2.6:
     dependencies:
       copy-anything: 4.1.0
@@ -57977,6 +58128,8 @@ snapshots:
       - supports-color
 
   typanion@3.14.0: {}
+
+  type-fest@0.20.2: {}
 
   type-fest@4.41.0: {}
 

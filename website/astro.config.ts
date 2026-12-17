@@ -59,6 +59,7 @@ function providersSidebarEntry() {
       { label: "Polar", link: "/polar" },
       { label: "Docker", link: "/docker" },
       { label: "Kubernetes", link: "/kubernetes" },
+      { label: "DBOS", link: "/dbos" },
       { label: "Rivet", link: "/rivet" },
       { label: "workerd", link: "/workerd" },
       { label: "Effect Cluster", link: "/cluster" },
@@ -2156,6 +2157,7 @@ export default defineConfig({
               label: "Platforms",
               items: [
                 { label: "Cloudflare", link: "/domain/cloudflare" },
+                { label: "DBOS", link: "/domain/dbos" },
                 { label: "Effect Cluster", link: "/domain/effect-cluster" },
                 { label: "In memory", link: "/domain/in-memory" },
                 { label: "Rivet", link: "/domain/rivet" },
@@ -2672,6 +2674,16 @@ export default defineConfig({
               ],
             },
             providerApiReferenceEntry("Kubernetes"),
+          ],
+        },
+        {
+          label: "DBOS",
+          items: [
+            { label: "Overview", link: "/dbos" },
+            { label: "Effect Workflows", link: "/dbos/compute/effect-workflows" },
+            { label: "Native DBOS workers", link: "/dbos/compute/native-workflows" },
+            { label: "Queues, schedules and workers", link: "/dbos/compute/workers" },
+            providerApiReferenceEntry("DBOS"),
           ],
         },
         {

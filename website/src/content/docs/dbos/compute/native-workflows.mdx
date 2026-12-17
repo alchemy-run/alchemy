@@ -1,0 +1,178 @@
+---
+title: Native DBOS workers
+description: Run Effect workflows as DBOS workflows, enqueue from another process, commit work with a SQL transaction and stream progress.
+---
+
+`DBOS.Workflows.NativeEngine` registers each [Effect workflow](/dbos/compute/effect-workflows) with the DBOS SDK. DBOS stores the run and each activity attempt in Postgres. A producer can start, inspect, signal or interrupt runs without loading the handlers or starting a worker.
+
+The [orders example](https://github.com/alchemy-run/alchemy/tree/main/examples/dbos-orders) uses a [queue and a daily schedule](/dbos/compute/workers). The worker and producer share the workflow definition, message schema and stream.
+
+## Share the workflow definition
+
+```typescript title="src/contracts.ts"
+import * as DBOS from "@alchemy.run/dbos";
+import * as Schema from "effect/Schema";
+import { Workflow } from "effect/workflow";
+
+export const queueName = "orders";
+
+export const FulfillOrder = Workflow.make("FulfillOrder", {
+  payload: { id: Schema.String },
+  success: Schema.String,
+  idempotencyKey: ({ id }) => id,
+});
+
+export const Approval = DBOS.Topic("approval", Schema.Boolean);
+export const Progress = DBOS.DurableStream("progress", Schema.String);
+
+export const Report = Workflow.make("Report", {
+  payload: { scheduledAt: Schema.DateFromString, context: Schema.String },
+  idempotencyKey: ({ scheduledAt }) => scheduledAt.toISOString(),
+});
+```
+
+Effect derives the execution ID from the workflow name and idempotency key. DBOS uses that ID as its workflow ID. A second start with the same key returns the first run, even if the payload differs. The DBOS scheduler assigns its own ID to each scheduled tick.
+
+## Run the worker
+
+Provide the engine once for all handlers. `DBOS.runWorker` builds the Layers before launching the SDK and drains work on shutdown. The stack has already migrated the database in this example.
+
+```typescript title="src/worker.ts"
+import * as DBOS from "@alchemy.run/dbos";
+import * as Workflows from "alchemy/Workflows";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { Activity } from "effect/workflow";
+import { Approval, FulfillOrder, Progress, Report } from "./contracts.ts";
+
+const FulfillOrderLive = Workflows.layer(
+  FulfillOrder,
+  Effect.fn(function* ({ id }) {
+    yield* Progress.write("Waiting for approval");
+    const decision = yield* Approval.receive({ timeoutSeconds: 300 });
+    const status = Option.isNone(decision) ? "Expired" : decision.value ? "Approved" : "Declined";
+    yield* Activity.make({ name: "RecordDecision", execute: Console.log(id, status) });
+    yield* Progress.write(status);
+    yield* Progress.close;
+    return status;
+  }, Effect.orDie),
+);
+
+const ReportLive = Workflows.layer(Report, ({ scheduledAt, context }) =>
+  Activity.make({ name: "PrintReport", execute: Console.log(context, scheduledAt.toISOString()) }),
+);
+
+await DBOS.runWorker(
+  Layer.merge(FulfillOrderLive, ReportLive).pipe(Layer.provide(DBOS.Workflows.NativeEngine)),
+  { runMigrations: false },
+);
+```
+
+Put external I/O in activities and make writes idempotent. A crash between a write and its checkpoint can repeat that write. Start a child by yielding its `Workflow.execute(payload)` in the handler. A native step cannot directly start a child workflow or open a DBOS datasource transaction.
+
+Revisiting a completed activity with the same name and attempt returns its recorded result. A retry gets a new attempt. If an activity calls `DurableDeferred.await` before the workflow has received the signal, the activity suspends and its body runs again after delivery. To avoid repeating a write, finish it in one activity and wait in the workflow handler.
+
+DBOS matches operations to their position in the workflow. When activities, timers or child workflows run in parallel, the engine records which branch continued first. On recovery, a cached result can arrive sooner, but the branches still continue in the recorded order. Keep direct SDK calls in a deterministic sequence.
+
+## Start a run from a producer
+
+List the workflows served by the queue in `layerRemoteEngine`. This provides the same `Workflows.RunWorkflow` client the worker uses. `DBOS.Client.layer` owns the database connection.
+
+```typescript title="src/order.ts"
+import * as DBOS from "@alchemy.run/dbos";
+import * as Workflows from "alchemy/Workflows";
+import * as Config from "effect/Config";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { Approval, FulfillOrder, Progress, queueName } from "./contracts.ts";
+
+const main = Effect.gen(function* () {
+  const id = yield* Config.String("ORDER_ID").pipe(Config.withDefault("order-1"));
+  const orders = yield* Workflows.RunWorkflow(FulfillOrder);
+  const run = yield* orders.start({ id });
+  yield* Console.log("Queued", run.executionId);
+  yield* Approval.send(run.executionId, true, id);
+  yield* Progress.read(run.executionId, { timeoutSeconds: 30 }).pipe(
+    Stream.runForEach((line) => Console.log(line)),
+  );
+  yield* Console.log("Result", yield* run.result);
+});
+
+await main.pipe(
+  Effect.provide(DBOS.Workflows.layerRemoteEngine({ queueName }, FulfillOrder)),
+  Effect.provide(Layer.unwrap(Effect.map(DBOS.applicationFromEnv, DBOS.Client.layer))),
+  Effect.runPromise,
+);
+```
+
+Return `run.executionId` from an HTTP handler and reopen it with `orders.get(executionId)`. A declared failure has status `ERROR` in DBOS. Readers recover the typed error through the workflow's error schema.
+
+## Choose how to communicate
+
+- Use `DurableDeferred.await` and `run.signal` for a [one-time signal](/dbos/compute/effect-workflows#wait-for-a-signal). Use `DurableClock.sleep` for a timer. Both waits can be interrupted with `run.interrupt`.
+- A `DBOS.Topic` delivers each message to one receive. The receiver returns `Option.none()` on timeout. Pass an idempotency key to `send` when a producer might repeat a message.
+- A `DBOS.Event` keeps the latest value for any number of readers. Calling `get` leaves it in place.
+- A `DBOS.DurableStream` keeps each item. Reconnect at the zero-based offset of the next item.
+
+```typescript
+const Stage = DBOS.Event("stage", Schema.String);
+
+// In the workflow
+yield* Stage.set("packed");
+
+// From a producer
+const latest = yield* Stage.get(run.executionId, { timeoutSeconds: 5 });
+const remaining = Progress.read(run.executionId, { offset: 1 });
+```
+
+## Commit a workflow with application data
+
+Give the remote engine the same open Postgres transaction as the application write. Use the DBOS system database and keep the Layer scoped to that transaction. A rollback removes both the write and the queued workflow. Wait for the result after commit.
+
+```typescript
+// Inside a transaction with a pg client named tx and DBOS.Client provided
+yield* Effect.tryPromise(() => tx.query("INSERT INTO orders (id) VALUES ($1)", [id]));
+const orders = yield* Workflows.RunWorkflow(FulfillOrder).pipe(
+  Effect.provide(DBOS.Workflows.layerRemoteEngine({ queueName, transaction: tx }, FulfillOrder)),
+);
+const run = yield* orders.start({ id });
+```
+
+Use `Approval.sendInTransaction(tx, run.executionId, true)` to commit a message with another database write.
+
+On the worker, a [registered DBOS datasource](https://docs.dbos.dev/typescript/reference/datasource) can commit a SQL mutation and its result checkpoint together. Access the transaction client inside the Effect.
+
+```typescript
+yield* DBOS.transaction(inventory, { name: "Reserve" },
+  Effect.tryPromise(async () => {
+    const result = await inventory.client.query(
+      "UPDATE stock SET available = available - 1 WHERE sku = $1 AND available > 0",
+      [sku],
+    );
+    return result.rowCount;
+  }),
+);
+```
+
+## Configure retries and recovery
+
+Use `Activity.retry` for declared failures. To configure a DBOS timeout or retry policy for each attempt, annotate the activity with `DBOS.Workflows.ActivityStepConfig`. A workflow annotated with `Workflow.CaptureDefects, false` lets a defect escape the activity so DBOS can retry the step. By default Effect captures defects in the result.
+
+```typescript
+const charge = Activity.make({
+  name: "charge",
+  execute: chargeCard(id),
+}).annotate(DBOS.Workflows.ActivityStepConfig, {
+  timeoutMS: 30_000,
+  retriesAllowed: true,
+  maxAttempts: 3,
+});
+```
+
+Give every worker a stable executor ID. To limit how many times DBOS recovers a workflow after a crash, annotate its definition with `DBOS.Workflows.MaxRecoveryAttempts`.
+
+Change the application version when changing the order of operations in a workflow. Keep old workers available until their runs finish. For compatible changes within a version, `DBOS.patch` keeps an existing execution on its original branch. Use `DBOS.deprecatePatch` once the old branch can no longer run. Use `DBOS.randomUUID` for a UUID that must be the same on replay.

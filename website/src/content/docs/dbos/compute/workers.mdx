@@ -1,0 +1,78 @@
+---
+title: Queues, schedules and workers
+description: Provision DBOS queues and schedules in Postgres, then deploy a worker pool with stable executor IDs.
+---
+
+DBOS stores queues, schedules and workflow history in Postgres. Use an existing database or provision one with an Alchemy provider. The stack needs a connection that can migrate the DBOS schema. A worker can use a less privileged connection after migration.
+
+## Provision a queue and a schedule
+
+```typescript title="alchemy.run.ts"
+import * as DBOS from "@alchemy.run/dbos";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "DBOSOrders",
+  { providers: DBOS.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const application = yield* DBOS.applicationFromEnv;
+    const queue = yield* DBOS.Queue("Orders", {
+      application,
+      name: "orders",
+      globalConcurrency: 4,
+    });
+    const report = yield* DBOS.Schedule("DailyReport", {
+      application,
+      workflowName: "Report",
+      schedule: "0 6 * * *",
+      cronTimezone: "America/Sao_Paulo",
+      context: "Daily report",
+      queueName: queue.queueName,
+    });
+    return { queue: queue.queueName, report: report.scheduleName };
+  }),
+);
+```
+
+The [orders worker](https://github.com/alchemy-run/alchemy/blob/main/examples/dbos-orders/src/worker.ts) registers `Report` with `Workflows.layer` on `DBOS.Workflows.NativeEngine`. For each tick the engine passes `{ scheduledAt, context }` to the workflow’s payload schema. Declare `scheduledAt: Schema.DateFromString` to receive a JavaScript Date. The scheduler assigns the execution ID. Update the cron in place to preserve a pause or last-fired time. Changing the target workflow or partition replaces the schedule. Enable `automaticBackfill` only when the handler should run missed ticks.
+
+Omit `name` for a generated physical name. When setting an explicit name, make it unique in the system schema. Let the stack manage the queue settings. Workers discover the queue at runtime. Pass `queuePartitionKey` when enqueueing on a partitioned queue.
+
+## Start a Node worker
+
+`DBOS.applicationFromEnv` and `DBOS.runWorker` share these settings.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `DBOS_APPLICATION_NAME` | The application that owns the workflows, queues and schedules |
+| `DBOS_SYSTEM_DATABASE_URL` | Postgres connection string, read as a redacted value |
+| `DBOS_SYSTEM_DATABASE_SCHEMA` | Optional system schema, default `dbos` |
+| `DBOS_APPLICATION_VERSION` | Worker release identifier |
+| `DBOS_EXECUTOR_ID` | Unique worker slot, stable across restarts |
+
+Run `DBOS.migrate(application, role)` once if provisioning the database separately. Use `runMigrations: false` on workers after migration. Set an explicit application version for each release. The SDK's automatic hash can see the registration wrapper without seeing a change inside an Effect handler.
+
+## Deploy a pool
+
+`DBOS.Pool` creates a stable ID and environment for each slot. Supply a deployment function for a single worker. With [Docker](/docker), merge `Docker.providers()` and `DBOS.providers()` in the stack, then deploy a Node image that calls `DBOS.runWorker` on startup.
+
+```typescript
+const workers = yield* DBOS.Pool(
+  "Worker",
+  { application, version: "v1", replicas: 2 },
+  ({ id, environment }) =>
+    Docker.Container(id, {
+      image: "ghcr.io/acme/orders:v1",
+      environment,
+      start: true,
+      stopTimeout: "20 seconds",
+    }),
+);
+```
+
+Use a database URL reachable from inside the container. On a private Docker network this can be the database service name even when the deploy process uses a host port. A different container provider can deploy the same worker if it can keep one process per slot and stop the old process before replacing it.
+
+Never run two live executors with the same ID. A restarted worker recovers pending executions for its ID and version. Drain removed slots before scaling down and keep the previous version available until its runs finish. For a permanently lost worker, follow [DBOS recovery](https://docs.dbos.dev/production/workflow-recovery). On shutdown allow the worker to drain before the container is killed.
+
+Stop producers and allow work to finish before destroying queues. The provider checks for unfinished executions, but a producer could submit new work between the check and removal. Destroying the queue and schedule leaves the system database and history intact.

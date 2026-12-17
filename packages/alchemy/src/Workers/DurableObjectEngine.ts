@@ -24,7 +24,8 @@ import {
   payloadCodec,
 } from "../WorkflowEncoding.ts";
 import { OnResult, StorageName, statusOf } from "../Workflows.ts";
-import type { DurableObjectStorage } from "./Workerd/DurableObjectStorage.ts";
+import type { ObjectStorage } from "./ObjectHost.ts";
+import { type Journal, openJournal, type SqlStorage } from "./WorkflowJournal.ts";
 
 /** What a provider supplies to host the engine's Durable Objects. */
 export interface DurableObjectEngineHost<Host, State> {
@@ -37,19 +38,14 @@ export interface DurableObjectEngineHost<Host, State> {
   readonly state: Context.Key<State, StateService>;
 }
 
-/** The part of a provider's Durable Object state the engine uses: SQL storage. */
 type StateService = {
-  readonly storage: {
-    readonly sql: Pick<DurableObjectStorage["sql"], "exec">;
-    readonly transaction: DurableObjectStorage["transaction"];
-  };
+  readonly storage: SqlStorage | ObjectStorage;
 };
 
 /**
- * Effect's `WorkflowEngine` on Durable Objects, for any Workers runtime that
- * hosts them (Cloudflare today). Each workflow gets its own Durable Object
- * class on the host Worker, and each execution is one instance of it, named
- * by its execution id, with its journal in that instance's SQLite.
+ * Effect's `WorkflowEngine` on Durable Objects. Each workflow gets its own
+ * class, and each execution is one instance of it, named by its execution
+ * id, with its journal in that instance's storage.
  *
  * A run replays the workflow from the top: finished activities return their
  * stored results, and the first unfinished one runs and is stored. A run that
@@ -165,12 +161,9 @@ export const makeDurableObjectEngine = <Host, State>(
             const execution = yield* currentExecution("activity execution");
             const instance = yield* WorkflowEngine.WorkflowInstance;
             const key = `${activity.name}/${attempt}`;
-            const stored = yield* execution.query<{ exit: string }>(
-              "SELECT exit FROM workflow_activity WHERE key = ?",
-              key,
-            );
-            if (stored.length > 0) {
-              return new Workflow.Complete({ exit: yield* decodeExit(stored[0]!.exit) });
+            const stored = yield* execution.journal.activity(key);
+            if (stored !== undefined) {
+              return new Workflow.Complete({ exit: yield* decodeExit(stored) });
             }
             const activityInstance = WorkflowEngine.WorkflowInstance.initial(
               instance.workflow,
@@ -194,11 +187,7 @@ export const makeDurableObjectEngine = <Host, State>(
               ),
             );
             if (result._tag === "Complete") {
-              yield* execution.query(
-                "INSERT OR REPLACE INTO workflow_activity (key, exit) VALUES (?, ?)",
-                key,
-                yield* encodeExit(result.exit),
-              );
+              yield* execution.journal.storeActivity(key, yield* encodeExit(result.exit));
             }
             return result;
           }),
@@ -206,12 +195,9 @@ export const makeDurableObjectEngine = <Host, State>(
         deferredResult: (deferred) =>
           Effect.gen(function* () {
             const execution = yield* currentExecution("DurableDeferred reads");
-            const stored = yield* execution.query<{ exit: string }>(
-              "SELECT exit FROM workflow_deferred WHERE name = ?",
-              deferred.name,
-            );
-            if (stored.length === 0) return Option.none();
-            return Option.some(yield* decodeExit(stored[0]!.exit));
+            const stored = yield* execution.journal.deferred(deferred.name);
+            if (stored === undefined) return Option.none();
+            return Option.some(yield* decodeExit(stored));
           }),
 
         // Completing a deferred of the running execution writes locally;
@@ -238,21 +224,12 @@ export const makeDurableObjectEngine = <Host, State>(
           Effect.gen(function* () {
             const execution = yield* currentExecution("DurableClock scheduling");
             const now = yield* Clock.currentTimeMillis;
-            yield* execution.query(
-              "INSERT OR IGNORE INTO workflow_clock (name, deferred, due) VALUES (?, ?, ?)",
+            const due = yield* execution.journal.clock(
               options.clock.name,
               options.clock.deferred.name,
               now + Duration.toMillis(options.clock.duration),
             );
-            const [clock] = yield* execution.query<{ due: number }>(
-              "SELECT due FROM workflow_clock WHERE name = ?",
-              options.clock.name,
-            );
-            yield* execution.scheduleClock(
-              options.clock.name,
-              options.clock.deferred.name,
-              clock!.due,
-            );
+            yield* execution.scheduleClock(options.clock.name, options.clock.deferred.name, due);
           }),
       });
 
@@ -294,10 +271,7 @@ class CurrentExecution extends Context.Service<
   {
     readonly workflowName: string;
     readonly executionId: string;
-    readonly query: <T extends Record<string, string | number | null>>(
-      sql: string,
-      ...bindings: ReadonlyArray<unknown>
-    ) => Effect.Effect<ReadonlyArray<T>>;
+    readonly journal: Journal;
     readonly complete: (deferredName: string, exit: string) => Effect.Effect<void>;
     readonly scheduleClock: (
       name: string,
@@ -316,38 +290,6 @@ const currentExecution = (operation: string) =>
         ),
   );
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS workflow_execution (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  execution_id TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  parent TEXT,
-  interrupted INTEGER NOT NULL DEFAULT 0,
-  result TEXT
-);
-CREATE TABLE IF NOT EXISTS workflow_activity (key TEXT PRIMARY KEY, exit TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS workflow_deferred (name TEXT PRIMARY KEY, exit TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS workflow_clock (
-  name TEXT PRIMARY KEY,
-  deferred TEXT NOT NULL,
-  due INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS workflow_progress (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  seq INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS workflow_ran (id INTEGER PRIMARY KEY CHECK (id = 1));
-`;
-
-interface ExecutionRow {
-  readonly execution_id: string;
-  readonly payload: string;
-  readonly parent: string | null;
-  readonly interrupted: number;
-  readonly result: string | null;
-  readonly [column: string]: string | number | null;
-}
-
 /** The single job id every wake-up schedules, so pending wake-ups collapse into one run. */
 const RUN = "run";
 
@@ -363,39 +305,15 @@ const executionObject = <State>(
     const state = yield* stateTag;
     return Effect.gen(function* () {
       const context = yield* Effect.context<RuntimeContext>();
-      const query = <T extends Record<string, string | number | null>>(
-        sql: string,
-        ...bindings: ReadonlyArray<unknown>
-      ): Effect.Effect<ReadonlyArray<T>> =>
-        state.storage.sql.exec<T>(sql, ...bindings).pipe(
-          Effect.flatMap((cursor) => cursor.toArray()),
-          Effect.provide(context),
-        );
-      yield* query(SCHEMA);
-
-      const readExecution = Effect.map(
-        query<ExecutionRow>("SELECT * FROM workflow_execution"),
-        (rows) => rows[0],
-      );
-
-      // A wake-up scheduled from inside a callback inherits that callback's
-      // retry budget unless it reports progress. Each new journal entry that
-      // schedules a wake-up advances this cursor in the same transaction, so a
-      // wake-up after a successful step runs on time instead of waiting out a
-      // backoff.
-      const advance = Effect.map(
-        query<{ seq: number }>(
-          "INSERT INTO workflow_progress (id, seq) VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET seq = seq + 1 RETURNING seq",
-        ),
-        (rows) => rows[0]!.seq,
-      );
-      const transaction = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
-        state.storage.transaction(effect).pipe(Effect.orDie, Effect.provide(context));
+      const journal = yield* openJournal(state.storage, context);
+      const { read: readExecution, transaction, advance } = journal;
 
       // Every wake-up (a start, a completed deferred, a fired clock, an
       // interrupt) records what changed and schedules this one job. Jobs run
       // one at a time and are retried until a run succeeds.
       const runs = yield* makeCallback(RUN, () => run);
+      // Advance the journal's cursor in the same transaction as the wake-up
+      // so a successful step doesn't inherit its predecessor's retry backoff.
       const wake = (progress?: number) =>
         runs
           .schedule(RUN, { after: 0, payload: {}, progress })
@@ -404,12 +322,8 @@ const executionObject = <State>(
       const complete = (deferredName: string, exit: string) =>
         transaction(
           Effect.gen(function* () {
-            const inserted = yield* query(
-              "INSERT OR IGNORE INTO workflow_deferred (name, exit) VALUES (?, ?) RETURNING name",
-              deferredName,
-              exit,
-            );
-            if (inserted.length > 0) return yield* wake(yield* advance);
+            const inserted = yield* journal.complete(deferredName, exit);
+            if (inserted) return yield* wake(yield* advance);
             // Completed already, and that completion woke the run. Replacing a
             // pending wake-up here would hand it this caller's retry budget.
             const pending = yield* runs.getStatus(RUN).pipe(Effect.orDie);
@@ -427,11 +341,7 @@ const executionObject = <State>(
       const scheduleClock = (name: string, deferredName: string, due: number) =>
         transaction(
           Effect.gen(function* () {
-            const done = yield* query(
-              "SELECT 1 FROM workflow_deferred WHERE name = ?",
-              deferredName,
-            );
-            if (done.length > 0) return;
+            if ((yield* journal.deferred(deferredName)) !== undefined) return;
             if ((yield* clocks.getStatus(name).pipe(Effect.orDie)) !== undefined) return;
             yield* clocks
               .schedule(name, {
@@ -462,11 +372,8 @@ const executionObject = <State>(
       const storeResult = (result: string) =>
         transaction(
           Effect.gen(function* () {
-            const updated = yield* query(
-              "UPDATE workflow_execution SET result = ? WHERE result IS NULL RETURNING id",
-              result,
-            );
-            if (updated.length === 0 || registration.onResult === undefined) return;
+            const updated = yield* journal.storeResult(result);
+            if (!updated || registration.onResult === undefined) return;
             yield* stored
               .schedule(STORED, { after: 0, payload: {}, progress: yield* advance })
               .pipe(Effect.orDie);
@@ -475,10 +382,13 @@ const executionObject = <State>(
 
       const run: Effect.Effect<void> = Effect.gen(function* () {
         const row = yield* readExecution;
-        if (row === undefined || row.result !== null) return;
+        if (row === undefined) return;
+        // A child can commit its result and then fail to wake its parent.
+        // Redelivery retries just the wake, without replaying the child.
+        if (row.result !== null) return yield* resumeParent(registration, journal, row.parent);
         // A duplicate start reads this to tell a run that suspended from an
         // execution whose first run was never scheduled.
-        yield* query("INSERT OR IGNORE INTO workflow_ran (id) VALUES (1)");
+        yield* journal.markRan;
         const { workflow, execute } = registration;
         const payload = yield* Schema.decodeEffect(payloadCodec(workflow))(
           JSON.parse(row.payload),
@@ -501,7 +411,7 @@ const executionObject = <State>(
               Layer.succeed(CurrentExecution, {
                 workflowName: workflow._tag,
                 executionId: row.execution_id,
-                query,
+                journal,
                 complete,
                 scheduleClock,
               }),
@@ -511,7 +421,7 @@ const executionObject = <State>(
         // Suspended: a clock or a completed deferred wakes it again.
         if (result._tag === "Suspended") return;
         yield* storeResult(yield* encodeResult(workflow, result.exit));
-        if (row.parent !== null) yield* resumeParent(registration, JSON.parse(row.parent));
+        yield* resumeParent(registration, journal, row.parent);
       });
 
       const result = Effect.map(readExecution, (row) => row?.result ?? null);
@@ -527,12 +437,7 @@ const executionObject = <State>(
                 Effect.gen(function* () {
                   const existing = yield* readExecution;
                   if (existing === undefined) {
-                    yield* query(
-                      "INSERT INTO workflow_execution (id, execution_id, payload, parent) VALUES (1, ?, ?, ?)",
-                      executionId,
-                      payload,
-                      parent === "null" ? null : parent,
-                    );
+                    yield* journal.start(executionId, payload, parent === "null" ? null : parent);
                     return yield* wake();
                   }
                   // An earlier engine committed the execution before
@@ -540,8 +445,7 @@ const executionObject = <State>(
                   // it. Schedule that run now; a run that is pending, has
                   // ever run, or has finished is left alone.
                   if (existing.result !== null) return;
-                  const ran = yield* query("SELECT 1 FROM workflow_ran");
-                  if (ran.length > 0) return;
+                  if (yield* journal.ran) return;
                   const pending = yield* runs.getStatus(RUN).pipe(Effect.orDie);
                   if (pending === undefined) yield* wake();
                 }),
@@ -561,18 +465,13 @@ const executionObject = <State>(
         resume: () => reportDefects(wake()),
         // The next run replays with the instance marked interrupted, which
         // fails the workflow and runs its compensations.
-        interrupt: () =>
-          query("UPDATE workflow_execution SET interrupted = 1").pipe(
-            Effect.andThen(wake()),
-            transaction,
-            reportDefects,
-          ),
+        interrupt: () => journal.interrupt.pipe(Effect.andThen(wake()), transaction, reportDefects),
         // Stop without running compensations.
         interruptUnsafe: () =>
           reportDefects(
             Effect.gen(function* () {
               yield* runs.cancel(RUN).pipe(Effect.orDie, Effect.provide(context));
-              yield* query("UPDATE workflow_execution SET interrupted = 1 WHERE result IS NULL");
+              yield* journal.interrupt;
               yield* storeResult(yield* encodeResult(registration.workflow, Exit.interrupt()));
             }),
           ),
@@ -581,10 +480,14 @@ const executionObject = <State>(
   });
 
 /** A child execution finished: its parent replays and reads the child's result. */
-const resumeParent = (registration: Registration, parent: ParentRef) =>
+const resumeParent = (registration: Registration, journal: Journal, encoded: string | null) =>
   Effect.gen(function* () {
+    if (encoded === null) return;
+    const parent: ParentRef = JSON.parse(encoded);
     const engine = registration.engine();
     yield* engine.resume({ _tag: parent.workflowName } as Workflow.Any, parent.executionId);
+    // Only clear the parent once it accepted the wake. A late signal can wake the child again.
+    yield* journal.clearParent;
   });
 
 // ---------------------------------------------------------------- Durable Object calls

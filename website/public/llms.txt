@@ -1078,6 +1078,15 @@ Boat sandboxes: what Boat is, accounts and scoped API keys, sandboxes from any W
 - [Ports & URLs](https://alchemy.run/boat/sandboxes/ports) — Serve a port of a Boat sandbox at an HTTPS URL, protected by a token or public, and call it or proxy to it from a Worker.
 - [Lifecycle events](https://alchemy.run/boat/sandboxes/lifecycle-events) — Receive Boat's sandbox lifecycle events — ready, stopped, failed, restored — in a Cloudflare Worker, checked against Boat's signature and filtered to your stack's sandboxes.
 
+## DBOS
+
+Run Effect workflows on native DBOS steps or Durable Objects. Deploy workers and manage queues and schedules in Postgres.
+
+- [DBOS](https://alchemy.run/dbos) — Run Durable Objects and Effect workflows on Postgres. Manage DBOS queues, schedules and worker pools with Alchemy.
+- [Effect Workflows](https://alchemy.run/dbos/compute/effect-workflows) — Use the same Effect workflow on native DBOS steps or Durable Objects. Sleep, signal, interrupt and recover a run on Postgres.
+- [Native DBOS workers](https://alchemy.run/dbos/compute/native-workflows) — Run Effect workflows as DBOS workflows, enqueue from another process, commit work with a SQL transaction and stream progress.
+- [Queues, schedules and workers](https://alchemy.run/dbos/compute/workers) — Provision DBOS queues and schedules in Postgres, then deploy a worker pool with stable executor IDs.
+
 ## Rivet
 
 Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, AWS, GCP, Kubernetes, Fly, Hetzner or Railway (or Rivet Cloud), with key-value storage, SQL and alarms, called by name from any runtime.
@@ -1544,6 +1553,7 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 - [Api](https://alchemy.run/domain/api) — How an Api publishes a model to one kind of client, how it's served, and how a typed client calls it.
 - [Annotations](https://alchemy.run/domain/annotations) — Describe every declaration in an @alchemy.run/domain model, show the descriptions in MCP tools, CLI help and OpenAPI, and add keys of your own for tooling built on the model.
 - [Cloudflare Durable Objects](https://alchemy.run/domain/cloudflare) — Host a domain model on Durable Objects behind a Worker, with live reads over WebSockets.
+- [DBOS](https://alchemy.run/domain/dbos) — Host a Domain model on DBOS Durable Objects and keep its events, state, and views in Postgres.
 - [Rivet](https://alchemy.run/domain/rivet) — Host a domain model on Rivet Durable Objects, on nodes in any cloud, and serve its Apis from any runtime.
 - [workerd](https://alchemy.run/domain/workerd) — Host a domain model on the Durable Objects of a workerd pool you run yourself, and serve its Apis from the Worker that hosts it.
 - [Effect Cluster](https://alchemy.run/domain/effect-cluster) — Host a domain model on Effect Cluster entities, with its state in Postgres and its runners on any cloud.
@@ -1617,4 +1627,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~335 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~365 KB) — only fetch it when you need to locate a specific resource's reference page.

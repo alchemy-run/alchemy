@@ -33,6 +33,10 @@ const Once = Workflow.make("Once", {
 
 const Signal = DurableDeferred.make("Signal");
 
+const failWake = `CREATE TRIGGER fail_first_wake BEFORE INSERT ON alchemy_alarm_callbacks
+  WHEN NEW.callback = 'run' AND NEW.id = 'run'
+  BEGIN SELECT RAISE(ABORT, 'injected'); END`;
+
 /**
  * The Durable Object workflow engine over one execution instance, on real
  * SQLite and the production alarm scheduler. `restart` rebuilds the instance
@@ -63,8 +67,10 @@ const makeExecution = Effect.fn(function* (
     )) as typeof methods;
     fixture.seal();
   });
+  const peers = new Map<string, Namespace>();
   const namespace: Namespace = {
-    getByName: () =>
+    getByName: (id) =>
+      peers.get(id)?.getByName(id) ??
       new Proxy(
         {},
         {
@@ -126,6 +132,8 @@ const makeExecution = Effect.fn(function* (
 
   return {
     fixture,
+    namespace,
+    peers,
     activities,
     compensations,
     restart: Effect.suspend(() => {
@@ -134,6 +142,7 @@ const makeExecution = Effect.fn(function* (
     }),
     start: (id: string, wait = false, unwind = false) =>
       Once.execute({ id, wait, unwind }, { discard: true }).pipe(Effect.provide(context)),
+    resume: (executionId: string) => Once.resume(executionId).pipe(Effect.provide(context)),
     /** Stop the execution without running compensations. */
     interruptUnsafe: (executionId: string) =>
       Effect.flatMap(WorkflowEngine.WorkflowEngine, (engine) =>
@@ -169,11 +178,7 @@ describe(
         const execution = yield* makeExecution();
         const { db } = execution.fixture;
         yield* ensureAlarmTables(execution.fixture.raw.storage as never);
-        db.exec(
-          `CREATE TRIGGER fail_first_wake BEFORE INSERT ON alchemy_alarm_callbacks
-           WHEN NEW.callback = 'run' AND NEW.id = 'run'
-           BEGIN SELECT RAISE(ABORT, 'injected'); END`,
-        );
+        db.exec(failWake);
         const failed = yield* Effect.exit(execution.start("a"));
         expect(Exit.isFailure(failed)).toBe(true);
         db.exec("DROP TRIGGER fail_first_wake");
@@ -188,6 +193,43 @@ describe(
           Option.some(new Workflow.Complete({ exit: Exit.succeed("hello a") })),
         );
         expect(execution.activities).toEqual(["a"]);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("a finished child retries waking its parent across a restart", () =>
+      Effect.gen(function* () {
+        const parent = yield* makeExecution();
+        const parentId = yield* parent.start("parent", true);
+        yield* parent.drain;
+
+        const child = yield* makeExecution();
+        child.peers.set(parentId, parent.namespace);
+        const instance = WorkflowEngine.WorkflowInstance.initial(Once, parentId);
+        const childId = yield* child
+          .start("child")
+          .pipe(Effect.provideService(WorkflowEngine.WorkflowInstance, instance));
+
+        // The child commits its result, but the parent can't schedule its next run.
+        parent.fixture.db.exec(failWake);
+        yield* child.fixture.fire;
+        expect(yield* child.poll(childId)).toEqual(
+          Option.some(new Workflow.Complete({ exit: Exit.succeed("hello child") })),
+        );
+        expect(yield* parent.pendingRun).toBeUndefined();
+        expect(child.fixture.alarm).not.toBeNull();
+
+        parent.fixture.db.exec("DROP TRIGGER fail_first_wake");
+        yield* child.restart;
+        yield* child.drain;
+        expect(yield* parent.pendingRun).toBeDefined();
+
+        // A later wake of the finished child must leave its parent asleep.
+        yield* parent.drain;
+        yield* child.restart;
+        yield* child.resume(childId);
+        yield* child.drain;
+        expect(yield* parent.pendingRun).toBeUndefined();
+        expect(child.activities).toEqual(["child"]);
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );
 
