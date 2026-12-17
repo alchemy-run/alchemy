@@ -352,7 +352,7 @@ describe.sequential("WorkersForPlatforms account binding", () => {
         yield* Effect.ensuring(
           Effect.gen(function* () {
             // Service-worker syntax: a body part, not a main module.
-            yield* wfp.putDispatchNamespaceScript({
+            yield* wfp.updateDispatchNamespaceScript({
               ...target,
               metadata: { bodyPart: "worker.js", compatibilityDate: "2025-01-01" },
               files: new File(["addEventListener('fetch', () => {});"], "worker.js", {

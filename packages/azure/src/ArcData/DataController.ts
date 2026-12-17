@@ -271,9 +271,7 @@ const toAttrs = (
 });
 
 const login = (value: DataControllerLogin | undefined) =>
-  value === undefined
-    ? undefined
-    : { username: value.username, password: Redacted.value(value.password) };
+  value === undefined ? undefined : { username: value.username, password: value.password };
 
 const loginDiffers = (
   next: DataControllerLogin | undefined,
@@ -289,7 +287,7 @@ const workspace = (value: DataControllerLogAnalyticsWorkspace | undefined) =>
     ? undefined
     : {
         workspaceId: value.workspaceId,
-        primaryKey: Redacted.value(value.primaryKey),
+        primaryKey: value.primaryKey,
       };
 
 const physicalName = (id: string) =>

@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -21,7 +21,6 @@ import {
   createAvsName,
   isPrivateCloudOwnedByStack,
   parentChanged,
-  redact,
   sameName,
 } from "./common.ts";
 
@@ -136,7 +135,11 @@ const toAttrs = (
   resourceGroup,
   privateCloud,
   expressRouteAuthorizationId: authorization.properties?.expressRouteAuthorizationId,
-  expressRouteAuthorizationKey: redact(authorization.properties?.expressRouteAuthorizationKey),
+  // The API returns this secret as a plain string.
+  expressRouteAuthorizationKey:
+    authorization.properties?.expressRouteAuthorizationKey === undefined
+      ? undefined
+      : Redacted.make(authorization.properties?.expressRouteAuthorizationKey),
   expressRouteId: authorization.properties?.expressRouteId,
   provisioningState: authorization.properties?.provisioningState,
 });

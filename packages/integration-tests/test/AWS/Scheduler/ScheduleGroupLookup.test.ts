@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as scheduler from "@distilled.cloud/aws/scheduler";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -60,7 +61,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-schedule-group", {
-            value: AWS.Scheduler.ScheduleGroup.lookup({ scheduleGroupName: name }).scheduleGroupArn,
+            value: Redacted.make(
+              AWS.Scheduler.ScheduleGroup.lookup({ scheduleGroupName: name }).scheduleGroupArn,
+            ),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -82,9 +85,11 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-schedule-group-consumer", {
-              value: AWS.Scheduler.ScheduleGroup.lookup({
-                scheduleGroupName: attrs.scheduleGroupName,
-              }).scheduleGroupArn,
+              value: Redacted.make(
+                AWS.Scheduler.ScheduleGroup.lookup({
+                  scheduleGroupName: attrs.scheduleGroupName,
+                }).scheduleGroupArn,
+              ),
             });
           }),
         ),

@@ -45,7 +45,7 @@ export const getEcrRegistryCredentials = Effect.gen(function* () {
     return yield* Effect.die(new Error("Failed to get ECR authorization token"));
   }
   const password = yield* Effect.sync(() => {
-    const raw = Redacted.isRedacted(token) ? Redacted.value(token) : token;
+    const raw = Redacted.value(token);
     const decoded = Buffer.from(raw, "base64").toString("utf8");
     const [, secret] = decoded.split(":", 2);
     return Redacted.make(secret);

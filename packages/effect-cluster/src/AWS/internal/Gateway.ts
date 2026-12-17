@@ -19,6 +19,7 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { ClusterNetwork, DatabaseShape } from "../../Database.ts";
 import { GATEWAY_PORT } from "../../internal/Gateway.ts";
 import type { CloudFrontGateway } from "../CloudFrontGateway.ts";
@@ -281,7 +282,7 @@ const makeCloudFrontGateway = Effect.fn(function* (
     referencedGroupId: cloudFrontGroup.groupId,
   });
   const distribution = yield* CloudFront.Distribution(`${id}GatewayDistribution`, {
-    comment: `Effect Cluster gateway of pool ${id}`,
+    comment: Redacted.make(`Effect Cluster gateway of pool ${id}`),
     priceClass: gateway.priceClass,
     origins: [
       {

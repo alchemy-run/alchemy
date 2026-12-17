@@ -188,7 +188,7 @@ export const OpenAIIntegrationProvider = () =>
           properties: {
             openAIResourceId: news.openAIResourceId,
             openAIResourceEndpoint: news.openAIResourceEndpoint,
-            key: Redacted.value(news.key),
+            key: news.key,
           },
         });
       }

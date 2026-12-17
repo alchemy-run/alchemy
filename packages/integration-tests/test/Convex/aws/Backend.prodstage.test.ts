@@ -198,7 +198,7 @@ const databaseExists = Effect.fn(function* (handle: {
         port: handle.database.port,
         database: "postgres",
         username: USERNAME,
-        password: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+        password: Redacted.value(value),
       },
     }),
   });

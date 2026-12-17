@@ -15,10 +15,6 @@ export const lower = (value: string | undefined) => value?.toLowerCase();
 export const sameLocation = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase().replaceAll(" ", "") === b?.toLowerCase().replaceAll(" ", "");
 
-/** Unwrap a secret prop that may be given as plain text or `Redacted`. */
-export const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /**
  * Whether the observed JSON value satisfies the desired one. Objects match
  * when every desired key matches (Azure echoes extra defaults back), arrays
@@ -114,7 +110,7 @@ export interface ContainerAppsSecret {
   /** Secret name, referenced by `secretRef` in env vars and registries. */
   name: string;
   /** Secret value. Omit when `keyVaultUrl` is set. */
-  value?: string | Redacted.Redacted<string>;
+  value?: Redacted.Redacted<string>;
   /** Key Vault secret URL to reference instead of an inline value. */
   keyVaultUrl?: string;
   /** Managed identity (ARM ID or `system`) used to read `keyVaultUrl`. */
@@ -123,11 +119,11 @@ export interface ContainerAppsSecret {
 
 /** The wire shape of secrets (values revealed). */
 export const toSecrets = (secrets: ReadonlyArray<ContainerAppsSecret> | undefined): app.Secret[] =>
-  (secrets ?? []).map((secret) => ({
-    name: secret.name,
-    value: reveal(secret.value),
-    keyVaultUrl: secret.keyVaultUrl,
-    identity: secret.identity,
+  (secrets ?? []).map((entry) => ({
+    name: entry.name,
+    value: entry.value,
+    keyVaultUrl: entry.keyVaultUrl,
+    identity: entry.identity,
   }));
 
 /**
@@ -143,7 +139,7 @@ export const secretsMatch = (
       .map((s) =>
         JSON.stringify([
           s.name ?? "",
-          s.keyVaultUrl ? "" : (reveal(s.value) ?? ""),
+          s.keyVaultUrl ? "" : (s.value ?? ""),
           lower(s.keyVaultUrl) ?? "",
         ]),
       )
