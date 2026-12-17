@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 import { Gateway } from "./infra.ts";
 import PiMcpWorker from "./McpWorker.ts";
 import { Fast } from "./models.ts";
-import { Add, AddLive, codemodeSection } from "./tools.ts";
+import { Add, AddLive, codemodePrograms, codemodeSection } from "./tools.ts";
 
 const ModelsLive = AICloudflare.Model(Fast, {
   gateway: Gateway,
@@ -102,6 +102,11 @@ export default class PiMcpSession extends Cloudflare.DurableObject<PiMcpSession>
             requestId,
           });
           return (yield* submission.wait).status;
+        }),
+        /** The programs the model sent the `codemode` tool. */
+        programs: Effect.fn(function* (name: string) {
+          const conversation = yield* harness.conversationByName(name);
+          return codemodePrograms((yield* conversation.context).messages);
         }),
         results: Effect.fn(function* (name: string) {
           const conversation = yield* harness.conversationByName(name);

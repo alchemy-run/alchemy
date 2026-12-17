@@ -2,6 +2,7 @@ import * as Docker from "@alchemy.run/docker";
 import { makePostgresState } from "@alchemy.run/sql/PostgresState";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import { exec } from "alchemy/Util/exec";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -22,9 +23,11 @@ import {
 import {
   expectPlaintext,
   expectSealedJson,
+  recordsOf,
   secretsOfTexts,
   secretsThroughStore,
   STACK,
+  upgradedOf,
 } from "./Records.ts";
 
 const { test } = Test.make({ providers: Docker.providers() });
@@ -100,7 +103,7 @@ test.provider(
       const secrets = secretsOfTexts(original);
 
       // The new version renames the column and records the store's format,
-      // keeping every row as it was.
+      // keeping every row, which only gains the references it records.
       const upgraded = yield* succeeds(next, deployArgs("one"), on());
       expect(planLine(upgraded)).toBe("Plan: no changes");
       for (const table of ["alchemy_resource_state", "alchemy_stack_output"]) {
@@ -108,15 +111,18 @@ test.provider(
         expect(names).toContain("data");
         expect(names).not.toContain("value");
       }
-      expect(yield* psql(db.name, "select format from alchemy_state_store")).toEqual(["1"]);
-      expect(yield* stageRows(db.name, "data")).toEqual(original);
+      expect(yield* psql(db.name, "select format from alchemy_state_store")).toEqual([
+        String(STATE_STORE_FORMAT),
+      ]);
+      const upgradedRows = yield* stageRows(db.name, "data");
+      expect(recordsOf(upgradedRows)).toEqual(upgradedOf(original));
 
       // The released version can't query the renamed column, so it can
       // never deploy from state it would misread. It only reports the query
       // failing: `column "value" does not exist` is in its log.
       const refused = yield* fails(old, deployArgs("one"), on());
       expect(refused.output).toContain("PgConnection: Query failed");
-      expect(yield* stageRows(db.name, "data")).toEqual(original);
+      expect(yield* stageRows(db.name, "data")).toEqual(upgradedRows);
 
       // Encrypting with a layer seals the rows, and `disable` opens them again.
       const passphrase = { ALCHEMY_STATE_PASSPHRASE: "state upgrade test passphrase" };

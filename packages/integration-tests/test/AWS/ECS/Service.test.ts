@@ -4,6 +4,7 @@ import { Cluster } from "@alchemy.run/aws/ECS/Cluster";
 import { Service, ServiceDidNotStabilize } from "@alchemy.run/aws/ECS/Service";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as logs from "@distilled.cloud/aws/cloudwatch-logs";
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import * as ecs from "@distilled.cloud/aws/ecs";
 import * as elbv2 from "@distilled.cloud/aws/elastic-load-balancing-v2";
@@ -818,6 +819,78 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:ecs", "provider:aws:iam", "live"], timeout: 240_000 },
 );
 
+// A deploy that creates the service but fails while waiting for it to
+// stabilize saves no attributes. Destroying the stack must still remove the
+// task definition, roles and log group the service created for itself.
+test.provider(
+  "destroy removes the task infrastructure of a service that never stabilized",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const failed = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const cluster = yield* Cluster("UnstableCluster", {
+              clusterName: "alchemy-test-ecs-service-unstable",
+            });
+            return yield* Service("UnstableService", {
+              cluster,
+              image: "busybox:stable",
+              // The command doesn't exist: no task ever reaches RUNNING.
+              command: ["/no-such-command"],
+              port: 80,
+              desiredCount: 1,
+              deploymentStabilizationTimeout: "1 minute",
+            });
+          }),
+        )
+        .pipe(Effect.result);
+      expect(Result.isFailure(failed)).toBe(true);
+
+      // What the service created, as ECS reports it.
+      const described = yield* ecs.describeServices({
+        cluster: "alchemy-test-ecs-service-unstable",
+        services:
+          (yield* ecs.listServices({ cluster: "alchemy-test-ecs-service-unstable" })).serviceArns ??
+          [],
+      });
+      const taskDefinitionArn = described.services?.[0]?.taskDefinition;
+      expect(taskDefinitionArn).toBeDefined();
+      const { taskDefinition } = yield* ecs.describeTaskDefinition({
+        taskDefinition: taskDefinitionArn!,
+      });
+      const roleNameOf = (arn: string | undefined) => arn?.split("/").pop();
+      const taskRoleName = roleNameOf(taskDefinition?.taskRoleArn);
+      const executionRoleName = roleNameOf(taskDefinition?.executionRoleArn);
+      const logGroupName =
+        taskDefinition?.containerDefinitions?.[0]?.logConfiguration?.options?.["awslogs-group"];
+      expect(taskRoleName).toBeDefined();
+      expect(executionRoleName).toBeDefined();
+      expect(logGroupName).toBeDefined();
+
+      yield* stack.destroy();
+
+      const roleGone = (roleName: string) =>
+        iam.getRole({ RoleName: roleName }).pipe(
+          Effect.map(() => false),
+          Effect.catchTag("NoSuchEntityException", () => Effect.succeed(true)),
+        );
+      expect(yield* roleGone(taskRoleName!)).toBe(true);
+      expect(yield* roleGone(executionRoleName!)).toBe(true);
+      const groups = yield* logs.describeLogGroups({ logGroupNamePrefix: logGroupName! });
+      expect((groups.logGroups ?? []).map((group) => group.logGroupName)).not.toContain(
+        logGroupName,
+      );
+      const definition = yield* ecs.describeTaskDefinition({ taskDefinition: taskDefinitionArn! });
+      expect(definition.taskDefinition?.status).not.toBe("ACTIVE");
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ecs", "provider:aws:iam", "live"],
+    timeout: 600_000,
+  },
+);
+
 // An Effect-native service carries its runtime `exports` as an unevaluated
 // Effect. The diff must still reach the image hash, so an edit to a module
 // the entrypoint imports plans an update even though no prop changed. Dev
@@ -884,5 +957,101 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV === "1")(
   {
     tags: ["provider:aws", "provider:aws:ecs", "provider:docker", "live"],
     timeout: 600_000,
+  },
+);
+
+// With `earlySuccessCriteria` and DEFERRED source revision cleanup, ECS marks
+// a rollout SUCCESSFUL while the old revision's tasks still drain — here they
+// can't, because they're under task scale-in protection. DescribeServices
+// keeps the deployment IN_PROGRESS with both revisions listed until the old
+// task stops, so the update must converge on the SUCCESSFUL service
+// deployment instead of failing with `ServiceDidNotStabilize`.
+test.provider(
+  "update converges with deferred source revision cleanup while old tasks are protected",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const clusterName = "alchemy-test-ecs-service-deferred";
+      const deployService = (command: string[]) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const cluster = yield* Cluster("DeferredCleanupCluster", { clusterName });
+            return yield* Service("DeferredCleanupService", {
+              cluster,
+              image: "busybox:stable",
+              command,
+              port: 80,
+              desiredCount: 1,
+              deploymentConfiguration: {
+                earlySuccessCriteria: {
+                  enable: true,
+                  sourceServiceRevisionCleanup: "DEFERRED",
+                },
+              },
+              deploymentStabilizationTimeout: "4 minutes",
+            });
+          }),
+        );
+
+      const unprotect = (tasks: string[]) =>
+        tasks.length === 0
+          ? Effect.void
+          : ecs
+              .updateTaskProtection({ cluster: clusterName, tasks, protectionEnabled: false })
+              .pipe(Effect.ignore);
+
+      // On failure, unprotect before destroying, or the destroy waits out the
+      // protection for the old task to drain.
+      let protectedTasks: string[] = [];
+      yield* Effect.addFinalizer((exit) =>
+        exit._tag === "Success"
+          ? Effect.void
+          : Effect.suspend(() => unprotect(protectedTasks)).pipe(
+              Effect.andThen(stack.destroy()),
+              Effect.ignore,
+            ),
+      );
+
+      const created = yield* deployService(["sh", "-c", "while true; do sleep 30; done"]);
+
+      const oldTasks =
+        (yield* ecs.listTasks({ cluster: clusterName, serviceName: created.serviceName }))
+          .taskArns ?? [];
+      expect(oldTasks.length).toBe(1);
+      yield* ecs.updateTaskProtection({
+        cluster: clusterName,
+        tasks: oldTasks,
+        protectionEnabled: true,
+        expiresInMinutes: 15,
+      });
+      protectedTasks = oldTasks;
+
+      // A new command registers a new task definition revision and rolls it out.
+      const updated = yield* deployService(["sh", "-c", "while true; do sleep 31; done"]);
+      expect(updated.serviceArn).toBe(created.serviceArn);
+      expect(updated.taskDefinitionArn).not.toBe(created.taskDefinitionArn);
+
+      // Out of band: the protected old task is still running, so the deploy
+      // returned before ECS finished cleaning up the source revision.
+      const described = yield* ecs.describeTasks({ cluster: clusterName, tasks: oldTasks });
+      expect(described.tasks?.[0]?.lastStatus).toBe("RUNNING");
+      const services = yield* ecs.describeServices({
+        cluster: clusterName,
+        services: [updated.serviceName],
+      });
+      const primary = services.services?.[0]?.deployments?.find((d) => d.status === "PRIMARY");
+      expect(primary?.taskDefinition).toBe(updated.taskDefinitionArn);
+
+      yield* unprotect(oldTasks);
+      protectedTasks = [];
+      yield* stack.destroy();
+
+      const after = yield* ecs.describeClusters({ clusters: [clusterName] });
+      expect((after.clusters ?? []).some((c) => c.status === "ACTIVE")).toBe(false);
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ecs", "live"],
+    timeout: 900_000,
   },
 );

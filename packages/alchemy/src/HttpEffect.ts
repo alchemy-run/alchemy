@@ -4,13 +4,17 @@
  * bundle must not carry.
  */
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as ErrorReporter from "effect/ErrorReporter";
+import * as Exit from "effect/Exit";
 import type { HttpBodyError } from "effect/http/HttpBody";
+import * as EffectHttp from "effect/http/HttpEffect";
 import { causeResponse, type HttpServerError } from "effect/http/HttpServerError";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import type * as Scope from "effect/Scope";
+import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 
 export type HttpEffect<Req = never> = Effect.Effect<
   HttpServerResponse.HttpServerResponse,
@@ -80,3 +84,54 @@ const logUnreportedCause = (cause: Cause.Cause<unknown>) => {
     ? Effect.void
     : Effect.logError("HTTP handler failed", Cause.fromReasons(failures));
 };
+
+/**
+ * Serve `handler` as the root of a request, the way Effect's Node and Bun
+ * servers do, and resolve the response to send.
+ *
+ * A request root is what runs the pre-response handlers middleware
+ * registers (`HttpRouter.cors` adds its headers this way, to every response
+ * but the preflight) and what opens the request's `http.server` span. A
+ * bridge that converts a handler's response itself, rather than through an
+ * Effect server, must serve it through this, or that middleware does
+ * nothing.
+ *
+ * The handler runs interruptibly, so a deadline or a client abort reaches it.
+ * It runs on the caller's `Scope` when there is one, so its resources live
+ * until the caller closes that scope: a response body still streaming after
+ * this returns can use them. Without one, the request's own scope closes once
+ * the response is produced. When the handler fails, this fails with its cause; wrap the handler
+ * in {@link safeHttpEffect} to answer every failure with a response instead.
+ */
+export const serveAsRequestRoot = <E, R>(
+  handler: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+): Effect.Effect<
+  HttpServerResponse.HttpServerResponse,
+  E,
+  Exclude<R, Scope.Scope> | HttpServerRequest
+> =>
+  Effect.gen(function* () {
+    const scope = yield* Effect.serviceOption(Scope.Scope);
+    const sent = yield* Deferred.make<HttpServerResponse.HttpServerResponse>();
+    const failed = yield* Deferred.make<never, E>();
+    // `toHandled` hands the final response, after the pre-response handlers,
+    // to this callback rather than returning it. On a failure it answers
+    // with the failure's response and fails with the cause plus that
+    // response, so keep the handler's own cause to fail with.
+    const exit = yield* EffectHttp.toHandled(
+      Effect.interruptible(
+        Option.isSome(scope) ? Effect.provideService(handler, Scope.Scope, scope.value) : handler,
+      ).pipe(Effect.tapCause((cause) => Deferred.failCause(failed, cause))),
+      (_, response) => Deferred.succeed(sent, response),
+    ).pipe(Effect.exit);
+    if (Exit.isFailure(exit)) {
+      return yield* (yield* Deferred.isDone(failed))
+        ? Deferred.await(failed)
+        : Effect.failCause(exit.cause);
+    }
+    return yield* Deferred.await(sent);
+  }) as Effect.Effect<
+    HttpServerResponse.HttpServerResponse,
+    E,
+    Exclude<R, Scope.Scope> | HttpServerRequest
+  >;

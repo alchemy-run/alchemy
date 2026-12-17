@@ -91,10 +91,10 @@ const MARKETING_PAGES: Record<string, Omit<Entry, "slug" | "kind">> = {
       // Smaller than the card's 96px so the tagline fits on two lines.
       style: { fontSize: 72 },
       children: [
-        "Generate and deploy ",
+        "Build, verify and deploy ",
         jsx("span", {
           style: { fontStyle: "italic", color: "#a8c47a" },
-          children: "verified, production-ready software.",
+          children: "production-ready software.",
         }),
       ],
     }),

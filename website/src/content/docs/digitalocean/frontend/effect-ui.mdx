@@ -20,14 +20,12 @@ used at build time, so a dev dependency is enough:
 
 <PackageManagers dev={devDeps} />
 
-Effect UI is in public preview and isn't on npm yet. Install a snapshot
-build of `@effect/ui` as its
-[README](https://github.com/Effect-TS/ui#snapshots) describes.
+Install `effect@~4.2.0` in the application. Effect UI is part of that package.
 
 ## Configure Vite
 
 A browser-only app needs no plugin. Its Vite config stays what the
-[Effect UI quick start](https://github.com/Effect-TS/ui#start-a-new-app)
+[Effect UI quick start](https://github.com/Effect-TS/effect/tree/main/ai-docs/src/90_ui/01_basics)
 gives you, and the build deploys as static files.
 
 ## Render pages on the server
@@ -38,7 +36,7 @@ every request that matches no file:
 
 ```typescript
 // vite.config.ts
-import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite";
+import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -61,9 +59,9 @@ time. They are served as files, and the server renders everything else:
 
 ```typescript
 // src/entry.server.ts
-/// <reference types="@effect/ui/html/HtmlServerViteDocument" />
-import { layerHttp } from "@effect/ui/html/HtmlServerHttp";
-import { document } from "virtual:@effect/ui/document";
+/// <reference types="effect/ui/html/HtmlServerViteDocument" />
+import { layerHttp } from "effect/ui/html/HtmlServerHttp";
+import { document } from "virtual:effect/ui/document";
 import { App } from "./App.ts";
 import { AppRoute } from "./routes.ts";
 
@@ -77,8 +75,8 @@ browser entry hydrates the server's HTML instead of mounting a new app:
 
 ```typescript
 // src/entry.client.ts
-import { Router } from "@effect/ui";
-import { BrowserRouter, HtmlHydrate } from "@effect/ui/html";
+import { Router } from "effect/ui";
+import { BrowserRouter, HtmlHydrate } from "effect/ui/html";
 import { Effect, Layer } from "effect";
 import { App } from "./App.ts";
 import { AppRoute } from "./routes.ts";
@@ -101,7 +99,7 @@ for paths that match nothing:
 
 ```typescript
 // vite.config.ts
-import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite";
+import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
 import { defineConfig } from "vite";
 
 export default defineConfig({

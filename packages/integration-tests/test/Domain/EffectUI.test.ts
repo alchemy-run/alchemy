@@ -1,12 +1,8 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { describe, expect, it } from "@alchemy.run/test";
-import { Command, Component, Query, Route, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlServer } from "@effect/ui/html";
-import { layerHttp } from "@effect/ui/html/HtmlServerHttp";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { TestHost } from "@effect/ui/testing";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,12 +11,27 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Redacted from "effect/Redacted";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import {
+  Command,
+  Component,
+  Query,
+  QueryPersistence,
+  Route,
+  Subscription,
+  UiSchema,
+} from "effect/ui";
+import { Html, HtmlServer } from "effect/ui/html";
+import { layerHttp } from "effect/ui/html/HtmlServerHttp";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
 import {
   Client,
   Counter as CounterAggregate,
@@ -162,6 +173,20 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
     }).pipe(Effect.provide(Client)),
   );
 
+  it.live("reports an id sent again with another input as Reused, a final failure", () =>
+    Effect.gen(function* () {
+      yield* run(
+        Counter.Increment.make({ input: { counterId: target, amount: 1 }, commandId: "page:r" })
+          .effect,
+      );
+      const failure = yield* run(
+        Counter.Increment.make({ input: { counterId: target, amount: 5 }, commandId: "page:r" })
+          .effect,
+      ).pipe(Effect.flip);
+      expect(failure).toEqual({ _tag: "Reused", commandId: "page:r" });
+    }).pipe(Effect.provide(Client)),
+  );
+
   it.live("classifies a middleware refusal as Denied", () =>
     Effect.gen(function* () {
       const exit = yield* run(
@@ -189,6 +214,78 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
       );
       expect(yield* run(matched.effect)).toBe("failed:Rejected:page:3");
     }).pipe(Effect.provide(Client)),
+  );
+
+  it.live("reads call-time services from commands, queries, pages and view streams", () =>
+    Effect.gen(function* () {
+      const account = Context.Reference<string>("EffectUI/Account", {
+        defaultValue: () => "default",
+      });
+      const seen: Array<[string, string]> = [];
+      const headers = Layer.succeed(DomainEffectUI.CommandHeaders, {
+        get: (name) =>
+          Effect.map(account, (value) => {
+            seen.push([name, value]);
+            return { "x-account": value };
+          }),
+      });
+      const layer = Mixed.layer.pipe(
+        Layer.provide(Layer.merge(headers, Layer.succeed(account, "build"))),
+      );
+      const input = { counterId: target };
+      yield* mixed(
+        layer,
+        Effect.gen(function* () {
+          const count = yield* Mixed.Count;
+          const rows = yield* Mixed.Rows;
+          const total = yield* Mixed.Total;
+          yield* Mixed.Increment.make({ input: { ...input, amount: 1 } }).effect.pipe(
+            Effect.provideService(account, "command"),
+          );
+          yield* count({ input }).pipe(Effect.provideService(account, "query"));
+          yield* rows({ input }, Option.none()).pipe(Effect.provideService(account, "page"));
+          yield* total({ key: target }).pipe(
+            Stream.runHead,
+            Effect.provideService(account, "view"),
+          );
+          yield* count({ input });
+        }),
+      );
+      expect(seen).toEqual([
+        ["Increment", "command"],
+        ["Count", "query"],
+        ["Rows", "page"],
+        ["Total", "view"],
+        ["Count", "build"],
+      ]);
+    }),
+  );
+
+  it.live("never falls back to the closed command layer scope", () =>
+    Effect.gen(function* () {
+      const scopes: Array<Option.Option<Scope.Scope>> = [];
+      const headers = Layer.succeed(DomainEffectUI.CommandHeaders, {
+        get: () =>
+          Effect.map(Effect.serviceOption(Scope.Scope), (scope) => {
+            scopes.push(scope);
+            return {};
+          }),
+      });
+      const services = yield* Layer.build(Counter.layer.pipe(Layer.provide(headers))).pipe(
+        Effect.scoped,
+      );
+      const invoke = () =>
+        Counter.Increment.make({ input: { counterId: target, amount: 1 } }).effect.pipe(
+          Effect.provide(services),
+        );
+      const scope = yield* Effect.scope;
+      yield* invoke().pipe(
+        Effect.updateContext((ctx: Context.Context<never>) => Context.omit(Scope.Scope)(ctx)),
+      );
+      yield* invoke();
+      expect(scopes[0]).toEqual(Option.none());
+      expect(Option.getOrThrow(scopes[1]!)).toBe(scope);
+    }).pipe(Effect.scoped, Effect.provide(Client)),
   );
 
   it.live("keeps transport uncertainty and reads headers on each call", () =>
@@ -1222,6 +1319,69 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
       // element waits for the run's receipt, so the total never steps back to 0.
       yield* play.expect(HtmlLocator.label("Seen")).toHaveText("0@0 2@0 2@1");
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())),
+  );
+
+  it.live("persists opted-in queries, paged queries and Views across sessions", () =>
+    Effect.gen(function* () {
+      const Persisted = DomainEffectUI.make(MixedApi, {
+        queries: { Count: { persist: true }, Rows: { persist: true } },
+        views: { Total: { persist: true } },
+      });
+      const input = { counterId: target };
+      const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore);
+      const persistence = (prefix: string) =>
+        QueryPersistence.layerKvs({ prefix, maxAge: "1 hour" }).pipe(Layer.provide(store));
+      const session = (layer: typeof Mixed.layer, prefix = "mixed") =>
+        Layer.merge(layer, Query.layer().pipe(Layer.provide(persistence(prefix))));
+      const client = yield* MixedApi.Client;
+
+      yield* Effect.gen(function* () {
+        expect(yield* Persisted.Count.get({ input })).toBe(3);
+        expect(yield* Persisted.Settled.get({ input })).toBe(1);
+        yield* Persisted.Rows.get({ input });
+        yield* Persisted.Rows.loadMore({ input });
+        yield* Persisted.Increment.make({ input: { counterId: target, amount: 2 } }).effect;
+        expect(yield* Persisted.Total.get({ key: target })).toEqual({
+          state: Option.some({ total: 2 }),
+          cursor: 1,
+        });
+      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer)));
+
+      yield* client.Increment({ counterId: target, amount: 1 });
+      yield* Effect.gen(function* () {
+        expect(AsyncResult.value(yield* Persisted.Count.peek({ input }))).toEqual(Option.some(3));
+        expect(AsyncResult.isInitial(yield* Persisted.Settled.peek({ input }))).toBe(true);
+        expect(AsyncResult.value(yield* Persisted.Rows.peek({ input }))).toEqual(
+          Option.some([
+            { entries: ["a", "b"], cursor: "2" },
+            { entries: ["b", "c"], cursor: "4" },
+          ]),
+        );
+        const snapshots = yield* Persisted.Total.changes({ key: target }).pipe(
+          Stream.takeUntil(
+            (result) =>
+              AsyncResult.isSuccess(result) &&
+              Option.isSome(result.value.state) &&
+              result.value.state.value.total === 3,
+          ),
+          Stream.runCollect,
+          Effect.timeout("2 seconds"),
+        );
+        expect(totalText(snapshots[0]!)).toBe("2@1");
+        expect(totalText(snapshots.at(-1)!)).toBe("3@2");
+      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer)));
+
+      yield* Effect.gen(function* () {
+        yield* Mixed.Count.get({ input });
+        yield* Mixed.Rows.get({ input });
+        yield* Mixed.Total.get({ key: target });
+      }).pipe(Effect.scoped, Effect.provide(session(Mixed.layer, "unpersisted")));
+      yield* Effect.gen(function* () {
+        expect(AsyncResult.isInitial(yield* Persisted.Count.peek({ input }))).toBe(true);
+        expect(AsyncResult.isInitial(yield* Persisted.Rows.peek({ input }))).toBe(true);
+        expect(AsyncResult.isInitial(yield* Persisted.Total.peek({ key: target }))).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer, "unpersisted")));
+    }).pipe(Effect.provide(Layer.merge(MixedClient, KeyValueStore.layerMemory))),
   );
 
   it("types Commands, queries and reads from the Api", () => {

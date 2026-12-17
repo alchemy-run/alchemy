@@ -352,6 +352,45 @@ for (const [transport, layer] of [
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
 
+    it.live("a negative or non-finite cursor is refused like any other", () =>
+      Effect.gen(function* () {
+        const api = yield* seed;
+        for (const key of ["c-1", "c-0"]) {
+          for (const after of [
+            -1,
+            Number.NaN,
+            Number.POSITIVE_INFINITY,
+            Number.NEGATIVE_INFINITY,
+          ]) {
+            const refusals = yield* Effect.all(
+              [
+                api.HiddenTotals.events(key, { after }).pipe(Stream.runHead, Effect.flip),
+                api.HiddenBumps.events(key, { after }).pipe(Stream.runHead, Effect.flip),
+              ],
+              { concurrency: "unbounded" },
+            ).pipe(Effect.timeout("3 seconds"));
+            expect(refusals.map((refusal) => refusal._tag)).toEqual(["Hidden", "Hidden"]);
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.live("list treats a NaN take or after as unset, and an infinite one as no bound", () =>
+      Effect.gen(function* () {
+        const api = yield* seed;
+        const seqs = (page: { readonly entries: ReadonlyArray<Frame> }) => frames(page.entries);
+        for (const options of [
+          { take: Number.NaN },
+          { after: Number.NaN },
+          { take: Number.POSITIVE_INFINITY },
+          { after: Number.NEGATIVE_INFINITY },
+        ]) {
+          expect(seqs(yield* api.Bumps.list("c-1", options))).toEqual([1, 2, 3]);
+          expect(seqs(yield* api.Totals.list("c-1", options))).toEqual([1, 2, 3]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
     it.live("a command's receipt carries the Api's signature", () =>
       Effect.gen(function* () {
         const api = yield* seed;

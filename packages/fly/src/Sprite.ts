@@ -457,7 +457,7 @@ const writeRemoteFile = (input: { name: string; path: string; body: Uint8Array }
       name: input.name,
       path: input.path,
       workingDir: "/",
-      mkdir: true,
+      mkdirParents: true,
       body: input.body,
     }),
   );

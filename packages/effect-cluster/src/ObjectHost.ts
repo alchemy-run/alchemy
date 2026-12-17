@@ -7,22 +7,22 @@
 import type { HttpEffect } from "alchemy/Http";
 import { decodeRpcArgs, encodeRpcArgs } from "alchemy/Rpc";
 import { entrypointLayer, entrypointTag } from "alchemy/Runtime/Bootstrap";
-import { type InputGateShape, makeInputGate } from "alchemy/Workers/InputGate";
+import { makeInputGate } from "alchemy/Workers/InputGate";
 import {
   ATTACHMENT_HEADER,
-  type ListOptions,
   type Namespace,
   type ObjectImpl,
+  instanceWorkLeases,
   ObjectHost,
   type ObjectSocket,
   ObjectState,
   type ObjectStateShape,
-  type ObjectStorage,
   objectName,
   parseObjectName,
+  WorkLeases,
 } from "alchemy/Workers/ObjectHost";
-import { storageCallbacks } from "alchemy/Workers/StorageCallbacks";
-import type * as Cause from "effect/Cause";
+import { type Alarm, storageCallbacks } from "alchemy/Workers/StorageCallbacks";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import { ClusterSchema, DeliverAt, Entity as EffectEntity, Sharding } from "effect/cluster";
 import * as Config from "effect/Config";
@@ -31,24 +31,24 @@ import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as ServerRequest from "effect/http/HttpServerRequest";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PrimaryKey from "effect/PrimaryKey";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
-import * as Redacted from "effect/Redacted";
 import { Rpc } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
+import * as Socket from "effect/socket/Socket";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { WorkflowEngine } from "effect/workflow";
-import { databaseMaxConnections } from "./Database.ts";
 import {
   Entity,
   type EntityNamespace,
@@ -57,141 +57,41 @@ import {
 } from "./Entity.ts";
 import {
   HasNoPool,
+  InstanceDatabase,
   InstanceSockets,
   InstanceStorage,
   makeNamespace,
   RunnerHost,
   SOCKET_HEADER,
 } from "./Host.ts";
+import { LiveFrame, liveSocket } from "./internal/LiveSocket.ts";
+import { migrate, objectStorage, type Swept } from "./internal/ObjectStorage.ts";
 import type { PoolLayer } from "./Pool.ts";
 import type { Providers } from "./Providers.ts";
 
-/** Where every instance keeps its storage: one row per key, in the cluster's database. */
-export const TABLE = "alchemy_domain_objects";
+export {
+  migrate,
+  ObjectFenced,
+  objectStorage,
+  type ObjectStorageOptions,
+  type Swept,
+  TABLE,
+  VERSION_KEY,
+} from "./internal/ObjectStorage.ts";
 
-const encode = (value: unknown) => JSON.stringify(value ?? null);
-const decode = <T>(text: string) => JSON.parse(text) as T;
+/** Whether the storage refused a commit or a read, as another runner's instance had committed. */
+const isFenced = <E>(cause: Cause.Cause<E>) =>
+  Predicate.isTagged(Cause.squash(cause), "Cluster.ObjectFenced");
 
-/**
- * An object's storage for one entity id over the cluster's Postgres. Every
- * operation goes through the instance's input gate, as on Cloudflare. Each
- * row keeps when it was last written (`at`), for retention.
- */
-export const objectStorage = (
-  sql: SqlClient,
-  object: string,
-  gate: InputGateShape,
-): ObjectStorage => {
-  const run = <A>(effect: Effect.Effect<A, unknown>) => gate.storage(Effect.orDie(effect));
-  const putOne = (key: string, value: unknown, at: number) =>
-    sql`INSERT INTO ${sql(TABLE)} (object, key, value, at) VALUES (${object}, ${key}, ${encode(value)}, ${at})
-        ON CONFLICT (object, key) DO UPDATE SET value = excluded.value, at = excluded.at`;
-  return {
-    get: <T>(key: string) =>
-      run(
-        sql<{
-          value: string;
-        }>`SELECT value FROM ${sql(TABLE)} WHERE object = ${object} AND key = ${key}`.pipe(
-          Effect.map((rows) => (rows[0] === undefined ? undefined : decode<T>(rows[0].value))),
-        ),
-      ),
-    put: ((keyOrEntries: string | Record<string, unknown>, value?: unknown) =>
-      run(
-        Effect.flatMap(Clock.currentTimeMillis, (at) =>
-          typeof keyOrEntries === "string"
-            ? Effect.asVoid(putOne(keyOrEntries, value, at))
-            : Effect.forEach(
-                Object.entries(keyOrEntries),
-                ([key, entry]) => putOne(key, entry, at),
-                { discard: true },
-              ),
-        ),
-      )) as ObjectStorage["put"],
-    delete: ((keyOrKeys: string | ReadonlyArray<string>) => {
-      const keys = typeof keyOrKeys === "string" ? [keyOrKeys] : keyOrKeys;
-      const deleted =
-        keys.length === 0
-          ? Effect.succeed(0)
-          : sql<{
-              key: string;
-            }>`DELETE FROM ${sql(TABLE)} WHERE object = ${object} AND ${sql.in("key", keys)} RETURNING key`.pipe(
-              Effect.map((rows) => rows.length),
-            );
-      return run<number | boolean>(
-        typeof keyOrKeys === "string" ? Effect.map(deleted, (n) => n > 0) : deleted,
-      );
-    }) as ObjectStorage["delete"],
-    list: <T>({ prefix, start, startAfter, end, limit, reverse }: ListOptions = {}) =>
-      run(
-        sql<{ key: string; value: string }>`SELECT key, value FROM ${sql(TABLE)}
-          WHERE object = ${object}
-          ${prefix ? sql`AND starts_with(key, ${prefix})` : sql``}
-          ${start !== undefined ? sql`AND key >= ${start}` : sql``}
-          ${startAfter !== undefined ? sql`AND key > ${startAfter}` : sql``}
-          ${end !== undefined ? sql`AND key < ${end}` : sql``}
-          ${reverse ? sql`ORDER BY key DESC` : sql`ORDER BY key`}
-          ${limit !== undefined ? sql`LIMIT ${Math.max(0, limit | 0)}` : sql``}`.pipe(
-          Effect.map((rows) => new Map(rows.map((row) => [row.key, decode<T>(row.value)]))),
-        ),
-      ),
-    // Held across the whole transaction, as Cloudflare's gate is. The gate
-    // is this process's: a runner that stalled past its shard lock and
-    // resumed still runs the instance while another runner runs it too. So
-    // the transaction first takes the instance's lock in Postgres, and one
-    // instance's transactions run one at a time across runners. What a
-    // transaction then reads is what the last one committed, so a write
-    // decided from an earlier version sees that and writes nothing .
-    transaction: (effect) =>
-      gate.exclusive(
-        sql
-          .withTransaction(
-            Effect.andThen(
-              run(sql`SELECT pg_advisory_xact_lock(hashtextextended(${object}, 0))`),
-              effect,
-            ),
-          )
-          .pipe(Effect.orDie),
-      ) as never,
-  };
-};
+/** How long an instance whose jobs another runner's instance cut short waits before it looks again. */
+const FENCED_RETRY_MILLIS = 1_000;
 
 /**
- * Create the storage table, or add what a newer host needs to it. Runners
- * start together, so one at a time: the others wait on the lock.
- *
- * A table that has everything gets no DDL: `ALTER TABLE` and `CREATE INDEX`
- * lock the table even when they change nothing, so every runner that starts
- * would wait for the open transactions of the others and hold their queries.
+ * How far behind an instance's work its persisted wake stands: a runner
+ * that dies with jobs stored leaves them for at most this long (and the
+ * cluster's next poll) before the instance's next runner runs them.
  */
-export const migrate = (sql: SqlClient) =>
-  Effect.gen(function* () {
-    const [table] = yield* sql<{ migrated: boolean }>`SELECT (
-        EXISTS (
-          SELECT 1 FROM pg_attribute
-          WHERE attrelid = to_regclass(${TABLE}) AND attname = 'at' AND NOT attisdropped
-        ) AND to_regclass(${`${TABLE}_at`}) IS NOT NULL
-      ) AS migrated`;
-    if (table?.migrated) return;
-    yield* migrateLocked(sql);
-  }).pipe(Effect.orDie);
-
-const migrateLocked = (sql: SqlClient) =>
-  sql.withTransaction(
-    Effect.gen(function* () {
-      yield* sql`SELECT pg_advisory_xact_lock(hashtext(${TABLE}))`;
-      yield* sql`CREATE TABLE IF NOT EXISTS ${sql(TABLE)} (
-          object TEXT COLLATE "C" NOT NULL,
-          key TEXT COLLATE "C" NOT NULL,
-          value TEXT NOT NULL,
-          at BIGINT,
-          PRIMARY KEY (object, key)
-        )`;
-      // A table made by an earlier host: its rows have no time yet; the
-      // first sweep gives them one.
-      yield* sql`ALTER TABLE ${sql(TABLE)} ADD COLUMN IF NOT EXISTS at BIGINT`;
-      yield* sql`CREATE INDEX IF NOT EXISTS ${sql(`${TABLE}_at`)} ON ${sql(TABLE)} (at)`;
-    }),
-  );
+export const WAKE_BACKSTOP_MILLIS = 5_000;
 
 /**
  * Wake an instance at `at`: a persisted message delivered when it is due,
@@ -209,12 +109,7 @@ class Wake extends Schema.Class<Wake>("alchemy/Domain/Cluster/Wake")({
   }
 }
 
-/** What a live read's socket sends, crossing from the object to the caller that holds the socket. */
-export const LiveFrame = Schema.Union([
-  Schema.TaggedStruct("Frame", { text: Schema.String }),
-  Schema.TaggedStruct("Close", { code: Schema.Number, reason: Schema.String }),
-]);
-export type LiveFrame = typeof LiveFrame.Type;
+export { LIVE_BACKLOG_FRAMES, LiveFrame } from "./internal/LiveSocket.ts";
 
 /** The method a stub reaches a live read with, instead of a call. */
 export const LIVE_METHOD = "~live";
@@ -224,6 +119,12 @@ export const LIVE_METHOD = "~live";
  * object with, where the pool gives it one: `undefined` elsewhere.
  */
 export const CONNECT_METHOD = "~connect";
+
+/**
+ * The method a stub gives the object what a live read's client sent, where
+ * the caller holds the socket: the object's `webSocketMessage` runs with it.
+ */
+export const TELL_METHOD = "~tell";
 
 /**
  * The socket the current `Connect` call carries: the instance's object
@@ -243,29 +144,6 @@ const LiveCall = Context.Reference<Queue.Queue<LiveFrame, Cause.Done> | undefine
 );
 
 /** A socket whose frames are the `Live` call's, kept by the instance while it is open. */
-const liveSocket = (
-  queue: Queue.Queue<LiveFrame, Cause.Done>,
-  open: Map<ObjectSocket, Queue.Queue<LiveFrame, Cause.Done>>,
-): ObjectSocket => {
-  let attachment: unknown = null;
-  const socket: ObjectSocket = {
-    send: (text) => Effect.asVoid(Queue.offer(queue, { _tag: "Frame", text })),
-    close: (code, reason) =>
-      Effect.gen(function* () {
-        open.delete(socket);
-        yield* Queue.offer(queue, { _tag: "Close", code, reason });
-        yield* Queue.end(queue);
-      }),
-    serializeAttachment: (value) => {
-      attachment = value === undefined ? null : structuredClone(value);
-    },
-    deserializeAttachment: <T>() =>
-      (attachment === null ? null : structuredClone(attachment)) as T | null,
-  };
-  open.set(socket, queue);
-  return socket;
-};
-
 const rpcs = [
   Rpc.make("Call", {
     // Arguments and results cross runners as JSON text, as fetch-RPC sends them.
@@ -276,10 +154,13 @@ const rpcs = [
   // A live read: the object pushes each frame its socket sends, and ends
   // with how the socket closed.
   Rpc.make("Live", {
-    payload: { attachment: Schema.String },
+    // `socket` names the read, so what its client sends can be told to it.
+    payload: { attachment: Schema.String, socket: Schema.optional(Schema.String) },
     success: LiveFrame,
     stream: true,
   }),
+  // What the client of a live read sent, for the read named `socket`.
+  Rpc.make("Tell", { payload: { socket: Schema.String, text: Schema.String } }),
   // A live read whose WebSocket the instance's object holds: the instance
   // takes the socket the call carries, and answers the upgrade's status.
   Rpc.make("Connect", {
@@ -293,58 +174,6 @@ type ObjectRpcs = (typeof rpcs)[number];
 /** The entity that holds the objects: each is one entity id of it (`Bank.AccountAggregate/a-1`). */
 const entity = <const Type extends string>(type: Type): EffectEntity.Entity<Type, ObjectRpcs> =>
   EffectEntity.make(type, rpcs);
-
-/**
- * One storage pool per database for the life of the process, opened by
- * `open` on first use. Concurrent first uses open it once; an open that
- * fails isn't kept, so the next use tries again.
- */
-const makeStoragePools = (
-  open: (url: Redacted.Redacted<string>) => Effect.Effect<SqlClient>,
-): ((url: Redacted.Redacted<string>) => Effect.Effect<SqlClient>) => {
-  const pools = new Map<string, SqlClient>();
-  const opening = Semaphore.makeUnsafe(1);
-  const opened = (url: Redacted.Redacted<string>) => pools.get(Redacted.value(url));
-  return (url) =>
-    Effect.suspend(() => {
-      const pool = opened(url);
-      if (pool !== undefined) return Effect.succeed(pool);
-      return opening.withPermits(1)(
-        Effect.suspend(() => {
-          const raced = opened(url);
-          if (raced !== undefined) return Effect.succeed(raced);
-          return Effect.tap(open(url), (client) =>
-            Effect.sync(() => pools.set(Redacted.value(url), client)),
-          );
-        }),
-      );
-    });
-};
-
-/**
- * The runner's pool to the storage table. Every model the runner hosts
- * shares it, so a runner holds one storage pool however many models it
- * hosts, of at most the pool's `databaseConnections`
- * (`CLUSTER_DATABASE_MAX_CONNECTIONS`). It lives as long as the runner.
- */
-const storagePool = makeStoragePools((url) => {
-  const scope = Scope.makeUnsafe();
-  return Effect.gen(function* () {
-    const maxConnections = yield* databaseMaxConnections;
-    // Loaded only on a runner with a database: a caller never opens one.
-    const { PgClient } = yield* Effect.promise(() => import("@effect/sql-pg"));
-    const context = yield* Layer.buildWithScope(
-      PgClient.layer({ url, maxConnections }),
-      scope,
-    ).pipe(Effect.orDie);
-    const client = Context.get(context, SqlClient);
-    yield* migrate(client);
-    return client;
-  }).pipe(
-    // A pool that didn't open isn't kept: close what it opened.
-    Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
-  );
-});
 
 /** The host entity was asked for an object of a class it doesn't hold. */
 export class ObjectClassNotHosted extends Data.TaggedError("Cluster.ObjectClassNotHosted")<{
@@ -361,29 +190,129 @@ const remote =
         {
           get: (_, method) =>
             method === LIVE_METHOD
-              ? (attachment: string) =>
+              ? (attachment: string, socket?: string) =>
                   Stream.unwrap(
                     Effect.map(namespace.getByName(objectName(cls, key)), (client) =>
-                      client.Live({ attachment }),
+                      client.Live({ attachment, socket }),
                     ),
                   )
-              : method === CONNECT_METHOD
-                ? (request: Request, attachment: string) =>
-                    namespace.connect === undefined
-                      ? Effect.succeed(undefined)
-                      : namespace.connect(objectName(cls, key), request, {
-                          tag: "Connect",
-                          payload: { attachment },
-                        })
-                : (...args: ReadonlyArray<unknown>) =>
+              : method === TELL_METHOD
+                ? (socket: string, text: string) =>
                     Effect.flatMap(namespace.getByName(objectName(cls, key)), (client) =>
-                      client
-                        .Call({ method: String(method), args: encodeRpcArgs(args) })
-                        .pipe(Effect.map((result) => JSON.parse(result) as unknown)),
-                    ),
+                      client.Tell({ socket, text }),
+                    )
+                : method === CONNECT_METHOD
+                  ? (request: Request, attachment: string) =>
+                      namespace.connect === undefined
+                        ? Effect.succeed(undefined)
+                        : namespace.connect(objectName(cls, key), request, {
+                            tag: "Connect",
+                            payload: { attachment },
+                          })
+                  : (...args: ReadonlyArray<unknown>) =>
+                      Effect.flatMap(namespace.getByName(objectName(cls, key)), (client) =>
+                        client
+                          .Call({ method: String(method), args: encodeRpcArgs(args) })
+                          .pipe(Effect.map((result) => JSON.parse(result) as unknown)),
+                      ),
         },
       ) as never,
   });
+
+/**
+ * Serve a WebSocket (the current request) pushed from the object that owns
+ * `key`, carrying `attachment`. Where the instance has an object of its own
+ * (a Durable Object), that object holds the socket. Elsewhere the caller
+ * holds it: the object accepts over a `Live` call, each frame it sends is
+ * written to the socket here, and each message the client sends is told to
+ * the object.
+ */
+export const connectObject = (namespace: Namespace, key: string, attachment: string): HttpEffect =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest;
+    const stub = namespace.getByName(key) as unknown as {
+      readonly [LIVE_METHOD]: (
+        attachment: string,
+        socket: string,
+      ) => Stream.Stream<LiveFrame, unknown>;
+      readonly [TELL_METHOD]: (socket: string, text: string) => Effect.Effect<void, unknown>;
+      readonly [CONNECT_METHOD]: (
+        request: Request,
+        attachment: string,
+      ) => Effect.Effect<Response | undefined, unknown>;
+    };
+    // Where the instance has an object of its own (a Durable Object), the
+    // object holds the socket, hibernating in between commits.
+    const upgrade = new Request(new URL(request.url, "http://instance/"), {
+      headers: request.headers as Record<string, string>,
+    });
+    const forwarded = yield* stub[CONNECT_METHOD](upgrade, attachment).pipe(
+      Effect.filterOrFail(
+        (response) => response === undefined || response.status === 101,
+        (response) => new Error(`The WebSocket upgrade answered ${response?.status}`),
+      ),
+      // An object still running the previous deploy's code cannot upgrade.
+      Effect.retry({ schedule: Schedule.exponential("200 millis"), times: 5 }),
+    );
+    if (forwarded !== undefined) {
+      const webSocket = (forwarded as unknown as { readonly webSocket: unknown }).webSocket;
+      return HttpServerResponse.raw(
+        new Response(null, { status: 101, webSocket } as ResponseInit),
+        {
+          status: 101,
+        },
+      );
+    }
+    const name = `${yield* Random.nextInt}.${yield* Random.nextInt}`;
+    const frames = stub[LIVE_METHOD](attachment, name);
+    const socket = yield* request.upgrade;
+    const writer = yield* socket.writer;
+    // The object has the read once its first frame is here: it can be told then.
+    const accepted = yield* Deferred.make<void>();
+    // What the client sends is told to the object, which answers in its
+    // frames. The client closed: stop pushing.
+    const closed = Effect.scoped(
+      Effect.flatMap(socket.reader, ({ pull }) =>
+        Effect.forever(
+          Effect.flatMap(
+            Effect.tap(pull, () => Deferred.await(accepted)),
+            (messages) =>
+              Effect.forEach(
+                messages,
+                // A text frame arrives as bytes on some runtimes.
+                (message) =>
+                  Effect.ignoreCause(
+                    stub[TELL_METHOD](
+                      name,
+                      typeof message === "string" ? message : new TextDecoder().decode(message),
+                    ),
+                  ),
+                { discard: true },
+              ),
+          ),
+        ),
+      ),
+    ).pipe(Effect.ignore);
+    yield* Effect.raceFirst(
+      frames.pipe(
+        Stream.runForEach((frame) =>
+          Effect.andThen(
+            Deferred.succeed(accepted, undefined),
+            writer.write(
+              frame._tag === "Frame" ? frame.text : new Socket.CloseEvent(frame.code, frame.reason),
+            ),
+          ),
+        ),
+        Effect.catchCause(() =>
+          writer
+            .write(new Socket.CloseEvent(1011, "The socket's object failed"))
+            .pipe(Effect.ignore),
+        ),
+      ),
+      closed,
+    );
+    return HttpServerResponse.empty({ status: 101 });
+  }).pipe(Effect.scoped, Effect.orDie) as HttpEffect;
 
 /** Options for {@link layerObjectHost}. */
 export interface ObjectHostOptions<PoolReq> {
@@ -432,6 +361,12 @@ export class ClusterObjects extends Context.Service<
            * each instance keeps its rows in its own storage.
            */
           readonly database: Option.Option<Effect.Effect<SqlClient>>;
+          /**
+           * Say which of the objects' rows a sweep deletes from the
+           * database, and how old: an instance keeps its rows in memory,
+           * and reads these again once they are that old.
+           */
+          readonly sweeps: (rows: ReadonlyArray<Swept>) => Effect.Effect<void>;
         }
       | undefined;
   }
@@ -441,8 +376,10 @@ export class ClusterObjects extends Context.Service<
  * Objects on Effect Cluster. Every class declared on it is held by one
  * entity, `name`: the object `a-1` of the class `Bank.AccountAggregate` is
  * the entity id `Bank.AccountAggregate/a-1`, on whichever runner holds its
- * shard. Its storage is rows of the cluster's Postgres, and its alarm a
- * persisted message delivered when it is due.
+ * shard. Its storage is rows of the cluster's Postgres, read once into the
+ * instance's memory and written one statement a commit, through the
+ * runner's own connections. Its alarm is a timer on the runner, with a
+ * persisted message behind it for a runner that dies first.
  *
  * Built in a caller (a container, a Lambda, a Worker), the Layer deploys
  * that entity to `pool` and reaches it through the pool's gateway. The
@@ -451,7 +388,7 @@ export class ClusterObjects extends Context.Service<
  *
  * It is the entrypoint of everything built on objects: provide it once, to
  * the Layer the module exports as its default. `DomainCluster.layerEntities()`
- * puts a Domain model on it, and `AI.layerObjects` a process's sessions.
+ * puts a Domain model on it, and `AI.ObjectSessions` a process's sessions.
  *
  * **Example:** A model and a process's sessions on one entity
  * ```typescript
@@ -469,7 +406,7 @@ export class ClusterObjects extends Context.Service<
  *
  * const BoardLive = Board.layer(IssueWorkLive).pipe(Layer.provide(DomainCluster.layerEntities()));
  *
- * const TriageSessions = AI.layerObjects(
+ * const TriageSessions = AI.ObjectSessions(
  *   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
  * );
  *
@@ -496,13 +433,23 @@ export const layerObjectHost = <PoolReq>(
           .CLUSTER_SHARD_GROUPS ?? "default";
       const objects = entity(name).annotate(ClusterSchema.ShardGroup, shardGroup);
       const classes = new Map<string, ObjectImpl>();
-      // One Postgres pool per runner, opened on the first instance.
-      const sql = Effect.flatMap(
-        Config.Redacted("CLUSTER_DATABASE_URL").pipe(Effect.orDie),
-        storagePool,
+      /** The rows something sweeps from the database behind the instances. */
+      const swept: Array<Swept> = [];
+      // The runner's own client to the cluster's database, once it has
+      // joined. Storage commits one statement at a time, so it never holds
+      // a connection the cluster's own work waits for.
+      const runnerSql = yield* Deferred.make<Option.Option<SqlClient>>();
+      const sql = Effect.flatMap(Deferred.await(runnerSql), (shared) =>
+        Option.isSome(shared)
+          ? Effect.succeed(shared.value)
+          : Effect.die(
+              new HasNoPool({
+                message: `${name} runs on a pool with no database and no storage of its own for its instances.`,
+              }),
+            ),
       );
       const provide = (host: ObjectHost["Service"], runner: ClusterObjects["Service"]["runner"]) =>
-        Context.make(ObjectHost, { ...host, name }).pipe(
+        Context.make(ObjectHost, { ...host, name, connect: connectObject }).pipe(
           Context.add(ClusterObjects, { name, shardGroup, runner }),
         );
 
@@ -524,6 +471,7 @@ export const layerObjectHost = <PoolReq>(
             Call: () => Effect.die(notHosted),
             Live: () =>
               Stream.make({ _tag: "Close", code: 1011, reason: notHosted.message } as const),
+            Tell: () => Effect.die(notHosted),
             Connect: () => Effect.die(notHosted),
             Wake: () => Effect.void,
           });
@@ -537,28 +485,126 @@ export const layerObjectHost = <PoolReq>(
         // A Durable Object's storage has Cloudflare's input gate already, so it
         // doesn't go through this one: a transaction's callback runs in a
         // fiber of its own, which this gate would hold behind the transaction.
-        const storage: ObjectStorage = Option.isSome(native)
-          ? native.value
-          : objectStorage(yield* sql, `${name}/${id}`, gate);
+        const [storage, database] = Option.isSome(native)
+          ? ([native.value, undefined] as const)
+          : yield* Effect.map(sql, (client) => {
+              const object = `${name}/${id}`;
+              return [
+                objectStorage(client, object, gate, { swept: () => swept }),
+                { kind: "postgres", sql: client, object } as const,
+              ] as const;
+            });
         const instanceScope = yield* Scope.Scope;
         const wakes = yield* objects.client;
-        const callbacks = storageCallbacks(storage, {
+        const persistWake = (at: number) =>
+          Effect.flatMap(Random.nextInt, (n) =>
+            wakes(id)
+              .Wake(Wake.make({ at, id: String(n) }), { discard: true })
+              .pipe(Effect.orDie),
+          );
+        // A Durable Object's alarm is a row of its storage and a persisted
+        // wake, as the object may be evicted at any time.
+        const objectAlarm = (): Alarm => ({
           set: (at) =>
             Effect.gen(function* () {
               yield* storage.put("~alarm", at);
-              const wake = wakes(id)
-                .Wake(Wake.make({ at, id: String(yield* Random.nextInt) }), { discard: true })
-                .pipe(Effect.orDie);
               // A Durable Object can't receive its own message while the
               // transaction that set the alarm holds its input gate, so the
               // wake goes out once the transaction lets go.
-              if (Option.isSome(native)) yield* Effect.forkIn(wake, instanceScope);
-              else yield* wake;
+              yield* Effect.forkIn(persistWake(at), instanceScope);
             }),
           get: storage.get<number>("~alarm").pipe(Effect.map((at) => at ?? null)),
         });
+        // On a runner, the instance stays in memory, so its alarm is a timer
+        // here: a job due now runs as soon as the transaction that scheduled
+        // it commits, with no message through the cluster. A persisted wake
+        // stands behind it for the runner dying first, sent at most once per
+        // `WAKE_BACKSTOP_MILLIS` of an instance's work.
+        let timer: { readonly at: number; fiber?: Fiber.Fiber<void> } | undefined;
+        /** When each wake that was persisted and not yet delivered is due. */
+        const persisted: Array<number> = [];
+        const backstop = (due: number) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            // A wake that is due was delivered, here or to another runner's
+            // instance: it stands behind nothing any more.
+            for (let i = persisted.length - 1; i >= 0; i--) {
+              if (persisted[i]! <= now) persisted.splice(i, 1);
+            }
+            const at = Math.max(due, now + WAKE_BACKSTOP_MILLIS);
+            if (persisted.some((pending) => pending <= at)) return;
+            persisted.push(at);
+            yield* persistWake(at).pipe(
+              Effect.onError(() =>
+                Effect.sync(() => void persisted.splice(persisted.indexOf(at), 1)),
+              ),
+            );
+          });
+        /**
+         * Run `effect` again when the storage refuses it because another
+         * runner's instance committed in between: by then this instance has
+         * forgotten what it read, and reads what the other left. Nothing of
+         * the refused commit was written, so the call decides again, as it
+         * did when each transaction took the object's lock and read what the
+         * last one committed.
+         */
+        const afterFence = <A>(effect: Effect.Effect<A>): Effect.Effect<A> =>
+          Effect.catchCauseIf(effect, isFenced, () =>
+            Effect.catchCauseIf(effect, isFenced, () => effect),
+          );
+        /** Run the due jobs, as an event of its own. */
+        const fire: Effect.Effect<void> = Effect.suspend(() => gate.call(callbacks.fire));
+        /** Set the timer, and the wake behind it, for the soonest job stored. */
+        const arm: Effect.Effect<void> = Effect.gen(function* () {
+          const at = yield* callbacks.next;
+          if (at === undefined) return;
+          yield* backstop(at);
+          if (timer !== undefined && timer.at <= at) return;
+          const previous = timer;
+          const mine: NonNullable<typeof timer> = { at };
+          timer = mine;
+          mine.fiber = yield* Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            if (at > now) yield* Effect.sleep(at - now);
+            if (timer === mine) timer = undefined;
+            yield* fire;
+          }).pipe(
+            // The wake behind it runs what this run left.
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : isFenced(cause)
+                  ? // Another runner's instance is at work on the object. It
+                    // runs the jobs, or this one does once that one is gone:
+                    // look again in a while, and not at once, so the two
+                    // don't keep refusing each other's commits.
+                    Effect.sleep(FENCED_RETRY_MILLIS).pipe(
+                      Effect.andThen(Effect.suspend(() => arm)),
+                      Effect.ignoreCause,
+                      Effect.forkIn(instanceScope),
+                      Effect.asVoid,
+                    )
+                  : Effect.logWarning(`${name}/${id}: its alarm failed`, cause),
+            ),
+            Effect.forkIn(instanceScope),
+          );
+          if (previous?.fiber !== undefined) yield* Fiber.interrupt(previous.fiber);
+        });
+        const timerAlarm = (): Alarm => ({
+          // A commit the storage refused is no failed attempt of the job.
+          storageFailed: isFenced,
+          set: () => arm,
+          // Never armed already: `set` itself keeps the soonest.
+          get: Effect.succeed(null),
+        });
+        const callbacks = storageCallbacks(
+          storage,
+          Option.isSome(native) ? objectAlarm() : timerAlarm(),
+        );
         // The live reads this instance pushes to, each the stream of a `Live` call.
         const open = new Map<ObjectSocket, Queue.Queue<LiveFrame, Cause.Done>>();
+        // Those of them a caller named, to tell them what their clients send.
+        const named = new Map<string, Queue.Queue<LiveFrame, Cause.Done>>();
         const state: ObjectStateShape = {
           storage,
           exclusive: (effect) => gate.exclusive(effect),
@@ -594,24 +640,44 @@ export const layerObjectHost = <PoolReq>(
         };
         const record = yield* build.pipe(
           Effect.provideService(ObjectState, state),
+          // The runner's storage refuses a stale instance's writes, and
+          // `storageCallbacks` runs one pass at a time: no lease in storage.
+          Option.isSome(native)
+            ? (effect) => effect
+            : Effect.provideService(WorkLeases, instanceWorkLeases),
           Effect.provide(callbacks.callbacks),
+          // The rows beside the instance's, where the pool gives it no object of its own.
+          database === undefined
+            ? (effect) => effect
+            : Effect.provideService(InstanceDatabase, database),
         );
+        // Jobs an earlier instance left: run them now that this one is up.
+        if (Option.isNone(native)) yield* arm;
         return objects.of({
           Call: ({ payload }) =>
-            gate.call(
-              Effect.suspend(() => {
-                const method = record[payload.method];
-                return typeof method === "function"
-                  ? decodeRpcArgs(payload.args).pipe(
-                      Effect.orDie,
-                      Effect.flatMap((args) =>
-                        (method as (...args: ReadonlyArray<unknown>) => Effect.Effect<unknown>)(
-                          ...args,
+            afterFence(
+              gate.call(
+                Effect.suspend(() => {
+                  const method = record[payload.method];
+                  return typeof method === "function"
+                    ? decodeRpcArgs(payload.args).pipe(
+                        Effect.orDie,
+                        Effect.flatMap((args) =>
+                          (method as (...args: ReadonlyArray<unknown>) => Effect.Effect<unknown>)(
+                            ...args,
+                          ),
                         ),
-                      ),
-                    )
-                  : Effect.die(new Error(`${id} has no method ${payload.method}`));
-              }).pipe(Effect.map((result) => JSON.stringify(result ?? null))),
+                      )
+                    : Effect.die(new Error(`${id} has no method ${payload.method}`));
+                }).pipe(Effect.map((result) => JSON.stringify(result ?? null))),
+              ),
+            ).pipe(
+              // What another runner's instance left to run is this one's now.
+              Effect.tapCause((cause) =>
+                isFenced(cause) && Option.isNone(native)
+                  ? Effect.forkIn(Effect.ignoreCause(arm), instanceScope)
+                  : Effect.void,
+              ),
             ),
           // The object accepts the read as it would a WebSocket, then pushes
           // every commit into the stream until the read ends or the caller goes.
@@ -647,14 +713,30 @@ export const layerObjectHost = <PoolReq>(
                     reason: `HTTP ${response.status}`,
                   } as const);
                 }
+                if (payload.socket !== undefined) named.set(payload.socket, queue);
                 return Stream.fromQueue(queue).pipe(
                   // The caller went away: stop pushing to it.
                   Stream.ensuring(
                     Effect.sync(() => {
                       for (const [socket, of] of open) if (of === queue) open.delete(socket);
+                      if (payload.socket !== undefined) named.delete(payload.socket);
                     }),
                   ),
                 );
+              }),
+            ),
+          // The object reads what a live read's client sent, as it would its own socket's message.
+          Tell: ({ payload }) =>
+            gate.call(
+              Effect.suspend(() => {
+                const queue = named.get(payload.socket);
+                const socket = [...open].find(([, of]) => of === queue)?.[0];
+                const told = record.webSocketMessage as
+                  | ((socket: ObjectSocket, message: string) => Effect.Effect<void>)
+                  | undefined;
+                return queue === undefined || socket === undefined || told === undefined
+                  ? Effect.void
+                  : told(socket, payload.text);
               }),
             ),
           // The object accepted the read's WebSocket; the instance takes it
@@ -679,13 +761,27 @@ export const layerObjectHost = <PoolReq>(
               return response.status;
             }),
           Wake: ({ payload }) =>
-            gate.call(
-              Effect.gen(function* () {
-                const at = yield* storage.get<number>("~alarm");
-                if (at !== undefined && at <= payload.at) yield* storage.delete("~alarm");
-                yield* callbacks.fire;
-              }),
-            ),
+            Option.isSome(native)
+              ? gate.call(
+                  Effect.gen(function* () {
+                    const at = yield* storage.get<number>("~alarm");
+                    if (at !== undefined && at <= payload.at) yield* storage.delete("~alarm");
+                    yield* callbacks.fire;
+                  }),
+                )
+              : afterFence(
+                  gate.call(
+                    Effect.gen(function* () {
+                      for (let i = persisted.length - 1; i >= 0; i--) {
+                        if (persisted[i]! <= payload.at) persisted.splice(i, 1);
+                      }
+                      // Still behind whatever is left, before it runs.
+                      const next = yield* callbacks.next;
+                      if (next !== undefined) yield* backstop(next);
+                      yield* callbacks.fire;
+                    }),
+                  ),
+                ),
         });
       });
 
@@ -733,6 +829,9 @@ export const layerObjectHost = <PoolReq>(
           Effect.gen(function* () {
             const engine = yield* WorkflowEngine.WorkflowEngine;
             const sharding = yield* Sharding.Sharding;
+            const shared = yield* Effect.serviceOption(SqlClient);
+            if (Option.isSome(shared)) yield* migrate(shared.value);
+            yield* Deferred.succeed(runnerSql, shared);
             for (const effect of joining) yield* effect;
             yield* Deferred.succeed(joined, { engine, sharding });
           }).pipe(Layer.effectDiscard),
@@ -754,6 +853,7 @@ export const layerObjectHost = <PoolReq>(
             joined: Deferred.await(joined),
             onJoin: (effect) => Effect.sync(() => void joining.push(effect)),
             database: Option.map(database, () => sql),
+            sweeps: (rows) => Effect.sync(() => void swept.push(...rows)),
           },
         );
       }

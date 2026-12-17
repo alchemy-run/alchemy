@@ -8,6 +8,7 @@ import { Resource, type ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -355,6 +356,7 @@ export const Sandbox: Platform<Sandbox, SandboxServices, SandboxShape, SandboxRu
 } = Object.assign(
   Platform("Boat.Sandbox", {
     createRuntimeContext: createHostRuntimeContext("Boat.Sandbox"),
+    sandbox: {},
     // A declaration passed as a prop (`snapshot: Golden`) is an Effect until
     // yielded. Yield it here so it is registered and the prop resolves to
     // its attributes, as with `yield* Golden` inside Effect.gen.
@@ -396,12 +398,7 @@ export const deleteSandbox = (sandboxId: string) =>
 const plainEnv = (env: SandboxProps["env"]) =>
   env === undefined
     ? undefined
-    : Object.fromEntries(
-        Object.entries(env).map(([key, value]) => [
-          key,
-          Redacted.isRedacted(value) ? Redacted.value(value) : value,
-        ]),
-      );
+    : Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 
 export const toAttributes = (sandbox: boat.Sandbox): SandboxAttributes => ({
   sandboxId: sandbox.id,

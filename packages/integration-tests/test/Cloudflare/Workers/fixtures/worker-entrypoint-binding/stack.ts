@@ -2,22 +2,13 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as pathe from "pathe";
+import EntrypointEffectCaller from "./entrypoint-effect-caller.ts";
 import type { Api } from "./entrypoint-target-worker.ts";
+import { Target } from "./target.ts";
 
-const targetMain = pathe.resolve(import.meta.dirname, "entrypoint-target-worker.ts");
+export { Target };
+
 const callerMain = pathe.resolve(import.meta.dirname, "entrypoint-caller-worker.ts");
-
-export const Target = () =>
-  Cloudflare.Worker("EntrypointTarget", {
-    main: targetMain,
-    env: {
-      SELF: Cloudflare.WorkerEntrypoint<Api>({
-        entrypoint: "Api",
-        props: { tenant: "self" },
-      }),
-      SELF_DEFAULT: Cloudflare.WorkerEntrypoint(),
-    },
-  });
 
 export const Caller = (target: Cloudflare.Worker) =>
   Cloudflare.Worker("EntrypointCaller", {
@@ -40,6 +31,9 @@ export type CallerEnv = Cloudflare.InferEnv<ReturnType<typeof Caller>>;
  *   via `Cloudflare.WorkerEntrypoint({ entrypoint: "Api", props })`.
  * - `EntrypointCaller` — binds the target's `Api` entrypoint via
  *   `Cloudflare.WorkerEntrypoint(target, { entrypoint: "Api", props })`.
+ *
+ * And one Effect Worker, `EntrypointEffectCaller`, which binds the target's
+ * `Api` and `Admin` entrypoints with `bindWorker(target, { entrypoint })`.
  */
 export default Alchemy.Stack(
   "WorkerEntrypointBindingStack",
@@ -51,10 +45,12 @@ export default Alchemy.Stack(
     const target = yield* Target();
 
     const caller = yield* Caller(target);
+    const effectCaller = yield* EntrypointEffectCaller;
 
     return {
       targetUrl: target.url.as<string>(),
       callerUrl: caller.url.as<string>(),
+      effectCallerUrl: effectCaller.url.as<string>(),
     };
   }),
 );

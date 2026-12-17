@@ -15,10 +15,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
-import { type HttpEffect, isScopeEjected, safeHttpEffect } from "./HttpEffect.ts";
+import {
+  type HttpEffect,
+  isScopeEjected,
+  safeHttpEffect,
+  serveAsRequestRoot,
+} from "./HttpEffect.ts";
 import { ManagedHttpShutdown } from "./Runtime/ManagedHttpShutdown.ts";
 
-export { type HttpEffect, isScopeEjected, safeHttpEffect };
+export { type HttpEffect, isScopeEjected, safeHttpEffect, serveAsRequestRoot };
 
 export const serve = <Req = never>(
   handler: Effect.Effect<

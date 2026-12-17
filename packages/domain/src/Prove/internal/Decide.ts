@@ -55,13 +55,14 @@ export const run = (
     _tag: "Unpredictable",
     cause: Cause.die(new Error(reason)),
   });
-  const ids = def.keyOf(command);
+  const ids = Decision.keysNow(def, command, options.context);
+  if (ids === undefined) return unpredictable("keyOf reads a context it was not given");
   const read = new Map<
     string,
     { aggregate: Aggregate.Any; id: string; state: unknown; version: number }
   >();
   const streams: Record<string, string | ReadonlyArray<string>> = {};
-  for (const [name, aggregate] of Object.entries(def.reads)) {
+  for (const [name, aggregate] of Object.entries(decision.reads)) {
     const streamOf = (id: string) => {
       const stream = `${aggregate.aggregateName}/${id}`;
       if (!read.has(stream)) {

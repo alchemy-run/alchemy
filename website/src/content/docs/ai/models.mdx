@@ -193,6 +193,18 @@ export class Engineer extends AI.Process<Engineer>()("Engineer", {
 
 Each mentioned model's Layer is a requirement of the process. See [Mention a model](/ai/process-graphs#mention-a-model).
 
+## Run every round through middleware
+
+A model may list Effect RPC middleware. Each round, one call of its `LanguageModel`, runs through it as the round's session acts, so a usage meter or a spend cap counts it against the right person:
+
+```typescript
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+export const SmartLive = Smart.layer(languageModel).pipe(Layer.provide(SpendCapLive));
+```
+
+A refusal fails the round. See [Delegation](/ai/delegation#meter-or-cap-each-users-spend).
+
 ## List models on a harness
 
 A harness used without processes lists every model its conversations may run on. The first is the default:

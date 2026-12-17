@@ -8,7 +8,13 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
-import GlueTestFunctionLive, { GlueTestFunction } from "./handler";
+import GlueTestFunctionLive, {
+  GlueTestFunction,
+  LINEAGE_INPUT,
+  LINEAGE_JOB,
+  LINEAGE_NAMESPACE,
+  LINEAGE_OUTPUT,
+} from "./handler";
 
 const testOptions = { providers: AWS.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -122,10 +128,10 @@ describe.sequential(
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 300_000 });
 
     describe("binding registration", () => {
-      test.provider("all twenty-seven capabilities initialize in the runtime", () =>
+      test.provider("all thirty-four capabilities initialize in the runtime", () =>
         Effect.gen(function* () {
           const response = (yield* getJson("/bindings")) as { bound: string[] };
-          expect(response.bound).toHaveLength(27);
+          expect(response.bound).toHaveLength(34);
         }),
       );
     });
@@ -217,6 +223,28 @@ describe.sequential(
       );
     });
 
+    describe("SearchAssets", () => {
+      test.provider(
+        "finds the fixture's asset in the catalog",
+        () =>
+          Effect.gen(function* () {
+            // A new asset takes up to a minute to reach the search index.
+            const response = yield* getJson("/search-assets").pipe(
+              Effect.map((body) => body as { found: boolean; name?: string; type?: string }),
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: (body) => body.found,
+                times: 18,
+              }),
+            );
+            expect(response.found).toBe(true);
+            expect(response.name).toBe("Alchemy bindings guide");
+            expect(response.type).toBe("amazon::ReferenceLink");
+          }),
+        { timeout: 120_000 },
+      );
+    });
+
     describe("Partitions", () => {
       test.provider(
         "create, get, update, batch-create/update/get, list, batch-delete",
@@ -244,6 +272,119 @@ describe.sequential(
             expect(response.remaining).toBe(0);
           }),
         { timeout: 120_000 },
+      );
+    });
+
+    describe("PostLineageEvent / GetLineageNode", () => {
+      type LineageNode = {
+        tag: "Ok" | "EntityNotFoundException";
+        id: string;
+        typeName: string;
+        sourceIdentifier: string;
+        eventTimestamp: string;
+        upstream: string[];
+        downstream: string[];
+      };
+      const node = (identifier: string) =>
+        getJson(`/lineage-node?identifier=${encodeURIComponent(identifier)}`).pipe(
+          Effect.map((response) => response as LineageNode),
+        );
+
+      test.provider(
+        "posts a run and reads the job with its input and output datasets",
+        () =>
+          Effect.gen(function* () {
+            const posted = (yield* postJson("/lineage")) as {
+              eventTime: string;
+              malformed: string;
+            };
+            expect(posted.malformed).toBe("InvalidInputException");
+
+            // The graph keeps the nodes of earlier runs, so wait until the
+            // job node carries this run's event time (stored to the second).
+            const since = Math.floor(Date.parse(posted.eventTime) / 1000) * 1000;
+            const job = yield* node(`${LINEAGE_NAMESPACE}.${LINEAGE_JOB}`).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("5 seconds"),
+                until: (n) => n.tag === "Ok" && Date.parse(n.eventTimestamp) >= since,
+                times: 24,
+              }),
+            );
+            expect(job).toMatchObject({ tag: "Ok", typeName: "JobLineageNode" });
+
+            const input = yield* node(`${LINEAGE_NAMESPACE}/${LINEAGE_INPUT}`);
+            const output = yield* node(`${LINEAGE_NAMESPACE}/${LINEAGE_OUTPUT}`);
+            expect(input).toMatchObject({ tag: "Ok", typeName: "DatasetLineageNode" });
+            expect(output).toMatchObject({ tag: "Ok", typeName: "DatasetLineageNode" });
+            expect(job.upstream).toContain(input.id);
+            expect(job.downstream).toContain(output.id);
+            expect(output.upstream).toContain(job.id);
+
+            // A node id addresses the same node as its source identifier.
+            const byId = yield* node(job.id);
+            expect(byId.sourceIdentifier).toBe(`${LINEAGE_NAMESPACE}.${LINEAGE_JOB}`);
+          }),
+        { timeout: 180_000 },
+      );
+
+      test.provider("a node that doesn't exist is the typed not-found", () =>
+        Effect.gen(function* () {
+          const missing = yield* node(`${LINEAGE_NAMESPACE}.missing-job`);
+          expect(missing.tag).toBe("EntityNotFoundException");
+        }),
+      );
+    });
+
+    describe("GetSystemTable", () => {
+      test.provider("reads the bound system table's live status", () =>
+        Effect.gen(function* () {
+          const response = (yield* getJson("/system-table")) as {
+            type: string;
+            status: string;
+            tableArn: string;
+          };
+          expect(response.type).toBe("GLUE_SESSIONS");
+          expect(response.status).toBe("ACTIVE");
+          expect(response.tableArn).toContain(":bucket/aws-glue/table/");
+        }),
+      );
+    });
+
+    describe("UpdateSystemTable", () => {
+      test.provider("turns the bound system table on again and types an unknown action", () =>
+        Effect.gen(function* () {
+          const response = (yield* postJson("/system-table")) as { unknown: string };
+          expect(response.unknown).toBe("InvalidInputException");
+          // Turning on a table that is already on leaves it publishing.
+          const settled = (yield* getJson("/system-table").pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("3 seconds"),
+              until: (r) => (r as { status?: string }).status === "ACTIVE",
+              times: 15,
+            }),
+          )) as { status: string };
+          expect(settled.status).toBe("ACTIVE");
+        }),
+      );
+    });
+
+    describe("GetCatalogDiscovery / PutCatalogDiscovery", () => {
+      test.provider(
+        "reads the account's mode and puts it back unchanged",
+        () =>
+          Effect.gen(function* () {
+            const response = (yield* postJson("/catalog-discovery")) as {
+              before: string;
+              after: string;
+              errors: number;
+            };
+            expect(["OPTED_IN", "OPTED_OUT"]).toContain(response.before);
+            expect(response.after).toBe(response.before);
+            expect(response.errors).toBe(0);
+          }),
+        // The mode is one setting per account, shared with
+        // CatalogDiscovery.test.ts.
+        { exclusive: "aws:glue-catalog-discovery" },
       );
     });
 

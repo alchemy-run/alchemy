@@ -1,8 +1,7 @@
 import * as Binding from "alchemy/Binding";
+import type { ReadWriteBucketClient } from "alchemy/Workers/Workerd/R2";
 import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
-import type { ReadBucketClient } from "./ReadBucket.ts";
-import type { WriteBucketClient } from "./WriteBucket.ts";
 
 /**
  * @binding
@@ -17,4 +16,4 @@ export interface ReadWriteBucket extends Binding.Service<
 
 export const ReadWriteBucket = Binding.Service<ReadWriteBucket>("Cloudflare.R2.ReadWriteBucket");
 
-export interface ReadWriteBucketClient extends ReadBucketClient, WriteBucketClient {}
+export type { ReadWriteBucketClient } from "alchemy/Workers/Workerd/R2";

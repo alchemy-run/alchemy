@@ -1,3 +1,4 @@
+import { isContextOf } from "alchemy/RequestContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -10,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
 import type * as Decision from "../../Decision.ts";
 import * as ExternalSystem from "../../ExternalSystem.ts";
+import * as Implemented from "../../Implemented.ts";
 import * as Key from "../../Key.ts";
 import * as Check from "../../Prove/internal/Check.ts";
 import * as Decide from "../../Prove/internal/Decide.ts";
@@ -702,10 +704,22 @@ export const locate = Effect.fn(function* (
   interpreter: Interpreter,
   model: ModelLike,
   file: string,
+  /**
+   * Where the implementations of the Layer under test were written. Given,
+   * each policy's and saga's code is read from there and nowhere else.
+   * Without it, the files the model's file imports are searched for them.
+   */
+  implemented?: Implemented.Sites,
 ) {
   const modules: Array<Module> = [];
   const seen = new Set([file]);
   const pending = [file];
+  // The files the Layer's implementations are in are read too, wherever they are.
+  for (const site of implemented?.values() ?? [])
+    if (!seen.has(site.file)) {
+      seen.add(site.file);
+      pending.push(site.file);
+    }
   while (pending.length > 0) {
     const next = pending.shift()!;
     const module = yield* loader.load(next).pipe(
@@ -790,6 +804,8 @@ export const locate = Effect.fn(function* (
 
   const classes = new Set([...model.definitions.policies, ...(model.sagas ?? [])]);
   const handlers = new Map<unknown, { readonly module: Module; readonly node: Node }>();
+  /** Every `toLayer` call found for a class, to tell one implementation from another. */
+  const candidates = new Map<unknown, Array<{ readonly module: Module; readonly call: Node }>>();
   for (const module of modules) {
     const calls: Array<Node> = [];
     walk(module.program, (node) => {
@@ -810,9 +826,55 @@ export const locate = Effect.fn(function* (
         Result.isSuccess(owner) &&
         owner.success._tag === "Host" &&
         classes.has(owner.success.value)
-      )
-        handlers.set(owner.success.value, { module, node: call.arguments[0] as Node });
+      ) {
+        const found = candidates.get(owner.success.value) ?? [];
+        found.push({ module, call });
+        candidates.set(owner.success.value, found);
+      }
     }
+  }
+  /** Why a class has no handler to follow, where it has none. */
+  const unfollowed = new Map<unknown, string>();
+  for (const cls of classes) {
+    const found = candidates.get(cls) ?? [];
+    const name =
+      "policyName" in (cls as object)
+        ? Implemented.idOf("Policy", (cls as PolicyClass).policyName)
+        : Implemented.idOf("Saga", (cls as SagaClass).sagaName);
+    if (implemented !== undefined) {
+      // The Layer under test says which implementation it holds.
+      const site = implemented.get(name);
+      if (site === undefined) {
+        unfollowed.set(cls, "the Layer given has no implementation of it");
+        continue;
+      }
+      const inFile = found.filter(({ module }) => module.path === site.file);
+      // Several in one file: the one the call site is inside.
+      const at = inFile.find(({ module, call }) => {
+        const offset = (module.lineStarts[site.line - 1] ?? 0) + site.column - 1;
+        return (call.start ?? 0) <= offset && offset <= (call.end ?? 0);
+      });
+      const chosen = at ?? (inFile.length === 1 ? inFile[0] : undefined);
+      if (chosen === undefined)
+        unfollowed.set(
+          cls,
+          inFile.length === 0
+            ? `its toLayer at ${site.file}:${site.line} could not be read`
+            : `${site.file} has ${inFile.length} toLayer calls for it, and none is at line ${site.line}`,
+        );
+      else handlers.set(cls, { module: chosen.module, node: chosen.call.arguments![0] as Node });
+      continue;
+    }
+    // No Layer to ask: one implementation in the files the model imports is it.
+    if (found.length === 1)
+      handlers.set(cls, { module: found[0]!.module, node: found[0]!.call.arguments![0] as Node });
+    else if (found.length > 1)
+      unfollowed.set(
+        cls,
+        `${found.length} files the model's file imports implement it (${found
+          .map(({ module }) => module.path)
+          .join(", ")}): give Verify a story made with the Layer to follow`,
+      );
   }
 
   // The model's own invariants, where its file declares them.
@@ -946,7 +1008,11 @@ export const locate = Effect.fn(function* (
     )
       leave("reacts to something the model does not list");
     else if (!Array.isArray(cls.definition.on)) leave("its events are not a list");
-    else if (!handler) leave("its toLayer is not in a file the model's file imports");
+    else if (!handler)
+      leave(
+        unfollowed.get(cls) ??
+          "its toLayer is not in a file the model's file imports: give Verify a story made with its Layer",
+      );
     else
       policies.push({
         name: cls.policyName,
@@ -963,7 +1029,9 @@ export const locate = Effect.fn(function* (
     if (!handler)
       skipped.push({
         policy: cls.sagaName,
-        reason: "its toLayer is not in a file the model's file imports",
+        reason:
+          unfollowed.get(cls) ??
+          "its toLayer is not in a file the model's file imports: give Verify a story made with its Layer",
         file: undefined,
         line: undefined,
       });
@@ -2569,6 +2637,9 @@ export const search = Effect.fn(function* (
     );
     // `Saga.withCompensation(undo)`: when the step it wraps has run and the saga then fails, `undo` runs.
     interpreter.hooks.host = (value, [compensate], site) => {
+      // `Maintainer.context(name)`: what a policy starts a session as. A session
+      // told something changes nothing by itself, so the context is not followed.
+      if (isContextOf(value)) return Effect.succeed(Value.undef);
       // `Account.ref(id)`: the address of an instance, as a view's `keyOf` gives it.
       const addressed = aggs.find(
         (agg) => (agg.cls as unknown as { readonly ref?: unknown }).ref === value,

@@ -84,16 +84,32 @@ export const ensureStateKey = Effect.fn("AWS.state.ensureKey")(function* (alias:
     if (keyId === undefined) {
       return yield* new StateStoreError({ message: "KMS created a key without an id" });
     }
+    // Cleanup: a failure here must not hide the outcome it cleans up after,
+    // so it only says how to delete the key by hand.
+    const dropKey = kms
+      .scheduleKeyDeletion({ KeyId: keyId, PendingWindowInDays: DELETION_WINDOW_DAYS })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(
+            `AWS state store: could not delete unused KMS key ${keyId} (${error._tag}). ` +
+              `Delete it with 'aws kms schedule-key-deletion --key-id ${keyId}'.`,
+          ),
+        ),
+      );
     const won = yield* kms.createAlias({ AliasName: alias, TargetKeyId: keyId }).pipe(
+      // KMS can answer a key it just created as missing for a moment.
+      Effect.retry({
+        while: (error) => error._tag === "NotFoundException",
+        schedule: Schedule.exponential("200 millis"),
+        times: 6,
+      }),
       Effect.as(true),
       // Another first caller created the alias; use its key, and drop ours.
       Effect.catchTag("AlreadyExistsException", () => Effect.succeed(false)),
+      // Nothing can find a key without its alias, so don't leave one behind.
+      Effect.tapError(() => dropKey),
     );
-    if (!won) {
-      yield* kms
-        .scheduleKeyDeletion({ KeyId: keyId, PendingWindowInDays: DELETION_WINDOW_DAYS })
-        .pipe(Effect.ignore);
-    }
+    if (!won) yield* dropKey;
     // A just-created alias can briefly describe as missing.
     metadata = yield* describeKey(alias).pipe(
       Effect.repeat({
@@ -198,9 +214,6 @@ const encryptionContext = (scope: SealingScope) => ({
   "alchemy:stage": scope.stage,
 });
 
-const bytes = (value: Uint8Array | Redacted.Redacted<Uint8Array> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Names KMS in the records it seals. */
 export const KMS_STATE_ENCRYPTION_ID = "aws-kms";
 
@@ -229,11 +242,12 @@ export const kmsKeyring = (
         ),
       ),
       Effect.flatMap((result) => {
-        const plaintext = bytes(result.Plaintext);
+        // The data key seals state with local AES, which needs its raw bytes.
+        const plaintext = result.Plaintext;
         return plaintext === undefined || result.CiphertextBlob === undefined
           ? Effect.fail(new StateStoreError({ message: "KMS returned no data key" }))
           : Effect.succeed({
-              plaintext,
+              plaintext: Redacted.value(plaintext),
               wrapped: Buffer.from(result.CiphertextBlob).toString("base64"),
             });
       }),
@@ -252,10 +266,10 @@ export const kmsKeyring = (
       }),
     ).pipe(
       Effect.flatMap((result) => {
-        const plaintext = bytes(result.Plaintext);
+        const plaintext = result.Plaintext;
         return plaintext === undefined
           ? Effect.fail(new StateStoreError({ message: "KMS returned no plaintext" }))
-          : Effect.succeed(plaintext);
+          : plaintext.pipe(Redacted.value, Effect.succeed);
       }),
       Effect.mapError(
         (error) =>

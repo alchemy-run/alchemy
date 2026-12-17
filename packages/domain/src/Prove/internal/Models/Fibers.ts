@@ -23,6 +23,7 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Resource from "effect/Resource";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as ScopedCache from "effect/ScopedCache";
 import * as ScopedRef from "effect/ScopedRef";
@@ -1228,6 +1229,11 @@ export const make = (
       Effect.map(permits("Semaphore.makeUnsafe", n, site), (found) => Semaphore.makeUnsafe(found)),
     ),
     "effect/Semaphore:withPermits": ofMember("Semaphore", "withPermits", 2, false),
+    // The span is the tracer's: the effect runs as `withPermits` runs it.
+    "effect/Semaphore:withPermitsTraced": ([self, n], site) =>
+      kindOf(self) === "Semaphore"
+        ? host.call(member(self!, "withPermits", site)!, n ? [n] : [], site)
+        : wrongArguments(site, "Semaphore.withPermitsTraced"),
     "effect/Semaphore:withPermitsIfAvailable": ofMember(
       "Semaphore",
       "withPermitsIfAvailable",
@@ -5359,9 +5365,19 @@ export const make = (
       tag?._tag === "Host"
         ? Effect.succeed(
             lazy(() =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 const given = host.provided.get(tag.value);
-                return given ? Value.some(given) : Value.none;
+                if (given) return Value.some(given);
+                const context = tag.value as { readonly key?: unknown; readonly schema?: unknown };
+                if (typeof context.key !== "string" || !Schema.isSchema(context.schema))
+                  return Value.none;
+                // A request context is an input, as it is when yielded. The prover does
+                // not read middleware, so whether the command has it is an input too.
+                const run = host.current.run;
+                const there = run.constant(`${run.label}${context.key} is there`, "Bool");
+                return (yield* host.branch(there.text))
+                  ? Value.some(yield* host.settle(tag, site))
+                  : Value.none;
               }),
             ),
           )
@@ -5503,6 +5519,11 @@ export const make = (
         : wrongArguments(site, "Queue.into");
     }),
     "effect/PubSub:isPubSub": isKind("PubSub"),
+    "effect/PubSub:isSubscription": isKind("Subscription"),
+    "effect/Latch:isLatch": isKind("Latch"),
+    "effect/Semaphore:isSemaphore": isKind("Semaphore"),
+    "effect/PartitionedSemaphore:isPartitionedSemaphore": isKind("PartitionedSemaphore"),
+    "effect/TxRef:isTxRef": isKind("TxRef"),
     "effect/PubSub:capacity": now<Hub, number>(
       "PubSub",
       "capacity",

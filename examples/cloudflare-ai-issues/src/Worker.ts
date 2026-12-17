@@ -15,13 +15,16 @@ import { Board } from "./Board/Board.model.ts";
 import { Issue } from "./Board/Issue.aggregate.ts";
 import { IssueId } from "./Board/Issue.id.ts";
 import { IssueDetail } from "./Board/IssueDetail.view.ts";
-import { IssueWorkLive } from "./Board/IssueWork.policy.ts";
+import { IssueWorkLive } from "./Board/IssueWork.live.ts";
+import { Maintainer } from "./Board/Maintainer.ts";
+import { started } from "./Board/Said.ts";
 import { WebApi } from "./Board/WebApi.api.ts";
 import { GitHubIssues } from "./GitHubIssues.ts";
+import { Maintainers, MembershipLive } from "./Maintainers.ts";
 import { Smart, SmartLlama } from "./Models.ts";
-import { PostAnswerLive } from "./PostAnswer.tool.ts";
+import { PostAnswerLive } from "./PostAnswer.live.ts";
 import { SandboxLive } from "./Sandbox.ts";
-import { SearchIssuesLive } from "./SearchIssues.tool.ts";
+import { SearchIssuesLive } from "./SearchIssues.live.ts";
 import type { SessionRead } from "./SessionRead.ts";
 import { Triage, TriageLive } from "./Triage.process.ts";
 
@@ -37,6 +40,7 @@ const Harness = Layer.mergeAll(
   AI.DefaultModel(Smart),
   SearchIssuesLive,
   PostAnswerLive,
+  MembershipLive,
 ).pipe(
   Layer.provide(Layer.mergeAll(PiCloudflare.DurableObjectStorage, SmartLlama, SandboxLive)),
   Layer.provide(Boat.CreateSandboxHttp),
@@ -55,7 +59,7 @@ const BoardLive = Board.layer(IssueWorkLive).pipe(
  * Triage on Durable Objects: one object per session, which builds the prose
  * with what a session runs on and the board it mentions.
  */
-const TriageSessions = AICloudflare.ProcessSessions(
+const TriageSessions = AICloudflare.DurableObjectSessions(
   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
 );
 
@@ -65,8 +69,9 @@ const Live = Layer.mergeAll(BoardLive, TriageSessions, GitHub.RepositoryEventSou
 
 /**
  * Receives the repository's events, serves the web app's Api at `/api`,
- * shows an issue at `GET /issues/<number>`, and its session at
- * `GET /sessions/<number>`.
+ * shows an issue at `GET /issues/<number>` and its session at
+ * `GET /sessions/<number>`, and answers a signed-in maintainer's question
+ * about an issue at `POST /ask/<number>`.
  */
 export default class Worker extends Cloudflare.Worker<Worker>()(
   "Worker",
@@ -75,6 +80,7 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
     const details = yield* IssueDetail;
     const web = yield* WebApi;
     const triage = yield* Triage;
+    const maintainers = yield* Maintainers;
     yield* GitHubIssues;
 
     return {
@@ -85,6 +91,15 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
         if (url.pathname.startsWith("/api")) return yield* web.fetch;
         const [, area, number] = url.pathname.split("/");
         if (number === undefined) return HttpServerResponse.text("not found", { status: 404 });
+        if (area === "ask" && request.method === "POST") {
+          // A maintainer asks about an issue: their own session, acting as them.
+          const maintainer = maintainers.signedIn(request.headers.authorization);
+          if (Option.isNone(maintainer)) return HttpServerResponse.text("sign in", { status: 401 });
+          const key = `${number}-${maintainer.value}`;
+          yield* triage.start(key, { as: Maintainer.context(maintainer.value) });
+          const reply = yield* triage.get(key).prompt(`${started(number)} ${yield* request.text}`);
+          return HttpServerResponse.text(reply.text);
+        }
         if (area === "sessions") {
           // A session's key is its issue. The page asks again for what came after the item it last saw.
           const session = triage.get(number);

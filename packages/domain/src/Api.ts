@@ -436,12 +436,16 @@ export interface ApiServer {
 /**
  * The class type returned by {@link make}. The class is itself an Effect:
  * `yield* MyApi` serves it, requiring the hosted Domain and the Layers of every
- * middleware what it serves declares.
+ * middleware what it serves declares. The host scope owns the RPC dispatcher.
  */
 export interface ApiClass<
   Name extends string,
   Serves extends ReadonlyArray<Servable>,
-> extends Effect.Effect<ApiServer, never, Model.Internals | MiddlewareServices<Serves>> {
+> extends Effect.Effect<
+  ApiServer,
+  never,
+  Scope.Scope | Model.Internals | MiddlewareServices<Serves>
+> {
   new (_: never): {};
   readonly kind: "Api";
   readonly annotations: Annotations;
@@ -689,6 +693,16 @@ const withCaughtUp = <A>(
     : rest;
 };
 
+/**
+ * Where an `events` read starts: `after`, or the key's start when it is
+ * missing, negative or not finite. Every cursor the domain hands out is a
+ * non-negative `seq`, so anything else starts from the beginning, and is
+ * judged like any other read (#4039). Not finite matters on a WebSocket too:
+ * each frame carries the cursor as JSON, where `Infinity` is `null`.
+ */
+const startOf = (after: number | undefined): number =>
+  after !== undefined && Number.isFinite(after) && after > 0 ? after : 0;
+
 /** How long a read waits for its `atLeast`, as a command's own wait does. */
 const WAIT_TIMEOUT = Duration.seconds(10);
 
@@ -824,7 +838,7 @@ const handlersOf = (
   Effect.gen(function* () {
     const problem = notInModel(apiModel, unresolved);
     if (problem) return yield* Effect.die(problem);
-    const internals = yield* Model.Internals;
+    const internals = yield* Model.internalsOf(apiModel);
     const receiptKey = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptKey));
     const handlers: Record<string, Handler> = {};
     for (const entry of entries) {
@@ -917,7 +931,7 @@ const handlersOf = (
           ),
         );
         handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
-          const start = after ?? 0;
+          const start = startOf(after);
           return Stream.unwrap(
             latest(id).pipe(
               Effect.map((last) =>
@@ -1010,7 +1024,7 @@ const handlersOf = (
           ),
         );
         handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
-          const start = after ?? 0;
+          const start = startOf(after);
           return Stream.unwrap(
             viewStore.read(id).pipe(
               Effect.map((snapshot) =>
@@ -1163,7 +1177,7 @@ const liveReads = (
       mode: read.mode,
       where: where as Subscription["where"],
       context: {},
-      cursor: live.cursor ?? (read.mode === "watch" ? -1 : (after ?? 0)),
+      cursor: read.mode === "watch" ? (live.cursor ?? -1) : startOf(live.cursor ?? after),
     };
     // Where the middleware set its verdict's expiry (`Domain.setExpiry`), read once they all ran.
     const expiry: RequestContext.Expiry = { at: undefined };
@@ -1397,9 +1411,10 @@ const build = (
       RpcSerialization.layerNdjson,
       Layer.succeedContext(middleware),
     );
-    // One server per request: Workers forbid sharing I/O objects across requests.
-    const rpc = RpcServer.toHttpEffect(group).pipe(Effect.flatten, Effect.provide(layer));
-    const live = liveReads(entries, yield* Model.Internals, middleware);
+    // Start the dispatcher in the host scope. The returned handler allocates
+    // the parser, response queue and disconnect finalizer in each request.
+    const rpc = yield* RpcServer.toHttpEffect(group).pipe(Effect.provide(layer));
+    const live = liveReads(entries, yield* Model.internalsOf(model), middleware);
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
       return request.headers.upgrade?.toLowerCase() === "websocket" ? yield* live : yield* rpc;
@@ -1665,7 +1680,7 @@ const decodeLiveFrame = Schema.decodeUnknownEffect(Schema.fromJsonString(LiveFra
 /** The RPCs served as live reads. */
 const isLiveRead = (tag: string) => tag.endsWith(".watch") || tag.endsWith(".events");
 
-/** Attempts in a row a live read may fail to (re)connect before it fails. */
+/** Consecutive reconnect attempts allowed after a live read receives a frame. */
 const RECONNECTS = 8;
 
 /**
@@ -1674,8 +1689,9 @@ const RECONNECTS = 8;
  * `events`) opens its own WebSocket, which the Api hands to the instance that
  * owns the key (a Durable Object on Cloudflare, an actor on Rivet, an entity
  * on Effect Cluster). Each commit is pushed down the socket, so nothing
- * polls; on Cloudflare the object hibernates in between. A dropped socket
- * reconnects and resumes after the last value it delivered.
+ * polls; on Cloudflare the object hibernates in between. A connection failure
+ * before the first frame fails the read immediately. After the first frame,
+ * a dropped socket reconnects with backoff and resumes from the last cursor.
  *
  * A browser cannot set headers on a WebSocket, and a URL ends up in logs,
  * so headers client middleware attaches apply to calls only. A live read
@@ -1718,6 +1734,7 @@ export const protocolWebSocket = (
         Effect.gen(function* () {
           let cursor: number | undefined;
           let ended = false;
+          let receivedFrame = false;
           let failures = 0;
           const connect = Effect.gen(function* () {
             const live: LiveRequest = {
@@ -1736,6 +1753,7 @@ export const protocolWebSocket = (
             while (!ended) {
               for (const text of yield* pull) {
                 const { cursor: next, ...message } = yield* decodeLiveFrame(text);
+                receivedFrame = true;
                 failures = 0;
                 if (next !== undefined) cursor = next;
                 if (message._tag === "Exit") ended = true;
@@ -1765,7 +1783,7 @@ export const protocolWebSocket = (
               continue;
             }
             // A close without an `Exit` (a deploy, an evicted object) reconnects and resumes.
-            if (++failures > RECONNECTS) {
+            if (!receivedFrame || ++failures > RECONNECTS) {
               return yield* RpcClientError.RpcClientError.make({
                 reason: RpcClientError.RpcClientDefect.make({
                   message: `Live read ${request.tag} lost its connection`,

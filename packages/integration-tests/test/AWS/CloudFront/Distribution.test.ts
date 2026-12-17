@@ -15,6 +15,7 @@ import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -388,7 +389,7 @@ describe(
                   ...origin,
                   CustomHeaders: {
                     Quantity: 1,
-                    Items: [{ HeaderName: "x-out-of-band", HeaderValue: "kept" }],
+                    Items: [{ HeaderName: "x-out-of-band", HeaderValue: Redacted.make("kept") }],
                   },
                 })),
               },
@@ -409,10 +410,7 @@ describe(
           expect(config?.DefaultRootObject).toEqual("index.html");
           const headers = config?.Origins?.Items?.[0]?.CustomHeaders?.Items?.map((header) => ({
             name: header.HeaderName,
-            value:
-              typeof header.HeaderValue === "string"
-                ? header.HeaderValue
-                : Redacted.value(header.HeaderValue),
+            value: reveal(header.HeaderValue),
           }));
           expect(headers).toEqual([{ name: "x-out-of-band", value: "kept" }]);
 
@@ -599,8 +597,115 @@ describe(
         }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
       { tags: ["provider:aws:lambda"], timeout: DEPLOY_DELETE_TIMEOUT },
     );
+
+    // https://github.com/alchemy-run/alchemy/issues/3976
+    test.provider.skipIf(!runLive)(
+      "adopts a distribution another tool created by its distributionId",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          // A distribution created outside Alchemy (Terraform, the console).
+          const foreign = yield* cloudfront.createDistribution({
+            DistributionConfig: {
+              CallerReference: `alchemy-test-adopt-${Date.now().toString(36)}`,
+              Comment: Redacted.make("created by another tool"),
+              Enabled: true,
+              Origins: {
+                Quantity: 1,
+                Items: [
+                  {
+                    Id: "origin",
+                    DomainName: "example.com",
+                    CustomOriginConfig: {
+                      HTTPPort: 80,
+                      HTTPSPort: 443,
+                      OriginProtocolPolicy: "https-only",
+                    },
+                  },
+                ],
+              },
+              DefaultCacheBehavior: {
+                TargetOriginId: "origin",
+                ViewerProtocolPolicy: "redirect-to-https",
+                CachePolicyId: MANAGED_CACHING_DISABLED_POLICY_ID,
+              },
+            },
+          });
+          const distributionId = foreign.Distribution!.Id;
+          const domainName = foreign.Distribution!.DomainName;
+          yield* Effect.addFinalizer(() => deleteForeignDistribution(distributionId));
+
+          const cdn = Effect.gen(function* () {
+            return yield* Distribution("Cdn", {
+              distributionId,
+              comment: Redacted.make("adopted by alchemy"),
+              origins: [{ id: "origin", domainName: "example.com" }],
+              defaultCacheBehavior: {
+                targetOriginId: "origin",
+                viewerProtocolPolicy: "redirect-to-https",
+                cachePolicyId: MANAGED_CACHING_DISABLED_POLICY_ID,
+              },
+            });
+          });
+
+          // The first deploy takes over the existing distribution, keeping
+          // its ID and domain, instead of creating a second one.
+          const adopted = yield* stack.deploy(cdn);
+          expect(adopted.distributionId).toBe(distributionId);
+          expect(adopted.domainName).toBe(domainName);
+
+          const config = yield* cloudfront.getDistributionConfig({ Id: distributionId });
+          const comment = config.DistributionConfig?.Comment;
+          expect(comment?.pipe(Redacted.value)).toBe("adopted by alchemy");
+          const tags = yield* cloudfront.listTagsForResource({
+            Resource: foreign.Distribution!.ARN,
+          });
+          expect(
+            Object.fromEntries((tags.Tags.Items ?? []).map((t) => [t.Key, t.Value]))["alchemy::id"],
+          ).toBe("Cdn");
+
+          // Redeploying is stable.
+          expect((yield* stack.deploy(cdn)).distributionId).toBe(distributionId);
+
+          // Destroy deletes the adopted distribution.
+          yield* stack.destroy();
+          yield* assertDistributionDeleted(distributionId);
+
+          // An ID that no longer exists fails instead of creating a new one.
+          const error = yield* stack.deploy(cdn).pipe(Effect.flip);
+          expect(error._tag).toBe("AdoptedDistributionNotFound");
+          yield* stack.destroy();
+        }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+      { timeout: DEPLOY_DELETE_TIMEOUT },
+    );
   },
 );
+
+/**
+ * Best-effort teardown of an out-of-band distribution, for a test that fails
+ * before Alchemy adopts it. CloudFront deletes only a disabled, deployed
+ * distribution.
+ */
+const deleteForeignDistribution = (distributionId: string) =>
+  Effect.gen(function* () {
+    const current = yield* cloudfront.getDistributionConfig({ Id: distributionId });
+    if (current.DistributionConfig?.Enabled) {
+      yield* cloudfront.updateDistribution({
+        Id: distributionId,
+        IfMatch: current.ETag,
+        DistributionConfig: { ...current.DistributionConfig, Enabled: false },
+      });
+    }
+    yield* cloudfront.getDistribution({ Id: distributionId }).pipe(
+      Effect.flatMap((r) =>
+        r.Distribution?.Status === "Deployed" ? Effect.void : Effect.fail("InProgress" as const),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("15 seconds"), times: 40 }),
+    );
+    const latest = yield* cloudfront.getDistributionConfig({ Id: distributionId });
+    yield* cloudfront.deleteDistribution({ Id: distributionId, IfMatch: latest.ETag });
+  }).pipe(Effect.ignore);
 
 const assertDistributionDeleted = (distributionId: string) =>
   cloudfront.getDistribution({ Id: distributionId }).pipe(

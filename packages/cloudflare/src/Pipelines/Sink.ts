@@ -677,8 +677,8 @@ const toRequestConfig = (accountId: string, news: SinkProps) => {
       accountId,
       bucket: bucketNameOf(c.bucket),
       credentials: {
-        accessKeyId: Redacted.value(c.credentials.accessKeyId),
-        secretAccessKey: Redacted.value(c.credentials.secretAccessKey),
+        accessKeyId: c.credentials.accessKeyId,
+        secretAccessKey: c.credentials.secretAccessKey,
       },
       path: c.path,
       partitioning: c.partitioning,
@@ -693,7 +693,7 @@ const toRequestConfig = (accountId: string, news: SinkProps) => {
     bucket: t.bucket,
     tableName: t.tableName,
     namespace: t.namespace,
-    token: Redacted.value(t.token),
+    token: t.token,
     rollingPolicy: t.rollingPolicy,
   };
 };

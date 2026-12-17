@@ -39,6 +39,21 @@ const worker = yield* Docker.Container("worker", {
 
 `sharedMemorySize` sizes `/dev/shm`, which Postgres uses for parallel queries; Docker's default is 64 MB. It counts separately from `memory`. A container that shares another's IPC namespace uses that namespace's `/dev/shm`, so it can't set one.
 
+## Pin execution and memory allocation
+
+`cpus` limits how much CPU time a container gets; `cpuSet` and `memoryNodes` choose where it runs:
+
+```typescript
+const worker = yield* Docker.Container("pinned-worker", {
+  image: "ghcr.io/acme/worker:latest",
+  cpus: 2, // at most two cores' worth of time
+  cpuSet: "0,2-4", // only on CPUs 0, 2, 3 and 4
+  memoryNodes: "0", // allocate memory from NUMA node 0
+});
+```
+
+These need a Linux engine, and the IDs must exist on the daemon; Alchemy checks only the syntax. Changing either replaces the container.
+
 ## Drop privileges
 
 ```typescript

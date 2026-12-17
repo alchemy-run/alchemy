@@ -168,7 +168,7 @@ export const posts = sqliteTable("posts", {
 `;
 
 const queryAll = Effect.fn(function* <T>(accountId: string, databaseId: string, sql: string) {
-  const queryDb = yield* d1.queryDatabase;
+  const queryDb = yield* d1.queryD1;
   const result = yield* queryDb({ accountId, databaseId, sql });
   return (result.result[0]?.results ?? []) as T[];
 });
@@ -176,7 +176,7 @@ const queryAll = Effect.fn(function* <T>(accountId: string, databaseId: string, 
 class DatabaseStillExists extends Data.TaggedError("DatabaseStillExists") {}
 
 const waitForDatabaseToBeDeleted = (accountId: string, databaseId: string) =>
-  d1.getDatabase({ accountId, databaseId }).pipe(
+  d1.getD1({ accountId, databaseId }).pipe(
     Effect.flatMap(() => Effect.fail(new DatabaseStillExists())),
     Effect.retry({
       while: (e) => e._tag === "DatabaseStillExists",

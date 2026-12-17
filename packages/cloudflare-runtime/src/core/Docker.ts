@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Redacted from "effect/Redacted";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
@@ -27,7 +28,7 @@ import {
 } from "./DockerLoopback.ts";
 import { makeDockerLoopbackForwarders } from "./internal/docker-loopback-forwarders.ts";
 import { makeDockerUpgradeRouter } from "./internal/docker-upgrade-router.ts";
-import { listenOnLoopback } from "./internal/listen-on-loopback.ts";
+import { listenScoped } from "./internal/listen-on-loopback.ts";
 import { ConfigError, SystemError } from "./RuntimeError.shared.ts";
 import type * as WorkerdConfig from "./workerd/Config.ts";
 
@@ -56,6 +57,13 @@ export class Docker extends Context.Service<
   }
 >()("cloudflare-runtime/Docker") {}
 
+export interface RegistryCredentials {
+  /** Registry host, without a URL scheme, e.g. `ghcr.io`. */
+  readonly server: string;
+  readonly username: string;
+  readonly password: Redacted.Redacted<string>;
+}
+
 export type ContainerImage = ContainerImage.Build | ContainerImage.Pull | ContainerImage.Ref;
 
 export declare namespace ContainerImage {
@@ -71,6 +79,12 @@ export declare namespace ContainerImage {
   }
   export interface Pull extends Base {
     readonly imageUri: string;
+    /**
+     * Credentials for a private registry. The pull authenticates through an
+     * isolated docker config, so the ambient `docker login` is neither needed
+     * nor touched.
+     */
+    readonly registry?: RegistryCredentials;
   }
   export interface Ref extends Base {
     readonly tag: string;
@@ -488,8 +502,47 @@ export const DockerLive = Layer.effect(
      * User images pass the local container platform, `linux/amd64` unless
      * `ALCHEMY_LOCAL_CONTAINER_PLATFORM` says otherwise.
      */
-    const pull = ({ imageUri, platform }: ContainerImage.Pull & { readonly platform?: string }) =>
-      run(["pull", toPullRef(imageUri), ...(platform ? ["--platform", platform] : [])]).pipe(
+    // The daemon the CLI talks to. An isolated `DOCKER_CONFIG` holds none of
+    // the CLI's contexts, so a credentialed pull names the daemon explicitly.
+    const dockerHost = yield* Effect.cached(
+      DockerHost.pipe(
+        Effect.catchTag("ConfigError", getSocketPathFromContext),
+        Effect.orElseSucceed(() => DEFAULT_DOCKER_HOST),
+        // The Windows default is a bare named-pipe path; the CLI wants a URL.
+        Effect.map((host) => (host.includes("://") ? host : `npipe://${host}`)),
+      ),
+    );
+
+    // Writes the credentials into an isolated docker config as an inline
+    // `auths` entry, like `@alchemy.run/docker`'s push: no `docker login`, no
+    // credential helper or keychain, and the user's own config is untouched.
+    const registryEnv = Effect.fnUntraced(function* (registry: RegistryCredentials) {
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-docker-" });
+      const auth = Buffer.from(
+        `${registry.username}:${Redacted.value(registry.password)}`,
+      ).toString("base64");
+      yield* fs.writeFileString(
+        path.join(dir, "config.json"),
+        JSON.stringify({ auths: { [registry.server.replace(/\/$/, "")]: { auth } } }),
+      );
+      return { DOCKER_CONFIG: dir, DOCKER_HOST: yield* dockerHost };
+    });
+
+    const pull = ({
+      imageUri,
+      platform,
+      registry,
+    }: ContainerImage.Pull & { readonly platform?: string }) =>
+      Effect.flatMap(
+        registry === undefined ? Effect.succeed(undefined) : registryEnv(registry),
+        (env) =>
+          run(
+            ["pull", toPullRef(imageUri), ...(platform ? ["--platform", platform] : [])],
+            "ignore",
+            env,
+          ),
+      ).pipe(
+        Effect.scoped,
         Effect.mapError((cause) =>
           SystemError.make({
             subtag: "DockerPullFailed",
@@ -559,11 +612,13 @@ export const DockerLive = Layer.effect(
     // Without a platform Docker refuses an image published only for other
     // architectures, so `host` falls back to `linux/amd64`, which Docker
     // runs emulated, as every image runs by default.
-    const pullUserImage = (imageUri: string) =>
+    const pullUserImage = (imageUri: string, registry?: RegistryCredentials) =>
       platform
-        ? pull({ imageUri, platform })
-        : pull({ imageUri }).pipe(
-            Effect.catchTag("SystemError", () => pull({ imageUri, platform: "linux/amd64" })),
+        ? pull({ imageUri, platform, registry })
+        : pull({ imageUri, registry }).pipe(
+            Effect.catchTag("SystemError", () =>
+              pull({ imageUri, platform: "linux/amd64", registry }),
+            ),
           );
     // workerd may create a container from an image nobody prepared, such as a
     // managed `cloudflare/*` image. Pull it when it is missing, or when it is
@@ -671,16 +726,29 @@ export const DockerLive = Layer.effect(
         Effect.flatMap(
           Effect.fnUntraced(function* (socketPath) {
             const forwarders = yield* makeDockerLoopbackForwarders({ bin, socketPath });
-            const httpProxyPort = yield* listenOnLoopback(
-              makeDockerProxyServer(socketPath, forwarders),
-            );
+            const directory = yield* fs
+              .makeTempDirectoryScoped({ directory: "/tmp", prefix: "alchemy-docker-" })
+              .pipe(
+                Effect.mapError(
+                  dockerProxyError(
+                    "DockerProxyDirectory",
+                    "Failed to create the Docker socket directory.",
+                  ),
+                ),
+              );
+            const httpProxyPath = path.join(directory, "http.sock");
+            yield* listenScoped(makeDockerProxyServer(socketPath, forwarders), {
+              path: httpProxyPath,
+            });
             // workerd connects to the router, which forwards `docker exec`
             // streams to Docker directly and everything else to the proxy.
             const router = yield* makeDockerUpgradeRouter({
               dockerSocketPath: socketPath,
-              httpProxyPort,
+              httpProxyPath,
             });
-            return `127.0.0.1:${yield* listenOnLoopback(router)}`;
+            const routerPath = path.join(directory, "router.sock");
+            yield* listenScoped(router, { path: routerPath });
+            return `unix:${routerPath}`;
           }),
         ),
       ),
@@ -754,17 +822,18 @@ export const DockerLive = Layer.effect(
               `${name}=${value}`,
             ]),
             ...secrets.flatMap(({ id, variable }) => ["--secret", `id=${id},env=${variable}`]),
+            // Pass the Dockerfile by path, not on stdin: with `-f -` BuildKit
+            // cannot find the per-Dockerfile `<Dockerfile>.dockerignore` and
+            // falls back to the context root's `.dockerignore`.
             "-f",
-            "-",
+            image.context
+              ? path.resolve(image.context, image.dockerfile)
+              : path.resolve(image.dockerfile),
             path.resolve(image.context ?? path.dirname(image.dockerfile)),
           ];
           return run(
             args,
-            fs.stream(
-              image.context
-                ? path.resolve(image.context, image.dockerfile)
-                : path.resolve(image.dockerfile),
-            ),
+            undefined,
             secrets.length === 0
               ? undefined
               : Object.fromEntries(secrets.map(({ variable, value }) => [variable, value])),
@@ -798,7 +867,7 @@ export const DockerLive = Layer.effect(
       // `docker load`ed) has nothing to pull from, so when the pull fails
       // and the image is present, use the local copy.
       pull: (tag, image) =>
-        pullUserImage(image.imageUri).pipe(
+        pullUserImage(image.imageUri, image.registry).pipe(
           Effect.catchTag("SystemError", (error) =>
             localImage(image.imageUri).pipe(
               Effect.flatMap(({ present, fits }) =>

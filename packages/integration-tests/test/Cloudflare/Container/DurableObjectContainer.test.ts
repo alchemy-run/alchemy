@@ -3,6 +3,7 @@ import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Containers from "@distilled.cloud/cloudflare/containers";
 import * as Workers from "@distilled.cloud/cloudflare/workers";
+import * as Drift from "alchemy/Drift";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -213,12 +214,12 @@ const uploadedImageKeys = Effect.fn(function* (
 
 /** The `containers` metadata of a Worker's most recently uploaded version. */
 const uploadedContainers = Effect.fn(function* (accountId: string, scriptName: string) {
-  const versions = yield* Workers.listScriptVersions({ accountId, scriptName });
+  const versions = yield* Workers.listLegacyScriptVersions({ accountId, scriptName });
   const latest = versions.items?.toSorted((a, b) => (b.number ?? 0) - (a.number ?? 0))[0];
   if (!latest?.id) {
     return yield* Effect.die(`Worker ${scriptName} has no uploaded version.`);
   }
-  const version = yield* Workers.getScriptVersion({
+  const version = yield* Workers.getLegacyScriptVersion({
     accountId,
     scriptName,
     versionId: latest.id,
@@ -227,7 +228,7 @@ const uploadedContainers = Effect.fn(function* (accountId: string, scriptName: s
 });
 
 const waitForApplicationDeleted = (accountId: string, applicationId: string) =>
-  Containers.getContainerApplication({ accountId, applicationId }).pipe(
+  Containers.getApplication({ accountId, applicationId }).pipe(
     Effect.catchTag("ContainerApplicationNotFound", () => Effect.succeed(undefined)),
     Effect.repeat({
       schedule: Schedule.spaced("1 second"),
@@ -471,7 +472,7 @@ for (const dev of [true, false]) {
 
       if (!dev) {
         const observe = (application: { accountId: string; applicationId: string }) =>
-          Containers.getContainerApplication({
+          Containers.getApplication({
             accountId: application.accountId,
             applicationId: application.applicationId,
           });
@@ -516,7 +517,7 @@ for (const dev of [true, false]) {
                 expect(cleared.observability?.logs?.enabled ?? false).toBe(false);
 
                 // Settings this stack never declared are left alone.
-                yield* Containers.updateContainerApplication({
+                yield* Containers.editApplication({
                   accountId: application.accountId,
                   applicationId: application.applicationId,
                   configuration: { wranglerSsh: { enabled: true, port: 22 } },
@@ -525,6 +526,25 @@ for (const dev of [true, false]) {
                 expect((yield* observe(application)).configuration?.wranglerSsh?.enabled).toBe(
                   true,
                 );
+              }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
+            }),
+          { timeout: 180_000, retry: 0 },
+        );
+
+        // #4034: a Durable Object Container records no application of its
+        // own, so `read` must not look one up by its generated name.
+        test.provider(
+          "drift reports deployed Durable Object Containers as unchanged",
+          (stack) =>
+            Effect.gen(function* () {
+              yield* stack.destroy();
+              yield* Effect.gen(function* () {
+                yield* stack.deploy(settingsStack());
+                const detected = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+                  Effect.provide(stack.state),
+                );
+                expect(detected.resources.SettingsShell?.action).toBe("unchanged");
+                expect(detected.resources.SettingsTools?.action).toBe("unchanged");
               }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
             }),
           { timeout: 180_000, retry: 0 },
@@ -596,7 +616,7 @@ for (const dev of [true, false]) {
                 ).toBe(undefined);
                 // The class's application takes the same namespace, so the
                 // Durable Objects and their storage stay.
-                const application = yield* Containers.getContainerApplication({
+                const application = yield* Containers.getApplication({
                   accountId: fleet.app.accountId,
                   applicationId: namespaceId,
                 });
@@ -629,7 +649,7 @@ for (const dev of [true, false]) {
 
             const application = grown.reviewerApplication!;
             if (!dev) {
-              const observed = yield* Containers.getContainerApplication({
+              const observed = yield* Containers.getApplication({
                 accountId: application.accountId,
                 applicationId: application.applicationId,
               });
@@ -818,7 +838,7 @@ for (const dev of [true, false]) {
                       new Set(classes.map(([application]) => application.applicationId)).size,
                     ).toBe(classes.length);
                     for (const [application, worker, className, images] of classes) {
-                      const observed = yield* Containers.getContainerApplication({
+                      const observed = yield* Containers.getApplication({
                         accountId: application.accountId,
                         applicationId: application.applicationId,
                       });

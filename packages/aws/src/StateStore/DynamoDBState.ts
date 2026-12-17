@@ -6,7 +6,9 @@ import * as s3 from "@distilled.cloud/aws/s3";
 import { STATE_STORE_VERSION } from "alchemy/State/HttpStateApi";
 import * as Provisioning from "alchemy/State/Provisioning";
 import {
+  StateAccess,
   type PersistedState,
+  readOnlyStateError,
   State,
   type StateService,
   StateStoreError,
@@ -34,7 +36,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { bucketEncryptionMatches, syncBucketEncryption } from "../S3/Bucket.ts";
+import { bucketEncryptionMatches, objectEncryption, writeBucketEncryption } from "../S3/Bucket.ts";
 import { customerKeyArn, kmsKeyring, resolveStateKey, StateKmsKey } from "./Key.ts";
 import {
   fenceLegacyStage,
@@ -167,6 +169,8 @@ export const createStateTableName = (name?: string) =>
 /** S3's limit on the length of a bucket name. */
 const MAX_BUCKET_NAME = 63;
 
+/** The cause of a read that found an item's overflow object gone. */
+class MissingOverflow extends Data.TaggedError("MissingOverflow") {}
 /**
  * Build the default overflow bucket name, in the account-regional namespace.
  * A store name too long to fit is shortened, with a hash of the full name
@@ -213,7 +217,8 @@ const toError = (cause: unknown) =>
  * conditional put. The second deploy fails immediately instead of mixing
  * rows. The holder refreshes the lease until the store closes. A killed
  * process stops refreshing, the lease expires, and the next deploy can
- * take it.
+ * take it. `alchemy plan` and a drift check read without the lease and
+ * never write, so they need only read access and never block a deploy.
  *
  * The table and overflow bucket are created on the first state operation
  * if they do not already exist, the table with deletion protection and
@@ -353,6 +358,7 @@ export const makeDynamoDBState = (options: DynamoDBStateOptions = {}) =>
 const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
   const random = yield* SecureRandom.SecureRandom;
   const leaseScope = yield* Effect.scope;
+  const readOnly = (yield* StateAccess) === "read-only";
   // Captured under `withoutSdkDebugLogs` (below), so every store call runs
   // with the raised floor: request payloads are state, and state holds
   // secrets.
@@ -443,7 +449,9 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       Effect.all(
         [
           tableEncrypted ? Effect.void : encryptTable(table, observed, keyArn),
-          bucketEncrypted ? Effect.void : syncBucketEncryption(bucket, encryption),
+          // Overflow objects are written with this encryption themselves, so
+          // the store never waits on S3 to report the new default.
+          bucketEncrypted ? Effect.void : writeBucketEncryption(bucket, encryption),
         ],
         { concurrency: 2, discard: true },
       ),
@@ -477,12 +485,18 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       );
       // A table an earlier version created under a customer-managed key
       // (its `kmsKeyId` option) keeps that key, unless a layer picks one.
-      const existingKey = Option.isNone(kmsKey) ? yield* tableCustomerKey(observed) : undefined;
-      const keyArn = existingKey ?? (yield* storeKey(table));
+      // Resolved only when used: a read-only run of an existing table never
+      // seals, so a store from before its key existed still reads.
+      const keyArn = yield* Effect.cached(
+        Effect.gen(function* () {
+          const existingKey = Option.isNone(kmsKey) ? yield* tableCustomerKey(observed) : undefined;
+          return existingKey ?? (yield* storeKey(table));
+        }),
+      );
       if (observed === undefined) {
         yield* Provisioning.deployMissing(
           { ...storeRef, label: `DynamoDB state table '${table}'` },
-          provision(table, bucket, region, keyArn),
+          Effect.flatMap(keyArn, (arn) => provision(table, bucket, region, arn)),
         );
       } else {
         yield* validateKeySchema(observed);
@@ -490,13 +504,23 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         if (!bucketExists) {
           yield* Provisioning.deployMissing(
             { ...storeRef, label: `DynamoDB state overflow bucket '${bucket}'` },
-            provisionStateBucket(bucket, region, keyArn),
+            Effect.flatMap(keyArn, (arn) => provisionStateBucket(bucket, region, arn)),
           );
         }
-        yield* convergeAtRest(table, observed, bucket, keyArn, !bucketExists);
+        // A read-only run leaves the table's settings alone.
+        if (!readOnly) {
+          yield* convergeAtRest(table, observed, bucket, yield* keyArn, !bucketExists);
+        }
       }
       const format = yield* readFormat(table);
-      return { table, bucket, region, legacy, keyArn, format };
+      return {
+        table,
+        bucket,
+        region,
+        legacy,
+        keyArn: keyArn.pipe(Effect.provideContext(context), Effect.mapError(toError)),
+        format,
+      };
     }).pipe(Effect.provideContext(context), Effect.mapError(toError)),
   );
 
@@ -561,10 +585,12 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         Effect.catchTag("NoSuchKey", () => Effect.void),
       ),
     );
-    // A missing body is corruption, never a missing resource.
+    // A missing body is corruption, never a missing resource, unless a
+    // deploy replaced the item since a lease-free read queried it.
     if (text === undefined) {
       return yield* new StateStoreError({
         message: `DynamoDB state item ${str(item, "PK")}/${str(item, "SK")} references missing overflow object '${ref}'`,
+        cause: new MissingOverflow(),
       });
     }
     return text;
@@ -574,7 +600,7 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
   // and otherwise with data keys from the store's KMS key.
   const codec = makeSealingCodec(
     Option.getOrElse(encryption, () =>
-      kmsKeyring(target.pipe(Effect.map(({ keyArn }) => keyArn)), run),
+      kmsKeyring(target.pipe(Effect.flatMap(({ keyArn }) => keyArn)), run),
     ),
   );
 
@@ -598,12 +624,17 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       // overwritten in place.
       const suffix = yield* random.uuidV4();
       const ref = `${blobPrefix(key.stack, key.stage)}${encodeURIComponent(key.SK)}-${suffix}.json`;
+      // Encrypted as the bucket's default would, whether or not S3 has
+      // applied a just-changed default yet.
+      const { keyArn } = yield* target;
+      const encryption = stateBucketEncryption(yield* keyArn);
       yield* use(({ bucket }) =>
         s3.putObject({
           Bucket: bucket,
           Key: ref,
           Body: text,
           ContentType: "application/json",
+          ...objectEncryption(encryption),
         }),
       );
       payload = { ref: S(ref) };
@@ -963,12 +994,13 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     // Rewrite records the codec calls stale: seal secrets written before the
     // store encrypted them, or open them while encryption is being turned
     // off. A stage converts when it loads, not when each resource changes.
-    // The caller holds the stage's lease.
+    // The caller holds the stage's lease; a read-only run holds none and
+    // writes nothing.
     const scope = { stack, stage };
     const resealed = yield* Effect.forEach(
       records,
       ([fqn, record]) =>
-        codec.stale(record.text)
+        !readOnly && codec.stale(record.text)
           ? Effect.gen(function* () {
               const value = yield* parse<unknown>(scope, record.text, `record '${fqn}'`);
               const text = yield* codec.encode(scope, value);
@@ -993,10 +1025,14 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
   // Stages this store has entered in the catalog.
   const registered = keyedCache<void>();
 
+  /** A write: under the stage's lease, and refused in a read-only run. */
   const guarded = <A>(
     request: { stack: string; stage: string },
     op: (snapshot: Snapshot, lease: HeldLease) => Effect.Effect<A, StateStoreError>,
   ): Effect.Effect<A, StateStoreError> => {
+    if (readOnly) {
+      return Effect.fail(readOnlyStateError(label, request.stack, request.stage));
+    }
     const key = `${request.stack}/${request.stage}`;
     return leases.get(key, acquireLease(request.stack, request.stage, leaseScope)).pipe(
       Effect.tap((lease) => lease.checkLive),
@@ -1007,6 +1043,24 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       ),
     );
   };
+
+  /** A read: under the stage's lease, or without one in a read-only run. */
+  const guardedRead = <A>(
+    request: { stack: string; stage: string },
+    op: (snapshot: Snapshot) => Effect.Effect<A, StateStoreError>,
+  ): Effect.Effect<A, StateStoreError> =>
+    readOnly
+      ? snapshots
+          .get(
+            `${request.stack}/${request.stage}`,
+            // A deploy deletes an item's old overflow object once it commits
+            // the new one, so a read that took no lease loads the stage again.
+            loadStage(request.stack, request.stage).pipe(
+              Effect.retry({ while: (e) => e.cause instanceof MissingOverflow, times: 3 }),
+            ),
+          )
+          .pipe(Effect.flatMap(op))
+      : guarded(request, op);
 
   const verifyHeldLeases: Effect.Effect<void, StateStoreError> = Effect.suspend(() =>
     Effect.forEach(
@@ -1203,14 +1257,14 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       ),
     listStages: (stack) => verifyHeldLeases.pipe(Effect.andThen(listStages(stack))),
     get: (request) =>
-      guarded(request, ({ records }) => {
+      guardedRead(request, ({ records }) => {
         const record = records.get(request.fqn);
         return record === undefined
           ? Effect.undefined
           : parse<PersistedState>(request, record.text, `record '${request.fqn}'`);
       }),
     getReplacedResources: (request) =>
-      guarded(request, ({ records }) =>
+      guardedRead(request, ({ records }) =>
         Effect.forEach(Array.from(records), ([fqn, record]) =>
           parse<PersistedState>(request, record.text, `record '${fqn}'`),
         ).pipe(Effect.map((values) => values.filter((value) => value.status === "replaced"))),
@@ -1262,7 +1316,7 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
           )
         : deleteStage(stack, stage),
     list: (request) =>
-      guarded(request, ({ records }) => Effect.succeed(Array.from(records.keys()))),
+      guardedRead(request, ({ records }) => Effect.succeed(Array.from(records.keys()))),
     // Always read fresh, without the lease: cross-stack references read
     // the outputs of stages another deploy may hold.
     getOutput: Effect.fn(function* (request) {

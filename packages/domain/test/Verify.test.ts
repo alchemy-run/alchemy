@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { Book } from "./fixtures/Book.aggregate.ts";
 import { Chores, ChoresApi, GiveUpLive, ReminderLive } from "./fixtures/Chore.model.ts";
 import { Counter } from "./fixtures/Counter.aggregate.ts";
 import { Covered, Escrow } from "./fixtures/Escrow.aggregate.ts";
@@ -79,7 +80,10 @@ it.effect(
   60_000,
 );
 
-/** A handler that is not the one the model's file declares: it holds every big order, whatever the score. */
+/**
+ * A second implementation of `Review`, beside the one the model's file
+ * declares (`ReviewLive`): it holds every big order, whatever the score.
+ */
 const Strict = Review.toLayer(
   Effect.gen(function* () {
     const risk = yield* Risk;
@@ -95,14 +99,68 @@ const Strict = Review.toLayer(
   }),
 );
 
+/** A third, in the same file as `Strict`: it never holds an order. */
+const Lenient = Review.toLayer(
+  Effect.gen(function* () {
+    const risk = yield* Risk;
+    return Effect.fn(function* ({ source, event }) {
+      yield* risk
+        .score({ orderId: source.id, total: event.total })
+        .pipe(Effect.catchTag("RiskUnavailable", () => Effect.succeed(undefined)));
+    });
+  }),
+);
+
+it.effect(
+  "the implementation read is the one in the story's Layer, wherever its file is",
+  () =>
+    Effect.gen(function* () {
+      const verify = (layer: typeof ReviewLive) =>
+        Verify.model(Shop, {
+          apis: [ShopApi],
+          depth: 1,
+          story: Story.make(Shop, { layer, stub: [Risk] }),
+        }).pipe(Effect.flip);
+      // `Strict` is in this file, which the model's file does not import, and
+      // `ReviewLive` implements the same policy. Each is read when it is the
+      // one the story runs.
+      const strict = yield* verify(Strict);
+      const declared = yield* verify(ReviewLive);
+      expect(strict._tag).toBe("NotVerified");
+      expect(declared._tag).toBe("NotVerified");
+      if (strict._tag !== "NotVerified" || declared._tag !== "NotVerified") return;
+      // The explorer read each one's own code: every sequence it found ran the same on the real model.
+      for (const failed of [strict, declared]) {
+        expect(failed.report.runs.length).toBeGreaterThan(0);
+        expect(failed.report.runs.filter((run) => run.failure !== undefined)).toEqual([]);
+        expect(failed.message).toContain("✗ Shop.NoOrderIsHeld breaks");
+      }
+      // `ReviewLive` leaves a big order alone on a low score. `Strict` never does.
+      const left = 'Story.then(Order.ref("A"), new OrderPlaced({ total: 100 })),';
+      expect(declared.message).toContain(left);
+      expect(strict.message).not.toContain(left);
+      // Two implementations in one file are told apart by where each was written.
+      const lenient = yield* verify(Lenient);
+      expect(lenient._tag).toBe("NotVerified");
+      expect(lenient.message).not.toContain("was not followed");
+      expect(lenient.message).not.toContain("✗ Shop.NoOrderIsHeld breaks");
+      expect(strict.message).not.toContain("was not followed");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
 it.effect(
   "a model that does not do what the explorer read is not verified",
   () =>
     Effect.gen(function* () {
+      // A story runner of the caller's own making says nothing of its Layer, so
+      // the implementation is looked for in the files the model's file imports:
+      // that finds `ReviewLive`, and this runs `Strict`.
+      const made = Story.make(Shop, { layer: Strict, stub: [Risk] });
       const failed = yield* Verify.model(Shop, {
         apis: [ShopApi],
         depth: 1,
-        story: Story.make(Shop, { layer: Strict, stub: [Risk] }),
+        story: (...steps: ReadonlyArray<never>) => made(...(steps as [])),
       }).pipe(Effect.flip);
       expect(failed._tag).toBe("NotVerified");
       if (failed._tag !== "NotVerified") return;
@@ -122,6 +180,18 @@ it.effect(
       const failed = yield* Verify.aggregate(Counter).pipe(Effect.flip);
       expect(failed._tag).toBe("NotVerified");
       expect(failed.message).toContain("✗ NeverGoesDown");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a whole number written into a key is read as its digits",
+  () =>
+    Effect.gen(function* () {
+      // `KeyHasTheMonth` holds because a month is at least five digits: the
+      // solver proves it only when it knows the exact text of the number.
+      const report = yield* Verify.aggregate(Book);
+      expect(Verify.render(report)).toContain("✓ KeyHasTheMonth");
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
