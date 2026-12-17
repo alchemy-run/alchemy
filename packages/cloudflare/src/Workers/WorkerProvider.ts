@@ -22,6 +22,7 @@ import { type ResourceBinding } from "alchemy/Resource";
 import { isRedactedMarker } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { cachedFunction } from "alchemy/Util/cached-function";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
@@ -1205,7 +1206,7 @@ const resolveMetadataHashValue = (value: unknown): Effect.Effect<MetadataHashVal
     if (Effect.isEffect(value)) {
       return undefined;
     }
-    const resolved = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+    const resolved = reveal(value);
 
     if (
       resolved === null ||

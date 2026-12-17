@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -587,8 +588,7 @@ export const StateMachineProvider = () =>
               severity: diagnostic.severity,
               code: Redacted.value(diagnostic.code),
               message: Redacted.value(diagnostic.message),
-              location:
-                diagnostic.location === undefined ? undefined : Redacted.value(diagnostic.location),
+              location: reveal(diagnostic.location),
             })),
           });
         }

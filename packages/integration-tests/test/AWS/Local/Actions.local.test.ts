@@ -38,6 +38,7 @@ import * as Alchemy from "alchemy";
  * absence). Requires Docker (floci runs as a container).
  */
 import { Action } from "alchemy/Action";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -181,7 +182,7 @@ test.provider(
               return Effect.fn(function* () {
                 const current = yield* getParameter({ WithDecryption: true });
                 const raw = current.Parameter?.Value;
-                const value = typeof raw === "string" ? raw : Redacted.value(raw!);
+                const value = reveal(raw);
                 return { derived: `${value}:derived` };
               });
             }).pipe(Effect.provide(AWS.SSM.GetParameterHttp)),
@@ -203,7 +204,7 @@ test.provider(
         Name: outputs.target.parameterName,
       }).pipe(Effect.provide(flociServices()));
       const value = stored.Parameter?.Value;
-      expect(typeof value === "string" ? value : Redacted.value(value!)).toBe("region-a:derived");
+      expect(reveal(value)).toBe("region-a:derived");
 
       yield* stack.destroy();
     }),

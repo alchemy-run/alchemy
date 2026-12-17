@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * An ontology in DataHub: its classes and properties are the terms of a
  * business glossary there.
@@ -63,10 +64,7 @@ export const publish = Effect.fn(function* (
   const client = yield* HttpClient.HttpClient;
   const { name, namespace, classes, properties } = termOf(ontology);
   const base = options.url.replace(/\/+$/, "");
-  const token =
-    options.token !== undefined && Redacted.isRedacted(options.token)
-      ? Redacted.value(options.token)
-      : options.token;
+  const token = reveal(options.token);
 
   const call = Effect.fn(function* (what: string, request: HttpClientRequest.HttpClientRequest) {
     const refused = (cause: unknown, detail?: string) =>

@@ -1,9 +1,9 @@
 import * as serverless from "@distilled.cloud/aws/redshift-serverless";
 import * as Output from "alchemy/Output";
 import { toWireSeconds } from "alchemy/Util/Duration";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as AWSBindings from "../AWSBindings.ts";
 import { formatSqlConnectionUrl } from "../Connection/internal.ts";
 import { Connect, connectEnvPrefix, type ConnectOptions } from "./Connect.ts";
@@ -65,8 +65,7 @@ export const ConnectHttp = Layer.effect(
           durationSeconds: toWireSeconds(options.duration),
         });
         // The SQL connection takes a plain user name for the database driver.
-        const username =
-          credentials.dbUser === undefined ? undefined : Redacted.value(credentials.dbUser);
+        const username = reveal(credentials.dbUser);
         const password = credentials.dbPassword;
         return {
           host,

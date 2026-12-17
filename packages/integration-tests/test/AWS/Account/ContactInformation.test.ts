@@ -3,6 +3,7 @@ import { ContactInformation } from "@alchemy.run/aws/Account";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as account from "@distilled.cloud/aws/account";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -75,9 +76,7 @@ describe.sequential(
 
             const contact = yield* deployContact("Alchemy");
             expect(Redacted.value(contact.fullName)).toBe("Alchemy Test");
-            expect(
-              contact.companyName === undefined ? undefined : Redacted.value(contact.companyName),
-            ).toBe("Alchemy");
+            expect(reveal(contact.companyName)).toBe("Alchemy");
 
             // Out-of-band verification (bounded poll through put→get eventual
             // consistency).
@@ -87,9 +86,7 @@ describe.sequential(
 
             // Update: the singleton is upserted in place.
             const updated = yield* deployContact("Alchemy Updated");
-            expect(
-              updated.companyName === undefined ? undefined : Redacted.value(updated.companyName),
-            ).toBe("Alchemy Updated");
+            expect(reveal(updated.companyName)).toBe("Alchemy Updated");
             const liveUpdated = yield* captureContactUntil("Alchemy Updated");
             expect(liveUpdated?.CompanyName?.pipe(Redacted.value)).toBe("Alchemy Updated");
 

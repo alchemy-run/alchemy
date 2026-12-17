@@ -112,6 +112,10 @@ A package that uses another declares it in `package.json`: a `dependency` when i
 
 Provider suites, and core suites that deploy to a provider, live in `packages/integration-tests` and run with `pnpm test:integration`; `packages/alchemy/test` stays provider-free.
 
+## Shared utilities
+
+Small helpers that every package needs (unwrapping a `Redacted` value, hashing, encoding, deep-walking plain data) live in core's [`packages/alchemy/src/Util/`](./packages/alchemy/src/Util/), imported as `alchemy/Util/<Module>` (e.g. `import { reveal } from "alchemy/Util/Redaction"`). Look there before writing one. If it isn't there, add it there and import it, rather than inlining the expression or declaring a private copy in your file: inlined one-liners multiply across packages (one `Redacted` unwrap once existed as ~180 copies) and drift apart.
+
 # The Resource Factory Process
 
 Alchemy resource coverage is produced as a **software factory**: fleets of agents implement and live-test IaC resources in waves, and every API mismatch the tests surface is fed back as a patch to distilled. The factory was used to take Cloudflare from 36 to 239 cataloged resources (250 test files / 600+ test cases, 1000+ patched operations) and is the template for every future provider.
