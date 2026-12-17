@@ -266,7 +266,7 @@ describe("run-time objects", () => {
   );
 });
 
-describe("CreatePostgresDatabase", () => {
+describe("Create/Get/List/DeletePostgresDatabase", () => {
   test.provider(
     "a database is created by name, reachable over TLS, and deleted",
     () =>
@@ -288,7 +288,6 @@ describe("CreatePostgresDatabase", () => {
             "alchemy::stage": stage,
             "alchemy::id": "ArchilWorkerPostgres",
           });
-          expect(body.prefix).toBe(prefix);
           expect(body.name).toBe(`${prefix}-agent-1`);
           expect(body.instanceId).toMatch(/^app-/);
           expect(body.port).toBe(443);

@@ -1,12 +1,13 @@
 /**
  * Archil Postgres app instances, shared by the `PostgresDatabase` resource
- * and the run-time `CreatePostgresDatabase` binding.
+ * and the run-time Postgres bindings.
  */
 import * as archil from "@distilled.cloud/archil";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { runtimeName, runtimePrefix } from "../ArchilBindings.ts";
 
 /** The app id Archil's catalog lists Postgres under. */
 export const POSTGRES_APP = "postgres";
@@ -121,3 +122,16 @@ export const deletePostgresDatabase = (instanceId: string) =>
   archil
     .deleteAppInstance({ instance_id: instanceId })
     .pipe(Effect.catchTag("NotFound", () => Effect.void));
+
+/**
+ * The owner prefix every run-time Postgres binding on a host stamps on the
+ * databases it reaches, and a name's full form under it. All four bindings
+ * share the `Postgres` label, so they address the same databases.
+ */
+export const runtimePostgresNames = Effect.fn(function* () {
+  const { prefix } = yield* runtimePrefix("Postgres");
+  return {
+    prefix,
+    fullName: (name: string) => runtimeName(prefix, name, MAX_POSTGRES_NAME),
+  };
+});

@@ -28,6 +28,9 @@ export {
 export * from "./ConnectSandbox.ts";
 export * from "./CreateDisk.ts";
 export * from "./CreatePostgresDatabase.ts";
+export * from "./DeletePostgresDatabase.ts";
+export * from "./GetPostgresDatabase.ts";
+export * from "./ListPostgresDatabases.ts";
 export * from "./CreateImage.ts";
 export * from "./CreateSandbox.ts";
 export {
