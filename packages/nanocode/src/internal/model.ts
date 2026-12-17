@@ -1,6 +1,7 @@
 import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { ModelService } from "@alchemy.run/ai/Model";
 import { LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
+import { SecureRandom } from "effect/crypto";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
@@ -71,7 +72,6 @@ export const messagesStream = (
   request: RequestBody,
   tools: Contracts.HostTool[],
   live: (text: string) => void,
-  messageId: string,
 ) =>
   Effect.gen(function* () {
     const lm = yield* LanguageModel.LanguageModel;
@@ -89,7 +89,7 @@ export const messagesStream = (
       frames.push("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
     emit("message_start", {
       message: {
-        id: "msg_" + messageId,
+        id: "msg_" + SecureRandom.uuidV4Unsafe(),
         type: "message",
         role: "assistant",
         model: request.model,

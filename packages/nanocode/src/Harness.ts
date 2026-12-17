@@ -1,6 +1,9 @@
 import {
   makeHarness,
   type Engine,
+  type HarnessError,
+  type Reply,
+  type HistoryOptions,
   type EngineSession,
   type EngineSessionOptions,
   type SendOptions,
@@ -13,9 +16,12 @@ import { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { LiveTool } from "@alchemy.run/ai/Session";
 import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { SecureRandom } from "effect/crypto";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { AgentRuntime, Contracts } from "nanocode-ts";
 import { transcript } from "./internal/history.ts";
@@ -29,6 +35,7 @@ interface Identity {
   model: string;
   active?: string;
 }
+const accepted = Effect.succeed({ text: "" });
 const idle: SessionState = { status: "idle", queued: [] };
 
 /**
@@ -48,20 +55,24 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
     const storage = yield* Storage;
     const { waitUntil } = storage;
     const sql = yield* storage.sql;
-    const { tables, values, inbox } = store(sql);
-    const context = yield* Effect.context<RuntimeContext>();
-    const run = Effect.runPromiseWith(context);
+    const { tables, values } = store(sql);
+    const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
     const sandboxes = Option.getOrUndefined(yield* Effect.serviceOption(Sandboxes));
     const sessions = new Map<string, EngineSession>();
 
     function make(name: string, options: EngineSessionOptions): EngineSession {
       const key = "session:" + name;
+      type Session = {
+        runtime: AgentRuntime.AgentRuntime;
+        entry: Identity;
+        inbox: ReturnType<typeof tables>["inbox"];
+      };
       let current: Identity | undefined;
-      let agent: AgentRuntime.AgentRuntime | undefined;
+      let opened: Session | undefined;
       let state = idle;
       let driving = false;
       let inFlight: Promise<Contracts.Driven> | undefined;
-      const waiters = new Map<string, ReturnType<typeof Promise.withResolvers<string>>>();
+      const waiters = new Map<string, Deferred.Deferred<Reply, HarnessError>>();
       let cursor = 0;
       let deleted = false;
       const followers = new Set<(event: SessionEvent) => void>();
@@ -81,36 +92,26 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         state = { ...state, live };
         emit({ type: "live", ...live });
       };
-      let tail = Promise.resolve();
-      function locked<A>(f: () => Promise<A>) {
-        const result = tail.then(async () => {
-          if (deleted) throw new Error("Session was deleted");
-          return f();
-        });
-        tail = result.then(
-          () => {},
-          () => {},
-        );
-        return result;
-      }
+      const lock = Semaphore.makeUnsafe(1);
       const closeIdle = async () => {
-        if (driving || !agent) return;
-        const runtime = agent;
-        agent = undefined;
+        if (driving || !opened) return;
+        const { runtime } = opened;
+        opened = undefined;
         await runtime.dispose();
       };
       const task = <A>(f: () => Promise<A>) =>
         Effect.tryPromise({
-          try: () =>
-            locked(async () => {
-              try {
-                return await f();
-              } finally {
-                await closeIdle();
-              }
-            }),
+          try: async () => {
+            if (deleted) throw new Error("Session was deleted");
+            try {
+              return await f();
+            } finally {
+              await closeIdle();
+            }
+          },
           catch: failure,
-        });
+        }).pipe(Effect.uninterruptible, lock.withPermits(1));
+      const save = (entry: Identity) => run(values.put(key, JSON.stringify(entry)));
       const identity = async () => {
         if (!current) {
           const raw = await run(values.get(key));
@@ -124,7 +125,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         return model;
       };
       const submit = async (
-        runtime: AgentRuntime.AgentRuntime,
+        { runtime, inbox }: Session,
         id: string,
         text: string,
         model?: string,
@@ -135,30 +136,30 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
           metadata: { text, model },
         });
         if (result.submitted === "too_large" || result.submitted === "conflict") {
-          await inbox(current!.id).clear(id);
+          await inbox.clear(id);
           throw new Error(result.submitted);
         }
       };
       const ensureIdentity = async (model?: AnyModel) => {
         const existing = await identity();
-        if (!existing) {
-          const entry = {
-            id: Contracts.sessionUuid(),
-            model: findModel((model ?? options.model).modelName).modelName,
-          };
-          await run(values.put(key, JSON.stringify(entry)));
-          current = entry;
-        }
-        return current!;
+        if (existing) return existing;
+        const entry = {
+          id: Contracts.sessionUuid(),
+          model: findModel((model ?? options.model).modelName).modelName,
+        };
+        await save(entry);
+        current = entry;
+        return entry;
       };
-      const open = async (model?: AnyModel) => {
-        if (agent && !agent.closed) return agent;
-        const entry = await ensureIdentity(model);
-        const tools = await run(toolset(options.tools, name, "nc-" + entry.id, sandboxes, grants));
-        const specs = tools.map((t) => t.spec);
-        if (new Set(specs.map((t) => t.name)).size !== tools.length)
-          throw new Error("Duplicate Nanocode tool name");
-        const runtime = await AgentRuntime.instantiate(storage.module(), tables(entry.id).host, {});
+      const connect = async (entry: Identity) => {
+        const { host, inbox } = tables(entry.id);
+        const { specs, tools } = await run(
+          toolset(options.tools, name, "nc-" + entry.id, sandboxes, grants, (tool) => {
+            const others = state.live?.tools.filter((t) => t.callId !== tool.callId) ?? [];
+            live(state.live?.text ?? "", [...others, tool]);
+          }),
+        );
+        const runtime = await AgentRuntime.instantiate(storage.module(), host, {});
         try {
           await runtime.open(
             {
@@ -179,64 +180,34 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
                 const body = await new Response(
                   request.body instanceof Uint8Array ? request.body.slice() : request.body,
                 ).json();
-                const service = await run(findModel(entry.model));
                 return run(
-                  messagesStream(
-                    service,
-                    await run(storedAs(values, name)),
-                    body,
-                    specs,
-                    live,
-                    crypto.randomUUID(),
-                  ),
-                  {
-                    signal,
-                  },
+                  Effect.gen(function* () {
+                    const service = yield* findModel(entry.model);
+                    const acting = yield* storedAs(values, name);
+                    return yield* messagesStream(service, acting, body, specs, live);
+                  }),
+                  { signal },
                 );
               },
-              tools: {
-                call: async (tool, input, signal, call) => {
-                  const found = tools.find((t) => t.spec.name === tool);
-                  if (!found) throw new Error("Unknown tool " + tool);
-                  const progress = (status: LiveTool["status"], output?: string) => {
-                    const others = state.live?.tools.filter((t) => t.callId !== call.call_id) ?? [];
-                    live(state.live?.text ?? "", [
-                      ...others,
-                      {
-                        callId: call.call_id,
-                        name: tool,
-                        input,
-                        status,
-                        output: output?.slice(-4096),
-                      },
-                    ]);
-                  };
-                  progress("in_progress");
-                  try {
-                    const result = await run(found.call(input, call.call_id, signal), { signal });
-                    progress("completed", result.text);
-                    return result.text;
-                  } catch (error) {
-                    progress("failed", String(error));
-                    throw error;
-                  }
-                },
-              },
+              tools,
             },
           );
           // GateLog can return an accepted prompt before its first persistent checkpoint.
-          const journal = inbox(entry.id);
-          for (const row of await journal.list()) {
+          const session = { runtime, inbox, entry };
+          for (const row of await inbox.list()) {
             const turn = await runtime.turn(name, row.id);
-            if (turn?.last_seq != null) await journal.clear(row.id);
-            else if (!turn) await submit(runtime, row.id, row.text, row.model);
+            if (turn?.last_seq != null) await inbox.clear(row.id);
+            else if (!turn) await submit(session, row.id, row.text, row.model);
           }
-          agent = runtime;
-          return runtime;
+          return session;
         } catch (error) {
           await runtime.dispose();
           throw error;
         }
+      };
+      const open = async (model?: AnyModel) => {
+        if (!opened || opened.runtime.closed) opened = await connect(await ensureIdentity(model));
+        return opened;
       };
       const queued = (turns: Contracts.TurnView[]) =>
         turns
@@ -246,36 +217,38 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
             text: String((t.metadata as { text: string }).text),
             delivery: "queue" as const,
           }));
-      const reply = async (runtime: AgentRuntime.AgentRuntime, id: string) => {
-        const report = (await runtime.turn(name, id))?.report;
-        if (report?.status !== "completed")
-          throw new Error(
-            JSON.stringify(report?.error ?? report?.status ?? "Missing Nanocode turn"),
-          );
-        const entries = await transcript(runtime, name, 0, Infinity, id);
-        return entries
+      const reply = async (
+        runtime: AgentRuntime.AgentRuntime,
+        report: Contracts.TurnReport,
+      ): Promise<Reply> => {
+        if (report.status !== "completed")
+          throw new Error(JSON.stringify(report.error ?? report.status));
+        const entries = await transcript(runtime, name, 0, Infinity, report.request_id);
+        const text = entries
           .flatMap(({ item }) => (item.type === "assistant" && item.text ? [item.text] : []))
           .join("\n");
+        return { text };
       };
       const rejectAll = (error: unknown) => {
-        for (const waiter of waiters.values()) waiter.reject(error);
+        const failed = Effect.fail(failure(error));
+        for (const waiter of waiters.values()) Deferred.doneUnsafe(waiter, failed);
         waiters.clear();
       };
-      const finish = async (runtime: AgentRuntime.AgentRuntime, report: Contracts.TurnReport) => {
-        await inbox(current!.id).clear(report.request_id);
-        for (const entry of await transcript(runtime, name, cursor)) {
-          cursor = entry.seq;
-          emit({ type: "item", ...entry });
+      const finish = async ({ runtime, entry, inbox }: Session, report: Contracts.TurnReport) => {
+        await inbox.clear(report.request_id);
+        for (const item of await transcript(runtime, name, cursor)) {
+          cursor = item.seq;
+          emit({ type: "item", ...item });
         }
-        current!.active = undefined;
-        await run(values.put(key, JSON.stringify(current)));
+        entry.active = undefined;
+        await save(entry);
         const waiter = waiters.get(report.request_id);
         if (waiter) {
           waiters.delete(report.request_id);
           try {
-            waiter.resolve(await reply(runtime, report.request_id));
+            Deferred.doneUnsafe(waiter, Effect.succeed(await reply(runtime, report)));
           } catch (error) {
-            waiter.reject(error);
+            Deferred.doneUnsafe(waiter, Effect.fail(failure(error)));
           }
         }
         live("", []);
@@ -293,33 +266,34 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         let stopped = idle;
         let retries = 0;
         while (!deleted) {
-          const step = await locked(async () => {
-            const runtime = await open();
-            const entry = current!;
-            if (entry.active) {
-              const previous = await runtime.turn(name, entry.active);
-              if (previous?.last_seq != null) {
-                stopped = await finish(runtime, previous.report);
-                retries = 0;
+          const step = await run(
+            task(async () => {
+              const session = await open();
+              const { runtime, entry } = session;
+              if (entry.active) {
+                const previous = await runtime.turn(name, entry.active);
+                if (previous?.last_seq != null) {
+                  stopped = await finish(session, previous.report);
+                  retries = 0;
+                }
               }
-            }
-            const turns = await runtime.pending(name);
-            const next = turns[0];
-            if (!next) {
-              driving = false;
-              rejectAll(new Error("Nanocode turn was withdrawn"));
-              update(stopped);
-              await closeIdle();
-              return;
-            }
-            entry.active = next.report.request_id;
-            const { model } = next.metadata as { model?: string };
-            if (model) entry.model = model;
-            await run(values.put(key, JSON.stringify(entry)));
-            update({ status: "working", queued: queued(turns) });
-            inFlight = runtime.drive(entry.active);
-            return { runtime, result: inFlight };
-          });
+              const turns = await runtime.pending(name);
+              const next = turns[0];
+              if (!next) {
+                driving = false;
+                rejectAll(new Error("Nanocode turn was withdrawn"));
+                update(stopped);
+                return;
+              }
+              entry.active = next.report.request_id;
+              const { model } = next.metadata as { model?: string };
+              if (model) entry.model = model;
+              await save(entry);
+              update({ status: "working", queued: queued(turns) });
+              inFlight = runtime.drive(entry.active);
+              return { session, result: inFlight };
+            }),
+          );
           if (!step) return;
           const result = await step.result;
           inFlight = undefined;
@@ -332,7 +306,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
           }
           retries = 0;
           const { report } = result.finished;
-          stopped = await locked(() => finish(step.runtime, report));
+          stopped = await run(task(() => finish(step.session, report)));
         }
       };
       const start = () => {
@@ -342,13 +316,14 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         const work = drain()
           .catch(async (error) => {
             if (deleted) return;
-            await locked(async () => {
-              driving = false;
-              inFlight = undefined;
-              rejectAll(error);
-              update({ ...idle, stopReason: "error", error: String(error) });
-              await closeIdle();
-            });
+            await run(
+              task(async () => {
+                driving = false;
+                inFlight = undefined;
+                rejectAll(error);
+                update({ ...idle, stopReason: "error", error: String(error) });
+              }),
+            );
           })
           .catch((error) => {
             if (!deleted) update({ ...idle, stopReason: "error", error: String(error) });
@@ -357,50 +332,49 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
       };
       const send = (text: string, sent: SendOptions = {}, delivery: "prompt" | "queue" | "steer") =>
         task(async () => {
-          const id = sent.requestId ?? crypto.randomUUID();
+          const id = sent.requestId ?? SecureRandom.uuidV4Unsafe();
           if (sent.model && !models.includes(sent.model))
             throw new Error("Unregistered model " + sent.model.modelName);
-          const runtime = await open(sent.model);
+          const session = await open(sent.model);
+          const { runtime, entry, inbox } = session;
           const existing = await runtime.turn(name, id);
           if (existing?.last_seq != null)
-            return { answer: delivery === "prompt" ? await reply(runtime, id) : "" };
+            return delivery === "prompt"
+              ? Effect.succeed(await reply(runtime, existing.report))
+              : accepted;
           if (!existing) {
             if (
               delivery === "steer" &&
               ((await runtime.steered(id, text)) ||
-                (driving && current?.active && (await runtime.steer(id, text, current.active))))
+                (driving && entry.active && (await runtime.steer(id, text, entry.active))))
             )
-              return { answer: "" };
-            await inbox(current!.id).add(id, text, sent.model?.modelName);
-            await submit(runtime, id, text, sent.model?.modelName);
+              return accepted;
+            await inbox.add(id, text, sent.model?.modelName);
+            await submit(session, id, text, sent.model?.modelName);
           }
           if (driving) update({ ...state, queued: queued(await runtime.pending(name)) });
-          let answer: Promise<string> | string = "";
-          if (delivery === "prompt") {
-            const waiter = waiters.get(id) ?? Promise.withResolvers<string>();
-            waiters.set(id, waiter);
-            answer = waiter.promise;
-            void answer.catch(() => {});
-          }
           start();
-          return { answer };
+          if (delivery !== "prompt") return accepted;
+          const waiter = waiters.get(id) ?? Deferred.makeUnsafe<Reply, HarnessError>();
+          waiters.set(id, waiter);
+          return Deferred.await(waiter);
         });
       const resume = async () => {
         if (!(await identity())) return;
-        const runtime = await open();
+        const { runtime } = await open();
         if (!driving && (await runtime.pending(name)).length) start();
         return runtime;
       };
       const stop = async () => {
         const entry = await identity();
-        if (!entry?.active || (deleted && (!agent || agent.closed))) return;
-        const runtime = await open();
+        if (!entry?.active || (deleted && (!opened || opened.runtime.closed))) return;
+        const { runtime, inbox } = await open();
         const result = await runtime.cancel(name, entry.active, {});
         if (result.dequeued || result.turn?.report.status === "cancelled") {
-          await inbox(entry.id).clear(entry.active);
+          await inbox.clear(entry.active);
           if (!driving && !deleted) {
             entry.active = undefined;
-            await run(values.put(key, JSON.stringify(entry)));
+            await save(entry);
             if ((await runtime.pending(name)).length) start();
             else update({ ...idle, stopReason: "cancelled" });
           }
@@ -415,20 +389,19 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
           }),
         send: (text, opts) => Effect.asVoid(send(text, opts, "queue")),
         steer: (text, opts) => Effect.asVoid(send(text, opts, "steer")),
-        prompt: (text, opts) =>
-          Effect.flatMap(send(text, opts, "prompt"), ({ answer }) =>
-            Effect.tryPromise({ try: async () => ({ text: await answer }), catch: failure }),
-          ),
+        prompt: (text, opts) => Effect.flatten(send(text, opts, "prompt")),
         interrupt: task(stop),
         withdraw: (id) =>
           task(async () => {
             const entry = await identity();
             if (entry && id !== entry.active) {
-              const runtime = await open();
+              const { runtime, inbox } = await open();
               const result = await runtime.cancel(name, id, {});
               if (result.dequeued || result.turn?.report.status === "cancelled") {
-                await inbox(current!.id).clear(id);
-                waiters.get(id)?.reject(new Error("Nanocode turn was withdrawn"));
+                await inbox.clear(id);
+                const waiter = waiters.get(id);
+                if (waiter)
+                  Deferred.doneUnsafe(waiter, Effect.fail(failure("Nanocode turn was withdrawn")));
                 waiters.delete(id);
               }
               update({ ...state, queued: queued(await runtime.pending(name)) });
@@ -438,11 +411,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
           await resume();
           return state;
         }),
-        history: ({
-          after,
-          take = 50,
-          order,
-        }: import("@alchemy.run/ai/Session").HistoryOptions = {}) =>
+        history: ({ after, take = 50, order }: HistoryOptions = {}) =>
           task(async () => {
             const runtime = await resume();
             if (!runtime) return { items: [] };

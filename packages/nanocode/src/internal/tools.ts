@@ -1,7 +1,6 @@
 import { CodeModeConvention, renderEvaluation, isCodeMode } from "@alchemy.run/ai/CodeMode";
 import type { DeclaredTool } from "@alchemy.run/ai/Declarations";
-import type { SessionGrants } from "@alchemy.run/ai/Harness";
-import { grantsOf } from "@alchemy.run/ai/Harness";
+import { grantsOf, type LiveTool, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
 import {
   Sandbox,
@@ -12,6 +11,7 @@ import {
 } from "@alchemy.run/ai/Sandbox";
 import {
   isTool,
+  isToolGroup,
   isToolTag,
   ToolCall,
   type ToolSpec,
@@ -20,7 +20,6 @@ import {
   parametersJsonSchema,
   callTool,
 } from "@alchemy.run/ai/Tool";
-import { isToolGroup } from "@alchemy.run/ai/Tool";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { McpClient } from "effect/ai";
 import * as Context from "effect/Context";
@@ -40,68 +39,48 @@ interface Tool {
   ) => Effect.Effect<{ text: string; structured?: unknown }, unknown, RuntimeContext>;
 }
 
-export const resolve = Effect.fn(function* (
+const resolve = Effect.fn(function* (
   ref: unknown,
   session: string,
-  key: string,
-  sandboxes: Sandboxes["Service"] | undefined,
-  grants: readonly SessionGrants[],
+  sandbox: Sandbox["Service"],
 ): Effect.fn.Return<readonly Tool[], unknown, RuntimeContext> {
   if (isMcpServer(ref)) {
     const { client } = yield* ref;
-    const listed = yield* Effect.gen(function* () {
-      return yield* (yield* McpClient.McpClient).listTools();
-    }).pipe(Effect.provide(client));
-    return listed.map((t) => ({
-      namespace: ref.serverName,
-      declaration: {
-        name: t.name,
-        callAs: ref.serverName + "_" + t.name,
-        success: t.outputSchema,
-        parameters: t.inputSchema,
-        description: t.description ?? t.name,
-      },
-      spec: {
+    const listed = yield* McpClient.McpClient.use((mcp) => mcp.listTools()).pipe(
+      Effect.provide(client),
+    );
+    return listed.map((t) => {
+      const spec = {
         name: ref.serverName + "_" + t.name,
         parameters: t.inputSchema,
         description: t.description ?? t.name,
-      },
-      call: (input) =>
-        Effect.gen(function* () {
-          const result = yield* (yield* McpClient.McpClient).callTool({
-            tool: t,
-            arguments: input as Record<string, unknown>,
-          });
-          const text = result.content
-            .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
-            .join("\n");
-          const structured = result.structuredContent;
-          const output = !text && structured !== undefined ? JSON.stringify(structured) : text;
-          if (result.isError) return yield* failure(output);
-          return { text: output, structured };
-        }).pipe(Effect.provide(client)),
-    }));
+      };
+      return {
+        spec,
+        namespace: ref.serverName,
+        declaration: {
+          ...spec,
+          name: t.name,
+          callAs: spec.name,
+          success: t.outputSchema,
+        },
+        call: (input) =>
+          Effect.gen(function* () {
+            const result = yield* (yield* McpClient.McpClient).callTool({
+              tool: t,
+              arguments: input as Record<string, unknown>,
+            });
+            const text = result.content
+              .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
+              .join("\n");
+            const structured = result.structuredContent;
+            const output = !text && structured !== undefined ? JSON.stringify(structured) : text;
+            if (result.isError) return yield* failure(output);
+            return { text: output, structured };
+          }).pipe(Effect.provide(client)),
+      };
+    });
   }
-  const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
-  const open = yield* Effect.cached(
-    Effect.tryPromise({
-      try: async () => {
-        if (!sandboxes) throw new Error("Provide AI.Sandboxes to use this tool");
-        return sandboxOf(await run(sandboxes.open(key)));
-      },
-      catch: (cause) =>
-        new SandboxError({ operation: "open", code: "unknown", message: String(cause) }),
-    }),
-  );
-  const sandbox = granting(
-    {
-      exec: (cmd, options) => Effect.flatMap(open, (s) => s.exec(cmd, options)),
-      readFile: (path) => Effect.flatMap(open, (s) => s.readFile(path)),
-      readTextFile: (path) => Effect.flatMap(open, (s) => s.readTextFile(path)),
-      writeFile: (path, data) => Effect.flatMap(open, (s) => s.writeFile(path, data)),
-    },
-    grantsOf(grants, session),
-  );
   let spec: ToolSpec;
   let handler: ToolHandler<ToolSpec>;
   if (isToolTag(ref)) {
@@ -149,18 +128,63 @@ export const toolset = Effect.fn(function* (
   key: string,
   sandboxes: Sandboxes["Service"] | undefined,
   grants: readonly SessionGrants[],
+  progress: (tool: LiveTool) => void,
 ) {
+  const context = yield* Effect.context<RuntimeContext>();
+  const open = yield* Effect.cached(
+    Effect.gen(function* () {
+      if (!sandboxes) return yield* Effect.fail("Provide AI.Sandboxes to use this tool");
+      return sandboxOf(yield* sandboxes.open(key));
+    }).pipe(
+      Effect.provideContext(context),
+      Effect.mapError(
+        (cause) => new SandboxError({ operation: "open", code: "unknown", message: String(cause) }),
+      ),
+    ),
+  );
+  const sandbox = granting(
+    {
+      exec: (cmd, options) => Effect.flatMap(open, (s) => s.exec(cmd, options)),
+      readFile: (path) => Effect.flatMap(open, (s) => s.readFile(path)),
+      readTextFile: (path) => Effect.flatMap(open, (s) => s.readTextFile(path)),
+      writeFile: (path, data) => Effect.flatMap(open, (s) => s.writeFile(path, data)),
+    },
+    grantsOf(grants, session),
+  );
   const list = refs.flatMap(flatten);
   const resolveAll = (entries: unknown[]) =>
     Effect.map(
-      Effect.forEach([...new Set(entries)], (ref) => resolve(ref, session, key, sandboxes, grants)),
+      Effect.forEach([...new Set(entries)], (ref) => resolve(ref, session, sandbox)),
       (groups) => groups.flat(),
     );
   const direct = yield* resolveAll(list.filter((ref) => !isCodeMode(ref)));
   const grouped = yield* resolveAll(
     list.filter(isCodeMode).flatMap((group) => group.tools.flatMap(flatten)),
   );
-  if (!grouped.length) return direct;
+  if (grouped.length) direct.push(yield* codeMode(grouped));
+  const handlers = new Map(direct.map(({ spec, call }) => [spec.name, call]));
+  if (handlers.size !== direct.length) return yield* failure("Duplicate Nanocode tool name");
+  const run = Effect.runPromiseWith(context);
+  const tools: NonNullable<Contracts.RuntimeOptions["tools"]> = {
+    async call(name, input, signal, { call_id: callId }) {
+      const handler = handlers.get(name);
+      if (!handler) throw new Error("Unknown tool " + name);
+      const event = { callId, name, input };
+      progress({ ...event, status: "in_progress" });
+      try {
+        const { text } = await run(handler(input, callId, signal), { signal });
+        progress({ ...event, status: "completed", output: text.slice(-4096) });
+        return text;
+      } catch (error) {
+        progress({ ...event, status: "failed", output: String(error).slice(-4096) });
+        throw error;
+      }
+    },
+  };
+  return { specs: direct.map(({ spec }) => spec), tools };
+});
+
+const codeMode = Effect.fn(function* (grouped: readonly Tool[]) {
   const mode = (yield* Effect.serviceOption(CodeModeConvention)).pipe(Option.getOrUndefined);
   if (mode?.kind !== "shared")
     return yield* failure("Nanocode requires AI.CodeModeAsync or AI.CodeModeEffect");
@@ -214,5 +238,5 @@ export const toolset = Effect.fn(function* (
         return result;
       }),
   };
-  return [...direct, execute];
+  return execute;
 });

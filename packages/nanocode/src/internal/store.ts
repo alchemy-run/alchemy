@@ -12,34 +12,27 @@ export function store(sql: Contracts.SqlHost) {
       ...statements,
     ]);
   };
+  const write = (statement: Contracts.Statement) =>
+    Effect.asVoid(Effect.tryPromise({ try: () => run(statement), catch: failure }));
   const values: EngineValues = {
     get: (key) =>
       Effect.tryPromise({
-        try: async () =>
-          (await run(["SELECT value FROM alchemy_nanocode WHERE key = ?", key]))[1]?.[0]?.[0] as
-            | string
-            | undefined,
+        try: async () => {
+          const [, rows] = await run(["SELECT value FROM alchemy_nanocode WHERE key = ?", key]);
+          const value = rows?.[0]?.[0];
+          return typeof value === "string" ? value : undefined;
+        },
         catch: failure,
       }),
     put: (key, value) =>
-      Effect.tryPromise({
-        try: async () => {
-          await run(["INSERT OR REPLACE INTO alchemy_nanocode VALUES (?,?)", key, value]);
-        },
-        catch: failure,
-      }),
-    delete: (key) =>
-      Effect.tryPromise({
-        try: async () => {
-          await run(["DELETE FROM alchemy_nanocode WHERE key = ?", key]);
-        },
-        catch: failure,
-      }),
+      write(["INSERT OR REPLACE INTO alchemy_nanocode VALUES (?,?)", key, value]),
+    delete: (key) => write(["DELETE FROM alchemy_nanocode WHERE key = ?", key]),
   };
   // Nanocode 1.0 has no delete-session operation.
   const tables = (id: string) => {
-    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid Nanocode session id");
-    const prefix = "nc_" + id.replaceAll("-", "") + "_";
+    const hex = id.replaceAll("-", "");
+    if (!/^[a-f0-9]{32}$/.test(hex)) throw new Error("Invalid Nanocode session id");
+    const prefix = "nc_" + hex + "_";
     const host: Contracts.SqlHost = {
       ...sql,
       transaction: (kind, op, statements, access, reach) =>
@@ -56,6 +49,7 @@ export function store(sql: Contracts.SqlHost) {
     };
     return {
       host,
+      inbox: inbox(prefix + "inbox"),
       remove: async (key: string) => {
         const [, names] = await run([
           "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB ?",
@@ -70,9 +64,7 @@ export function store(sql: Contracts.SqlHost) {
       },
     };
   };
-  function inbox(id: string) {
-    const table = "nc_" + id.replaceAll("-", "") + "_inbox";
-    if (!/^nc_[a-f0-9]{32}_inbox$/.test(table)) throw new Error("Invalid session id");
+  function inbox(table: string) {
     const execute = async (statement: Contracts.Statement) => {
       const [, rows] = await sql.transaction("store", "inbox", [
         ["CREATE TABLE IF NOT EXISTS " + table + " (id TEXT UNIQUE, prompt TEXT, model TEXT)"],
@@ -99,5 +91,5 @@ export function store(sql: Contracts.SqlHost) {
         ),
     };
   }
-  return { values, tables, inbox };
+  return { values, tables };
 }
