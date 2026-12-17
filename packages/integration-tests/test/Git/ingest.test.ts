@@ -10,6 +10,7 @@ import { bufferRandomAccess } from "@alchemy.run/git/Protocol/PackParser";
 import { packHeader } from "@alchemy.run/git/Protocol/PackWriter";
 import * as Zlib from "@alchemy.run/git/Protocol/Zlib";
 import {
+  DELTA_RETAIN_BYTES,
   ingestPackFrom,
   ingestStoreOf,
   PUMP_AHEAD_BYTES,
@@ -746,6 +747,30 @@ describe("depth-first delta resolution (DESIGN §22.20)", { tags: ["unit", "loca
     );
     expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
     expect(a.out.result.phases?.unresolved).toBe(7);
+  });
+
+  test("a base with more children than one batch reads leaves the rest to be read as the walk reaches them", async () => {
+    // One base, and incompressible appends against it: more cross-chunk
+    // delta bytes than DELTA_RETAIN_BYTES keeps plus what one batch reads.
+    const count = Math.ceil((3 * DELTA_RETAIN_BYTES) / (96 * 1024));
+    const { a, blobs } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const entries: Array<PackEntry> = [{ blob: randomBytes(1024) }];
+          for (let k = 0; k < count; k++) entries.push({ ofs: 0, suffix: randomBytes(96 * 1024) });
+          const { pack, oids } = yield* deltaPack(entries);
+          return { out: yield* ingestSpilled(pack, { partBytes: 65536 }), expected: oids };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBe(count);
+    expect(a.out.result.phases?.retainedDeltaBytes).toBe(DELTA_RETAIN_BYTES);
+    // The batch stops at its budget: the remaining deltas are read from the
+    // wire pack after resolution has already written a resolved pack.
+    const firstResolved = blobs.ops.findIndex((op) => /^put R\/incoming\/X-r\d+\.pack$/.test(op));
+    expect(firstResolved).toBeGreaterThan(-1);
+    expect(blobs.ops.slice(firstResolved).some((op) => op === "get R/incoming/X.pack")).toBe(true);
   });
 
   test("a REF delta on a cross-chunk delta waits for its base's oid, and its own children follow it", async () => {

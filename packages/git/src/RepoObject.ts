@@ -3132,11 +3132,13 @@ export const ingestPackFrom = (
                   reason: `delta base ${index.oid(e)} has no readable bytes`,
                 });
               }
-              // The deltas below it that the arena did not keep.
+              // The deltas below it that the arena did not keep, up to the
+              // batch's budget: a base with more children leaves the rest to
+              // `deltaOf`, which reads them as the walk reaches them.
               const walk: Array<number> = [firstChild[e]!];
               while (walk.length > 0 && budget < 2 * RESOLVE_BATCH_BYTES) {
                 let pos = walk.pop()!;
-                for (; pos >= 0; pos = nextSibling[pos]!) {
+                for (; pos >= 0 && budget < 2 * RESOLVE_BATCH_BYTES; pos = nextSibling[pos]!) {
                   const at = pos;
                   const i = unresolvedIndex[at]!;
                   if (retainedSlab[at]! < 0) {
