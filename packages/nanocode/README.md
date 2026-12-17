@@ -1,0 +1,25 @@
+# @alchemy.run/nanocode
+
+Run [Nanocode 1.0](https://nanocode.xyz/) in an Alchemy process. The package
+includes the official TypeScript SDK and WebAssembly runtime.
+
+```sh
+pnpm add @alchemy.run/nanocode @alchemy.run/ai alchemy effect
+```
+
+```ts
+import { HarnessLive } from "@alchemy.run/nanocode";
+import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
+import * as Layer from "effect/Layer";
+
+export const Live = HarnessLive.pipe(Layer.provide(SqliteStorage("./agents.sqlite")));
+```
+
+Provide this layer alongside your process's default model and tools. Use
+`@alchemy.run/nanocode/Node` for Node SQLite or `DurableObjectStorage()` from
+`@alchemy.run/nanocode/Cloudflare` inside a Cloudflare Durable Object.
+Use a single writer per database.
+
+See the [guide](https://alchemy.run/ai/nanocode) for model dispatch, session
+recovery and native SDK access through `open`, or deploy the
+[Workers AI example](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-nanocode).

@@ -1,0 +1,72 @@
+---
+title: Nanocode
+description: Run AI.Process sessions on Nanocode 1.0 in a Durable Object, Bun, or Node.
+---
+
+[Nanocode](https://nanocode.xyz/) runs its agent loop as WebAssembly inside your application. Install `@alchemy.run/nanocode` alongside `@alchemy.run/ai`, `alchemy` and `effect`.
+
+## Run a process in a Durable Object
+
+Provide `Nanocode.HarnessLive` where you provide the process's [model](/ai/harnesses#set-the-default-model) and tools. Each Durable Object keeps its own SQLite database.
+
+```typescript
+import * as AI from "@alchemy.run/ai";
+import * as Nanocode from "@alchemy.run/nanocode";
+import { DurableObjectStorage } from "@alchemy.run/nanocode/Cloudflare";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart, SmartLlama } from "./Models.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(Nanocode.HarnessLive, Nanocode.CodingTools, AI.DefaultModel(Smart)),
+  ),
+  Layer.provide(Layer.mergeAll(DurableObjectStorage(), SmartLlama)),
+);
+```
+
+The harness uses Nanocode's Claude orchestration with the language model you supply. The model layer owns credentials and sends requests. For example, the [shipping clerk](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-nanocode) calls a lookup tool through Workers AI without an Anthropic key.
+
+A process can mention Alchemy tools, MCP servers and code mode groups. Provide `AI.CodeModeAsync` or `AI.CodeModeEffect` and an evaluator for code mode. For shell and filesystem tools, provide `AI.Sandboxes` as well. Each session gets its own sandbox on first use.
+
+## Keep a session across requests
+
+Use a stable session key and a distinct `requestId` for each message. A retry with the same ID returns the stored answer. Use `prompt` to wait for the answer, or `send` to queue work. After a restart, the next message, status check, history read or event subscription resumes pending work. There is no background alarm.
+
+```typescript
+const session = clerk.get("shipping");
+const reply = yield* session.prompt("Track order 42.", { requestId: "order-42" });
+const page = yield* session.history({ take: 20 });
+```
+
+Use `session.interrupt` to stop the active turn and `session.withdraw(id)` to remove a queued message. Calling `clerk.delete("shipping")` removes the transcript, pending work and sandbox.
+
+## Use SQLite locally
+
+Replace `DurableObjectStorage()` with `SqliteStorage("./agents.sqlite")` from `@alchemy.run/nanocode/Bun` or `@alchemy.run/nanocode/Node`. Give the file a single writer. Use `:memory:` for a temporary database. Keep the storage layer alive until queued work finishes.
+
+## Use the native runtime
+
+For native Pi, Codex, Claude or Antigravity sessions, `Nanocode.open` takes the SDK's configuration, runtime options and optional host options. Save the generated session ID and reuse it with the same scope and database to resume. Supply your own authenticated model dispatch function. The default Worker module contains Claude only. Pass a matching compiled module to `DurableObjectStorage` for another backend.
+
+```typescript
+import * as Nanocode from "@alchemy.run/nanocode";
+import { SqliteStorage } from "@alchemy.run/nanocode/Node";
+import * as Effect from "effect/Effect";
+
+export const ask = (sessionId: string, options: Nanocode.Contracts.RuntimeOptions) =>
+  Effect.gen(function* () {
+    const session = yield* Nanocode.open({
+      scope: "support",
+      session_id: sessionId,
+      provider: "claude",
+      endpoint: "https://api.anthropic.com",
+      subscription: false,
+    }, options);
+    yield* session.submit("Summarize this ticket.", "ticket-123");
+    yield* session.drive("ticket-123");
+    return yield* session.page();
+  }).pipe(Effect.scoped, Effect.provide(SqliteStorage("./support.sqlite")));
+```
+
+Generate a session ID with `Nanocode.Contracts.sessionUuid()`. Use `session.use(agent => ...)` for the full [native SDK](https://github.com/nanocodexyz/nanocode-ts) within the same Effect scope. The native API leaves scheduling and recovery to the caller.

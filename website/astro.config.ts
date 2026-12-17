@@ -2934,6 +2934,7 @@ export default defineConfig({
               items: [
                 { label: "Pi", link: "/ai/pi" },
                 { label: "OpenCode", link: "/ai/opencode" },
+                { label: "Nanocode", link: "/ai/nanocode" },
               ],
             },
             {

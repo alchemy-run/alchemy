@@ -36,6 +36,7 @@
     "@alchemy.run/infisical": "workspace:*",
     "@alchemy.run/kubernetes": "workspace:*",
     "@alchemy.run/modal": "workspace:*",
+    "@alchemy.run/nanocode": "workspace:*",
     "@alchemy.run/neon": "workspace:*",
     "@alchemy.run/ontology": "workspace:*",
     "@alchemy.run/opencode": "workspace:*",

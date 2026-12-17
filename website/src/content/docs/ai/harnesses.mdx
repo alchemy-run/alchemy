@@ -1,6 +1,6 @@
 ---
 title: Choose a harness
-description: A process names no coding agent. Provide Pi.HarnessLive or OpenCode.HarnessLive where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
+description: A process names no coding agent. Provide Pi.HarnessLive, OpenCode.HarnessLive or Nanocode.HarnessLive where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
 ---
 
 A process says what to do and what to do it with. It never says which coding agent runs it. That is one Layer, `AI.Harness`, provided where the process's other Layers are.
@@ -42,6 +42,10 @@ export const Live = EngineerLive.pipe(
 
 See [OpenCode](/ai/opencode).
 
+## Run them on Nanocode
+
+Use `Nanocode.HarnessLive` with a SQLite file or a Durable Object. See [Nanocode](/ai/nanocode) for the layers and native runtime.
+
 ## Set the default model
 
 Every process requires `AI.DefaultModel`: the model a session runs on when nobody chose one. Give it one of your models, whose Layer it then requires:
@@ -58,6 +62,6 @@ Every process provided with the same `AI.Harness` Layer runs on one harness, whi
 
 ## What a harness adds
 
-A harness may name tools its own way. OpenCode calls a tool of yours `alchemy_<name>`, and its own coding tools by their OpenCode names. The prose a session reads has each mention under the name that harness gives it, so the same process reads correctly on both.
+A harness may name tools its own way. OpenCode calls a tool of yours `alchemy_<name>`, and its own coding tools by their OpenCode names. The prose a session reads has each mention under the name that harness gives it, so the same process reads correctly on each.
 
 Everything a harness has beyond processes stays on its own API: Pi's [extensions](/ai/pi#extensions) and conversation forks, OpenCode's [own client](/ai/opencode#opencodes-own-api).

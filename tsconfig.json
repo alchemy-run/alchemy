@@ -169,6 +169,9 @@
       "path": "./packages/pi/tsconfig.json"
     },
     {
+      "path": "./packages/nanocode/tsconfig.json"
+    },
+    {
       "path": "./packages/opencode/tsconfig.json"
     },
     {
@@ -435,6 +438,9 @@
     },
     {
       "path": "./examples/cloudflare-neon-prisma-psl/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-nanocode/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-pi/tsconfig.json"
