@@ -216,7 +216,7 @@ export const toRuntimeBinding = Effect.fn(function* (
         keyJwk: b.keyJwk,
       });
     case "secret_text":
-      return Text.local(b.name, b.text);
+      return Text.local(b.name, Redacted.isRedacted(b.text) ? Redacted.value(b.text) : b.text);
     case "secrets_store_secret":
       // A `dev:` store id belongs to a locally-emulated Secrets Store
       // (local Store/Secret providers seed the simulator); a real id is a
