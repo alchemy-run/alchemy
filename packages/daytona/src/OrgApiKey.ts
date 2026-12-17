@@ -233,9 +233,7 @@ export const OrgApiKeyProvider = () =>
             expires_at: news.expiresAt,
           }),
         );
-        const token = Redacted.isRedacted(created.token)
-          ? created.token
-          : Redacted.make(created.token);
+        const token = created.token;
         if (Redacted.value(token) === "") {
           return yield* new OrgApiKeyTokenMissing({ keyName: name });
         }

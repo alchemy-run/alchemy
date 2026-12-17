@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { conceal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -218,10 +219,7 @@ export const RegistryProvider = () =>
           host: normalizeRegistryHost(news.host),
           kind: news.kind,
           username: news.username,
-          password:
-            news.password === undefined || Redacted.isRedacted(news.password)
-              ? news.password
-              : Redacted.make(news.password),
+          password: news.password === undefined ? undefined : conceal(news.password),
           description: news.description ?? null,
         });
         return toAttributes(saved);

@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -300,7 +301,7 @@ const comparableBucket = (bucket: VolumeBucketOptions | undefined) => {
   const req = toBucketRequest(bucket);
   if (req === undefined) return undefined;
   const unwrap = (v: string | Redacted.Redacted<string> | null | undefined) =>
-    v == null ? undefined : Redacted.isRedacted(v) ? Redacted.value(v) : v;
+    v == null ? undefined : reveal(v);
   return {
     ...req,
     credentials: req.credentials

@@ -10,6 +10,7 @@ import type { LookupMethod, Resource, ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
@@ -1194,8 +1195,7 @@ const normalizeProxyUrl = (raw: string): string => {
 
 const unwrapSecretName = (
   value: string | Redacted.Redacted<string> | null | undefined,
-): string | undefined =>
-  value == null ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
+): string | undefined => (value == null ? undefined : reveal(value));
 
 /** Sync sandbox network policy using ETag optimistic concurrency. */
 const syncNetworkPolicy = Effect.fn(function* (

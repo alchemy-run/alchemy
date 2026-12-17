@@ -2,6 +2,7 @@ import * as Daytona from "@alchemy.run/daytona";
 import * as Gateway from "alchemy/Gateway";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Stage } from "alchemy/Stage";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -12,16 +13,12 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { fxName, NodeImage } from "../bindings/resources.ts";
 import { HandleTarget, PREVIEW_PORT } from "./resources.ts";
-
-const unredact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** GET `url` with `headers`, as status and body text. */
 const fetchText = (url: string, headers: Record<string, string> = {}) =>
@@ -118,7 +115,7 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
         // The raw preview URL takes the token in `x-daytona-preview-token`; without it, it's private.
         const preview = yield* target.previews.createSandboxPreviewUrl({ port: PREVIEW_PORT });
         const withToken = yield* fetchUntil(`${preview.url.replace(/\/$/, "")}/raw`, served, {
-          "x-daytona-preview-token": unredact(preview.token),
+          "x-daytona-preview-token": reveal(preview.token),
         });
         const anonymous = yield* fetchText(preview.url);
         const exposed = yield* target.previews.getSandboxPort({ port: PREVIEW_PORT });
@@ -132,7 +129,7 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
           `${preview.url.replace(/\/$/, "")}/bearer`,
           served,
           {
-            authorization: `Bearer ${unredact(access.access_token)}`,
+            authorization: `Bearer ${reveal(access.access_token)}`,
           },
         );
 
@@ -141,7 +138,7 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
           port: PREVIEW_PORT,
           body: { expires_in_seconds: 120 },
         });
-        const signedUrl = unredact(signed.url);
+        const signedUrl = reveal(signed.url);
         const viaSigned = yield* fetchUntil(signedUrl, served);
         const now = yield* Clock.currentTimeMillis;
         yield* target.previews.revokeSandboxSignedPreviewUrls();
@@ -187,7 +184,7 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
           path,
           expires_at: yield* fromNow(5 * 60_000),
         });
-        const download = yield* fetchText(unredact(file.url));
+        const download = yield* fetchText(reveal(file.url));
 
         const access = yield* target.mintSandboxAccessToken({
           body: { operations: ["toolbox:exec"], ttl_seconds: 600 },
@@ -294,7 +291,7 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
           path,
           expires_at: yield* fromNow(5 * 60_000),
         });
-        const url = unredact(file.url);
+        const url = reveal(file.url);
         const beforeRotate = yield* fetchText(url);
         yield* box.rotateSandboxSigningKey();
         const afterRotate = yield* fetchUntil(url, refused);

@@ -18,6 +18,14 @@ export const reveal = <A>(value: A | Redacted.Redacted<A>): A =>
   Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
+ * `value` as a {@link Redacted}: wrapped if it is plain, returned as is
+ * otherwise. The inverse of {@link reveal}, for an API that only takes a
+ * secret as `Redacted` from a prop that accepts either form.
+ */
+export const conceal = <A>(value: A | Redacted.Redacted<A>): Redacted.Redacted<A> =>
+  Redacted.isRedacted(value) ? value : Redacted.make(value);
+
+/**
  * {@link reveal} applied all the way down: every {@link Redacted} in `value`,
  * including one nested inside another or inside arrays and plain objects, is
  * replaced by its plain value. Other objects are returned as they are.

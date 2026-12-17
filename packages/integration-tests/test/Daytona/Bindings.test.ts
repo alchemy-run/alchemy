@@ -201,7 +201,7 @@ test.provider(
       yield* Effect.scoped(
         Effect.gen(function* () {
           const key = yield* mintExistingKey(projectId, keyName);
-          const token = Redacted.isRedacted(key.token) ? Redacted.value(key.token) : key.token;
+          const token = Redacted.value(key.token);
           const host = yield* stack.deploy(ExistingKeyHost).pipe(
             Effect.provide(
               ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ DAYTONA_API_KEY: token }), {

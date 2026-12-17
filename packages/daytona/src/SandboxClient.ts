@@ -22,6 +22,7 @@ import * as toolboxSystem from "@distilled.cloud/daytona/v2/toolbox_system";
 import * as toolboxVolumes from "@distilled.cloud/daytona/v2/toolbox_volumes";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -831,9 +832,6 @@ const downloadBytes = (path: string) =>
     .downloadFile({ path })
     .pipe(Effect.flatMap((response) => Stream.mkUint8Array(response.body)));
 
-const unredact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Web-standard base64 encoder (works in Cloudflare Workers, Deno, Bun, and Node). */
 const encodeBase64 = (bytes: Uint8Array): string => {
   let binary = "";
@@ -1029,7 +1027,7 @@ const makeSandboxMethods = (
           const preview = yield* previews.createSandboxPreviewUrl({ sandbox_id, port });
           const client = yield* HttpClient.HttpClient;
           const base = preview.url.replace(/\/$/, "");
-          const token = unredact(preview.token);
+          const token = reveal(preview.token);
           return {
             port,
             url: preview.url,

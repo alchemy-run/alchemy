@@ -398,9 +398,7 @@ export const ProjectApiKeyProvider = () =>
             sync_to_v0: news.syncToV0 ?? false,
           }),
         );
-        const token = Redacted.isRedacted(created.token)
-          ? created.token
-          : Redacted.make(created.token);
+        const token = created.token;
         if (Redacted.value(token) === "") {
           return yield* new ProjectApiKeyTokenMissing({ keyName: name });
         }

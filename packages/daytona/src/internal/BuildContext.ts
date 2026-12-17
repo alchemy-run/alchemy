@@ -19,9 +19,6 @@ export class BuildContextUploadFailed extends Data.TaggedError("Daytona.BuildCon
   readonly message: string;
 }> {}
 
-const unredact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /**
  * Upload a build plan's Dockerfile and context files to Daytona via
  * `POST /build-contexts`, multipart presigned `PUT`s, and
@@ -66,7 +63,9 @@ export const uploadBuildContext = Effect.fn(function* (
     const start = (part.part_number - 1) * partSize;
     const slice = archive.subarray(start, start + part.bytes);
     // Presigned upload URL returned by `images.createBuildContextUpload` to use as-is.
-    const request = HttpClientRequest.put(unredact(part.url)).pipe(
+    const request = part.url.pipe(
+      Redacted.value,
+      HttpClientRequest.put,
       HttpClientRequest.setBody(HttpBody.uint8Array(slice, "application/octet-stream")),
     );
     yield* client.execute(request).pipe(

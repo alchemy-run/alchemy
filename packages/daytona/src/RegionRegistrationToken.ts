@@ -197,9 +197,7 @@ export const RegionRegistrationTokenProvider = () =>
             expires_in_seconds: toSeconds(news.expiresIn),
           }),
         );
-        const token = Redacted.isRedacted(created.token)
-          ? created.token
-          : Redacted.make(created.token);
+        const token = created.token;
         return {
           tokenId: created.id,
           orgId,
