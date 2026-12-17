@@ -24,7 +24,7 @@
       },
       "Account.OnlyAnAgentChangesTheOwner": {
         "kind": "transition",
-        "source": "Effect.fn(function* ({ before, after }) {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      // Not every command has an actor: the ones the bank sends itself have none.\n      const actor = yield* Effect.serviceOption(CurrentActor);\n      return Option.isSome(actor) && actor.value._tag === \"Agent\";\n    })"
+        "source": "({ before, after, events }) => {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      // The event that changes the owner records who did it.\n      return events.some((event) => event._tag === \"OwnerChanged\" && event.by._tag === \"Agent\");\n    }"
       },
       "RegisterCustomer.TheNameGoesToWhoRegistered": {
         "kind": "transition",
@@ -86,7 +86,7 @@
       },
       "OnlyAnAgentChangesTheOwner": {
         "kind": "transition",
-        "source": "Effect.fn(function* ({ before, after }) {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      // Not every command has an actor: the ones the bank sends itself have none.\n      const actor = yield* Effect.serviceOption(CurrentActor);\n      return Option.isSome(actor) && actor.value._tag === \"Agent\";\n    })"
+        "source": "({ before, after, events }) => {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      // The event that changes the owner records who did it.\n      return events.some((event) => event._tag === \"OwnerChanged\" && event.by._tag === \"Agent\");\n    }"
       }
     }
   }

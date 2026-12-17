@@ -46,18 +46,17 @@ export class Account extends Domain.Aggregate("Account", {
 +  },
 ```
 
-A transition can read who sent the command. It is given every command's step, and the commands the bank sends itself have no actor, so it reads the request context as an option:
+A transition is given the events the command recorded, and `OwnerChanged` records who changed the owner. A rule about who may do something reads that event:
 
 ```diff lang="typescript" title="packages/domain/src/Account/Account.aggregate.ts"
 transitions: {
   AClosedAccountStaysClosed: ({ before, after }) =>
     before._tag !== "Closed" || after._tag === "Closed",
-+  OnlyAnAgentChangesTheOwner: Effect.fn(function* ({ before, after }) {
++  OnlyAnAgentChangesTheOwner: ({ before, after, events }) => {
 +    if (before._tag !== "Open" || after._tag !== "Open") return true;
 +    if (before.customerId === after.customerId) return true;
-+    const actor = yield* Effect.serviceOption(CurrentActor);
-+    return Option.isSome(actor) && actor.value._tag === "Agent";
-+  }),
++    return events.some((event) => event._tag === "OwnerChanged" && event.by._tag === "Agent");
++  },
 },
 ```
 

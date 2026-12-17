@@ -4,7 +4,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Counter } from "./fixtures/Counter.aggregate.ts";
-import { Pages } from "./fixtures/Pages.aggregate.ts";
 import { Seats } from "./fixtures/Seats.aggregate.ts";
 
 const source = { source: new URL("./fixtures/Counter.aggregate.ts", import.meta.url) };
@@ -31,7 +30,7 @@ it.effect(
       });
       expect(verdict("CountsWhatItWasAsked", "Count")).toEqual({ _tag: "Proved" });
       expect(verdict("CountsWhatItWasAsked", "Clear")).toEqual({ _tag: "Proved" });
-      // The transition reads who sent the command, and Clear never asks.
+      // Clear records who sent it, and never asks whether they may.
       expect(verdict("OnlyAnAdminClears", "Clear")).toMatchObject({
         _tag: "Violated",
         counterexample: { context: [{ name: "Operator", value: { admin: false } }] },
@@ -88,26 +87,6 @@ it.effect(
           .find((invariant) => invariant.name === "NotNegative")
           ?.broken?.map((move) => (move.command as { _tag: string })._tag),
       ).toEqual(["RemoveSeats"]);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  60_000,
-);
-
-const pages = { source: new URL("./fixtures/Pages.aggregate.ts", import.meta.url) };
-
-it.effect(
-  "a transition that reads a context as an option has it on a command that read it",
-  () =>
-    Effect.gen(function* () {
-      const verdicts = (report: Prove.Report) =>
-        report.transitions.map((t) => t.commands.map((c) => [c.command, c.verdict._tag]));
-      // Revise yields the editor in `decide`, so the transition is given it too.
-      expect(verdicts(yield* Prove.invariants(Pages, pages))).toEqual([
-        [
-          ["Create", "Proved"],
-          ["Revise", "Proved"],
-        ],
-      ]);
-      yield* Explore.check(Pages, pages);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

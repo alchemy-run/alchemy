@@ -168,18 +168,16 @@ class Oversharing extends Domain.Decision(Share, {
 
 void [Sharing, Oversharing];
 
-/** A transition is given every command's step, so it may read only what all of them provide. */
+/** A transition reads no request context, whichever of its commands provide it. */
 class Reviewed extends Domain.Aggregate("Reviewed", {
   id: Schema.String,
   state: Schema.Struct({}),
   initial: {},
   transitions: {
+    // @ts-expect-error a transition reads no request context
     SentBySomeone: Effect.fn(function* () {
       return (yield* Principal) !== "";
     }),
-    EditedByAnEditor: Effect.fn(function* ({ command }) {
-      return command._tag !== "Edit" || Option.isSome(yield* Effect.serviceOption(Editor));
-    }),
   },
   commands: [Post, Edit],
   keyOf: () => "one",
@@ -190,23 +188,16 @@ class Reviewed extends Domain.Aggregate("Reviewed", {
   evolve: fold,
 }) {}
 
-class Unreviewed extends Domain.Aggregate("Unreviewed", {
-  id: Schema.String,
-  state: Schema.Struct({}),
-  initial: {},
+class Witnessed extends Domain.Decision(Share, {
+  reads: { from: Feed, to: Feed },
+  keyOf: (command) => ({ from: command.to, to: command.to }),
   transitions: {
-    // @ts-expect-error Post does not provide the Editor
-    EditedByAnEditor: Effect.fn(function* () {
-      return (yield* Editor) !== "";
+    // @ts-expect-error a transition reads no request context
+    SentBySomeone: Effect.fn(function* () {
+      return (yield* Principal) !== "";
     }),
   },
-  commands: [Post, Edit],
-  keyOf: () => "one",
-  decide: {
-    Post: (_, command) => [Posted.make({ text: command.text })],
-    Edit: (_, command) => [Posted.make({ text: command.text })],
-  },
-  evolve: fold,
+  decide: () => [],
 }) {}
 
-void [Reviewed, Unreviewed];
+void [Reviewed, Witnessed];
