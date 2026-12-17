@@ -344,6 +344,7 @@ const buildProcessEnvironment = (
   explicitEnv: Record<string, string> = {},
 ): Record<string, string> => ({
   ...Object.fromEntries(
+    // oxlint-disable-next-line node/no-process-env -- the build gets this process's whole environment minus credentials, which Config can't list
     Object.entries(process.env).filter(
       (entry): entry is [string, string] =>
         entry[1] !== undefined &&

@@ -1534,7 +1534,9 @@ const aggregateClient = (
   /** The instance a command is for, from the aggregate's `keyOf`. */
   const targetFor = (command: { readonly _tag: string }): Effect.Effect<string> =>
     Effect.suspend(() => {
-      const target = Aggregate.targetOf(aggregate, command);
+      const target = Aggregate.routeOf(aggregate, command);
+      // A `keyOf` that reads the command's context runs here, as the sender.
+      if (Effect.isEffect(target)) return target;
       return target === undefined
         ? Effect.die(
             new DefinitionError({
