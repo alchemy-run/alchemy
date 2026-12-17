@@ -492,9 +492,6 @@ interface Calls {
   readonly fail: (callbackId: string, errorType: string) => Effect.Effect<void>;
 }
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const makeCalls = (
   provide: <A, E>(effect: Effect.Effect<A, E, LambdaServices>) => Effect.Effect<A, E>,
   functionName: Effect.Effect<string>,
@@ -533,7 +530,8 @@ const makeCalls = (
         Lambda.getDurableExecution({ DurableExecutionArn: executionArn }).pipe(
           Effect.map((execution) => ({
             status: execution.Status,
-            result: unwrap(execution.Result),
+            // The workflow engine decodes the result's JSON itself.
+            result: execution.Result === undefined ? undefined : Redacted.value(execution.Result),
           })),
         ),
       ),
@@ -556,7 +554,7 @@ const makeCalls = (
       run(
         Lambda.sendDurableExecutionCallbackFailure({
           CallbackId: callbackId,
-          Error: { ErrorType: errorType, ErrorMessage: errorType },
+          Error: { ErrorType: Redacted.make(errorType), ErrorMessage: Redacted.make(errorType) },
         }).pipe(Effect.asVoid),
       ),
   };

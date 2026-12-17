@@ -2,7 +2,8 @@
  * The moving parts of a spilled push's bounded-memory ingest (DESIGN
  * §22.16), kept out of `ingestPackFrom` so each can be read and tested on
  * its own: a wake-up signal between the pump's fibers, the read-ahead
- * window, ranged-read coalescing and the base cache of the delta rounds.
+ * window, and the ranged-read coalescing shared by the pump and the
+ * depth-first delta resolution (§22.20).
  */
 import * as Effect from "effect/Effect";
 
@@ -129,40 +130,3 @@ export const coalesceRanges = <R extends RangeRequest>(
   }
   return groups;
 };
-
-/**
- * Recently used delta bases by entry index, evicted oldest-first past a
- * byte budget. A base larger than a quarter of the budget is not kept: it
- * would evict everything else.
- */
-export class BaseCache<V extends { readonly bytes: Uint8Array }> {
-  private readonly entries = new Map<number, V>();
-  private used = 0;
-
-  constructor(private readonly budgetBytes: number) {}
-
-  get(key: number): V | undefined {
-    return this.entries.get(key);
-  }
-
-  /** Bytes held. */
-  get bytes(): number {
-    return this.used;
-  }
-
-  set(key: number, value: V): void {
-    if (value.bytes.length > this.budgetBytes / 4) return;
-    const had = this.entries.get(key);
-    if (had !== undefined) {
-      this.entries.delete(key);
-      this.used -= had.bytes.length;
-    }
-    this.entries.set(key, value);
-    this.used += value.bytes.length;
-    while (this.used > this.budgetBytes) {
-      const [oldest, evicted] = this.entries.entries().next().value!;
-      this.entries.delete(oldest);
-      this.used -= evicted.bytes.length;
-    }
-  }
-}

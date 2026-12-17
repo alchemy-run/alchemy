@@ -131,7 +131,6 @@ export const SecretProvider = () =>
     }),
     reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
       const key = keyOf(news);
-      const value = valueOf(news);
       const comment = news.comment ?? "";
       const live = yield* getSecret(key);
       if (live) yield* refuseReplacedRow(id, live, output);
@@ -140,7 +139,7 @@ export const SecretProvider = () =>
       if (!live) {
         const created = yield* infisical.createSecretV4({
           ...request(key),
-          secretValue: value,
+          secretValue: news.value,
           secretComment: comment,
           secretMetadata,
         });
@@ -149,7 +148,7 @@ export const SecretProvider = () =>
       if (yield* current(id, instanceId, live, news)) return attributes(key, live);
       const updated = yield* infisical.updateSecretV4({
         ...request(key),
-        secretValue: value,
+        secretValue: news.value,
         secretComment: comment,
         // Keep metadata others set on the row; replace only this stack's tags.
         secretMetadata: [

@@ -1,16 +1,22 @@
 import { BlobStore } from "@alchemy.run/git/BlobStore";
 import { HasherInline, Hasher, type HasherShape } from "@alchemy.run/git/Hasher/Hasher";
-import { hashObject, encodeTypeSize, makeSha1 } from "@alchemy.run/git/Protocol/ObjectCodec";
+import {
+  hashObject,
+  encodeTypeSize,
+  hexToBytes,
+  makeSha1,
+} from "@alchemy.run/git/Protocol/ObjectCodec";
 import { bufferRandomAccess } from "@alchemy.run/git/Protocol/PackParser";
 import { packHeader } from "@alchemy.run/git/Protocol/PackWriter";
 import * as Zlib from "@alchemy.run/git/Protocol/Zlib";
-import { ingestPackFrom, ingestStoreOf, PUMP_AHEAD_BYTES } from "@alchemy.run/git/RepoObject";
 import {
-  BaseCache,
-  coalesceRanges,
-  makeSignal,
-  ReadWindow,
-} from "@alchemy.run/git/Store/IngestFlow";
+  DELTA_RETAIN_BYTES,
+  ingestPackFrom,
+  ingestStoreOf,
+  PUMP_AHEAD_BYTES,
+  RESOLVE_STACK_BYTES,
+} from "@alchemy.run/git/RepoObject";
+import { coalesceRanges, makeSignal, ReadWindow } from "@alchemy.run/git/Store/IngestFlow";
 import { EntryIndex, LocWire, OidMap } from "@alchemy.run/git/Store/IngestIndex";
 import { makeObjectStore } from "@alchemy.run/git/Store/ObjectStore";
 import { sliceRandomAccess } from "@alchemy.run/git/Store/PackSource";
@@ -347,7 +353,6 @@ describe("spill by the hasher (DESIGN §22.10)", { tags: ["unit", "local"] }, ()
               return inline.hashPart(payload, opts);
             },
             hashBoundsPart: inline.hashBoundsPart,
-            resolveDeltas: inline.resolveDeltas,
           };
           return yield* run(
             {
@@ -474,23 +479,6 @@ describe("IngestFlow", { tags: ["unit", "local"] }, () => {
     expect(coalesceRanges([at(0, 300), at(305, 300)], { gapBytes: 10, maxBytes: 500 }).length).toBe(
       2,
     );
-  });
-
-  test("BaseCache evicts the oldest past its budget and keeps no oversized base", () => {
-    const bytes = (n: number) => ({ bytes: new Uint8Array(n) });
-    const cache = new BaseCache(100);
-    cache.set(1, bytes(25));
-    cache.set(2, bytes(25));
-    cache.set(3, bytes(25));
-    cache.set(1, bytes(25)); // set again: now the newest
-    cache.set(4, bytes(25));
-    expect(cache.bytes).toBe(100);
-    cache.set(5, bytes(10));
-    expect(cache.get(2)).toBeUndefined();
-    expect(cache.get(1)).toBeDefined();
-    expect(cache.bytes).toBe(85);
-    cache.set(6, bytes(26)); // over a quarter of the budget
-    expect(cache.get(6)).toBeUndefined();
   });
 });
 
@@ -636,5 +624,170 @@ describe("bounded-memory push ingest (DESIGN §22.16)", { tags: ["unit", "local"
     );
     expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
     expect(a.out.rows.every((r) => r.location === "pack")).toBe(true);
+  });
+});
+
+/** Random bytes, filled in pieces (`getRandomValues` takes at most 64 KiB). */
+const randomBytes = (bytes: number) => {
+  const content = new Uint8Array(bytes);
+  for (let at = 0; at < bytes; at += 65536) {
+    crypto.getRandomValues(content.subarray(at, Math.min(bytes, at + 65536)));
+  }
+  return content;
+};
+
+/** A git delta that copies all of `base` and appends `suffix`. */
+const appendDelta = (base: Uint8Array, suffix: Uint8Array): Uint8Array => {
+  const out: Array<number> = [];
+  const varint = (n: number) => {
+    do {
+      const byte = n & 0x7f;
+      n = Math.floor(n / 128);
+      out.push(n > 0 ? byte | 0x80 : byte);
+    } while (n > 0);
+  };
+  varint(base.length);
+  varint(base.length + suffix.length);
+  // One copy from offset 0: the size in three bytes (bases stay under 16 MiB).
+  out.push(0x80 | 0x10 | 0x20 | 0x40);
+  out.push(base.length & 0xff, (base.length >> 8) & 0xff, (base.length >> 16) & 0xff);
+  for (let at = 0; at < suffix.length; at += 127) {
+    const piece = suffix.subarray(at, at + 127);
+    out.push(piece.length, ...piece);
+  }
+  return Uint8Array.from(out);
+};
+
+type PackEntry =
+  | { readonly blob: Uint8Array }
+  | { readonly ofs: number; readonly suffix: Uint8Array }
+  | { readonly ref: number; readonly suffix: Uint8Array };
+
+/**
+ * A pack of blobs and deltas: `ofs` names an earlier entry as an OFS base,
+ * `ref` names any entry by oid as a REF base. Returns the pack and every
+ * blob's oid, sorted.
+ */
+const deltaPack = (entries: ReadonlyArray<PackEntry>) =>
+  Effect.gen(function* () {
+    // A REF base may come later in the pack: contents resolve by dependency.
+    const contents: Array<Uint8Array | undefined> = [];
+    const contentOf = (k: number): Uint8Array => {
+      const e = entries[k]!;
+      return (contents[k] ??=
+        "blob" in e ? e.blob : concat([contentOf("ofs" in e ? e.ofs : e.ref), e.suffix]));
+    };
+    entries.forEach((_, k) => contentOf(k));
+    const oids: Array<string> = [];
+    for (const content of contents) oids.push(yield* hashObject(3, content!));
+    const pieces: Array<Uint8Array> = [packHeader(entries.length)];
+    const offsets: Array<number> = [];
+    let cursor = 12;
+    for (const e of entries) {
+      offsets.push(cursor);
+      let piece: Uint8Array;
+      if ("blob" in e) {
+        piece = concat([encodeTypeSize(3, e.blob.length), yield* Zlib.deflate(e.blob)]);
+      } else {
+        const base = contents["ofs" in e ? e.ofs : e.ref]!;
+        const delta = appendDelta(base, e.suffix);
+        let baseRef: Uint8Array;
+        if ("ofs" in e) {
+          // git's offset encoding: big-endian 7-bit groups, each but the last minus one.
+          let n = cursor - offsets[e.ofs]!;
+          const bytes = [n & 0x7f];
+          while ((n = Math.floor(n / 128)) > 0) {
+            n -= 1;
+            bytes.unshift(0x80 | (n & 0x7f));
+          }
+          baseRef = Uint8Array.from(bytes);
+        } else {
+          baseRef = hexToBytes(oids[e.ref]!);
+        }
+        piece = concat([
+          encodeTypeSize("ofs" in e ? 6 : 7, delta.length),
+          baseRef,
+          yield* Zlib.deflate(delta),
+        ]);
+      }
+      pieces.push(piece);
+      cursor += piece.length;
+    }
+    const body = concat(pieces);
+    const sha = makeSha1();
+    sha.update(body);
+    return { pack: concat([body, sha.digest()]), oids: [...oids].sort() };
+  });
+
+describe("depth-first delta resolution (DESIGN §22.20)", { tags: ["unit", "local"] }, () => {
+  test("a chain whose contents outgrow the stack drops the bottom frames and re-derives them for later children", async () => {
+    // Every content is about a third of RESOLVE_STACK_BYTES, so a chain of
+    // four holds more than the stack allows. B0 → D1 → D2 → D3 → D4 is walked
+    // first; D2 and D1 have later children (F3, F2) and B0 a second one (E1),
+    // reached after their contents were dropped.
+    const big = randomBytes(Math.ceil(RESOLVE_STACK_BYTES / 3) + 1);
+    const suffix = (s: string) => new TextEncoder().encode(s);
+    const { a } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const { pack, oids } = yield* deltaPack([
+            { blob: big }, // 0 B0
+            { ofs: 0, suffix: suffix("d1") }, // 1 D1
+            { ofs: 1, suffix: suffix("d2") }, // 2 D2
+            { ofs: 2, suffix: suffix("d3") }, // 3 D3
+            { ofs: 3, suffix: suffix("d4") }, // 4 D4
+            { ofs: 2, suffix: suffix("f3") }, // 5 F3
+            { ofs: 1, suffix: suffix("f2") }, // 6 F2
+            { ofs: 0, suffix: suffix("e1") }, // 7 E1
+          ]);
+          return { out: yield* ingestSpilled(pack, { partBytes: 65536 }), expected: oids };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBe(7);
+  });
+
+  test("a base with more children than one batch reads leaves the rest to be read as the walk reaches them", async () => {
+    // One base, and incompressible appends against it: more cross-chunk
+    // delta bytes than DELTA_RETAIN_BYTES keeps plus what one batch reads.
+    const count = Math.ceil((3 * DELTA_RETAIN_BYTES) / (96 * 1024));
+    const { a, blobs } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const entries: Array<PackEntry> = [{ blob: randomBytes(1024) }];
+          for (let k = 0; k < count; k++) entries.push({ ofs: 0, suffix: randomBytes(96 * 1024) });
+          const { pack, oids } = yield* deltaPack(entries);
+          return { out: yield* ingestSpilled(pack, { partBytes: 65536 }), expected: oids };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBe(count);
+    expect(a.out.result.phases?.retainedDeltaBytes).toBe(DELTA_RETAIN_BYTES);
+    // The batch stops at its budget: the remaining deltas are read from the
+    // wire pack after resolution has already written a resolved pack.
+    const firstResolved = blobs.ops.findIndex((op) => /^put R\/incoming\/X-r\d+\.pack$/.test(op));
+    expect(firstResolved).toBeGreaterThan(-1);
+    expect(blobs.ops.slice(firstResolved).some((op) => op === "get R/incoming/X.pack")).toBe(true);
+  });
+
+  test("a REF delta on a cross-chunk delta waits for its base's oid, and its own children follow it", async () => {
+    const suffix = (s: string) => new TextEncoder().encode(s);
+    const { a } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const { pack, oids } = yield* deltaPack([
+            { blob: randomBytes(200 * 1024) }, // 0 B0
+            { ref: 3, suffix: suffix("r") }, // 1 R: REF on D2, which is resolved later
+            { ofs: 1, suffix: suffix("s") }, // 2 S: OFS on R
+            { ofs: 0, suffix: suffix("d2") }, // 3 D2
+          ]);
+          return { out: yield* ingestSpilled(pack, { partBytes: 65536 }), expected: oids };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBe(3);
   });
 });

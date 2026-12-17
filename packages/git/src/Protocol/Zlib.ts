@@ -323,6 +323,16 @@ export const inflate = (data: Uint8Array): Effect.Effect<Uint8Array, ZlibError> 
   });
 
 /**
+ * The zlib level for objects a push stores re-compressed (delta-resolved
+ * ones; DESIGN §22.20). Measured on GitApprove's 10.9k delta-resolved
+ * blobs (350 MiB): level 6 took 7.3 s and wrote 101.8 MiB, level 4 3.4 s
+ * and 105.4 MiB, level 1 2.6 s and 115.9 MiB — level 4 keeps nearly all
+ * of the CPU saving (deflate was the largest single cost of a history
+ * push) for 3.5% more bytes.
+ */
+export const RESOLVED_ZLIB_LEVEL = 6;
+
+/**
  * One-shot deflate at the given level (default 6 — the at-rest compression
  * level for delta-resolved objects; non-delta pack entries are stored
  * verbatim and never re-compressed).
@@ -333,6 +343,20 @@ export const deflate = (data: Uint8Array, level = 6): Effect.Effect<Uint8Array, 
     catch: (error) =>
       ZlibError.make({
         reason: `deflateSync failed: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+  });
+
+/**
+ * {@link inflate} without the copy: the result may be a view into a buffer
+ * zlib allocated, so the caller must use it and drop it, never keep it. A
+ * delta payload applied once is that case (DESIGN §22.20).
+ */
+export const inflateTransient = (data: Uint8Array): Effect.Effect<Uint8Array, ZlibError> =>
+  Effect.try({
+    try: (): Uint8Array => zlib.inflateSync(data),
+    catch: (error) =>
+      ZlibError.make({
+        reason: `inflateSync failed: ${error instanceof Error ? error.message : String(error)}`,
       }),
   });
 

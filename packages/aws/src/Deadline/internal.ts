@@ -2,20 +2,10 @@ import * as logs from "@distilled.cloud/aws/cloudwatch-logs";
 import * as deadline from "@distilled.cloud/aws/deadline";
 import { diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import { partitionOf } from "../Partition.ts";
-
-/**
- * Unwrap distilled `SensitiveString` values (`string | Redacted<string>`)
- * to a plain string for drift comparison.
- */
-export const asPlain = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * Build a Deadline Cloud ARN factory bound to the ambient account/region.

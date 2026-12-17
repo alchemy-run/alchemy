@@ -351,12 +351,8 @@ const backoff = Schedule.min([
 export const isLiveCluster = (cluster: ManagedCluster | undefined): cluster is ManagedCluster =>
   cluster !== undefined && (cluster.id ?? "").length > 0 && cluster.status !== "deleted";
 
-export const unwrapSensitive = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined => {
-  if (value === undefined) return undefined;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
-};
+export const unwrapSensitive = (value: Redacted.Redacted<string> | undefined): string | undefined =>
+  value === undefined ? undefined : Redacted.value(value);
 
 type AttrFallback = {
   name?: string;
@@ -524,7 +520,7 @@ const putSecret = (appName: string, name: string, value: string) =>
     .createSecret({
       app_name: appName,
       secret_name: name,
-      value,
+      value: Redacted.make(value),
     })
     .pipe(
       Effect.map(secretVersion),
@@ -532,7 +528,7 @@ const putSecret = (appName: string, name: string, value: string) =>
         machines
           .updateSecrets({
             app_name: appName,
-            values: { [name]: value },
+            values: { [name]: Redacted.make(value) },
           })
           .pipe(Effect.map(secretVersion)),
       ),

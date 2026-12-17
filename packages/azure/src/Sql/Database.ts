@@ -253,7 +253,7 @@ export interface DatabaseProps {
    */
   migrationsUser?: string;
   /** Password of `migrationsUser`. */
-  migrationsPassword?: string | Redacted.Redacted<string>;
+  migrationsPassword?: Redacted.Redacted<string>;
 }
 
 export interface Database extends Resource<
@@ -679,7 +679,7 @@ const deployerToken = Effect.fn(function* (server: string) {
 const withDatabaseExecutor = Effect.fn(function* <A, E, R>(
   where: { subscriptionId: string; resourceGroup: string; server: string; name: string },
   user: string | undefined,
-  password: string | Redacted.Redacted<string> | undefined,
+  password: Redacted.Redacted<string> | undefined,
   use: Parameters<typeof withTsqlExecutor<A, E, R>>[1],
 ) {
   const server = yield* getServer(where.subscriptionId, where.resourceGroup, where.server).pipe(
@@ -699,12 +699,7 @@ const withDatabaseExecutor = Effect.fn(function* <A, E, R>(
           type: "default" as const,
           options: {
             userName: user,
-            password:
-              password === undefined
-                ? ""
-                : Redacted.isRedacted(password)
-                  ? Redacted.value(password)
-                  : password,
+            password: password === undefined ? "" : Redacted.value(password),
           },
         }
       : {

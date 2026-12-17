@@ -12,10 +12,7 @@ import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, isParentOwned, sameName } from "./Common.ts";
 
 /** Grant parameters; values such as `clientSecret` may be redacted. */
-export type AuthorizationProviderGrantParameters = Record<
-  string,
-  string | Redacted.Redacted<string>
->;
+export type AuthorizationProviderGrantParameters = Record<string, Redacted.Redacted<string>>;
 
 export interface AuthorizationProviderGrantTypes {
   /**
@@ -185,6 +182,11 @@ const revealParameters = (
         ]),
       );
 
+const redactParameters = (
+  parameters: AuthorizationProviderGrantParameters | undefined,
+): Record<string, Redacted.Redacted<string>> | undefined =>
+  parameters === undefined ? undefined : parameters;
+
 const revealGrantTypes = (grantTypes: AuthorizationProviderGrantTypes) => ({
   authorizationCode: revealParameters(grantTypes.authorizationCode),
   clientCredentials: revealParameters(grantTypes.clientCredentials),
@@ -297,7 +299,12 @@ export const AuthorizationProviderProvider = () =>
               properties: {
                 displayName,
                 identityProvider: news.identityProvider,
-                oauth2: { grantTypes },
+                oauth2: {
+                  grantTypes: {
+                    authorizationCode: grantTypes.authorizationCode,
+                    clientCredentials: redactParameters(news.grantTypes.clientCredentials),
+                  },
+                },
               },
             });
       return toAttrs(resourceGroup, serviceName, name, current);

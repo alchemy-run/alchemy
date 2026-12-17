@@ -14,7 +14,6 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { withManagedEnvironment } from "../gates.ts";
-import { reveal } from "../secret.ts";
 import {
   APP_LOCATION,
   AppAudit,
@@ -118,7 +117,9 @@ test.provider(
       expect(observed.tags?.env).toEqual("test");
       expect(observed.tags?.["alchemy::id"]).toEqual("Api");
       const secrets = yield* listSecrets(group.resourceGroupName, api.containerAppName);
-      expect(reveal(secrets.value.find((s) => s.name === "api-key")?.value)).toEqual("one");
+      expect(secrets.value.find((s) => s.name === "api-key")?.value?.pipe(Redacted.value)).toEqual(
+        "one",
+      );
 
       // The quickstart image answers on the public ingress.
       const client = yield* HttpClient.HttpClient;
@@ -142,7 +143,9 @@ test.provider(
       ).toEqual("goodbye");
       expect(reobserved.tags?.env).toEqual("prod");
       const resecrets = yield* listSecrets(group.resourceGroupName, api.containerAppName);
-      expect(reveal(resecrets.value.find((s) => s.name === "api-key")?.value)).toEqual("two");
+      expect(
+        resecrets.value.find((s) => s.name === "api-key")?.value?.pipe(Redacted.value),
+      ).toEqual("two");
 
       // Replacement: a new name creates a new app; the environment stays.
       const replaced = yield* stack.deploy(
@@ -326,7 +329,10 @@ describe.sequential(
           ).toEqual([[loginServer, "alchemy-registry"]]);
           const secrets = yield* listSecrets(out.resourceGroup, out.name);
           expect(
-            JSON.parse(reveal(secrets.value.find((s) => s.name === "env-secret")?.value) ?? "{}"),
+            JSON.parse(
+              secrets.value.find((s) => s.name === "env-secret")?.value?.pipe(Redacted.value) ??
+                "{}",
+            ),
           ).toEqual({ _tag: "Redacted", value: "s3cret" });
 
           // The image is the base plus one program layer, tagged with the code hash.

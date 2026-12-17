@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -42,7 +43,7 @@ export default GeoTestFunction.make(
 
         if (request.method === "GET" && pathname === "/search-text") {
           const result = yield* searchText({
-            QueryText: "Space Needle, Seattle, WA",
+            QueryText: Redacted.make("Space Needle, Seattle, WA"),
             MaxResults: 5,
             // SearchText requires exactly one of BiasPosition,
             // Filter.BoundingBox, or Filter.Circle. [longitude, latitude]
@@ -57,7 +58,7 @@ export default GeoTestFunction.make(
 
         if (request.method === "GET" && pathname === "/geocode") {
           const result = yield* geocode({
-            QueryText: "1600 Pennsylvania Ave NW, Washington, DC",
+            QueryText: Redacted.make("1600 Pennsylvania Ave NW, Washington, DC"),
             MaxResults: 1,
           });
           const items = result.ResultItems ?? [];
@@ -97,7 +98,7 @@ export default GeoTestFunction.make(
 
         if (request.method === "GET" && pathname === "/autocomplete") {
           const result = yield* autocomplete({
-            QueryText: "1600 Pennsylvania",
+            QueryText: Redacted.make("1600 Pennsylvania"),
             MaxResults: 5,
           });
           const items = result.ResultItems ?? [];
@@ -126,9 +127,9 @@ export default GeoTestFunction.make(
         if (request.method === "GET" && pathname === "/get-tile") {
           const result = yield* getTile({
             Tileset: "vector.basemap",
-            Z: "0",
-            X: "0",
-            Y: "0",
+            Z: Redacted.make("0"),
+            X: Redacted.make("0"),
+            Y: Redacted.make("0"),
           });
           return yield* HttpServerResponse.json({
             byteLength: result.Blob?.byteLength ?? 0,
@@ -142,7 +143,7 @@ export default GeoTestFunction.make(
             // FileName must match ^map(@2x)?$ (it is the {FileName} path label).
             FileName: "map",
             // "longitude,latitude" — the Space Needle, Seattle.
-            Center: "-122.3493,47.6205",
+            Center: Redacted.make("-122.3493,47.6205"),
             Zoom: 12,
             Width: 400,
             Height: 300,

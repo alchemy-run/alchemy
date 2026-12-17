@@ -2042,7 +2042,9 @@ waits for the next round. The receiver only assembles bytes it already
 holds. Every layer implements it (the loaded worker and the self route
 answer `mode=deltas`; the Lambda keeps it inline until its payload budget
 is worth spending). 515 deltas: 0.26–0.37 s of round trips instead of
-receiver CPU.
+receiver CPU. (Superseded by §22.20: the depth-first resolution runs on
+the receiver and reads no batch back, so `resolveDeltas` and `mode=deltas`
+were removed.)
 
 **The resolved pack.** While a body spills, delta-resolved blobs are held
 back from staging; after the rounds their zlib is written as one object,
@@ -2131,7 +2133,7 @@ What a spilled push now holds, and the bound:
 | per-entry facts | `EntryIndex` / `OidMap` typed arrays (~70 B an entry); no content |
 | one scan call | 1 MiB chunks (`HasherInline`), `RESOLVE_BUDGET_BYTES` of in-chunk resolutions, `SCAN_CACHE_BYTES` of bases |
 | resolved blobs and delta-resolved trees/commits | written every `RESOLVED_FLUSH_BYTES` (4 MiB): blobs to resolved packs (rows point in), the rest to scratch objects (`incoming/{pushId}.s{n}.pack`) deleted when ingest ends, or by GC's reconcile after a crash |
-| delta rounds | after the spill completes: deltas and bases by coalesced ranged reads (`RANGE_READ_BYTES` 1 MiB), `DELTA_SEGMENT_BYTES` per segment, `BASE_CACHE_BYTES` (4 MiB) of bases |
+| cross-chunk deltas | after the spill completes, depth-first (§22.20): `DELTA_RETAIN_BYTES` (4 MiB) of deltas kept from the scan, bases and the rest by coalesced ranged reads (`RANGE_READ_BYTES` 1 MiB) `RESOLVE_BATCH_BYTES` a batch, `RESOLVE_STACK_BYTES` (6 MiB) of contents along the current chain |
 | a non-delta blob over `STREAM_ENTRY_BYTES` | inflated and hashed as it streams (`makeStreamInflater`), never whole |
 | staging | `STAGE_BATCH_BYTES` (4 MiB) batches, one RPC in flight per push |
 
@@ -2216,6 +2218,74 @@ Same load, same repository shape, 30 minutes:
 | fetch p50 / p95 | 0.31 / 0.68 s | 0.18 / 0.33 s |
 | independent serial probe p50 / p95 | 0.88 / 1.91 s, 4/600 failed | 0.17 / 0.50 s, 0/600 failed |
 | lost or reordered | 10 (ambiguous failures) | 0 |
+
+### §22.20 Depth-first delta resolution
+
+Measured on GitApprove's history (42 MiB, 26k objects, 11 refs), most of
+a large push was the delta rounds after the spill, not the receive or the
+scan: upload and scan 8.0 s, rounds 48.0 s of a 58.4 s push (Worker CPU
+17.3 s). The 12,421 deltas whose base lay in another scan chunk were
+resolved one depth level per round: each round wrote what it resolved to
+R2 (43 resolved packs, 107 MB, plus 11 MB of scratch trees) and read it
+back by range as the next level's bases (2,003 ranged reads), so the time
+was R2 round trips, not CPU (the same ingest with instant storage took
+7.5 s locally).
+
+The rounds are replaced by git's index-pack order. After the spill, the
+unresolved deltas form a forest: OFS bases and identified REF bases are
+linked as children up front; a REF base that is itself an unresolved
+delta is matched when its oid appears; one in no entry is a thin base,
+read from the live store after the pack's own bases. Each base with
+children (an entry of the wire pack, or an object the scan resolved and
+wrote) is read once, in storage order, by coalesced ranged reads a batch
+ahead of the resolution (`RESOLVE_BATCH_BYTES`); its children are applied
+while its content is in hand, and each child's content stays on a stack
+for its own children. Nothing resolved here is read back as a base.
+
+| bound | |
+| --- | --- |
+| deltas kept from the scan | `DELTA_RETAIN_BYTES` (4 MiB, in 1 MiB slabs); the rest are read with the batch that needs them, or, past it, with the deltas the walk reaches next (`RESOLVE_BATCH_BYTES` per read set) |
+| contents on the stack | `RESOLVE_STACK_BYTES` (6 MiB); a base is released as soon as its last child is computed, so a chain holds one content at a time; past the bound the frames needed last drop theirs and are re-derived from the nearest frame that kept one (or the base, re-inflated) |
+| a leaf blob's result | written into one reused buffer up to `RESOLVE_REUSE_BYTES` (it is only hashed and compressed) |
+| results waiting for staging | `RESOLVE_OUT_BYTES` (1 MiB) or 256 objects |
+| chain depth | `MAX_RESOLVE_DEPTH` (4095, git's own `pack.depth` maximum) |
+
+Thin pushes resolve the same way (their live bases arrive last), and an
+unspilled push reads its bases and deltas from memory.
+
+Resolved objects are still compressed for storage. Lower zlib levels were
+measured on Cloudflare and rejected: on workerd, level 1 saved about 2 s
+of a 13 s push for 46% more bytes (155.7 MB of resolved packs against
+106.8 MB), and levels 3 and 4 cost more CPU than level 6 (scan 11–12 s
+against 5.6–7.3 s). `RESOLVED_ZLIB_LEVEL` stays 6.
+
+R2 answered bursts of ingest writes with occasional `(10043)` internal
+errors, each of which failed a whole push; byte-array puts and part
+uploads now retry up to `R2_WRITE_ATTEMPTS` (4) times with exponential
+backoff from 200 ms.
+
+Measured on a throwaway deployment of the spike host (Workers Paid,
+plain `git push` from a laptop in Boston, the same day for both builds;
+client wall / Worker CPU; `git fsck --strict` clean and refs identical on
+a mirror clone of every completed push):
+
+| push | before | after |
+| --- | --- | --- |
+| GitApprove history (42 MiB, 26k objects) | 50.2–58.4 s / 16.7–19.8 s | 21.9–29.2 s / 13.1–15.0 s (rounds 38.8–48.0 s → 10.3–10.9 s, 2,003 → 245 ranged reads) |
+| vitest, 550 refs (76 MiB, 105k) | 124.4 s / 58.2 s | 66.0–99.3 s / 36–77 s (upload alone 13–41 s) |
+| tailwindcss `main` (90 MiB, 55k) | 146.4 s / 74.9 s | 69.8–71.8 s / 47–51 s |
+| vite `main` (71 MiB, 115k) | `exceededMemory` at ~35 s | `exceededMemory` at ~35 s |
+
+Pushes of 70–90 MiB are at the edge of the Worker's 128 MB on both
+builds: on that day vite failed with `exceededMemory` on every attempt
+with either build (it had passed once, in 104 s, the day before), and
+tailwindcss and vitest each failed on some attempts with this build before
+its buffers were trimmed to the bounds above (one of those overlapped
+another repository's bundle cut, which can run in the same isolate
+through the self binding). Local profiles of the two builds peak
+at the same live memory; what workerd holds beyond them was not found.
+Bounding push memory with real headroom at that size is the open item;
+GitApprove's history and smaller pushes are far from it.
 
 ### §22.22 Garbage collection of unreachable objects
 

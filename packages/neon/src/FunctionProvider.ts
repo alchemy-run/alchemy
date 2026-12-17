@@ -10,6 +10,7 @@ import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { resolveBranchScope, type ResolvedBranchScope } from "./BranchScope.ts";
@@ -284,7 +285,7 @@ export const FunctionProviderLive = () =>
           slug,
           runtime: "nodejs24",
           zip,
-          environment: JSON.stringify(environment),
+          environment: Redacted.make(JSON.stringify(environment)),
         });
         current = yield* waitForFunctionDeployment(scope, slug, deployment.deployment.id);
       }

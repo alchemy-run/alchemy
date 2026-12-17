@@ -6,7 +6,7 @@ import type * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { reveal, sameId, secretChanged } from "./common.ts";
+import { sameId, secretChanged } from "./common.ts";
 import { networkProvider, subsetDiffers } from "./generic.ts";
 import { routingConfigurationInput, type HubRoutingConfiguration } from "./virtualHubShared.ts";
 
@@ -20,7 +20,7 @@ export interface VpnLinkConnectionSpec {
    * IPsec pre-shared key. Azure never returns it, so a change is detected
    * against the previous deploy's value. If omitted, Azure generates one.
    */
-  sharedKey?: string | Redacted.Redacted<string>;
+  sharedKey?: Redacted.Redacted<string>;
   /**
    * IKE protocol version.
    * @default "IKEv2"
@@ -146,7 +146,7 @@ export const VpnConnectionProvider = () =>
             name: link.name,
             properties: {
               vpnSiteLink: { id: link.vpnSiteLinkId },
-              sharedKey: reveal(link.sharedKey),
+              sharedKey: link.sharedKey,
               vpnConnectionProtocolType: link.protocol ?? "IKEv2",
               connectionBandwidth: link.bandwidthMbps,
               enableBgp: link.enableBgp ?? false,
