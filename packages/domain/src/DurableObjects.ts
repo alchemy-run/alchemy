@@ -420,7 +420,7 @@ export interface PlatformOptions {
    * backfill delivery while waiting for its coordinator. Other hosts can
    * accept the delivery during the call and need no timeout.
    */
-  readonly statusTimeout?: Duration.Input;
+  readonly serializedCalls?: Backfill.Network["serializedCalls"];
 }
 
 type AgedKind = keyof Retention;
@@ -2475,7 +2475,7 @@ const aggregateObject = Effect.fn(function* (
         primary.txOutcome(intent.primary.id, intent.txId),
       );
       const outcome = yield* (
-        net.statusTimeout === undefined ? query : query.pipe(Effect.timeout(net.statusTimeout))
+        net.serializedCalls ? query.pipe(Effect.timeout(net.serializedCalls.statusTimeout)) : query
       ).pipe(Effect.catchCause(() => Effect.succeed("Pending" as const)));
       if (outcome === "Pending") return false;
       if (outcome === "Aborted") {
@@ -3421,9 +3421,10 @@ const projectionObject = Effect.fn(function* (
   });
   const size = kit.options.batch?.size ?? 1;
   const waitMillis = kit.options.batch?.waitMillis ?? 0;
-  // A pass takes up to this many inputs at once: the handler still gets them
-  // `size` at a time, while what a pass records is written once.
-  const take = Math.max(size, CALL_ROWS);
+  // A serialized call holds the source's turn too. Check the pass deadline
+  // between handler batches so a slow projection can't stall reads of its
+  // source for the entire backlog. Other hosts can checkpoint many at once.
+  const take = net.serializedCalls ? size : Math.max(size, CALL_ROWS);
   const lease = yield* drainLease(state, "drain-lease");
   const acquire = lease.acquire;
   // Re-run the drain later: when a short batch has waited long enough, or after a failure.
@@ -4261,7 +4262,7 @@ export const makePlatform = <R>(
         /** Runs this isolate has seen complete: a key asks once per isolate, not on every first delivery. */
         const complete = new Set<string>();
         const net: Backfill.Network = {
-          statusTimeout: options.statusTimeout,
+          serializedCalls: options.serializedCalls,
           node: {
             register: (path, ref) => unwrapDefects(nodeStub(path).register(path, ref)),
             child: (path, child) => unwrapDefects(nodeStub(path).child(path, child)),

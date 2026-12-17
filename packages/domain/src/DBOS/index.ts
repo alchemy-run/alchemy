@@ -57,7 +57,7 @@ export const layerDurableObjects = (
         makePlatform(host, {
           retention: options.retention ?? {},
           pollWebSockets: true,
-          statusTimeout: options.statusTimeout ?? "2 seconds",
+          serializedCalls: { statusTimeout: options.statusTimeout ?? "2 seconds" },
         }),
         layerDurableObjectEngine(),
       ).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));

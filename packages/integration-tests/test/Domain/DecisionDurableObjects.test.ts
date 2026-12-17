@@ -360,7 +360,7 @@ for (const inputGate of [false, true]) {
           expect(yield* accounts.get(b)).toEqual({ balance: 31 });
         }).pipe(
           Effect.scoped,
-          Effect.provide(onSimHost(intercept, { statusTimeout: "2 seconds" })),
+          Effect.provide(onSimHost(intercept, { serializedCalls: { statusTimeout: "2 seconds" } })),
         );
       },
       { timeout: 60_000 },

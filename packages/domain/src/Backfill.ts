@@ -341,8 +341,11 @@ export const pollProgress = (
 
 /** How the roles reach each other. */
 export interface Network {
-  /** How long to wait when asking a coordinator that may itself be waiting on the caller. */
-  readonly statusTimeout?: Duration.Input;
+  /** A caller on these hosts holds its object's turn until the entire call returns. */
+  readonly serializedCalls?: {
+    /** How long to wait for a coordinator that may itself be waiting on the caller. */
+    readonly statusTimeout: Duration.Input;
+  };
   readonly node: NodeRpc;
   readonly source: SourceRpc;
   readonly consumer: ConsumerRpc;
@@ -524,7 +527,7 @@ const bounded = <A, E>(call: Effect.Effect<A, E>) => call.pipe(Effect.timeout("2
 // scanner or key asking about its phase. Let that delivery through before
 // the run's own call times out.
 const askRun = <A>(net: Network, call: Effect.Effect<A>) =>
-  net.statusTimeout === undefined ? call : call.pipe(Effect.timeout(net.statusTimeout));
+  net.serializedCalls ? call.pipe(Effect.timeout(net.serializedCalls.statusTimeout)) : call;
 
 /** Where `ref`'s live routing to `target` stopped; 0 (read it all) if it can't say (older code). */
 const cursorOf = (net: Network, ref: SourceRef, target: string) =>
@@ -833,7 +836,7 @@ export const makeScanner = (
     Effect.gen(function* () {
       if (state.readied) return true;
       // The run only calls scan in its discovery pass. Don't call back into it.
-      if (!state.kicked || (caller === "run" && net.statusTimeout !== undefined)) return false;
+      if (!state.kicked || (caller === "run" && net.serializedCalls)) return false;
       const phase = yield* askRun(net, net.run.phase(target)).pipe(Effect.orDie);
       if (phase !== "ready" && phase !== "complete") return false;
       yield* storage.exclusive(
