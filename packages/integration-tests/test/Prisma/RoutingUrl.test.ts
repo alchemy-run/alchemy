@@ -34,7 +34,7 @@ import {
   forgetState,
   pollUntilActive,
   switchboardOf,
-  waitForAuthoritativeCnames,
+  waitForAuthoritativeRecords,
 } from "./fixtures/Live.ts";
 
 const refusalOf = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -481,7 +481,7 @@ liveDns.test.provider.skipIf(process.env.ALCHEMY_RUN_LIVE_PRISMA_TESTS !== "true
 
       const { site, url } = yield* stack.deploy(urlStack(first));
       // The CNAME is published in the same deploy, possibly after Prisma first looked.
-      yield* waitForAuthoritativeCnames(ZONE, [
+      yield* waitForAuthoritativeRecords(ZONE, [
         { name: first, value: switchboardOf(site.compute!.appEndpointDomain) },
       ]);
       expect((yield* checkOnceThenPollUntilActive(url.routingUrlId)).status).toBe("active");

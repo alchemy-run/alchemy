@@ -33,11 +33,12 @@ import { DomainOwnershipRecord } from "../../../../prisma/src/internal/DomainOwn
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import {
   checkOnceThenPollUntilActive,
+  pollUntilActive,
   expectGone,
   expectProjectGone,
   failureOf,
   switchboardOf,
-  waitForAuthoritativeCnames,
+  waitForAuthoritativeRecords,
 } from "../fixtures/Live.ts";
 
 const MARKER = "StaticSite fixture v1";
@@ -201,7 +202,8 @@ test.provider.skipIf(process.env.ALCHEMY_RUN_LIVE_PRISMA_TESTS !== "true")(
       ]);
       expect(all.every((record) => record.proxied !== true)).toBe(true);
 
-      expect(domain.status).toBe("active");
+      // The deploy publishes the records and returns; Prisma then issues the certificate.
+      expect((yield* pollUntilActive(domain.routingUrlId)).status).toBe("active");
       expect(site.domainOwnership!.domain).toBe(HOSTNAME);
 
       const client = yield* HttpClient.HttpClient;
@@ -296,10 +298,8 @@ test.provider.skipIf(process.env.ALCHEMY_RUN_LIVE_PRISMA_TESTS !== "true")(
       expect(app.data.branchId).toBe(pending.branch.branchId);
 
       yield* stack.deploy(siteStack(domain.records));
-      yield* waitForAuthoritativeCnames(
-        ZONE,
-        domain.records.filter((record) => record.type === "CNAME"),
-      );
+      // Prisma verifies the TXT only when asked, so both records must be visible first.
+      yield* waitForAuthoritativeRecords(ZONE, domain.records);
       expect((yield* checkOnceThenPollUntilActive(domain.routingUrlId)).status).toBe("active");
 
       yield* stack.destroy();

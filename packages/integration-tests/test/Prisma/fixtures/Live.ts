@@ -117,17 +117,18 @@ export const checkOnceThenPollUntilActive = (id: string) =>
     Effect.andThen(pollUntilActive(id)),
   );
 
-class CnameNotPublished extends Data.TaggedError("CnameNotPublished")<{
+class RecordNotPublished extends Data.TaggedError("RecordNotPublished")<{
   readonly server: string;
+  readonly type: "CNAME" | "TXT";
   readonly name: string;
 }> {}
 
 const trimDot = (value: string) => value.replace(/\.$/, "").toLowerCase();
 
-/** Wait until every authoritative nameserver of `zone` answers each CNAME. */
-export const waitForAuthoritativeCnames = (
+/** Wait until every authoritative nameserver of `zone` answers each CNAME or TXT record. */
+export const waitForAuthoritativeRecords = (
   zone: string,
-  records: ReadonlyArray<{ name: string; value: string }>,
+  records: ReadonlyArray<{ type?: string; name: string; value: string }>,
 ) =>
   Effect.gen(function* () {
     const nameServers = yield* Effect.tryPromise(() => resolveNs(zone)).pipe(Effect.orDie);
@@ -137,16 +138,20 @@ export const waitForAuthoritativeCnames = (
     yield* Effect.forEach(servers, (server) =>
       Effect.forEach(records, (record) =>
         Effect.gen(function* () {
+          const type = record.type === "TXT" ? "TXT" : "CNAME";
           const resolver = yield* Effect.sync(() => {
             const r = new Resolver();
             r.setServers([server]);
             return r;
           });
-          const answers = yield* Effect.tryPromise(() => resolver.resolveCname(record.name)).pipe(
-            Effect.orElseSucceed(() => [] as string[]),
-          );
-          if (!answers.some((answer) => trimDot(answer) === trimDot(record.value))) {
-            return yield* Effect.fail(new CnameNotPublished({ server, name: record.name }));
+          const answers = yield* Effect.tryPromise(() =>
+            type === "TXT"
+              ? resolver.resolveTxt(record.name).then((rows) => rows.map((row) => row.join("")))
+              : resolver.resolveCname(record.name),
+          ).pipe(Effect.orElseSucceed(() => [] as string[]));
+          const expected = type === "TXT" ? record.value : trimDot(record.value);
+          if (!answers.some((answer) => (type === "TXT" ? answer : trimDot(answer)) === expected)) {
+            return yield* Effect.fail(new RecordNotPublished({ server, type, name: record.name }));
           }
         }).pipe(Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 20 })),
       ),
