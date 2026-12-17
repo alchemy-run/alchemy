@@ -13,6 +13,7 @@ import {
   type Tags,
 } from "alchemy/Tags";
 import { toWireSeconds } from "alchemy/Util/Duration";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -512,9 +513,6 @@ const toTagRecord = (tags: ReadonlyArray<{ Key: string; Value?: string }> | unde
       .map((tag) => [tag.Key, tag.Value]),
   );
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const toAttrs = ({
   description,
   tags,
@@ -908,7 +906,7 @@ export const DeliveryStreamProvider = () =>
           const desiredHttp = news.httpEndpoint
             ? {
                 EndpointConfiguration: {
-                  Url: news.httpEndpoint.url,
+                  Url: Redacted.make(news.httpEndpoint.url),
                   Name: news.httpEndpoint.name,
                 },
                 SecretsManagerConfiguration: news.httpEndpoint.secretArn
@@ -991,7 +989,7 @@ export const DeliveryStreamProvider = () =>
             const httpDelta =
               desiredHttp !== undefined &&
               (http === undefined ||
-                reveal(http.EndpointConfiguration?.Url) !== desiredHttp.EndpointConfiguration.Url ||
+                reveal(http.EndpointConfiguration?.Url) !== news.httpEndpoint?.url ||
                 (http.EndpointConfiguration?.Name ?? undefined) !==
                   desiredHttp.EndpointConfiguration.Name ||
                 (http.SecretsManagerConfiguration?.SecretARN ?? undefined) !==
