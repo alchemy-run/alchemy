@@ -520,7 +520,7 @@ export const layerObjectHost = <PoolReq>(
         // it commits, with no message through the cluster. A persisted wake
         // stands behind it for the runner dying first, sent at most once per
         // `WAKE_BACKSTOP_MILLIS` of an instance's work.
-        let timer: { readonly at: number; fiber?: Fiber.Fiber<void> } | undefined;
+        let timer: { readonly at: number; fiber?: Fiber.Fiber<void>; fired?: true } | undefined;
         /** When each wake that was persisted and not yet delivered is due. */
         const persisted: Array<number> = [];
         const backstop = (due: number) =>
@@ -554,6 +554,25 @@ export const layerObjectHost = <PoolReq>(
           );
         /** Run the due jobs, as an event of its own. */
         const fire: Effect.Effect<void> = Effect.suspend(() => gate.call(callbacks.fire));
+        const runFire: Effect.Effect<void> = fire.pipe(
+          // The wake behind it runs what this run left.
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : isFenced(cause)
+                ? // Another runner's instance is at work on the object. It
+                  // runs the jobs, or this one does once that one is gone:
+                  // look again in a while, and not at once, so the two
+                  // don't keep refusing each other's commits.
+                  Effect.sleep(FENCED_RETRY_MILLIS).pipe(
+                    Effect.andThen(Effect.suspend(() => arm)),
+                    Effect.ignoreCause,
+                    Effect.forkIn(instanceScope),
+                    Effect.asVoid,
+                  )
+                : Effect.logWarning(`${name}/${id}: its alarm failed`, cause),
+          ),
+        );
         /** Set the timer, and the wake behind it, for the soonest job stored. */
         const arm: Effect.Effect<void> = Effect.gen(function* () {
           const at = yield* callbacks.next;
@@ -563,32 +582,26 @@ export const layerObjectHost = <PoolReq>(
           const previous = timer;
           const mine: NonNullable<typeof timer> = { at };
           timer = mine;
-          mine.fiber = yield* Effect.gen(function* () {
+          if (previous?.fiber !== undefined && !previous.fired) {
+            yield* Fiber.interrupt(previous.fiber);
+          }
+          if (timer !== mine) return;
+          const fiber = yield* Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
             if (at > now) yield* Effect.sleep(at - now);
-            if (timer === mine) timer = undefined;
-            yield* fire;
-          }).pipe(
-            // The wake behind it runs what this run left.
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.void
-                : isFenced(cause)
-                  ? // Another runner's instance is at work on the object. It
-                    // runs the jobs, or this one does once that one is gone:
-                    // look again in a while, and not at once, so the two
-                    // don't keep refusing each other's commits.
-                    Effect.sleep(FENCED_RETRY_MILLIS).pipe(
-                      Effect.andThen(Effect.suspend(() => arm)),
-                      Effect.ignoreCause,
-                      Effect.forkIn(instanceScope),
-                      Effect.asVoid,
-                    )
-                  : Effect.logWarning(`${name}/${id}: its alarm failed`, cause),
-            ),
-            Effect.forkIn(instanceScope),
-          );
-          if (previous?.fiber !== undefined) yield* Fiber.interrupt(previous.fiber);
+            yield* Effect.uninterruptibleMask((restore) =>
+              Effect.suspend(() => {
+                if (timer !== mine) return Effect.void;
+                mine.fired = true;
+                timer = undefined;
+                // Run the handler in its own scoped fiber so replacing a later timer
+                // cannot interrupt an in-flight `fire`, while instance shutdown still does.
+                return Effect.asVoid(Effect.forkIn(restore(runFire), instanceScope));
+              }),
+            );
+          }).pipe(Effect.forkIn(instanceScope));
+          if (timer === mine) mine.fiber = fiber;
+          else if (!mine.fired) yield* Fiber.interrupt(fiber);
         });
         const timerAlarm = (): Alarm => ({
           // A commit the storage refused is no failed attempt of the job.
