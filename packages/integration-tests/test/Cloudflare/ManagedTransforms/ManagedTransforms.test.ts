@@ -61,7 +61,7 @@ const normalizeBaseline = (zoneId: string) =>
       .map((id) => ({ id, enabled: false }));
     if (delta.length === 0) return;
     yield* managedTransforms
-      .patchManagedTransform({ zoneId, managedRequestHeaders: [], managedResponseHeaders: delta })
+      .updateManagedTransform({ zoneId, managedRequestHeaders: [], managedResponseHeaders: delta })
       .pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
@@ -162,7 +162,7 @@ describe.sequential(
             // Enable the transform out-of-band so the snapshot captures
             // `enabled: true` as the pre-management state.
             yield* managedTransforms
-              .patchManagedTransform({
+              .updateManagedTransform({
                 zoneId,
                 managedRequestHeaders: [],
                 managedResponseHeaders: [{ id: MANAGED_ID, enabled: true }],

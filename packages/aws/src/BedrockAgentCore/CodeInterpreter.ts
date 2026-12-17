@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -28,7 +30,7 @@ export interface CodeInterpreterProps {
    * A description of the code interpreter. Changing it triggers a
    * replacement (the API has no update operation).
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role sessions assume to access AWS resources (e.g. S3
    * buckets) from executed code. Changing it triggers a replacement.
@@ -224,7 +226,7 @@ export const CodeInterpreterProvider = () =>
           const newName = yield* createName(id, newProps);
           if (
             oldName !== newName ||
-            (oldProps.description ?? undefined) !== (newProps.description ?? undefined) ||
+            !sameValue(oldProps.description, newProps.description) ||
             (oldProps.executionRoleArn ?? undefined) !== (newProps.executionRoleArn ?? undefined) ||
             JSON.stringify(oldProps.networkConfiguration ?? { networkMode: "SANDBOX" }) !==
               JSON.stringify(newProps.networkConfiguration ?? { networkMode: "SANDBOX" })

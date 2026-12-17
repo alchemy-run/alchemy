@@ -237,7 +237,7 @@ export const ArtifactSourceProvider = () =>
           name,
           location: observed?.location ?? (yield* labLocation(subscriptionId, resourceGroup, lab)),
           tags,
-          properties: { ...properties, securityToken: token },
+          properties: { ...properties, securityToken: news.securityToken },
         });
       }
 

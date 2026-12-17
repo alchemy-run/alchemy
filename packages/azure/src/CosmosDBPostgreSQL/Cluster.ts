@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -29,7 +30,6 @@ import {
   COSMOS_POSTGRES_NAMESPACE,
   generatePassword,
   getCluster,
-  reveal,
   whileClusterBusy,
 } from "./common.ts";
 
@@ -552,7 +552,7 @@ export const ClusterProvider = () =>
       let password = news.administratorLoginPassword ?? applied;
       let passwordPending =
         news.administratorLoginPassword !== undefined &&
-        reveal(news.administratorLoginPassword) !== reveal(applied);
+        !sameValue(news.administratorLoginPassword, applied);
 
       // Observe.
       const observed = yield* get;

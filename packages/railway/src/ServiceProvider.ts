@@ -270,7 +270,7 @@ const instanceSettingsDelta = (input: {
   instance: ServiceInstanceResponse | undefined;
   sourceImage: string | undefined;
   sourceRepo: string | undefined;
-  registryCredentials: { username: string; password: string } | undefined;
+  registryCredentials: { username: string; password: Redacted.Redacted<string> } | undefined;
   props: {
     rootDirectory?: string;
     buildCommand?: string;
@@ -765,7 +765,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 

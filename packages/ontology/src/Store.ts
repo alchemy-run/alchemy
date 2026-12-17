@@ -114,11 +114,37 @@ export interface Store {
     expression: ClassExpression,
     individual: unknown,
   ) => Effect.Effect<boolean, StoreError>;
+  /**
+   * Whether an individual is of each of several classes, in one read: an
+   * answer a class, in the order given.
+   *
+   * **Example:** What an account is, in one read
+   * ```typescript
+   * const [overdrawn, frozen] = yield* store.hasEach([Overdrawn, Frozen], accountId);
+   * ```
+   */
+  readonly hasEach: (
+    expressions: ReadonlyArray<ClassExpression>,
+    individual: unknown,
+  ) => Effect.Effect<ReadonlyArray<boolean>, StoreError>;
   /** A subject's values of a property. */
   readonly values: (
     property: PropertyExpression,
     subject: unknown,
   ) => Effect.Effect<ReadonlyArray<unknown>, StoreError>;
+  /**
+   * Many subjects' values of a property, in one read: a pair for each value
+   * a subject has. A subject with no value has no pair.
+   *
+   * **Example:** The balance of every account on a page
+   * ```typescript
+   * const balances = new Map(yield* store.pairs(Balance, accountIds));
+   * ```
+   */
+  readonly pairs: (
+    property: PropertyExpression,
+    subjects: ReadonlyArray<unknown>,
+  ) => Effect.Effect<ReadonlyArray<readonly [subject: unknown, value: unknown]>, StoreError>;
   /** The subjects with a value of a property. */
   readonly subjects: (
     property: PropertyExpression,
@@ -161,7 +187,29 @@ export const oneByOne = (
  *
  * @internal
  */
-export const ofTerms = (store: Omit<Store, "apply"> & Partial<Pick<Store, "apply">>): Store => ({
+export const ofTerms = (
+  store: Omit<Store, "apply" | "hasEach" | "pairs"> &
+    Partial<Pick<Store, "apply" | "hasEach" | "pairs">>,
+): Store => ({
+  hasEach: (expressions, individual) => {
+    const terms = expressions.map((expression) => termOf(expression));
+    return store.hasEach !== undefined
+      ? store.hasEach(terms, individual)
+      : Effect.forEach(terms, (term) => store.has(term, individual));
+  },
+  pairs: (given, subjects) => {
+    const property = termOf(given);
+    return store.pairs !== undefined
+      ? store.pairs(property, subjects)
+      : Effect.map(
+          Effect.forEach(subjects, (subject) =>
+            Effect.map(store.values(property, subject), (values) =>
+              values.map((value) => [subject, value] as const),
+            ),
+          ),
+          (found) => found.flat(),
+        );
+  },
   apply: (changes) => {
     const terms = changes.map((change): Change =>
       change._tag === "Assert" || change._tag === "Retract"
@@ -218,19 +266,23 @@ export const MemoryStore = <Name extends string>(
       if (!found) map.set(key, (found = new Map()));
       return found;
     };
+    const stated = (
+      property: NamedProperty<string, any, any>,
+      subject: unknown,
+      value: unknown,
+    ) => {
+      const values = of(of(pairs, property.name), keyOf(subject));
+      if (property.characteristics.includes("Functional")) values.clear();
+      values.set(keyOf(value), [subject, value]);
+    };
+    const taken = (property: NamedProperty<string, any, any>, subject: unknown, value: unknown) => {
+      const subjects = pairs.get(property.name);
+      if (value === undefined) subjects?.delete(keyOf(subject));
+      else subjects?.get(keyOf(subject))?.delete(keyOf(value));
+    };
     return ofTerms({
-      assert: (property, subject, value) =>
-        write(() => {
-          const values = of(of(pairs, property.name), keyOf(subject));
-          if (property.characteristics.includes("Functional")) values.clear();
-          values.set(keyOf(value), [subject, value]);
-        }),
-      retract: (property, subject, value) =>
-        write(() => {
-          const subjects = pairs.get(property.name);
-          if (value === undefined) subjects?.delete(keyOf(subject));
-          else subjects?.get(keyOf(subject))?.delete(keyOf(value));
-        }),
+      assert: (property, subject, value) => write(() => stated(property, subject, value)),
+      retract: (property, subject, value) => write(() => taken(property, subject, value)),
       declare: (cls, individual) =>
         write(() => void of(individuals, cls.name).set(keyOf(individual), individual)),
       undeclare: (cls, individual) =>
@@ -242,7 +294,37 @@ export const MemoryStore = <Name extends string>(
             ? Effect.fail(NotListable.make({}))
             : Effect.succeed(members);
         }),
+      apply: (changes) =>
+        write(() => {
+          for (const change of changes) {
+            switch (change._tag) {
+              case "Assert":
+                stated(change.property, change.subject, change.value);
+                break;
+              case "Retract":
+                taken(change.property, change.subject, change.value);
+                break;
+              case "Declare":
+                of(individuals, change.class.name).set(keyOf(change.individual), change.individual);
+                break;
+              case "Undeclare":
+                individuals.get(change.class.name)?.delete(keyOf(change.individual));
+            }
+          }
+        }),
       has: (expression, individual) => Effect.sync(() => evaluation().has(expression, individual)),
+      hasEach: (expressions, individual) =>
+        Effect.sync(() => {
+          const answers = evaluation();
+          return expressions.map((expression) => answers.has(expression, individual));
+        }),
+      pairs: (property, subjects) =>
+        Effect.sync(() => {
+          const answers = evaluation();
+          return subjects.flatMap((subject) =>
+            answers.values(property, subject).map((value) => [subject, value] as const),
+          );
+        }),
       values: (property, subject) => Effect.sync(() => evaluation().values(property, subject)),
       subjects: (property, value) => Effect.sync(() => evaluation().subjects(property, value)),
       violations: Effect.sync(() => evaluation().violations()),

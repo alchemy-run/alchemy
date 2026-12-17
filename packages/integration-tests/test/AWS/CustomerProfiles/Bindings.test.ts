@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import IntentsTestFunctionLive, { IntentsTestFunction } from "./handler";
 
@@ -125,8 +126,8 @@ describe.sequential(
           // A profile in the fixture's domain with no clickstream activity.
           const { ProfileId } = yield* customerProfiles.createProfile({
             DomainName: domainName,
-            FirstName: "Intent",
-            LastName: "Probe",
+            FirstName: Redacted.make("Intent"),
+            LastName: Redacted.make("Probe"),
           });
 
           const response = (yield* getJson(`/intents?profileId=${ProfileId}`)) as {

@@ -210,7 +210,10 @@ const modelSource = (model: EndpointModel): endpoint.EndpointModelSource => {
         huggingface: {
           repoId: model.huggingface,
           revision: model.revision,
-          huggingfaceToken: model.token,
+          huggingfaceToken:
+            model.token === undefined || Redacted.isRedacted(model.token)
+              ? model.token
+              : Redacted.make(model.token),
         },
       },
     };
