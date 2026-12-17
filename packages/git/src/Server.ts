@@ -113,7 +113,11 @@ const splicePack = (
   count: number,
   parts: ReadonlyArray<ReadableStream<Uint8Array>>,
 ): ReadableStream<Uint8Array> => {
-  const { readable, writable } = new IdentityTransformStream();
+  // A JS TransformStream, not an IdentityTransformStream: without side-band
+  // `pumpPackBody` pipes this into its own IdentityTransformStream, and a
+  // pipe between two of them never started (workerd canceled the request
+  // as hung on the first write).
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   void (async () => {
     const writer = writable.getWriter();
     const sha = makeSha1();
