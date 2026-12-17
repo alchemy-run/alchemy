@@ -13,6 +13,26 @@ export const DEFAULT_FUNCTIONS = "convex/";
 
 const Ignored = Schema.optional(Schema.Unknown);
 
+const AuthKitSettings = Schema.Struct({
+  /** Where users may return after they sign in. */
+  redirectUris: Schema.String.pipe(Schema.Array, Schema.optional),
+  /** Where users go after they sign out. */
+  appHomepageUrl: Schema.optional(Schema.String),
+  /** The sites whose pages may call WorkOS from a browser. */
+  corsOrigins: Schema.String.pipe(Schema.Array, Schema.optional),
+});
+
+/** What to add to the app's WorkOS AuthKit environment before a push. */
+export type AuthKitSettings = typeof AuthKitSettings.Type;
+
+const AuthKitSection = Schema.Struct({
+  configure: Schema.optional(Schema.Union([Schema.Literal(false), AuthKitSettings])),
+  // Only for an environment that the CLI creates for a person who is signed in.
+  environmentType: Ignored,
+  // For the .env.local file that the CLI writes in development.
+  localEnvVars: Ignored,
+}).pipe(Schema.optional);
+
 // The keys of the CLI's config schema, from convex 1.48.0 to 1.51.1.
 const ConvexJson = Schema.Struct({
   functions: Schema.optional(Schema.String),
@@ -41,8 +61,9 @@ const ConvexJson = Schema.Struct({
   typescriptCompiler: Ignored,
   // Preferences for the AI files that the CLI writes in development.
   aiFiles: Ignored,
-  // WorkOS AuthKit is not set up here. A warning says so.
-  authKit: Ignored,
+  authKit: Schema.optional(
+    Schema.Struct({ dev: AuthKitSection, preview: AuthKitSection, prod: AuthKitSection }),
+  ),
   // Deprecated. The CLI does nothing with them.
   project: Ignored,
   team: Ignored,
@@ -51,6 +72,27 @@ const ConvexJson = Schema.Struct({
 
 /** Options shared by convex.json and declared apps. */
 export type BuildOptions = Pick<typeof ConvexJson.Type, "node" | "bundler">;
+
+/** Read `convex.json` as written. Undefined when the project has none. */
+const readConvexJson = Effect.fn(function* (appDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configPath = path.join(appDir, "convex.json");
+  if (!(yield* fs.exists(configPath))) return undefined;
+  const unreadable = (cause: { readonly message: string }) =>
+    new InvalidConvexProject({
+      path: configPath,
+      message: `Cannot read ${configPath}: ${cause.message}`,
+    });
+  const text = yield* fs.readFileString(configPath).pipe(Effect.mapError(unreadable));
+  const decode = Schema.decodeEffect(Schema.fromJsonString(ConvexJson));
+  const json = yield* decode(text).pipe(Effect.mapError(unreadable));
+  return { configPath, json, strict: decode(text, { errors: "all", onExcessProperty: "error" }) };
+});
+
+/** The `authKit` object of `convex.json`: one section for each type of deployment. */
+export const readAuthKit = (appDir: string) =>
+  readConvexJson(appDir).pipe(Effect.map((config) => config?.json.authKit));
 
 /** Read `convex.json` and apply the CLI's default functions folder. */
 export const readProjectConfig = Effect.fn(function* (appDir: string) {
@@ -70,7 +112,8 @@ export const readProjectConfig = Effect.fn(function* (appDir: string) {
     });
   }
 
-  if (!(yield* fs.exists(configPath))) {
+  const config = yield* readConvexJson(appDir);
+  if (!config) {
     // create-react-app refuses imports from outside `src/`.
     const createReactApp = "react-scripts" in dependencies;
     return { functions: createReactApp ? `src/${DEFAULT_FUNCTIONS}` : DEFAULT_FUNCTIONS };
@@ -83,22 +126,11 @@ export const readProjectConfig = Effect.fn(function* (appDir: string) {
       message: `Both ${configPath} and ${wrongPath} exist. Remove ${wrongPath}.`,
     });
   }
-  const invalid = (message: string) => new InvalidConvexProject({ path: configPath, message });
-  const unreadable = (cause: { readonly message: string }) =>
-    invalid(`Cannot read ${configPath}: ${cause.message}`);
-  const text = yield* fs.readFileString(configPath).pipe(Effect.mapError(unreadable));
-  const decode = Schema.decodeEffect(Schema.fromJsonString(ConvexJson));
-  const json = yield* decode(text).pipe(Effect.mapError(unreadable));
   // The CLI also warns about a key that it does not know, and goes on.
-  yield* decode(text, { errors: "all", onExcessProperty: "error" }).pipe(
+  yield* config.strict.pipe(
     Effect.catch((cause) =>
       Effect.logWarning(`${configPath} has keys that this push does not use. ${cause.message}`),
     ),
   );
-  if (json.authKit !== undefined) {
-    yield* Effect.logWarning(
-      `${configPath} has \`authKit\`, which this push does not act on: it sets up no WorkOS AuthKit environment and none of its variables on the deployment. Set those variables by other means.`,
-    );
-  }
-  return { ...json, functions: json.functions ?? DEFAULT_FUNCTIONS };
+  return { ...config.json, functions: config.json.functions ?? DEFAULT_FUNCTIONS };
 });

@@ -103,6 +103,34 @@ test.provider(
 );
 
 test.provider(
+  "authKit in convex.json applies to its type of deployment and needs the WorkOS variables",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("functions-authkit");
+      const rootDir = yield* scratchApp("functions-authkit");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const authKitFor = (type: string) =>
+        fs.writeFileString(
+          path.join(rootDir, "convex.json"),
+          JSON.stringify({
+            authKit: { [type]: { configure: { corsOrigins: ["https://example.com"] } } },
+          }),
+        );
+      yield* authKitFor("preview");
+      const failure = yield* stack.deploy(app(name, rootDir)).pipe(Effect.flip);
+      expect(String(failure)).toContain("AuthKit needs WORKOS_CLIENT_ID and WORKOS_API_KEY");
+
+      yield* authKitFor("prod");
+      const { deployment } = yield* stack.deploy(app(name, rootDir));
+      expect(yield* hello(deployment.url)).toBe("hello from the fixture");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
   "a refused removal is retried after the auth config stops reading the variable",
   (stack) =>
     Effect.gen(function* () {

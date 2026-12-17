@@ -265,13 +265,48 @@ Git forks, relative paths, patches, tags and aliases can differ from the registr
 
 After a successful deployment, Alchemy saves the names in `components` so the plan can show which mounts a retry will remove.
 
+## WorkOS AuthKit
+
+Set `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` in `env`. Before a push to Convex Cloud, Alchemy adds the addresses that `authKit` in `convex.json` lists for the deployment's type: `dev`, `preview` or `prod`. If either variable is missing, or WorkOS refuses an address, nothing is pushed.
+
+```json title="convex.json"
+{
+  "authKit": {
+    "prod": {
+      "configure": {
+        "redirectUris": ["https://${buildEnv.APP_HOST}/callback"],
+        "appHomepageUrl": "https://${buildEnv.APP_HOST}",
+        "corsOrigins": ["https://${buildEnv.APP_HOST}"]
+      }
+    }
+  }
+}
+```
+
+`${buildEnv.APP_HOST}` reads `APP_HOST` on the deploying machine. Without a `convex/` folder, pass the same addresses in the stack:
+
+```typescript
+yield* Convex.Functions("Backend", {
+  deployment,
+  functions,
+  env: { WORKOS_CLIENT_ID: clientId, WORKOS_API_KEY: apiKey },
+  authKit: {
+    redirectUris: [`https://${host}/callback`],
+    appHomepageUrl: `https://${host}`,
+    corsOrigins: [`https://${host}`],
+  },
+});
+```
+
+Alchemy only adds. An address you drop from the list stays in WorkOS until you remove it there.
+
 ## How it differs from `convex deploy`
 
 - Alchemy pins esbuild to the version used by the Convex CLI in its integration tests. Other CLI versions can produce different JavaScript and source maps.
 - When a source file mentions `"use node"`, Alchemy checks its directives with a parser. If parsing fails, deployment stops with the file name and error. The CLI can fall back to a text match.
 - No codegen. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
 - No typecheck.
-- No WorkOS AuthKit setup: `authKit` in `convex.json` gets a warning, and you set the variables of AuthKit by other means.
+- No new WorkOS environment. The CLI can create one for a person who is signed in. Alchemy uses the one you name in `env`, see [WorkOS AuthKit](#workos-authkit).
 - Only `schema.ts` and `schema.js` define the schema. If two files would produce the same module, such as `schema.ts` and `schema.tsx`, Alchemy stops before pushing.
 - A nested folder with either `convex.config.ts` or `convex.config.js` belongs to a component. Alchemy keeps its functions out of the parent app. Convex CLI 1.51.2 can also expose a JavaScript component’s functions on the parent.
 - All modules go in one plain JSON request.

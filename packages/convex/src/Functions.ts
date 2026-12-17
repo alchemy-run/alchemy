@@ -39,9 +39,15 @@ import { type Credentials, fromDeployment } from "./Credentials.ts";
 import type { CronJob } from "./CronJob.ts";
 import type { ServedHttp } from "./Http.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
+import { fillBuildEnv, setUpAuthKit } from "./internal/authKit.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { byPackageName } from "./internal/bundle/externalPackages.ts";
-import { type BuildOptions, readProjectConfig } from "./internal/bundle/projectConfig.ts";
+import {
+  type AuthKitSettings,
+  type BuildOptions,
+  readAuthKit,
+  readProjectConfig,
+} from "./internal/bundle/projectConfig.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import {
@@ -75,6 +81,7 @@ import {
 } from "./Serve.ts";
 import type { SchemaInput } from "./Table.ts";
 
+export { AuthKitSetupFailed } from "./internal/authKit.ts";
 export {
   ConvexPackageNotFound,
   GeneratedCodeMissing,
@@ -160,7 +167,10 @@ type PushOptions = {
 // Normalize both declaration styles to plain resource props.
 type ProviderProps = FunctionsTarget &
   PushOptions &
-  ({ rootDir: string; app?: never } | { app: AppSpec; rootDir?: never }) & {
+  (
+    | { rootDir: string; app?: never; authKit?: never }
+    | { app: AppSpec; rootDir?: never; authKit?: AuthKitSettings }
+  ) & {
     boundEnv?: PushOptions["env"];
   };
 
@@ -314,8 +324,9 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  *   run `convex codegen` before the deploy, or the push fails with
  *   `GeneratedCodeMissing`.
  * - It does not check types.
- * - It does not set up WorkOS AuthKit: `authKit` in `convex.json` gets a
- *   warning, and the variables of AuthKit must be set by other means.
+ * - It does not create a WorkOS AuthKit environment. Set `WORKOS_CLIENT_ID`
+ *   and `WORKOS_API_KEY` in `env`, and the push adds the addresses that
+ *   `authKit` in `convex.json` lists.
  * - It sends all modules in one plain JSON request.
  *
  * It needs `convex` 1.51.2 or a later stable 1.x version, or it fails with
@@ -617,6 +628,13 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
    */
   auth?: Input<AuthConfig>;
   /**
+   * The `configure` object of `authKit` in `convex.json`, for an app without
+   * a `convex/` folder. Before each push, Alchemy adds these addresses to the
+   * WorkOS AuthKit environment of `WORKOS_CLIENT_ID` and `WORKOS_API_KEY`.
+   * Set both in `env`.
+   */
+  authKit?: Input<AuthKitSettings>;
+  /**
    * `convex.config.ts` of an app without a `convex/` folder: each component
    * that the app mounts. Give each `Convex.Component` a unique name. A
    * component comes from a package, or the app defines it with `functions`,
@@ -769,10 +787,12 @@ const constructed = (id: string, functions: Iterable<FunctionsLayer>) =>
 /** The props for an app with a hand-written `convex/` folder, which `rootDir` names. */
 const fromFolder = (id: string, props: Folder) => {
   const { functions, ...folder } = props;
-  const { schema, crons, http, auth, components, node, bundler } = folder;
+  const { schema, crons, http, auth, authKit, components, node, bundler } = folder;
   if (
     (functions !== undefined && !Layer.isLayer(functions)) ||
-    [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined)
+    [schema, crons, http, auth, authKit, components, node, bundler].some(
+      (prop) => prop !== undefined,
+    )
   ) {
     return Effect.die(
       new InvalidConvexProject({
@@ -799,6 +819,20 @@ const requestFor = (props: ProviderProps) => {
     ),
   );
 };
+
+/** What to add to WorkOS before a push. A folder says so in `convex.json`, per deployment type. */
+const authKitOf = Effect.fn(function* (props: ProviderProps) {
+  if (props.app) return props.authKit;
+  // Like the CLI, which reads the section only for a cloud deployment.
+  if (!props.deployment) return undefined;
+  const path = yield* Path.Path;
+  const authKit = yield* readAuthKit(path.resolve(initialCwd, props.rootDir));
+  if (!authKit) return undefined;
+  const { deploymentName } = props.deployment;
+  const { deploymentType } = yield* management.getDeployment({ deploymentName });
+  const section = new Map(Object.entries(authKit)).get(deploymentType);
+  return section && (yield* fillBuildEnv(section.configure || {}));
+});
 
 /** Plan and apply compare the same inputs. Strategies rebuild after generating files. */
 const prepareDeployment = Effect.fn(function* (
@@ -831,9 +865,11 @@ const prepareDeployment = Effect.fn(function* (
       }
     }
   }
+  const authKit = yield* authKitOf(props);
   const { version } = yield* Effect.promise(() => import("esbuild"));
   const hash = yield* hashInput({
     files,
+    authKit,
     strategy: inputKey === undefined ? undefined : envHash({ inputKey }, Redacted.value(salt)),
     url: urlOf(props),
     revision: props.backend?.dataRevision,
@@ -844,7 +880,7 @@ const prepareDeployment = Effect.fn(function* (
         : app,
     esbuild: version,
   });
-  return { hash, build: app ? Effect.succeed(app) : build };
+  return { hash, authKit, build: app ? Effect.succeed(app) : build };
 });
 
 // A reverse proxy can serve independent backends under different path prefixes.
@@ -1033,9 +1069,12 @@ export const FunctionsProvider = () =>
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           // Hashed before the push: a file that changes while the push runs
           // makes the next plan push again.
-          const { hash, build } = yield* prepareDeployment(news, desired, salt, workflow).pipe(
-            Effect.provide(services),
-          );
+          const { hash, authKit, build } = yield* prepareDeployment(
+            news,
+            desired,
+            salt,
+            workflow,
+          ).pipe(Effect.provide(services));
 
           const url = deploymentUrl(urlOf(news));
           const dataRevision = news.backend?.dataRevision ?? null;
@@ -1103,6 +1142,16 @@ export const FunctionsProvider = () =>
                     url: target.url,
                     names: plan.foreign,
                     message: `Environment variables ${plan.foreign.join(", ")} already hold other values on ${target.url}. Re-run with --adopt to overwrite them, or remove them from env.`,
+                  });
+                }
+
+                if (first && authKit) {
+                  yield* session.note("Setting up WorkOS AuthKit...");
+                  const dropped = plan.after.map(({ name }) => [name, undefined] as const);
+                  yield* setUpAuthKit(authKit, {
+                    ...observed,
+                    ...desired,
+                    ...Object.fromEntries(dropped),
                   });
                 }
 

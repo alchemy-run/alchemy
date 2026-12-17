@@ -1,0 +1,89 @@
+// What a push sends to WorkOS for `authKit`, against a stand-in for WorkOS.
+import { fillBuildEnv, setUpAuthKit } from "@alchemy.run/convex/internal/authKit";
+import { expect, it } from "@alchemy.run/test";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+
+const options = { tags: ["unit", "provider:convex", "local"] };
+const env = { WORKOS_CLIENT_ID: "client_1", WORKOS_API_KEY: "sk_test_secret_value" };
+
+/** Answers each path with a status and text, and records what was sent. */
+const workos = (answers: Record<string, readonly [number, string]> = {}) => {
+  const sent: string[] = [];
+  const client = HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      const path = url.pathname.replace("/user_management/", "");
+      const body =
+        request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+      expect(url.origin).toBe("https://api.workos.com");
+      expect(request.headers.authorization).toBe(`Bearer ${env.WORKOS_API_KEY}`);
+      sent.push(`${request.method} ${path} ${body}`);
+      const [status, text] = answers[path] ?? [200, "{}"];
+      return HttpClientResponse.fromWeb(request, new Response(text, { status }));
+    }),
+  );
+  return { sent, layer: Effect.provideService(HttpClient.HttpClient, client) };
+};
+
+it.effect(
+  "authKit adds its addresses to WorkOS, and one that is there already is fine",
+  () =>
+    Effect.gen(function* () {
+      const { sent, layer } = workos({
+        redirect_uris: [422, '{"message":"Redirect URI already exists."}'],
+        cors_origins: [409, '{"code":"duplicate_cors_origin"}'],
+        app_homepage_url: [422, '{"message":"Invalid URL"}'],
+      });
+      const settings = yield* fillBuildEnv({
+        redirectUris: [
+          "https://${buildEnv.HOST}/callback",
+          "https://a.test/${authEnv.WORKOS_CLIENT_ID}",
+        ],
+        appHomepageUrl: "http://localhost:3000",
+        corsOrigins: ["https://${buildEnv.HOST}"],
+      }).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env: { HOST: "app.test" } }),
+        ),
+      );
+      yield* setUpAuthKit(settings, env).pipe(layer);
+      expect(sent).toEqual([
+        'POST redirect_uris {"uri":"https://app.test/callback"}',
+        'POST redirect_uris {"uri":"https://a.test/client_1"}',
+        'PUT app_homepage_url {"url":"http://localhost:3000"}',
+        'POST cors_origins {"origin":"https://app.test"}',
+      ]);
+    }),
+  options,
+);
+
+it.effect(
+  "authKit stops the deploy when WorkOS refuses or a value is missing",
+  () =>
+    Effect.gen(function* () {
+      const { sent, layer } = workos({ redirect_uris: [401, `bad key ${env.WORKOS_API_KEY}`] });
+      const refusal = (settings: Parameters<typeof setUpAuthKit>[0], variables = {}) =>
+        setUpAuthKit(settings, { ...env, ...variables }).pipe(
+          layer,
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+      const refused = yield* refusal({ redirectUris: ["https://app.test"] });
+      expect(refused).toContain("(401)");
+      expect(refused).not.toContain(env.WORKOS_API_KEY);
+      expect(sent).toHaveLength(1);
+
+      expect(yield* refusal({}, { WORKOS_API_KEY: undefined })).toContain("WORKOS_API_KEY");
+      expect(yield* refusal({ corsOrigins: ["${HOST}"] })).toContain("${HOST}");
+      const unset = yield* fillBuildEnv({ corsOrigins: ["${buildEnv.HOST}"] }).pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })),
+        Effect.flip,
+      );
+      expect(unset.message).toContain("${buildEnv.HOST}");
+      expect(sent).toHaveLength(1);
+    }),
+  options,
+);

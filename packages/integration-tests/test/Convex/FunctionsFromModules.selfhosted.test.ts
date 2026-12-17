@@ -464,6 +464,25 @@ test.provider(
 );
 
 test.provider(
+  "a declared app with `authKit` is not pushed without the WorkOS variables",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "authkit", backend);
+      const authKit = { redirectUris: ["https://example.com/callback"] };
+      const refused = yield* stack
+        .deploy(app("authkit", backend, { ...APP, authKit }))
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(refused) ? Cause.pretty(refused.cause) : "").toContain(
+        "AuthKit needs WORKOS_CLIENT_ID and WORKOS_API_KEY",
+      );
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
   "an Effect supplying the props cannot bypass function selection and push the folder",
   (stack) =>
     Effect.gen(function* () {
