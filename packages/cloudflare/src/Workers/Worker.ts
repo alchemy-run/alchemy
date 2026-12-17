@@ -26,7 +26,7 @@ import type { Self as SelfService } from "alchemy/Self";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import type { WebhookHost } from "alchemy/WebhookHost";
 import { HostedExport } from "alchemy/Workers/HostedExport";
-import type { TcpSocket } from "alchemy/Workers/Workerd/Socket";
+import type { InboundSocket } from "alchemy/Workers/Workerd/Socket";
 import type { ConfigError } from "effect/Config";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
@@ -279,18 +279,19 @@ export type WorkerServices =
   | SelfService;
 
 /**
- * The handler for inbound TCP connections: Spectrum (a Spectrum application
- * whose origin is this Worker) or another Worker's `connect()` over a
- * service binding. Runs once per connection; the connection stays open until
- * the Effect settles.
+ * The handler for inbound TCP connections and UDP flows: from Spectrum (a
+ * Spectrum application whose origin is this Worker) or, for TCP, from
+ * another Worker's `connect()` over a service binding. Runs once per TCP
+ * connection or UDP flow; the socket stays open until the Effect settles.
+ * `socket.protocol` says which transport it is.
  */
 export type ConnectHandler<Req = never> = (
-  socket: TcpSocket,
+  socket: InboundSocket,
 ) => Effect.Effect<void, never, PlatformServices | RuntimeContext | Scope.Scope | Req>;
 
 export type WorkerShape<Req = never> = Main<WorkerServices | Req> & {
   /**
-   * Accept inbound TCP connections. See {@link ConnectHandler}.
+   * Accept inbound TCP connections and UDP flows. See {@link ConnectHandler}.
    */
   connect?: ConnectHandler<WorkerServices | Req>;
 } & MainRpc<WorkerServices | Req>;
@@ -2912,6 +2913,52 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  *   zoneId: zone.zoneId,
  *   dns: { type: "CNAME", name: "tcp.example.com" },
  *   protocol: "tcp/9000",
+ *   trafficType: "worker",
+ *   originWorkerId: echo.workerId,
+ * });
+ * ```
+ *
+ * ### UDP Flows
+ * The same `connect` handler accepts UDP from a Spectrum application with
+ * a `udp/<port>` protocol. Spectrum groups packets by client IP and source
+ * port into a flow and calls the handler once per flow. Each chunk read is
+ * one datagram, each write sends one back, and `socket.protocol` is
+ * `"udp"`. The flow ends after it idles. UDP needs compatibility date
+ * `2026-12-16` or later, or the `udp_ingress` flag. See
+ * [Accept UDP packets](/cloudflare/compute/udp).
+ *
+ * **Example:** Answer each packet in capitals
+ * ```typescript
+ * const decoder = new TextDecoder();
+ *
+ * export default class Echo extends Cloudflare.Worker<Echo>()(
+ *   "Echo",
+ *   { main: import.meta.url, compatibility: { flags: ["udp_ingress"] } },
+ *   Effect.gen(function* () {
+ *     return {
+ *       connect: (socket) =>
+ *         Effect.gen(function* () {
+ *           const { pull } = yield* socket.reader;
+ *           const writer = yield* socket.writer;
+ *           while (true) {
+ *             for (const packet of yield* pull) {
+ *               const text = typeof packet === "string" ? packet : decoder.decode(packet);
+ *               yield* writer.write(text.toUpperCase());
+ *             }
+ *           }
+ *         }).pipe(Effect.catch(() => Effect.void)),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
+ * **Example:** Serve it on a public UDP port with Spectrum
+ * ```typescript
+ * const echo = yield* Echo;
+ * yield* Cloudflare.Spectrum.Application("EchoUdp", {
+ *   zoneId: zone.zoneId,
+ *   dns: { type: "CNAME", name: "udp.example.com" },
+ *   protocol: "udp/9000",
  *   trafficType: "worker",
  *   originWorkerId: echo.workerId,
  * });
