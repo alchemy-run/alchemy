@@ -2,8 +2,8 @@ import * as sesv2 from "@distilled.cloud/aws/sesv2";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 
@@ -127,11 +127,6 @@ type AttributesData = NonNullable<sesv2.CreateContactRequest["AttributesData"]>;
 
 const toAttributesData = (json: string | undefined): AttributesData | undefined =>
   json as unknown as AttributesData | undefined;
-
-const fromAttributesData = (
-  data: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  data === undefined || typeof data === "string" ? data : Redacted.value(data);
 
 const normalizeAttributes = (
   attributes: Record<string, unknown> | string | undefined,
@@ -308,7 +303,7 @@ export const ContactProvider = () =>
               managesAttributes &&
               (yield* Effect.sync(
                 () =>
-                  normalizeAttributes(fromAttributesData(observed.AttributesData)) !==
+                  normalizeAttributes(reveal(observed.AttributesData)) !==
                   normalizeAttributes(news.attributes),
               ));
 

@@ -6,6 +6,7 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -240,12 +241,7 @@ const envRecord = (
     | undefined,
 ): Record<string, string | Output.Output<string | undefined>> | undefined => {
   if (env === undefined) return undefined;
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 };
 
 const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (

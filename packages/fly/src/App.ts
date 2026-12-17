@@ -16,6 +16,7 @@ import { resolveOrgSlug } from "./Environment.ts";
 import type { MachineService } from "./Machine.ts";
 import {
   createFlyAppName,
+  FLY_APP_NAME_MAX_LENGTH,
   isAlchemyOwnedMetadata,
   matchesAlchemyPhysicalName,
   sanitizeFlyAppName,
@@ -36,7 +37,7 @@ export class AppDeletionAmbiguous extends Data.TaggedError("Fly.AppDeletionAmbig
 export interface AppProps {
   /**
    * Fly App name. Globally unique, DNS-compatible (lowercase letters,
-   * digits, hyphens), must start with a letter, max 30 characters. If
+   * digits, hyphens), must start with a letter, max 63 characters. If
    * omitted, a unique name is generated from the stack, stage and logical
    * ID. Changing it replaces the App.
    */
@@ -252,7 +253,7 @@ const toAttrs = (app: FlyApp, fallbackName?: string): App["Attributes"] => {
 
 const resolveAppName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
-    if (name !== undefined) return sanitizeFlyAppName(name);
+    if (name !== undefined) return sanitizeFlyAppName(name, FLY_APP_NAME_MAX_LENGTH);
     if (existing !== undefined) return existing;
     return yield* createFlyAppName(id);
   });
@@ -493,7 +494,10 @@ export const AppProvider = () =>
       }
       if (news === undefined || !isResolved(news)) return undefined;
       if (output === undefined) return undefined;
-      const desiredName = news.name !== undefined ? sanitizeFlyAppName(news.name) : output.appName;
+      const desiredName =
+        news.name !== undefined
+          ? sanitizeFlyAppName(news.name, FLY_APP_NAME_MAX_LENGTH)
+          : output.appName;
       const nameChanged = desiredName !== output.appName;
       // Fly reports the org by its real slug, so `orgSlug: "personal"` never
       // matches the observed one. Compare it against the previous props instead.

@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as turnstile from "@distilled.cloud/cloudflare/turnstile";
 import type * as Plan from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -29,10 +30,6 @@ const getWidget = (accountId: string, sitekey: string) =>
       times: 8,
     }),
   );
-
-/** The SDK types a widget's secret as `string | Redacted<string>`. */
-const secretOf = (secret: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(secret) ? Redacted.value(secret) : secret;
 
 const actionOf = (plan: Plan.Plan, fqn: string) => plan.resources[fqn]?.action;
 
@@ -161,7 +158,7 @@ test.provider(
       expect(revoked.secretVersion).toEqual(2);
       expect(Redacted.value(revoked.secret)).not.toEqual(Redacted.value(initial.secret));
       const live = yield* getWidget(accountId, revoked.sitekey);
-      expect(secretOf(live.secret)).toEqual(Redacted.value(revoked.secret));
+      expect(reveal(live.secret)).toEqual(Redacted.value(revoked.secret));
 
       // Redeploying the same version plans nothing.
       expect(
@@ -183,7 +180,7 @@ test.provider(
       expect(rotated.secretVersion).toEqual(3);
       expect(Redacted.value(rotated.secret)).not.toEqual(Redacted.value(revoked.secret));
       const liveRotated = yield* getWidget(accountId, rotated.sitekey);
-      expect(secretOf(liveRotated.secret)).toEqual(Redacted.value(rotated.secret));
+      expect(reveal(liveRotated.secret)).toEqual(Redacted.value(rotated.secret));
 
       // This rotation kept the previous secret valid for two hours, so
       // Cloudflare refuses another one until they pass.
@@ -192,7 +189,7 @@ test.provider(
         .pipe(Effect.flip);
       expect(String(refused)).toContain("A secret rotation is already in progress");
       const unchanged = yield* getWidget(accountId, initial.sitekey);
-      expect(secretOf(unchanged.secret)).toEqual(Redacted.value(rotated.secret));
+      expect(reveal(unchanged.secret)).toEqual(Redacted.value(rotated.secret));
 
       yield* stack.destroy();
 

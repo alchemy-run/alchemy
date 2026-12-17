@@ -4,6 +4,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -360,9 +361,6 @@ const mutableNetwork = (network: SandboxNetwork | sandboxes.SandboxNetworkConfig
   };
 };
 
-const plain = (value: string | Redacted.Redacted<string> | undefined) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** An egress proxy as E2B takes it, with the password `Redacted`. */
 const egressProxyConfig = (proxy: SandboxEgressProxy): sandboxes.SandboxEgressProxyConfig => ({
   ...proxy,
@@ -515,8 +513,8 @@ export const SandboxProvider = () =>
             // The proxy's password can't be observed, so `olds` is the only
             // signal it changed.
             (olds !== undefined &&
-              plain(olds.network?.egressProxy?.password) !==
-                plain(news.network?.egressProxy?.password)) ||
+              reveal(olds.network?.egressProxy?.password) !==
+                reveal(news.network?.egressProxy?.password)) ||
             !dnsMatches
           ) {
             yield* session.note(`Updating sandbox ${detail.sandboxID} network...`);

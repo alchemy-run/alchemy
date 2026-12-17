@@ -2,13 +2,10 @@ import { AuthError, AuthProviderLayer, type ConfigureField } from "alchemy/Auth/
 import { getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env";
 import { ProfileStore } from "alchemy/Auth/Profile";
 import { resolveProviderConfig } from "alchemy/Auth/Resolve";
-import {
-  collectFieldValues,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { collectFieldValues, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
 import { CredentialsConfig } from "alchemy/Secrets/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -57,7 +54,7 @@ const toConfig = (
   method: ProtonPassAuthConfig["method"],
   values: Record<string, string | Redacted.Redacted<string> | undefined>,
 ): ProtonPassAuthConfig =>
-  method === "cli-session" ? { method } : { method, token: storedValueText(values.token)!.trim() };
+  method === "cli-session" ? { method } : { method, token: reveal(values.token)!.trim() };
 
 const configure = Interaction.select({
   message: "Proton Pass authentication method",

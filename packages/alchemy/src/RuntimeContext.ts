@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type { HttpEffect } from "./Http.ts";
 import type { Output } from "./Output.ts";
+import { reveal } from "./Util/Redaction.ts";
 
 export interface BaseRuntimeContext {
   Type: string;
@@ -170,7 +171,7 @@ export const packEnvValue = (value: unknown): string =>
  * it bound a value is already an env string, so it passes through unchanged.
  */
 export const envString = (value: unknown): string | undefined => {
-  const plain = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+  const plain = reveal(value);
   if (plain === undefined || plain === null) return undefined;
   return typeof plain === "string" ? plain : JSON.stringify(plain);
 };

@@ -107,41 +107,48 @@ layer(services, { excludeTestServices: true })((it) => {
     }),
   );
 
-  it.effect.skipIf(process.platform === "win32")(
+  // A stand-in for workerd that never reads its stdin: this Node binary,
+  // preloading `script`. It runs wherever the tests do, Windows included.
+  const standIn = Effect.fn(function* (script: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const preload = path.join(dir, "preload.cjs");
+    yield* fs.writeFileString(preload, script);
+    return {
+      bin: process.execPath,
+      env: { NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"` },
+    };
+  });
+
+  // Larger than a pipe's buffer, so the write is still pending when workerd goes away.
+  const largeConfig: Config = {
+    sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
+    services: [
+      {
+        name: "test",
+        worker: {
+          compatibilityDate: "2026-03-10",
+          modules: [
+            {
+              name: "main.js",
+              esModule: `export default { fetch: () => new Response(${JSON.stringify("x".repeat(1 << 20))}) };`,
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  it.effect(
     "reports why workerd exited before reading its config",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped();
-        const bin = path.join(dir, "workerd");
-        yield* fs.writeFileString(bin, "#!/bin/sh\necho 'config rejected' >&2\nexit 1\n");
-        yield* fs.chmod(bin, 0o755);
+        const options = yield* standIn(
+          `process.stderr.write("config rejected\\n"); process.exit(1);`,
+        );
         const workerd = yield* Workerd.Workerd;
-        const error = yield* workerd
-          .serve(
-            {
-              sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
-              services: [
-                {
-                  name: "test",
-                  worker: {
-                    compatibilityDate: "2026-03-10",
-                    modules: [
-                      {
-                        name: "main.js",
-                        // Larger than a pipe's buffer, so the write meets the closed stdin.
-                        esModule: `export default { fetch: () => new Response(${JSON.stringify("x".repeat(1 << 20))}) };`,
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-            undefined,
-            { bin },
-          )
-          .pipe(Effect.flip);
+        const error = yield* workerd.serve(largeConfig, undefined, options).pipe(Effect.flip);
         expect(error).toMatchObject({
           _tag: "SystemError",
           subtag: "WorkerdStartFailed",
@@ -151,40 +158,17 @@ layer(services, { excludeTestServices: true })((it) => {
     { timeout: 30_000 },
   );
 
-  it.effect.skipIf(process.platform === "win32")(
+  it.effect(
     "an interrupted start leaves no unhandled stdin error",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped();
-        const bin = path.join(dir, "workerd");
-        yield* fs.writeFileString(bin, "#!/bin/sh\nexec sleep 30\n");
-        yield* fs.chmod(bin, 0o755);
+        // Blocks without reading stdin until the scope kills it.
+        const options = yield* standIn(
+          `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);`,
+        );
         const workerd = yield* Workerd.Workerd;
         const error = yield* workerd
-          .serve(
-            {
-              sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
-              services: [
-                {
-                  name: "test",
-                  worker: {
-                    compatibilityDate: "2026-03-10",
-                    modules: [
-                      {
-                        name: "main.js",
-                        // Larger than a pipe's buffer, so the write is pending when the scope kills workerd.
-                        esModule: `export default { fetch: () => new Response(${JSON.stringify("x".repeat(1 << 20))}) };`,
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-            undefined,
-            { bin },
-          )
+          .serve(largeConfig, undefined, options)
           .pipe(Effect.timeout(300), Effect.flip, Effect.scoped);
         expect(error).toMatchObject({ _tag: "TimeoutError" });
       }).pipe(Effect.provide(NodeServices.layer)),
