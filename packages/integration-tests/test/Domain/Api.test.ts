@@ -777,10 +777,28 @@ class DeskView extends Domain.View("DeskView", {
   initial: { name: "" },
   evolve: { Renamed: (_, e) => ({ name: e.name }) },
 }) {}
-class Desks extends Domain.Model("Desks", { aggregates: [Desk], views: [DeskView] }) {}
+/** Hands the caller's own desk's name to another author's desk. */
+class ShareDesk extends Domain.Command("ShareDesk", {
+  middleware: [AuthorSession],
+  input: { to: Schema.String },
+  events: [Renamed],
+}) {}
+/** Reads the caller's desk from the command's context, and the other from its input. */
+class Sharing extends Domain.Decision(ShareDesk, {
+  reads: { from: Desk, to: Desk },
+  keyOf: Effect.fn(function* (cmd) {
+    return { from: yield* Author, to: cmd.to };
+  }),
+  decide: ({ from, to }) => [to.record(new Renamed({ name: from.state.name }))],
+}) {}
+class Desks extends Domain.Model("Desks", {
+  aggregates: [Desk],
+  decisions: [Sharing],
+  views: [DeskView],
+}) {}
 class DesksApi extends Domain.Api("DesksApi", {
   model: Desks,
-  commands: ["RenameDesk", "AssignDesk"],
+  commands: ["RenameDesk", "AssignDesk", "ShareDesk"],
   views: ["DeskView"],
 }) {}
 const DesksWorld = Desks.layer(Layer.empty).pipe(Layer.provideMerge(InMemory));
@@ -867,6 +885,37 @@ describe("Domain keyOf reading request context", { tags: ["unit", "local"] }, ()
       Story.then(Desk.ref("kim"), new Renamed({ name: "hers" })),
       Story.when(new AssignDesk({ author: "lee", name: "his" })),
       Story.then(Desk.ref("lee"), new Renamed({ name: "his" })),
+    ),
+  );
+
+  it.live("a decision reads the instance its command's context names", () =>
+    Effect.gen(function* () {
+      const api = yield* DesksApi.clientInProcess;
+      yield* api.RenameDesk({ name: "sam's" }, { headers: { "x-author": "sam" } });
+      const shared = yield* api.ShareDesk({ to: "kim" }, { headers: { "x-author": "sam" } });
+      expect(shared.commits.map((commit) => commit.stream)).toEqual(["Desk/kim", "Desk/sam"]);
+      expect(yield* api.DeskView.get("kim", { atLeast: shared.commits[0]! })).toEqual({
+        name: "sam's",
+      });
+      const refused = yield* api.ShareDesk({ to: "kim" }).pipe(Effect.flip);
+      expect(refused._tag).toBe("Unauthenticated");
+
+      // A sender with no middleware provides the context.
+      const sharing = yield* Sharing;
+      const direct = yield* sharing
+        .send(new ShareDesk({ to: "lee" }))
+        .pipe(Effect.provideService(Author, "sam"));
+      expect(direct.commits.map((commit) => commit.stream)).toEqual(["Desk/lee", "Desk/sam"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(DesksWorld, AuthorSessionLive))),
+  );
+
+  it.effect("a story routes a decision's command with what it provides", () =>
+    Story.make(Desks)(
+      Story.provide(Author, "sam"),
+      Story.when(new RenameDesk({ name: "mine" })),
+      Story.then(Desk.ref("sam"), new Renamed({ name: "mine" })),
+      Story.when(new ShareDesk({ to: "kim" })),
+      Story.then(Desk.ref("kim"), new Renamed({ name: "mine" })),
     ),
   );
 

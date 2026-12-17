@@ -141,3 +141,29 @@ class Sessionless extends Domain.Aggregate("Sessionless", {
 }) {}
 
 void [Feed, Drafts, Unrouted, Sessionless];
+
+class Share extends Domain.Command("Share", {
+  middleware: [Session],
+  input: { to: Schema.String },
+  events: [Posted],
+}) {}
+
+/** A decision has one command, so its `keyOf` may read all that command provides. */
+class Sharing extends Domain.Decision(Share, {
+  reads: { from: Feed, to: Feed },
+  keyOf: Effect.fn(function* (command) {
+    return { from: yield* Principal, to: command.to };
+  }),
+  decide: () => [],
+}) {}
+
+class Oversharing extends Domain.Decision(Share, {
+  reads: { from: Feed, to: Feed },
+  // @ts-expect-error Share does not provide the Editor
+  keyOf: Effect.fn(function* (command) {
+    return { from: yield* Editor, to: command.to };
+  }),
+  decide: () => [],
+}) {}
+
+void [Sharing, Oversharing];

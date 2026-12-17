@@ -157,7 +157,7 @@ const registration = yield* Registration;
 yield* registration.send(new RegisterCustomer({ customerId, name: "Sam", username }));
 ```
 
-- **`reads` is static, `keyOf` depends only on the command.** `reads` maps a key to an aggregate, or to `Schema.Array(Aggregate)` for several instances; `keyOf` gives each key an id, or an array of ids for a `Schema.Array` key. Each instance arrives in `decide` under its key, with `id`, `state`, `version` and `record`. Reading an aggregate the model leaves out is a type error.
+- **`reads` is static, `keyOf` depends only on the command and its context.** `keyOf` may be an `Effect.fn` that reads what the command's middleware provides (`from: (yield* CurrentOwner).account`), so the command names no id for the caller's own instance. `reads` maps a key to an aggregate, or to `Schema.Array(Aggregate)` for several instances; `keyOf` gives each key an id, or an array of ids for a `Schema.Array` key. Each instance arrives in `decide` under its key, with `id`, `state`, `version` and `record`. Reading an aggregate the model leaves out is a type error.
 - **`record` puts an event on one instance**, which folds it with its own `evolve`. An aggregate lists such events in `events`. Views and policies see them like any other.
 - **`decide` follows an aggregate's rules:** events, `[]`, or a declared rejection; pure, or an `Effect.fn` that reads only middleware context. A command with a `reply` needs the decision's `reply`, from each instance's state after the events.
 - **List it in the model's `decisions`.** Every command has one implementation, an aggregate or a decision; a second is a type error.
@@ -166,7 +166,7 @@ yield* registration.send(new RegisterCustomer({ customerId, name: "Sam", usernam
 - **State what it must keep in `transitions`:** `({ before, after, command, events }) => boolean`, with each state under its key in `reads`. Verification proves them, and that the decision keeps each aggregate's own rules.
 - **Use a saga instead** when the process waits, takes time, or calls an external system.
 
-More: [Decision](https://alchemy.run/domain/decision), [Decision: How it commits](https://alchemy.run/domain/decision#how-it-commits), [Decision: Say what it must keep](https://alchemy.run/domain/decision#say-what-it-must-keep), [Unique values](https://alchemy.run/domain/unique-values).
+More: [Decision](https://alchemy.run/domain/decision), [Decision: How it commits](https://alchemy.run/domain/decision#how-it-commits), [Decision: Say what it must keep](https://alchemy.run/domain/decision#say-what-it-must-keep), [Decision: Read the caller's own instance](https://alchemy.run/domain/decision#read-the-callers-own-instance), [Unique values](https://alchemy.run/domain/unique-values).
 
 ## Request context and middleware
 
