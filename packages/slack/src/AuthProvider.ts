@@ -324,11 +324,9 @@ const signIn = Effect.gen(function* () {
     userAgent,
     slack_cli_version: SLACK_CLI_VERSION,
   }).pipe(Effect.mapError(loginFailed));
-  yield* Interaction.info({
-    message:
-      "Slack: paste this into any channel or DM of the workspace to sign in to, and send it:",
-    detail: `/slackauthticket ${ticket}`,
-  });
+  // The ticket is part of the prompt, so it stays on screen while the person
+  // switches to Slack and back.
+  const instructions = `In any channel or DM of the workspace to sign in to, send:\n\n  /slackauthticket ${ticket}\n\nApprove it, then enter the challenge code Slack shows.`;
   const exchange = (
     attempt: number,
   ): Effect.Effect<
@@ -338,7 +336,9 @@ const signIn = Effect.gen(function* () {
   > =>
     Effect.gen(function* () {
       const challenge = (yield* Interaction.text({
-        message: "Challenge code Slack shows after you approve",
+        message: "Slack challenge code",
+        description: instructions,
+        layout: "stacked",
         validate: (value) => (value.trim().length === 0 ? "Required" : undefined),
       }).pipe(mapPromptCancellation)).trim();
       const result = yield* Apps.exchangeAuthTicket({
