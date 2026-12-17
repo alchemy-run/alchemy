@@ -407,7 +407,7 @@ test(
 );
 
 test(
-  "an extension's hook blocks a tool call and its section reaches the model",
+  "an extension's hook blocks a tool call and its sections reach the model",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;
     const { id } = yield* call(`/${user}/guarded/create`, { tools: ["save_note"] });
@@ -433,6 +433,18 @@ test(
     expect(textOf(messages.filter((message) => message.role === "assistant").at(-1)!)).toContain(
       `XYZZY-${id}`,
     );
+
+    // A section reads the conversation's latest committed agent document.
+    const told = Effect.map(
+      call(`/${user}/guarded/section`, { key: "told" }),
+      (body) => (body as { section: string | null }).section,
+    );
+    expect(yield* told).toBe(
+      "You were last told: You are terse. Use your tools whenever they apply.",
+    );
+    yield* call(`/${user}/guarded/instruct`, { text: "Answer in one word." });
+    yield* call(`/${user}/guarded/prompt`, { text: "Say hi.", requestId: "guard-3" });
+    expect(yield* told).toBe("You were last told: Answer in one word.");
   }),
   { tags, timeout: 180_000 },
 );

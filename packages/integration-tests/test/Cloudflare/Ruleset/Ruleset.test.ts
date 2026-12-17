@@ -4,7 +4,9 @@ import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
+import * as zones from "@distilled.cloud/cloudflare/zones";
 import * as AdoptPolicy from "alchemy/AdoptPolicy";
+import type * as Plan from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
@@ -56,6 +58,8 @@ const unresolvedZoneName =
   process.env.CLOUDFLARE_TEST_RULESET_ZONE_NAME_2 ?? "alchemy-test-unresolved.us";
 const phase = "http_request_firewall_custom";
 type TestRulesetPhase = typeof phase;
+
+const actionOf = (plan: Plan.Plan, fqn: string) => plan.resources[fqn]?.action;
 
 // The CRUD test and the `list` test both manage the same zone+phase entrypoint
 // on `alchemy-test-2.us`; run them serially so they can't clobber each other
@@ -365,6 +369,53 @@ describe.sequential(
           yield* stack.destroy();
         }).pipe(logLevel),
       { timeout: 240_000 },
+    );
+
+    // `Zone.lookup` re-reads the zone on every plan, so its volatile
+    // attributes (`developmentMode` counts seconds, `modifiedOn`) differ from
+    // the props persisted at the last deploy while the zone id stays the
+    // same. Toggling development mode moves them for real; the ruleset must
+    // still plan a no-op, and a rule change must still plan an update.
+    test.provider("a looked-up zone's changing attributes don't update the ruleset", (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const rule = {
+          description: "Alchemy lookup zone rule",
+          expression: 'http.request.uri.path eq "/__alchemy_ruleset_lookup__"',
+          action: "block",
+        } as const;
+        const program = (rules: Cloudflare.Ruleset.Rule[]) =>
+          Effect.gen(function* () {
+            return yield* Cloudflare.Ruleset.Ruleset("LookupRuleset", {
+              zone: Cloudflare.Zone.Zone.lookup({ name: zoneName }),
+              phase,
+              rules,
+            });
+          });
+
+        const deployed = yield* stack.deploy(program([rule]));
+
+        const developmentMode = (value: "on" | "off") =>
+          zones.patchSetting({
+            zoneId: deployed.zoneId,
+            settingId: "development_mode",
+            value,
+          });
+        yield* Effect.addFinalizer(() => developmentMode("off").pipe(Effect.ignore));
+        yield* developmentMode("on");
+
+        expect(actionOf(yield* stack.plan(program([rule])), "LookupRuleset")).toBe("noop");
+        expect(
+          actionOf(
+            yield* stack.plan(program([{ ...rule, action: "managed_challenge" }])),
+            "LookupRuleset",
+          ),
+        ).toBe("update");
+
+        yield* stack.destroy();
+        expect(yield* getPhaseRules(deployed.zoneId, phase)).toEqual([]);
+      }).pipe(logLevel),
     );
 
     // Canonical `list()` test (zone-scoped collection): enumerate every zone via

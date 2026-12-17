@@ -2111,6 +2111,112 @@ hasher can hold a loader binding of its own and fan a chunk out a
 second time, or a push can split its chunks across the loader and a
 Lambda. Neither is built here.
 
+### §22.16 Bounded push memory
+
+The pump above held the whole body in memory until the delta rounds
+ended (every span read went to the retained parts), one JS object per
+entry with every tree's and commit's content and every resolved delta's
+fresh zlib, and each chunk's scan result for as long as `chunks` lived.
+In a 128 MB Worker that capped a push at about 10–16 MiB of a typical
+history (vite's 74 MiB, 115k-object history and GitApprove's 42 MiB one
+died with `exceededMemory`), and a single blob at about 30–40 MiB.
+
+What a spilled push now holds, and the bound:
+
+| | bound |
+| --- | --- |
+| body read ahead of what the consumer still needs | `PUMP_AHEAD_BYTES` (2 MiB) + a straddler being stitched |
+| body buffered ahead of the pump | `PUSH_BACKPRESSURE_BYTES` (2 MiB) |
+| chunk payloads | dropped once settled and handed to their part's upload; one part upload in flight |
+| per-entry facts | `EntryIndex` / `OidMap` typed arrays (~70 B an entry); no content |
+| one scan call | 1 MiB chunks (`HasherInline`), `RESOLVE_BUDGET_BYTES` of in-chunk resolutions, `SCAN_CACHE_BYTES` of bases |
+| resolved blobs and delta-resolved trees/commits | written every `RESOLVED_FLUSH_BYTES` (4 MiB): blobs to resolved packs (rows point in), the rest to scratch objects (`incoming/{pushId}.s{n}.pack`) deleted when ingest ends, or by GC's reconcile after a crash |
+| delta rounds | after the spill completes: deltas and bases by coalesced ranged reads (`RANGE_READ_BYTES` 1 MiB), `DELTA_SEGMENT_BYTES` per segment, `BASE_CACHE_BYTES` (4 MiB) of bases |
+| a non-delta blob over `STREAM_ENTRY_BYTES` | inflated and hashed as it streams (`makeStreamInflater`), never whole |
+| staging | `STAGE_BATCH_BYTES` (4 MiB) batches, one RPC in flight per push |
+
+Two workerd specifics mattered as much as the pipeline. Inflate output
+there can be a view into a larger chunk, so every small tree a scan
+inflated pinned the whole chunk (`exactBytes` copies it out); and an
+entry inflate is offered a window bounded by zlib's worst case for the
+declared size instead of the rest of the chunk.
+
+The copy has to be `Uint8Array.prototype.slice`: workerd's engine
+returns a Node `Buffer`, whose own `slice` is a view. With
+`output.slice()` every tree kept its own 16 KiB, and a pack laid out as
+GitHub serves it (13,500 undeltified trees in 4 MiB; vite `main` pushed
+from a fresh `git clone --mirror`) ran out of memory on every attempt,
+while the same commits from a locally repacked clone passed. With the
+real copy that push passes with 72 MiB of ballast held for its whole
+duration. Bun's zlib returns exact buffers, so local profiles under Bun
+do not show the difference.
+
+Measured on a throwaway Cloudflare deployment (Workers Paid, plain
+`git push` from a laptop, `HasherInline`, with the iterative commit
+generations of the companion fix, which vite's push needs), each in one
+push, `git fsck --strict` clean on a clone and refs identical. On
+`2.0.0-beta.88` every one of them failed with `exceededMemory`:
+
+| push | body | objects | wall | CPU |
+| --- | --- | --- | --- | --- |
+| GitApprove history, 11 refs | 42 MiB | 26k | 41 s | 14 s |
+| vite `main` | 71 MiB | 115k | 101 s | 36 s |
+| vitest, 550 refs | 76 MiB | 105k | 80 s | 34 s |
+| tailwindcss `main` | 90 MiB | 55k | 125 s | 46 s |
+| one 60 MiB random file | 60 MiB | 3 | 7 s | 5 s |
+| one 63 MiB random file | 63 MiB | 3 | 7 s | 6 s |
+
+Most of the wall time of a history push is the delta rounds: every
+cross-chunk delta's base comes back by ranged read, and every resolved
+blob is re-deflated into the resolved pack (vite: 52k rounds deltas,
+304 MB of resolved packs). A blob over `MAX_OBJECT_SIZE` is refused at
+its header.
+
+### §22.17 One repository under agent load
+
+The A1 load (500 agents pushing one-commit branches to ONE repository,
+~8.3 pushes/s, 50 fetchers doing incremental fetches, a merge queue
+landing a batch every 30 s, on GitApprove's own 26k-object history) ran
+for 30 minutes with p95 2.8 s, 1.7% of pushes failing and 1,845 fetches
+answered HTTP 500. Workers Logs attributed every failure to the Repo DO:
+
+| failure, as logged | cause |
+| --- | --- |
+| `Durable Object's isolate exceeded its memory limit and was reset` (RPC to `stagePush`/`validatePush`/`commitPush`) | compaction and geometric merges held a pack twice in memory (`MAX_MERGE_INPUT_BYTES` 96 MiB of sources plus a 96 MiB assembled copy; compaction 32 MiB plus a copy) in the isolate that also serves every request |
+| `Durable Object is overloaded. Requests queued for too long.` (`getRepoMeta`, upload-pack) | the DO's one thread: `getRepoMeta` on the push path ran the objects aggregate (31 ms of CPU per push on this repository, a quarter of the thread at 8 pushes/s), the compaction trigger scanned the whole objects table after every push, and a bundle re-cut (closure of every ref + two passes over every object, 15–120 s) ran back to back because every push re-armed it |
+| `head snapshot write failed: BlobStoreError` (~10% of writes) | R2 accepts about one write per second to one key; every push wrote `{repoId}/head`, concurrently, so writes were throttled and could land out of order (an older ref list left in place) |
+| `ng … fetch first` on later pushes | a push whose RPC failed after it committed: the client kept its old tip |
+
+Fixes: the wire path reads repository metadata from the config row only
+(`readMeta`; `getRepoMeta` keeps the aggregate for the REST detail) and
+only the keys it uses; the compaction trigger has a partial index
+(`idx_objects_loose_blobs`); head-snapshot writes are single-flight and
+at most one per `HEAD_SNAPSHOT_SPACING_MS`; a push waits for the shared
+write that starts after its commit (up to about a second under load), so a
+client that pushes and then fetches through the DO-less advertisement sees
+its own refs;
+the bundle is re-cut by policy (`BUNDLE_MIN_NEW_OBJECTS` /
+`BUNDLE_MIN_NEW_FRACTION` new objects, no sooner than
+`BUNDLE_MIN_INTERVAL_MS` after the last cut, `BUNDLE_SETTLE_MS` after the
+push; the due time lives on the job row so another job's alarm does not
+run it early) and superseded bundles are deleted `BUNDLE_GRACE_MS` later
+(they were never deleted: the baseline run wrote ~300 MiB to R2 per cut);
+compaction and merges stream the pack they write (no assembled copy),
+with 8 MiB / 32 MiB per run; merge-only follow-up runs are spaced 10 s;
+long walks return to the event loop; failure reasons are logged
+(`describeError`: a tagged error's `reason` was dropped by `String()`).
+
+Same load, same repository shape, 30 minutes:
+
+| | `2.0.0-beta.88` + push-memory patch | this |
+| --- | --- | --- |
+| pushes | 14,766 (252 failed) | 15,030 (0 failed) |
+| push p50 / p95 / p99 | 1.05 / 2.76 / 4.06 s | 0.17 / 0.50 / 0.80 s |
+| fetches | 247,242 (1,845 HTTP 500) | 463,890 (0 failed) |
+| fetch p50 / p95 | 0.31 / 0.68 s | 0.18 / 0.33 s |
+| independent serial probe p50 / p95 | 0.88 / 1.91 s, 4/600 failed | 0.17 / 0.50 s, 0/600 failed |
+| lost or reordered | 10 (ambiguous failures) | 0 |
+
 ### §22.22 Garbage collection of unreachable objects
 
 Nothing deleted an object once it was stored: removing history (deleting

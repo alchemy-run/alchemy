@@ -107,6 +107,90 @@ layer(services, { excludeTestServices: true })((it) => {
     }),
   );
 
+  it.effect.skipIf(process.platform === "win32")(
+    "reports why workerd exited before reading its config",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const bin = path.join(dir, "workerd");
+        yield* fs.writeFileString(bin, "#!/bin/sh\necho 'config rejected' >&2\nexit 1\n");
+        yield* fs.chmod(bin, 0o755);
+        const workerd = yield* Workerd.Workerd;
+        const error = yield* workerd
+          .serve(
+            {
+              sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
+              services: [
+                {
+                  name: "test",
+                  worker: {
+                    compatibilityDate: "2026-03-10",
+                    modules: [
+                      {
+                        name: "main.js",
+                        // Larger than a pipe's buffer, so the write meets the closed stdin.
+                        esModule: `export default { fetch: () => new Response(${JSON.stringify("x".repeat(1 << 20))}) };`,
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+            undefined,
+            { bin },
+          )
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "SystemError",
+          subtag: "WorkerdStartFailed",
+          detail: { stderr: "config rejected", exitCode: 1 },
+        });
+      }).pipe(Effect.provide(NodeServices.layer)),
+    { timeout: 30_000 },
+  );
+
+  it.effect.skipIf(process.platform === "win32")(
+    "an interrupted start leaves no unhandled stdin error",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const bin = path.join(dir, "workerd");
+        yield* fs.writeFileString(bin, "#!/bin/sh\nexec sleep 30\n");
+        yield* fs.chmod(bin, 0o755);
+        const workerd = yield* Workerd.Workerd;
+        const error = yield* workerd
+          .serve(
+            {
+              sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
+              services: [
+                {
+                  name: "test",
+                  worker: {
+                    compatibilityDate: "2026-03-10",
+                    modules: [
+                      {
+                        name: "main.js",
+                        // Larger than a pipe's buffer, so the write is pending when the scope kills workerd.
+                        esModule: `export default { fetch: () => new Response(${JSON.stringify("x".repeat(1 << 20))}) };`,
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+            undefined,
+            { bin },
+          )
+          .pipe(Effect.timeout(300), Effect.flip, Effect.scoped);
+        expect(error).toMatchObject({ _tag: "TimeoutError" });
+      }).pipe(Effect.provide(NodeServices.layer)),
+    { timeout: 30_000 },
+  );
+
   // On Windows, workerd/kj does not enforce exclusive socket binding by
   // default, so binding a second listener to an already-used port succeeds
   // instead of failing with "Address already in use". This behavior is

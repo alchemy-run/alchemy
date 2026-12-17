@@ -48,12 +48,12 @@ const check = Effect.fn(function* (functionUrl: string | undefined) {
   const events = (yield* json(`${url}/events`)) as { readonly failed?: string };
   expect(events.failed).toBeUndefined();
 
-  // Two reads Redshift has no way to answer, and says so:
-  // a recursive query only goes at the top of a statement, and a
-  // subquery cannot read its outer row through the union a derived
-  // property's pairs are.
+  // Two reads Redshift has no way to answer, and says so: a recursive query
+  // only goes at the top of a statement, and `only` over a property derived
+  // from a chain reads its outer row through a union.
+  yield* Effect.logInfo(`Redshift refused:\n${failed.join("\n")}`);
   expect(failed.map((failure) => failure.split(":")[0]).sort()).toEqual([
-    "derives a property from a chain",
+    "asks about every value of a property derived from a chain",
     "symmetric and transitive properties imply their pairs",
   ]);
   expect(failed.join("\n")).toContain(

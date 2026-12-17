@@ -34,8 +34,8 @@ const testLayer = (home: string) =>
 
 /**
  * Point `ALCHEMY_HOME` at a scoped temp directory seeded from a fixture
- * tree, so store operations never touch the developer's real `~/.alchemy`.
- * Tests using this must be `exclusive` — the env var is process-global.
+ * tree, through the ConfigProvider beneath the store, so store operations
+ * never touch the developer's real `~/.alchemy`.
  */
 const withFixtureHome = <A, E, R>(
   fixture: string | undefined,
@@ -50,17 +50,6 @@ const withFixtureHome = <A, E, R>(
       yield* fs.copyFile(path.join(fixture, "profiles.json"), path.join(dir, "profiles.json"));
       yield* fs.copy(path.join(fixture, "credentials"), path.join(dir, "credentials"));
     }
-    const previous = process.env.ALCHEMY_HOME;
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        process.env.ALCHEMY_HOME = dir;
-      }),
-      () =>
-        Effect.sync(() => {
-          if (previous === undefined) delete process.env.ALCHEMY_HOME;
-          else process.env.ALCHEMY_HOME = previous;
-        }),
-    );
     return yield* effect(dir).pipe(Effect.provide(testLayer(dir)));
   }).pipe(
     Effect.scoped,
