@@ -16,8 +16,8 @@ export default class SpectrumUdpWorker extends Cloudflare.Worker<SpectrumUdpWork
   },
   Effect.gen(function* () {
     return {
-      connect: (socket) =>
-        Effect.gen(function* () {
+      connect: Effect.fn(
+        function* (socket) {
           const { pull } = yield* socket.reader;
           const writer = yield* socket.writer;
           while (true) {
@@ -27,7 +27,9 @@ export default class SpectrumUdpWorker extends Cloudflare.Worker<SpectrumUdpWork
             }
           }
           // A pull fails once Spectrum ends the idle flow.
-        }).pipe(Effect.catch(() => Effect.void)),
+        },
+        Effect.catch(() => Effect.void),
+      ),
     };
   }),
 ) {}

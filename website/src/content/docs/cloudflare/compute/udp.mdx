@@ -45,17 +45,16 @@ export default class Echo extends Cloudflare.Worker<Echo>()(
   { main: import.meta.url, compatibility: { flags: ["udp_ingress"] } },
   Effect.gen(function* () {
     return {
-      connect: (socket) =>
-        Effect.gen(function* () {
-          const { pull } = yield* socket.reader;
-          const writer = yield* socket.writer;
-          while (true) {
-            for (const packet of yield* pull) {
-              const text = typeof packet === "string" ? packet : decoder.decode(packet);
-              yield* writer.write(text.toUpperCase());
-            }
+      connect: Effect.fn(function* (socket) {
+        const { pull } = yield* socket.reader;
+        const writer = yield* socket.writer;
+        while (true) {
+          for (const packet of yield* pull) {
+            const text = typeof packet === "string" ? packet : decoder.decode(packet);
+            yield* writer.write(text.toUpperCase());
           }
-        }).pipe(Effect.catch(() => Effect.void)),
+        }
+      }, Effect.catch(() => Effect.void)),
     };
   }),
 ) {}
@@ -117,18 +116,17 @@ export default class Game extends Cloudflare.Worker<Game>()(
   Effect.gen(function* () {
     const rooms = yield* Room;
     return {
-      connect: (socket) =>
-        Effect.gen(function* () {
-          const { pull } = yield* socket.reader;
-          const writer = yield* socket.writer;
-          while (true) {
-            for (const packet of yield* pull) {
-              if (typeof packet === "string" || packet.length < 2) continue;
-              const room = rooms.getByName(`room-${packet[0]}`);
-              yield* writer.write(yield* room.receive(packet.subarray(1)));
-            }
+      connect: Effect.fn(function* (socket) {
+        const { pull } = yield* socket.reader;
+        const writer = yield* socket.writer;
+        while (true) {
+          for (const packet of yield* pull) {
+            if (typeof packet === "string" || packet.length < 2) continue;
+            const room = rooms.getByName(`room-${packet[0]}`);
+            yield* writer.write(yield* room.receive(packet.subarray(1)));
           }
-        }).pipe(Effect.catch(() => Effect.void)),
+        }
+      }, Effect.catch(() => Effect.void)),
     };
   }),
 ) {}

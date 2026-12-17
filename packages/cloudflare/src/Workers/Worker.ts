@@ -2936,17 +2936,16 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  *   { main: import.meta.url, compatibility: { flags: ["udp_ingress"] } },
  *   Effect.gen(function* () {
  *     return {
- *       connect: (socket) =>
- *         Effect.gen(function* () {
- *           const { pull } = yield* socket.reader;
- *           const writer = yield* socket.writer;
- *           while (true) {
- *             for (const packet of yield* pull) {
- *               const text = typeof packet === "string" ? packet : decoder.decode(packet);
- *               yield* writer.write(text.toUpperCase());
- *             }
+ *       connect: Effect.fn(function* (socket) {
+ *         const { pull } = yield* socket.reader;
+ *         const writer = yield* socket.writer;
+ *         while (true) {
+ *           for (const packet of yield* pull) {
+ *             const text = typeof packet === "string" ? packet : decoder.decode(packet);
+ *             yield* writer.write(text.toUpperCase());
  *           }
- *         }).pipe(Effect.catch(() => Effect.void)),
+ *         }
+ *       }, Effect.catch(() => Effect.void)),
  *     };
  *   }),
  * ) {}

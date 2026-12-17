@@ -468,8 +468,8 @@ test.provider(
  * reply per message. Retried (on a fresh flow) while the edge record and the
  * Worker origin propagate: a datagram sent too early is simply lost.
  */
-const udpRoundTrip = (host: string, port: number, messages: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
+const udpRoundTrip = Effect.fn(
+  function* (host: string, port: number, messages: ReadonlyArray<string>) {
     const socket = yield* NodeDatagramSocket.make({ connect: { address: host, port } });
     const reader = yield* socket.reader;
     const writer = yield* socket.writer;
@@ -483,61 +483,60 @@ const udpRoundTrip = (host: string, port: number, messages: ReadonlyArray<string
       }
     }
     return replies;
-  }).pipe(
-    Effect.scoped,
-    Effect.timeout("5 seconds"),
-    Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 18 }),
-  );
+  },
+  Effect.scoped,
+  Effect.timeout("5 seconds"),
+  Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 18 }),
+);
 
 // Like TCP, a UDP Worker origin is accepted on the Free testing zone. A zone
 // gets one UDP Worker-origin application next to its TCP one.
 test.provider(
   "Worker origin — UDP through Spectrum reaches the Worker's connect handler",
-  (stack) =>
-    Effect.gen(function* () {
-      const zoneId = yield* resolveZoneId;
-      const dnsName = `${testName("alchemy-spectrum-udp")}.${zoneName}`;
+  Effect.fn(function* (stack) {
+    const zoneId = yield* resolveZoneId;
+    const dnsName = `${testName("alchemy-spectrum-udp")}.${zoneName}`;
 
-      yield* stack.destroy();
-      yield* purgeApps(zoneId, dnsName, "udp/9000");
+    yield* stack.destroy();
+    yield* purgeApps(zoneId, dnsName, "udp/9000");
 
-      const program = Effect.gen(function* () {
-        const worker = yield* SpectrumUdpWorker;
-        const app = yield* Cloudflare.Spectrum.Application("Udp", {
-          zoneId,
-          dns: { type: "CNAME", name: dnsName },
-          protocol: "udp/9000",
-          trafficType: "worker",
-          originWorkerId: worker.workerId,
-        });
-        return { worker, app };
+    const program = Effect.gen(function* () {
+      const worker = yield* SpectrumUdpWorker;
+      const app = yield* Cloudflare.Spectrum.Application("Udp", {
+        zoneId,
+        dns: { type: "CNAME", name: dnsName },
+        protocol: "udp/9000",
+        trafficType: "worker",
+        originWorkerId: worker.workerId,
       });
-      const { worker, app } = yield* stack.deploy(program);
+      return { worker, app };
+    });
+    const { worker, app } = yield* stack.deploy(program);
 
-      expect(app.protocol).toEqual("udp/9000");
-      expect(app.trafficType).toEqual("worker");
-      expect(app.originWorkerId).toEqual(worker.workerId);
+    expect(app.protocol).toEqual("udp/9000");
+    expect(app.trafficType).toEqual("worker");
+    expect(app.originWorkerId).toEqual(worker.workerId);
 
-      const live = yield* getApp(zoneId, app.appId);
-      expect(live.protocol).toEqual("udp/9000");
-      expect("originWorkerId" in live && live.originWorkerId).toEqual(worker.workerId);
+    const live = yield* getApp(zoneId, app.appId);
+    expect(live.protocol).toEqual("udp/9000");
+    expect("originWorkerId" in live && live.originWorkerId).toEqual(worker.workerId);
 
-      // Two datagrams on one flow come back as two replies: the handler
-      // reads one packet per chunk and writes one packet per write, and
-      // sees the socket as UDP.
-      const address = yield* resolveAuthoritativeIpv4(dnsName);
-      const replies = yield* udpRoundTrip(address, 9000, ["ping", "pong"]);
-      expect(replies).toEqual(["udp:PING", "udp:PONG"]);
+    // Two datagrams on one flow come back as two replies: the handler
+    // reads one packet per chunk and writes one packet per write, and
+    // sees the socket as UDP.
+    const address = yield* resolveAuthoritativeIpv4(dnsName);
+    const replies = yield* udpRoundTrip(address, 9000, ["ping", "pong"]);
+    expect(replies).toEqual(["udp:PING", "udp:PONG"]);
 
-      // An unchanged redeploy is a no-op.
-      const plan = yield* stack.plan(program);
-      expect(plan.resources.Udp?.action).toEqual("noop");
+    // An unchanged redeploy is a no-op.
+    const plan = yield* stack.plan(program);
+    expect(plan.resources.Udp?.action).toEqual("noop");
 
-      yield* stack.destroy();
+    yield* stack.destroy();
 
-      const gone = yield* findApp(zoneId, dnsName, "udp/9000");
-      expect(gone).toBeUndefined();
-    }).pipe(logLevel),
+    const gone = yield* findApp(zoneId, dnsName, "udp/9000");
+    expect(gone).toBeUndefined();
+  }, logLevel),
   {
     tags: [
       "provider:cloudflare",
