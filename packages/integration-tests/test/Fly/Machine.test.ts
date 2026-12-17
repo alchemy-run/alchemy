@@ -355,6 +355,63 @@ describe.concurrent("Machine", () => {
   );
 
   test.provider(
+    "files are written into the machine and rewritten when they change",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const guestPath = "/etc/app/config.json";
+        const program = (contents: string) =>
+          Effect.gen(function* () {
+            const app = yield* Fly.App("FilesSite");
+            return yield* Fly.Machine("FilesWeb", {
+              app,
+              region: "iad",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+              files: [{ guestPath, rawValue: btoa(contents) }],
+            });
+          });
+        const read = (target: { app_name: string; machine_id: string }) =>
+          machines.execMachine({ ...target, command: ["cat", guestPath], timeout: 10 }).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("2 seconds"),
+              times: 8,
+              until: (result) => result.exit_code === 0,
+            }),
+          );
+
+        const first = '{"version":1}';
+        const created = yield* stack.deploy(program(first));
+        const target = { app_name: created.appName, machine_id: created.machineId };
+        // Exactly what was sent: a field Fly added here would read as drift
+        // and rewrite the Machine on every later update.
+        const observed = yield* machines.getMachine(target);
+        expect(observed.config?.files).toEqual([{ guest_path: guestPath, raw_value: btoa(first) }]);
+        expect((yield* read(target)).stdout).toEqual(first);
+
+        const plan = yield* stack.plan(program(first));
+        expect(plan.resources.FilesWeb?.action).toEqual("noop");
+
+        const second = '{"version":2}';
+        const updated = yield* stack.deploy(program(second));
+        expect(updated.machineId).toEqual(created.machineId);
+        const after = yield* machines.getMachine(target);
+        expect(after.config?.files).toEqual([{ guest_path: guestPath, raw_value: btoa(second) }]);
+        expect((yield* read(target)).stdout).toEqual(second);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(created.appName, created.machineId);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
     "list enumerates the deployed machine",
     (stack) =>
       Effect.gen(function* () {

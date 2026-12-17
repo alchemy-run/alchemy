@@ -329,7 +329,10 @@ export interface MachinePropsBase {
    * when an out-of-band rotation requires reconciliation.
    */
   minSecretsVersion?: number;
-  /** Files written into the Machine before its process starts. */
+  /**
+   * Files Fly writes into the Machine's filesystem before its process
+   * starts. Changing one updates the Machine in place and restarts it.
+   */
   files?: MachineFile[];
 }
 
@@ -752,6 +755,27 @@ export interface MachineLookup {
  *   region: "iad",
  *   image: "postgres:16",
  *   init: { cmd: ["postgres", "-c", "shared_buffers=256MB"] },
+ * });
+ * ```
+ *
+ * ### Files
+ * `files` are written into the Machine before its process starts, so
+ * configuration can ship with the Machine instead of the image.
+ * `rawValue` is the file's contents, base64-encoded. Changing a file
+ * updates the Machine in place and restarts it.
+ *
+ * **Example:** A config file
+ * ```typescript
+ * const worker = yield* Fly.Machine("Worker", {
+ *   app: Site,
+ *   region: "iad",
+ *   image: "my-image:tag",
+ *   files: [
+ *     {
+ *       guestPath: "/etc/app/config.json",
+ *       rawValue: btoa(JSON.stringify({ logLevel: "info" })),
+ *     },
+ *   ],
  * });
  * ```
  *
