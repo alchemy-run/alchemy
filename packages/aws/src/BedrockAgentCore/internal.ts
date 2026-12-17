@@ -3,7 +3,6 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { diffTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 /**
@@ -13,15 +12,6 @@ import * as Schedule from "effect/Schedule";
 export class AgentCoreProvisioningFailed extends Data.TaggedError("AgentCoreProvisioningFailed")<{
   message: string;
 }> {}
-
-/**
- * Unwrap an AgentCore `SensitiveString` (decoded as `Redacted`) to its plain
- * string value. `String(redacted)` would yield `"<redacted>"`, not the value.
- */
-export const unredact = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * AgentCore Memory / Runtime / CodeInterpreter / Browser names must match

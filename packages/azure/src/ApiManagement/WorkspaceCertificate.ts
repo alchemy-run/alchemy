@@ -1,12 +1,14 @@
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import type { Certificate, CertificateProps } from "./Certificate.ts";
 import { createEntityName } from "./Common.ts";
-import { entityLifecycle, reveal } from "./Entity.ts";
+import { entityLifecycle } from "./Entity.ts";
 
 export interface WorkspaceCertificateProps extends CertificateProps {
   /** Workspace that holds the certificate (`Workspace.workspaceName`). Changing it replaces the certificate. */
@@ -108,8 +110,12 @@ export const WorkspaceCertificateProvider = () =>
         apim.WorkspaceCertificateCreateOrUpdate({
           ...where(subscriptionId, key),
           properties: {
-            data: news.keyVault !== undefined ? undefined : reveal(news.data),
-            password: news.keyVault !== undefined ? undefined : reveal(news.password),
+            // The certificate data field is a plain string in the API.
+            data:
+              news.keyVault !== undefined || news.data === undefined
+                ? undefined
+                : Redacted.value(news.data),
+            password: news.keyVault !== undefined ? undefined : news.password,
             keyVault: news.keyVault,
           },
         }),
@@ -123,8 +129,8 @@ export const WorkspaceCertificateProvider = () =>
         const keyVault = observed.properties?.keyVault;
         return (
           olds !== undefined &&
-          reveal(olds.data) === reveal(news.data) &&
-          reveal(olds.password) === reveal(news.password) &&
+          sameValue(olds.data, news.data) &&
+          sameValue(olds.password, news.password) &&
           (news.keyVault === undefined
             ? keyVault?.secretIdentifier === undefined
             : keyVault?.secretIdentifier === news.keyVault.secretIdentifier)

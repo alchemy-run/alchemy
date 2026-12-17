@@ -197,7 +197,7 @@ export const DeviceSettingsProvider = () =>
       if (!dirty) {
         return toAttributes(accountId, observed, initialSettings);
       }
-      yield* zeroTrust.patchDeviceSetting({ accountId, ...changes });
+      yield* zeroTrust.updateDeviceSettings({ accountId, ...changes });
 
       // 4. Return — re-read so attrs reflect post-sync truth.
       const final = yield* observeSettings(accountId);
@@ -212,7 +212,7 @@ export const DeviceSettingsProvider = () =>
       if (sameSnapshot(observed, initialSettings)) return;
       // Restore via PUT: fields absent from the captured snapshot were
       // unset before we managed the singleton, and PUT resets them.
-      yield* zeroTrust.putDeviceSetting({ accountId, ...initialSettings });
+      yield* zeroTrust.updateDeviceV1Settings({ accountId, ...initialSettings });
     }),
   });
 
@@ -232,7 +232,7 @@ const SETTING_KEYS = [
  * Read the live settings, normalized to a `null`-free snapshot.
  */
 const observeSettings = (accountId: string) =>
-  zeroTrust.getDeviceSetting({ accountId }).pipe(
+  zeroTrust.getDeviceSettings({ accountId }).pipe(
     Effect.map((s): DeviceSettingsSnapshot => {
       const snapshot: DeviceSettingsSnapshot = {};
       if (s.disableForTime != null) snapshot.disableForTime = s.disableForTime;

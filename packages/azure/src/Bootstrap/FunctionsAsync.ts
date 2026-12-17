@@ -38,6 +38,7 @@ export const decode = (raw: string | undefined): unknown => {
 /** Register `handler.fetch` as the app's catch-all HTTP function. */
 export const serve = (handler: AsyncHandler, envKeys: readonly string[]) => {
   const env: Record<string, unknown> = {};
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   for (const key of envKeys) env[key] = decode(process.env[key]);
   const fetch = handler.fetch;
   if (fetch === undefined) return;

@@ -245,21 +245,19 @@ export const planTemplateBuild = (spec: TemplateBuildSpec, lowered?: LoweredSour
   });
 
 const registryOf = (registry: TemplateRegistry): templates.FromImageRegistry =>
-  // The registry union is opaque on the wire: secrets are unwrapped here, at
-  // the point of use, and never logged.
   "awsAccessKeyId" in registry
     ? {
         type: "aws",
         awsAccessKeyId: registry.awsAccessKeyId,
-        awsSecretAccessKey: Redacted.value(registry.awsSecretAccessKey),
+        awsSecretAccessKey: registry.awsSecretAccessKey,
         awsRegion: registry.awsRegion,
       }
     : "serviceAccountJson" in registry
-      ? { type: "gcp", serviceAccountJson: Redacted.value(registry.serviceAccountJson) }
+      ? { type: "gcp", serviceAccountJson: registry.serviceAccountJson }
       : {
           type: "registry",
           username: registry.username,
-          password: Redacted.value(registry.password),
+          password: registry.password,
         };
 
 /** Uploads one `COPY` context unless E2B already has it. */

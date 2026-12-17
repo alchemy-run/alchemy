@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * An ontology's property graph in a database reached over Bolt: Memgraph,
  * or Neo4j where its HTTP endpoint is not.
@@ -72,8 +73,7 @@ export const Database = <E = never, R = never>(options: {
     PropertyGraph.Database,
     Effect.gen(function* () {
       const given = Effect.isEffect(options.password) ? yield* options.password : options.password;
-      const password =
-        given !== undefined && Redacted.isRedacted(given) ? Redacted.value(given) : given;
+      const password = reveal(given);
       return {
         query: (statement: string, parameters = {}) => {
           const refused = (cause: unknown) =>

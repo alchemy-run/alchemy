@@ -1,3 +1,4 @@
+import { optionalEnv } from "alchemy/Util/Env";
 /**
  * Internal kubeconfig resolution for the built-in cluster adapters: parse a
  * kubeconfig file, resolve a context to (cluster, user), and turn its auth
@@ -79,9 +80,7 @@ const decodeBase64 = (value: string) => Buffer.from(value, "base64").toString("u
 
 const expandHome = Effect.fn(function* (input: string) {
   if (!input.startsWith("~")) return input;
-  // `~` is the user's real home directory, not a configured value.
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- home expansion reads the real process env
-  const home = yield* Effect.sync(() => process.env.HOME ?? process.env.USERPROFILE);
+  const home = (yield* optionalEnv("HOME")) ?? (yield* optionalEnv("USERPROFILE"));
   if (!home) {
     return yield* new KubeConfigError({
       message: `Cannot expand '${input}': no HOME environment variable`,

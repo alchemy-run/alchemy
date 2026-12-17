@@ -104,7 +104,7 @@ export interface CacheRedisConfiguration {
    * configuration setting changes; a change to it alone is not detected.
    * @default none
    */
-  rdbStorageConnectionString?: string;
+  rdbStorageConnectionString?: Redacted.Redacted<string>;
   /**
    * Enable AOF persistence to a storage account (Premium only).
    * @default false

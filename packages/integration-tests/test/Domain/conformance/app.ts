@@ -7,6 +7,8 @@
  *   `&command=c` sends it under the command id `c`
  * - `/again/:id?by=n` sends `Increment` twice under one command id
  * - `/give/:from?to=id&by=n&id=commandId` sends `Give`, decided across both counters;
+ * - `/give-own/:from?to=id&by=n` sends `GiveOwn` as `from`, with no session: the sender
+ *   provides whose counter it is;
  *   `{ accepted: total, commits }` or `{ rejected: tag }`
  * - `/counter/:id`, `/echo/:id`, `/total/:id` read the counter, what the saga wrote, the view
  * - `/totals/:id?order=&take=&after=` lists a page of the view's entries
@@ -34,14 +36,20 @@
  * - `/throughput/:id?shape=&n=&group=` imports `n` events into an instance of a bench
  *   shape (`latency-model.ts`); `{ version }`. `/count/:key?shape=` answers how many events
  *   the shape's target has for the key, the least where there are several: see `throughput.ts`
+ * - `/lag/:id?n=&rate=` sends `n` `TickLagged` to an instance, `rate` a second, from inside
+ *   the front; `/lag/:id?mode=burst&n=&version=` imports `n` at once onto an instance at `version`; `{ sendMs }`.
+ *   `/lagged/:id?n=&budget=` waits until `LagMeter` has timed `n` of them, and answers
+ *   `{ samples }`: the milliseconds from each commit to the meter. See `lag.ts`
  */
 import * as Domain from "@alchemy.run/domain";
 import type { ImportOutOfOrder, UnexpectedVersion } from "@alchemy.run/domain";
 import * as Model from "@alchemy.run/domain/Model";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { runCases } from "../vault/cases.ts";
 import {
@@ -54,6 +62,9 @@ import {
   FourC,
   FourD,
   FourTicked,
+  Lagged,
+  LaggedTicked,
+  LagLog,
   Logged,
   LoggedLog,
   LoggedTicked,
@@ -76,7 +87,9 @@ import {
   CounterTotal,
   Echo,
   Give,
+  GiveOwn,
   Giving,
+  GivingOwn,
   HiddenTotal,
   Hold,
   Hop,
@@ -85,6 +98,8 @@ import {
   LatencyApi,
   Memo,
   MemoForward,
+  Owner,
+  OwnerSessionLive,
   MemoText,
   Mirrored,
   Pass,
@@ -101,6 +116,9 @@ import {
 } from "./model.ts";
 
 /** The front's `fetch`, built once the model's services are provided. */
+
+/** How long `/bench?lag=1` waits for a view to have a command. */
+const LAG_BUDGET_MS = 60_000;
 export const app = Effect.gen(function* () {
   const counters = yield* Counter;
   const echoes = yield* Echo;
@@ -111,8 +129,11 @@ export const app = Effect.gen(function* () {
   const memoTexts = yield* MemoText;
   const hops = yield* Hop;
   const giving = yield* Giving;
+  const givingOwn = yield* GivingOwn;
   const hidden = yield* HiddenTotal;
-  const api = yield* ConformanceApi.pipe(Effect.provide(TicketLive));
+  const api = yield* ConformanceApi.pipe(
+    Effect.provide(Layer.mergeAll(TicketLive, OwnerSessionLive)),
+  );
   const recorded = yield* Recorded;
   const tallies = yield* Tallies;
   const drained = yield* Drained;
@@ -127,12 +148,14 @@ export const app = Effect.gen(function* () {
     shared: yield* Shared,
     spread: yield* Spread,
     logged: yield* Logged,
+    lagged: yield* Lagged,
   };
   const fours = [yield* FourA, yield* FourB, yield* FourC, yield* FourD];
   const chainSeconds = yield* ChainSecond;
   const groups = yield* SharedByGroup;
   const spreads = yield* SpreadView;
   const logs = yield* LoggedLog;
+  const lags = yield* LagLog;
   const vault = yield* Domain.Vault;
   // Only the model's next version has it.
   const replays = yield* Effect.serviceOption(CounterReplay);
@@ -202,6 +225,63 @@ export const app = Effect.gen(function* () {
         })();
         const receipt = yield* imported.pipe(Effect.orDie);
         return yield* HttpServerResponse.json({ version: receipt.version });
+      }
+      case "lag": {
+        // One lane of load on one instance, sent from inside the front.
+        const n = Number(url.searchParams.get("n") ?? "10");
+        const started = yield* Clock.currentTimeMillis;
+        if (url.searchParams.get("mode") === "burst") {
+          yield* shapes.lagged
+            .import(
+              Lagged.ref(id),
+              Array.from({ length: n }, () => new LaggedTicked({})),
+              {
+                commandId: `lag:${id}`,
+                // Past the instance's warm-up event.
+                expectedVersion: Number(url.searchParams.get("version") ?? "0"),
+              },
+            )
+            .pipe(Effect.orDie);
+        } else {
+          const bench = yield* LatencyApi.clientInProcess.pipe(
+            Effect.provideService(Model.Internals, internals),
+          );
+          // On a fixed schedule from the start: a command that runs late
+          // doesn't push the ones after it back.
+          const interval = 1000 / Number(url.searchParams.get("rate") ?? "10");
+          for (let k = 0; k < n; k++) {
+            const wait = started + k * interval - (yield* Clock.currentTimeMillis);
+            if (wait > 0) yield* Effect.sleep(wait);
+            yield* bench.TickLagged({ id }, { consistency: "eventual" }).pipe(Effect.orDie);
+          }
+        }
+        return yield* HttpServerResponse.json({
+          sendMs: (yield* Clock.currentTimeMillis) - started,
+        });
+      }
+      case "lagged": {
+        // Wait until `LagMeter` has timed `n` of the instance's ticks.
+        const n = Number(url.searchParams.get("n") ?? "1");
+        const budget = Number(url.searchParams.get("budget") ?? "60") * 1000;
+        const started = yield* Clock.currentTimeMillis;
+        const read = Effect.gen(function* () {
+          const samples: Array<number> = [];
+          let after: number | undefined;
+          while (true) {
+            const page = yield* lags.list(Lagged.ref(id), { take: 1000, after });
+            for (const entry of page.entries) samples.push(entry.event.ms);
+            if (page.cursor === null) return samples;
+            after = page.cursor;
+          }
+        });
+        let samples = yield* read;
+        // A pause between reads: a loop of reads with none starves workerd's
+        // timers (cloudflare/workerd#9052).
+        while (samples.length < n && (yield* Clock.currentTimeMillis) - started < budget) {
+          yield* Effect.sleep("250 millis");
+          samples = yield* read;
+        }
+        return yield* HttpServerResponse.json({ samples });
       }
       case "count": {
         const counted = (read: Effect.Effect<Option.Option<{ readonly count: number }>, unknown>) =>
@@ -286,6 +366,15 @@ export const app = Effect.gen(function* () {
               tries += 1;
               const view = yield* ones.get(One.ref(key)).pipe(Effect.orDie);
               if (Option.isSome(view) && view.value.count >= committed) break;
+              // Missed: answer, and don't spin on the server after the client gave up.
+              if (Date.now() - answered > LAG_BUDGET_MS) {
+                return yield* Effect.die(
+                  new Error(`${key}'s view never reached ${committed} in ${LAG_BUDGET_MS} ms`),
+                );
+              }
+              // A pause between reads: a loop of reads with none starves workerd's
+              // timers, and so the alarm that delivers to the view (cloudflare/workerd#9052).
+              yield* Effect.sleep("1 millis");
             }
             behind.push(Date.now() - answered);
             reads.push(tries);
@@ -321,6 +410,17 @@ export const app = Effect.gen(function* () {
             ),
         );
       }
+      case "give-own":
+        return yield* HttpServerResponse.json(
+          yield* givingOwn.send(new GiveOwn({ to: url.searchParams.get("to") ?? "", by })).pipe(
+            Effect.provideService(Owner, id),
+            Effect.map((receipt) => ({
+              accepted: receipt.reply.total,
+              commits: receipt.commits,
+            })),
+            Effect.catchTag("Short", (rejection) => Effect.succeed({ rejected: rejection._tag })),
+          ),
+        );
       case "import": {
         const n = Number(url.searchParams.get("n") ?? "1");
         const at = url.searchParams.get("at");

@@ -22,9 +22,6 @@ const getCredentialSet = (
     });
   });
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value !== undefined && Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 // The secrets need not exist: ACR stores the references and reports the
 // credential as unhealthy until its identity can read them.
 const vault = "https://alchemy-test.vault.azure.net/secrets";
@@ -37,7 +34,7 @@ const program = (props: { loginServer: string; password: string }) =>
       registry: registry.registryName,
       loginServer: props.loginServer,
       usernameSecretIdentifier: `${vault}/hub-user`,
-      passwordSecretIdentifier: `${vault}/${props.password}`,
+      passwordSecretIdentifier: Redacted.make(`${vault}/${props.password}`),
     });
     return { group, registry, credentials };
   });
@@ -61,7 +58,9 @@ test.provider(
       expect(observed.identity?.type?.toLowerCase()).toEqual("systemassigned");
       const credential = observed.properties?.authCredentials?.[0];
       expect(credential?.usernameSecretIdentifier).toEqual(`${vault}/hub-user`);
-      expect(reveal(credential?.passwordSecretIdentifier)).toEqual(`${vault}/hub-token`);
+      expect(credential?.passwordSecretIdentifier?.pipe(Redacted.value)).toEqual(
+        `${vault}/hub-token`,
+      );
 
       // In-place: point at a different password secret.
       const updated = yield* stack.deploy(
@@ -69,9 +68,9 @@ test.provider(
       );
       expect(updated.credentials.credentialSetId).toEqual(credentials.credentialSetId);
       const reobserved = yield* get(credentials.credentialSetName);
-      expect(reveal(reobserved.properties?.authCredentials?.[0]?.passwordSecretIdentifier)).toEqual(
-        `${vault}/hub-token-2`,
-      );
+      expect(
+        reobserved.properties?.authCredentials?.[0]?.passwordSecretIdentifier?.pipe(Redacted.value),
+      ).toEqual(`${vault}/hub-token-2`);
 
       // Replacement: the login server is immutable.
       const replaced = yield* stack.deploy(

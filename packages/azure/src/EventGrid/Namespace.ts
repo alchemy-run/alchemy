@@ -26,7 +26,6 @@ import {
   createEventGridName,
   identityDiffers,
   ipRulesDiffer,
-  redactKeys,
   sameName,
   setIfChanged,
   toIdentityInfo,
@@ -352,7 +351,7 @@ const toAttrs = (
   resourceGroup: string,
   name: string,
   namespace: ObservedNamespace,
-  keys: Parameters<typeof redactKeys>[0],
+  keys: eventgrid.NamespaceSharedAccessKeys | undefined,
 ): Namespace["Attributes"] => ({
   namespaceName: name,
   namespaceId: namespace.id ?? "",
@@ -364,7 +363,8 @@ const toAttrs = (
   topicsHostname: namespace.properties?.topicsConfiguration?.hostname,
   topicSpacesHostname: namespace.properties?.topicSpacesConfiguration?.hostname,
   principalId: namespace.identity?.principalId,
-  ...redactKeys(keys),
+  primaryKey: keys?.key1,
+  secondaryKey: keys?.key2,
   tags: userTags(namespace.tags),
 });
 
