@@ -367,6 +367,44 @@ describe.concurrent(
       { tags: ["live"], timeout: 120_000 },
     );
 
+    // Cloudflare measures a Worker's startup CPU on every upload, and the
+    // reading varies between uploads of the same bundle. Each of these
+    // Workers spins forever at startup on half of its uploads, so without a
+    // retry all five deploy only 1 time in 32.
+    test.provider(
+      "retries an upload that exceeds the startup CPU limit",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const ids = ["A", "B", "C", "D", "E"] as const;
+          const deployed = yield* stack.deploy(
+            Effect.all(
+              ids.map((id) =>
+                Cloudflare.Worker(`StartupCpuWorker${id}`, {
+                  script: [
+                    "if (Math.random() < 0.5) for (;;) {}",
+                    `export default { fetch() { return new Response("ok"); } };`,
+                  ].join("\n"),
+                  workersDev: false,
+                }),
+              ),
+            ),
+          );
+          for (const worker of deployed) {
+            yield* expectWorkerExists(worker.workerName, accountId);
+          }
+
+          yield* stack.destroy();
+          for (const worker of deployed) {
+            yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+          }
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 180_000 },
+    );
+
     // #1827: drift repair rebuilds the bundle from the `main` stored in
     // state. Deploy from one checkout with an absolute `main`
     // (`import.meta.url`), delete that checkout, then repair drift from
