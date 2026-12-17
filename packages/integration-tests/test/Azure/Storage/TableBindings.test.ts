@@ -11,8 +11,8 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { reveal } from "../secret.ts";
 import TableFunction, {
   DeleteTable,
   GetTable,
@@ -140,7 +140,7 @@ const sasEndpoint = Effect.gen(function* () {
     signedProtocol: "https",
     signedExpiry: new Date(Date.now() + 3_600_000).toISOString(),
   });
-  return `https://${accountName}.table.core.windows.net/?${reveal(accountSasToken)}`;
+  return `https://${accountName}.table.core.windows.net/?${accountSasToken?.pipe(Redacted.value)}`;
 });
 
 /** OData key literal: single quotes doubled. */

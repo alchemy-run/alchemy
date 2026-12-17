@@ -3,7 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -142,7 +142,9 @@ export const RegistryProvider = () =>
           name,
           url: news.url,
           username: news.username,
-          password: news.password,
+          password: Redacted.isRedacted(news.password)
+            ? news.password
+            : Redacted.make(news.password),
           project: news.project,
           mtlsRoleArn: news.mtlsRoleArn ?? null,
           mtlsSecretArn: news.mtlsSecretArn ?? null,

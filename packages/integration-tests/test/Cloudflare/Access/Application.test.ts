@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_trust";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import * as AdoptPolicy from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
@@ -73,7 +74,7 @@ test.provider(
       expect(app.oauthConfiguration?.dynamicClientRegistration?.allowedUris ?? []).toEqual([]);
       expect(policy.policyId.length).toBeGreaterThan(0);
 
-      const live = yield* zeroTrust.getAccessApplicationForAccount({
+      const live = yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: app.applicationId,
       });
@@ -170,7 +171,7 @@ test.provider(
         [serverApp, { type: "via_mcp_server_portal", mcpServerId: server.serverId }],
       ] as const;
       for (const [app, destination] of expectedDestinations) {
-        const live = (yield* zeroTrust.getAccessApplicationForAccount({
+        const live = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
           accountId,
           appId: app.applicationId,
         })) as unknown as {
@@ -191,7 +192,7 @@ test.provider(
       yield* stack.destroy();
 
       for (const app of [portalApp, serverApp]) {
-        const gone = yield* zeroTrust
+        const gone = yield* zeroTrustUnstable
           .getAccessApplicationForAccount({ accountId, appId: app.applicationId })
           .pipe(
             Effect.map(() => false),
@@ -360,7 +361,7 @@ test.provider(
 
       expect(updated.applicationId).toEqual(initial.applicationId);
 
-      const live = yield* zeroTrust.getAccessApplicationForAccount({
+      const live = yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: updated.applicationId,
       });
@@ -451,7 +452,7 @@ test.provider(
       expect(readopted.applicationId).toEqual(first.applicationId);
       expect(readopted.aud).toEqual(first.aud);
 
-      const all = yield* zeroTrust.listAccessApplicationsForAccount
+      const all = yield* zeroTrustUnstable.listAccessApplicationsForAccount
         .items({ accountId })
         .pipe(Stream.runCollect);
       const onDomain = Array.from(all).filter(
@@ -505,7 +506,7 @@ test.provider(
           { decision: "allow", name: "primary", include: [{ emailDomain: "example.com" }] },
         ]),
       );
-      const live1 = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live1 = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: first.applicationId,
       })) as unknown as LiveInlineApp;
@@ -532,7 +533,7 @@ test.provider(
           },
         ]),
       );
-      const live2 = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live2 = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: first.applicationId,
       })) as unknown as LiveInlineApp;
@@ -562,7 +563,7 @@ test.provider(
         return { app, reusable };
       });
       const { reusable } = yield* stack.deploy(reusableProgram);
-      const live3 = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live3 = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: first.applicationId,
       })) as unknown as LiveInlineApp;
@@ -599,7 +600,7 @@ test.provider(
 
       const name = `alchemy-test-adopt-by-id-${stageHash(stack.stage)}`;
       const domain = `${name}.${zoneName}`;
-      const existing = yield* zeroTrust.createAccessApplicationForAccount({
+      const existing = yield* zeroTrustUnstable.createAccessApplicationForAccount({
         accountId,
         type: "self_hosted",
         name,
@@ -633,10 +634,12 @@ test.provider(
       const missingId = "00000000-0000-4000-8000-000000000000";
       const refused = yield* stack.deploy(program(missingId, "12h")).pipe(Effect.flip);
       expect(refused._tag).toEqual("DeclaredApplicationNotFound");
-      const named = yield* zeroTrust.listAccessApplicationsForAccount.items({ accountId }).pipe(
-        Stream.filter((app) => app.name === name),
-        Stream.runCollect,
-      );
+      const named = yield* zeroTrustUnstable.listAccessApplicationsForAccount
+        .items({ accountId })
+        .pipe(
+          Stream.filter((app) => app.name === name),
+          Stream.runCollect,
+        );
       expect(Array.from(named, (app) => app.id)).toEqual([existing.id]);
 
       // No `--adopt` needed: naming the id is the adoption.
@@ -644,7 +647,7 @@ test.provider(
       expect(adopted.applicationId).toEqual(existing.id);
       expect(adopted.aud).toEqual(existing.aud);
 
-      const live = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: existing.id!,
       })) as unknown as Record<string, any>;
@@ -658,7 +661,7 @@ test.provider(
 
       yield* stack.destroy();
 
-      const gone = yield* zeroTrust
+      const gone = yield* zeroTrustUnstable
         .getAccessApplicationForAccount({ accountId, appId: existing.id! })
         .pipe(
           Effect.map(() => false),
@@ -702,7 +705,7 @@ test.provider(
         );
 
       yield* Effect.gen(function* () {
-        const existing = yield* zeroTrust.createAccessApplicationForAccount({
+        const existing = yield* zeroTrustUnstable.createAccessApplicationForAccount({
           accountId,
           type: "self_hosted",
           name,
@@ -733,7 +736,7 @@ test.provider(
         );
         expect(adopted.updatedAt).toBeDefined();
 
-        const live = (yield* zeroTrust.getAccessApplicationForAccount({
+        const live = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
           accountId,
           appId: existing.id!,
         })) as unknown as {
@@ -775,7 +778,7 @@ test.provider(
           return { cors, preflight };
         });
       const getLive = (appId: string) =>
-        zeroTrust
+        zeroTrustUnstable
           .getAccessApplicationForAccount({ accountId, appId })
           .pipe(Effect.map((app) => app as unknown as Record<string, any>));
 
@@ -888,7 +891,7 @@ test.provider(
 
       const second = yield* stack.deploy(program("https://oidc.example.com/callback"));
       expect(second.oidc.applicationId).toEqual(first.oidc.applicationId);
-      const live = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: second.oidc.applicationId,
       })) as unknown as { saasApp?: Record<string, any> };

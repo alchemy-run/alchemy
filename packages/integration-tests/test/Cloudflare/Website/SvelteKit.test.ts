@@ -160,7 +160,7 @@ describe.concurrent(
 
           // Out-of-band: the worker's write landed in the REAL namespace.
           const cloudValue = yield* kv
-            .getNamespaceValue({ accountId, namespaceId: siteKv.namespaceId, keyName: kvKey })
+            .getKey({ accountId, namespaceId: siteKv.namespaceId, keyName: kvKey })
             .pipe(
               Effect.flatMap((res) =>
                 Effect.tryPromise(() =>

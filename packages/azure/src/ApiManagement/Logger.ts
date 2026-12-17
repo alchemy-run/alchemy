@@ -38,7 +38,7 @@ export interface LoggerProps {
    * previously deployed props rather than the cloud.
    * @default no credentials
    */
-  credentials?: Record<string, string | Redacted.Redacted<string>>;
+  credentials?: Record<string, Redacted.Redacted<string>>;
   /**
    * Description of the logger.
    * @default no description
@@ -253,7 +253,12 @@ export const LoggerProvider = () =>
               properties: {
                 loggerType: news.loggerType,
                 description: news.description,
-                credentials,
+                credentials:
+                  news.credentials === undefined
+                    ? undefined
+                    : Object.fromEntries(
+                        Object.entries(news.credentials).map(([key, value]) => [key, value]),
+                      ),
                 isBuffered: news.isBuffered ?? true,
                 resourceId: news.resourceId,
               },

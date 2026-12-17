@@ -1,6 +1,7 @@
 import type * as cf from "@cloudflare/workers-types";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { runInBackground } from "alchemy/Workers/EventLifetime";
+import type { EventHandlerMethod } from "alchemy/Workers/Workerd/WorkerEvent";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -253,7 +254,30 @@ export const waitUntil = <A, E, R>(
   WorkerExecutionContext.pipe(Effect.flatMap((ctx) => ctx.waitUntil(effect)));
 
 export {
+  EventHandlerMethods,
   ExportedHandlerMethods,
+  isEventHandlerMethod,
+  isExportedHandlerMethod,
   isWorkerEvent,
+  type EventHandlerMethod,
+  type ExportedHandlerMethod,
   type WorkerEvent,
 } from "alchemy/Workers/Workerd/WorkerEvent";
+
+/**
+ * A Worker's shape as its callers see it: without the event handlers
+ * (`scheduled`, `email`, `queue`, …), which handle events rather than RPC
+ * calls, and without the shape's string index signature, so only the
+ * members the Worker returns are callable.
+ */
+export type RpcMethods<Shape> = {
+  [
+    K in keyof Shape as string extends K
+      ? never
+      : number extends K
+        ? never
+        : K extends EventHandlerMethod
+          ? never
+          : K
+  ]: Shape[K];
+};

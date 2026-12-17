@@ -201,7 +201,9 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
             Effect.map((e) => e._tag),
           );
           // Re-initializing the daemon sets its auth token; the toolbox keeps working.
-          const initialized = yield* sandbox.server.initialize({ token: `alchemy-${prefix}` });
+          const initialized = yield* sandbox.server.initialize({
+            token: Redacted.make(`alchemy-${prefix}`),
+          });
           const afterInit = yield* sandbox.exec("echo init-ok");
           // Daytona Cloud serves telemetry from its Analytics API (below); the
           // sandbox-scoped endpoints are switched off.

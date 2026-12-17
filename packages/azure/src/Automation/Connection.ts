@@ -46,7 +46,7 @@ export interface ConnectionProps {
    * changes to them are detected against the previously deployed values.
    * @default no field values
    */
-  fieldDefinitionValues?: Record<string, string | Redacted.Redacted<string>>;
+  fieldDefinitionValues?: Record<string, Redacted.Redacted<string>>;
   /**
    * Description of the connection.
    * @default no description

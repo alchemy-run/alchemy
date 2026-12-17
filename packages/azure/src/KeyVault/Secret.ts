@@ -57,7 +57,7 @@ export interface SecretProps {
    * Secret value. Azure never returns it, so a change is detected against
    * the hash recorded at the last deploy; each change writes a new version.
    */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
   /**
    * Content type hint, e.g. `text/plain` or `application/json`.
    * @default none
@@ -274,12 +274,8 @@ const getSecret = (
     }),
   );
 
-const hashValue = (value: string | Redacted.Redacted<string>) =>
-  Effect.sync(() =>
-    createHash("sha256")
-      .update(Redacted.isRedacted(value) ? Redacted.value(value) : value)
-      .digest("hex"),
-  );
+const hashValue = (value: Redacted.Redacted<string>) =>
+  Effect.sync(() => createHash("sha256").update(Redacted.value(value)).digest("hex"));
 
 const toAttrs = (
   resourceGroup: string,
@@ -340,7 +336,7 @@ export const SecretProvider = () =>
       const name = news.name ?? output?.secretName ?? (yield* createObjectName(id));
       const tags = yield* desiredTags(id, news.tags);
       const valueHash = yield* hashValue(news.value);
-      const value = Redacted.isRedacted(news.value) ? Redacted.value(news.value) : news.value;
+      const value = news.value;
       const attributes: keyvault.AttributesInput = {
         enabled: news.attributes?.enabled ?? true,
         nbf: news.attributes?.notBefore,
@@ -381,7 +377,8 @@ export const SecretProvider = () =>
           ...where,
           tags: tagsChanged ? tags : undefined,
           properties: {
-            value,
+            // The SDK types the PATCH value as a plain string.
+            value: Redacted.value(value),
             contentType: contentTypeChanged ? news.contentType : undefined,
             attributes: attributesChanged ? attributes : undefined,
           },
@@ -405,7 +402,8 @@ export const SecretProvider = () =>
           vaultName: output.vault,
           secretName: output.secretName,
           properties: {
-            value: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+            // The update API takes the value as a plain string.
+            value: Redacted.value(value),
             attributes: { enabled: false },
           },
         }),

@@ -19,6 +19,18 @@ export class ZoneLookupInvalidProps extends Data.TaggedError("ZoneLookupInvalidP
  */
 export type Reference = string | { zoneId: string; name?: string };
 
+/**
+ * What a {@link Reference} identifies, for comparing props in `diff`: a zone
+ * object collapses to its `zoneId`. A `Zone` resource or `Zone.lookup` passes
+ * its whole attributes, and `Zone.lookup` re-reads them on every plan, so
+ * fields like `developmentMode` (a seconds counter) and `modifiedOn` change
+ * while the zone stays the same.
+ */
+export const zoneReferenceKey = <Z>(zone: Z): Z | string => {
+  const zoneId = (zone as { zoneId?: unknown } | null | undefined)?.zoneId;
+  return typeof zoneId === "string" ? zoneId : zone;
+};
+
 export const isId = (zone: string): boolean => /^[a-f0-9]{32}$/i.test(zone);
 
 export const matchesZoneHostname = (zoneName: string, hostname: string): boolean =>

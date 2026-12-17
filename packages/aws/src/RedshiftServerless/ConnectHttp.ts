@@ -12,9 +12,6 @@ import type { Workgroup } from "./Workgroup.ts";
 const DEFAULT_PORT = 5439;
 const DEFAULT_DATABASE = "dev";
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /**
  * SDK-backed implementation of {@link Connect}. Deploy half attaches the
  * `redshift-serverless:GetCredentials` policy on the workgroup ARN and
@@ -67,9 +64,10 @@ export const ConnectHttp = Layer.effect(
           dbName: database,
           durationSeconds: toWireSeconds(options.duration),
         });
-        const username = unwrap(credentials.dbUser);
-        const rawPassword = unwrap(credentials.dbPassword);
-        const password = rawPassword === undefined ? undefined : Redacted.make(rawPassword);
+        // The SQL connection takes a plain user name for the database driver.
+        const username =
+          credentials.dbUser === undefined ? undefined : Redacted.value(credentials.dbUser);
+        const password = credentials.dbPassword;
         return {
           host,
           port,
