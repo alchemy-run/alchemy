@@ -30,6 +30,7 @@ import type { TransactionClient } from "../Client.ts";
 import { activityExecute, CurrentRun, currentRun, deferredResult, makeRun } from "./Activities.ts";
 import { workflowClock } from "./Clock.ts";
 import { type Message, topic } from "./Inbox.ts";
+import { postgresName } from "./Names.ts";
 
 /** Producer queue settings. Supply an open pg transaction to enqueue atomically with your writes. */
 export interface RemoteEngineOptions extends Pick<
@@ -237,15 +238,21 @@ export const makeEngine = (remote?: Remote) => {
     deferredDone: ({ executionId, deferredName: name, exit }) =>
       Effect.gen(function* () {
         const run = yield* Effect.serviceOption(CurrentRun);
-        if (Option.isSome(run) && run.value.instance.executionId === executionId) {
-          if (!run.value.inbox.exits.has(name)) run.value.inbox.exits.set(name, exit);
-          if (name.startsWith("raceAll/")) return;
-        }
-        yield* send(
-          executionId,
-          { type: "signal", name, exit: yield* encodeExit(exit) },
-          `${topic}/signal/${name}`,
+        const local =
+          Option.isSome(run) && run.value.instance.executionId === executionId
+            ? run.value
+            : undefined;
+        if (local?.inbox.exits.has(name)) return;
+        const message: Message = { type: "signal", name, exit: yield* encodeExit(exit) };
+        const key = `${topic}/signal/${postgresName(name)}`;
+        // A step can send, but only its enclosing workflow can receive.
+        // On recovery DBOS skips the step and replays the recorded receive.
+        if (!local || DBOS.isInStep()) return yield* send(executionId, message, key);
+        // A client may have signaled first. Only the inbox decides the winner.
+        yield* Effect.promise(() =>
+          local.inOrder(() => transport.send(executionId, message, topic, key)),
         );
+        yield* local.inbox.wait(local.instance, { name });
       }),
     scheduleClock: (_, { clock }) =>
       Effect.gen(function* () {

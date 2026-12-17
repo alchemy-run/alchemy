@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Activity, Workflow, WorkflowEngine } from "effect/workflow";
 import { makeInbox, type Wait } from "./Inbox.ts";
+import { postgresName } from "./Names.ts";
 import { makeStepOrder } from "./StepOrder.ts";
 
 /**
@@ -28,11 +29,9 @@ export const makeRun = (instance: WorkflowEngine.WorkflowInstance["Service"]) =>
     instance,
     inOrder,
     inbox: makeInbox(inOrder),
-    // Explicit resume re-enters the handler in the same SDK workflow. DBOS
-    // handles process recovery itself, so ordinary runs need no local cache.
-    completed: Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure)
-      ? new Map<string, string>()
-      : undefined,
+    // DBOS replays steps by position. Effect can revisit the same completed
+    // activity at another position, including after an explicit resume.
+    completed: new Map<string, string>(),
   };
 };
 
@@ -92,7 +91,7 @@ export const activityExecute: WorkflowEngine.Encoded["activityExecute"] = (activ
     const config = Context.get(activity.annotations, ActivityStepConfig);
     const capture = Context.get(run.instance.workflow.annotations, Workflow.CaptureDefects);
     const name = `${activity.name}/${attempt}`;
-    const cached = run.completed?.get(name);
+    const cached = run.completed.get(name);
     if (cached !== undefined) return new Workflow.Complete({ exit: yield* decodeExit(cached) });
 
     for (let generation = 0; ; generation++) {
@@ -102,12 +101,12 @@ export const activityExecute: WorkflowEngine.Encoded["activityExecute"] = (activ
           DBOS.runStep(() => executeStep(run, context, activity, attempt, signal), {
             retriesAllowed: !capture,
             ...config,
-            name: stepName,
+            name: postgresName(stepName),
           }),
         ),
       );
       if ("exit" in step) {
-        run.completed?.set(name, step.exit);
+        run.completed.set(name, step.exit);
         return new Workflow.Complete({ exit: yield* decodeExit(step.exit) });
       }
       yield* run.inbox.wait(run.instance, step.wait);
@@ -119,8 +118,8 @@ export const deferredResult: WorkflowEngine.Encoded["deferredResult"] = (deferre
     const { instance, inbox } = yield* currentRun;
     const cached = inbox.exits.get(deferred.name);
     if (cached) return Option.some(cached);
-    // A race probes for its winner before starting the activities. Their
-    // recorded completion order decides the winner on replay.
-    if (deferred.name.startsWith("raceAll/") || DBOS.isInStep()) return Option.none();
+    // DurableDeferred.await registers the wait before reading. A race
+    // only probes for a previous winner, so a cache miss must return.
+    if (DBOS.isInStep() || !instance.awaitedDeferreds.has(deferred.name)) return Option.none();
     return Option.some(yield* inbox.wait(instance, inbox.request(deferred.name)));
   });

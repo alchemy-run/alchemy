@@ -72,6 +72,8 @@ await DBOS.runWorker(
 
 Put external I/O in activities and make writes idempotent. A crash between a write and its checkpoint can repeat that write. Start a child by yielding its `Workflow.execute(payload)` in the handler. A native step cannot directly start a child workflow or open a DBOS datasource transaction.
 
+Revisiting a completed activity with the same name and attempt returns its recorded result. A retry gets a new attempt. If an activity calls `DurableDeferred.await` before the workflow has received the signal, the activity suspends and its body runs again after delivery. To avoid repeating a write, finish it in one activity and wait in the workflow handler.
+
 DBOS matches operations to their position in the workflow. When activities, timers or child workflows run in parallel, the engine records which branch continued first. On recovery, a cached result can arrive sooner, but the branches still continue in the recorded order. Keep direct SDK calls in a deterministic sequence.
 
 ## Start a run from a producer

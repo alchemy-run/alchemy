@@ -22,6 +22,7 @@ import * as Random from "effect/Random";
 import { Client } from "./Client.ts";
 import { makeCallbacks, type Wake } from "./internal/Callbacks.ts";
 import { workflowClock } from "./internal/Clock.ts";
+import { postgresName } from "./internal/Names.ts";
 import { makeStorage } from "./internal/ObjectStorage.ts";
 
 const POLL_MS = 50;
@@ -92,8 +93,7 @@ const makeNamespace =
   (host: string, dispatch: (id: string, call: Call) => Promise<WorkflowHandle<unknown>>) =>
   (cls: string): Namespace => ({
     getByName: (key) => {
-      // Postgres text cannot contain NUL. Escape backslashes too so names stay distinct.
-      const id = objectName(cls, JSON.stringify(key).slice(1, -1));
+      const id = objectName(cls, postgresName(key));
       const address = addressOf(host, id);
       return stub(
         Effect.fn(function* (method, args) {
