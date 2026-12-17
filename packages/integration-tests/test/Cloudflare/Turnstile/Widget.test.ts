@@ -3,6 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as turnstile from "@distilled.cloud/cloudflare/turnstile";
+import type * as Plan from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -28,6 +29,12 @@ const getWidget = (accountId: string, sitekey: string) =>
       times: 8,
     }),
   );
+
+/** The SDK types a widget's secret as `string | Redacted<string>`. */
+const secretOf = (secret: string | Redacted.Redacted<string>) =>
+  Redacted.isRedacted(secret) ? Redacted.value(secret) : secret;
+
+const actionOf = (plan: Plan.Plan, fqn: string) => plan.resources[fqn]?.action;
 
 const expectGone = (accountId: string, sitekey: string) =>
   getWidget(accountId, sitekey).pipe(
@@ -121,6 +128,71 @@ test.provider(
         }),
       );
       expect(noop.sitekey).toEqual(initial.sitekey);
+
+      yield* stack.destroy();
+
+      yield* expectGone(accountId, initial.sitekey);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:turnstile", "live"] },
+);
+
+test.provider(
+  "raising secretVersion rotates the secret in place",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const widgetAt = (props: { secretVersion?: number; invalidatePreviousSecret?: boolean }) =>
+        Cloudflare.Turnstile.Widget("RotateWidget", {
+          domains: [zoneName],
+          mode: "managed",
+          ...props,
+        });
+
+      yield* stack.destroy();
+
+      const initial = yield* stack.deploy(widgetAt({}));
+      expect(initial.secretVersion).toEqual(1);
+
+      const revoked = yield* stack.deploy(
+        widgetAt({ secretVersion: 2, invalidatePreviousSecret: true }),
+      );
+      // Same widget, new secret — not a replacement.
+      expect(revoked.sitekey).toEqual(initial.sitekey);
+      expect(revoked.secretVersion).toEqual(2);
+      expect(Redacted.value(revoked.secret)).not.toEqual(Redacted.value(initial.secret));
+      const live = yield* getWidget(accountId, revoked.sitekey);
+      expect(secretOf(live.secret)).toEqual(Redacted.value(revoked.secret));
+
+      // Redeploying the same version plans nothing.
+      expect(
+        actionOf(
+          yield* stack.plan(widgetAt({ secretVersion: 2, invalidatePreviousSecret: true })),
+          "RotateWidget",
+        ),
+      ).toBe("noop");
+
+      // Lowering the version doesn't rotate; the widget keeps version 2.
+      const lowered = yield* stack.deploy(widgetAt({ secretVersion: 1 }));
+      expect(lowered.secretVersion).toEqual(2);
+      expect(Redacted.value(lowered.secret)).toEqual(Redacted.value(revoked.secret));
+
+      // The previous rotation invalidated its old secret immediately, so it
+      // left no grace period and Cloudflare accepts another rotation now.
+      const rotated = yield* stack.deploy(widgetAt({ secretVersion: 3 }));
+      expect(rotated.sitekey).toEqual(initial.sitekey);
+      expect(rotated.secretVersion).toEqual(3);
+      expect(Redacted.value(rotated.secret)).not.toEqual(Redacted.value(revoked.secret));
+      const liveRotated = yield* getWidget(accountId, rotated.sitekey);
+      expect(secretOf(liveRotated.secret)).toEqual(Redacted.value(rotated.secret));
+
+      // This rotation kept the previous secret valid for two hours, so
+      // Cloudflare refuses another one until they pass.
+      const refused = yield* stack
+        .deploy(widgetAt({ secretVersion: 4, invalidatePreviousSecret: true }))
+        .pipe(Effect.flip);
+      expect(String(refused)).toContain("A secret rotation is already in progress");
+      const unchanged = yield* getWidget(accountId, initial.sitekey);
+      expect(secretOf(unchanged.secret)).toEqual(Redacted.value(rotated.secret));
 
       yield* stack.destroy();
 

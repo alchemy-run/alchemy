@@ -170,7 +170,7 @@ test.provider(
       const outputs = yield* stack.deploy(
         Effect.gen(function* () {
           const source = yield* AWS.SSM.Parameter("ActionsSource", {
-            value: "region-a",
+            value: Redacted.make("region-a"),
           });
           // Read one parameter through its binding, derive a value, and
           // hand the Action's Output to a second resource's props.
@@ -188,7 +188,7 @@ test.provider(
           );
           const derived = yield* Derive({});
           const target = yield* AWS.SSM.Parameter("ActionsTarget", {
-            value: derived.derived,
+            value: Redacted.make(derived.derived),
           });
           return { sourceArn: source.parameterArn, target };
         }),

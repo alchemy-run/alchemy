@@ -50,7 +50,7 @@ export type CertificateProps =
       /** A certificate you bring. */
       type: "custom";
       /** PEM private key. A change replaces the certificate. */
-      privateKey: string | Redacted.Redacted<string>;
+      privateKey: Redacted.Redacted<string>;
       /** PEM leaf certificate. A change replaces the certificate. */
       leafCertificate: string;
       /** PEM intermediate chain. A change replaces the certificate. */

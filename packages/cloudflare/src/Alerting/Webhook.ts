@@ -241,7 +241,7 @@ export const NotificationWebhookProvider = () =>
       // Inputs are resolved to concrete values by the engine before
       // reconcile runs.
       const url = news.url as string;
-      const secret = news.secret === undefined ? undefined : Redacted.value(news.secret);
+      const secret = news.secret;
 
       // 1. Observe — by cached id first, then by deterministic name.
       let observed: ObservedWebhook | undefined;

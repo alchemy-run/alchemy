@@ -43,7 +43,7 @@ export interface FlowLogProps {
   /** Log format version (1 or 2). @default 2 */
   formatVersion?: number;
   /** Traffic analytics settings. */
-  flowAnalyticsConfiguration?: network.TrafficAnalyticsProperties_7;
+  flowAnalyticsConfiguration?: network.TrafficAnalyticsProperties;
   /** Optional filter expression for the logged flows. */
   enabledFilteringCriteria?: string;
   /** User tags. Alchemy ownership tags are merged in automatically. */

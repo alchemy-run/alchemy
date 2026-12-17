@@ -2,20 +2,7 @@ import * as organizations from "@distilled.cloud/aws/organizations";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { createInternalTags, diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-
-/**
- * Distilled decodes `smithy.api#sensitive` strings (`Name`, `Email`,
- * `MasterAccountEmail`) into `Redacted.Redacted<string>` at runtime.
- * Attributes and equality checks must unwrap first — comparing the wrapper
- * against a plain string is always `false` and would persist
- * `{ "__redacted__": … }` into state.
- */
-export const unredact = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 export type OrganizationsTags = Record<string, string>;
 

@@ -262,8 +262,8 @@ const listKeys = (
     ? Effect.succeed({ primary: undefined, secondary: undefined })
     : maps.ListAccountKeys({ subscriptionId, resourceGroupName, accountName }).pipe(
         Effect.map((keys) => ({
-          primary: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
-          secondary: keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+          primary: keys.primaryKey,
+          secondary: keys.secondaryKey,
         })),
       );
 

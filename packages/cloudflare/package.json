@@ -81,7 +81,6 @@
     "./LoadBalancer": "./src/LoadBalancer/index.ts",
     "./Logpush": "./src/Logpush/index.ts",
     "./LogsControl": "./src/LogsControl/index.ts",
-    "./MagicCloudNetworking": "./src/MagicCloudNetworking/index.ts",
     "./MagicNetworkMonitoring": "./src/MagicNetworkMonitoring/index.ts",
     "./MagicTransit": "./src/MagicTransit/index.ts",
     "./ManagedTransforms": "./src/ManagedTransforms/index.ts",
@@ -452,12 +451,6 @@
         "worker": "./src/LogsControl/index.ts",
         "default": "./lib/LogsControl/index.js"
       },
-      "./MagicCloudNetworking": {
-        "types": "./lib/MagicCloudNetworking/index.d.ts",
-        "bun": "./src/MagicCloudNetworking/index.ts",
-        "worker": "./src/MagicCloudNetworking/index.ts",
-        "default": "./lib/MagicCloudNetworking/index.js"
-      },
       "./MagicNetworkMonitoring": {
         "types": "./lib/MagicNetworkMonitoring/index.d.ts",
         "bun": "./src/MagicNetworkMonitoring/index.ts",
@@ -751,7 +744,6 @@
       "./R2/internal/*": null,
       "./Workers/internal/*": null,
       "./WorkersForPlatforms/internal/*": null,
-      "./internal/*": null,
       "./*/internal": null,
       "./*": {
         "types": "./lib/*.d.ts",
@@ -779,6 +771,7 @@
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/iceberg": "workspace:*",
     "@effect/sql-d1": "catalog:",
+    "@effect/sql-sqlite-do": "catalog:",
     "pathe": "catalog:",
     "picomatch": "catalog:",
     "rolldown": "catalog:",

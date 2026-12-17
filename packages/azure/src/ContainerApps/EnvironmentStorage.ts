@@ -21,7 +21,6 @@ import {
   isEnvironmentOwnedByStack,
   lower,
   matchesDesired,
-  reveal,
 } from "./common.ts";
 
 /** An SMB Azure Files share mounted with the storage account key. */
@@ -29,7 +28,7 @@ export interface EnvironmentStorageAzureFile {
   /** Storage account name. Changing it replaces the storage. */
   accountName: string;
   /** Storage account access key. Updated in place (e.g. key rotation). */
-  accountKey: string | Redacted.Redacted<string>;
+  accountKey: Redacted.Redacted<string>;
   /** File share name. Changing it replaces the storage. */
   shareName: string;
   /**
@@ -175,7 +174,7 @@ const toProperties = (props: EnvironmentStorageProps): app.ManagedEnvironmentSto
       ? undefined
       : {
           accountName: props.azureFile.accountName,
-          accountKey: reveal(props.azureFile.accountKey),
+          accountKey: props.azureFile.accountKey,
           shareName: props.azureFile.shareName,
           accessMode: props.azureFile.accessMode ?? "ReadWrite",
         },

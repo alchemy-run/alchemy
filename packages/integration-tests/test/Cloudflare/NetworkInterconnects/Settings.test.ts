@@ -19,7 +19,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getSetting = (accountId: string) =>
-  cni.getSetting({ accountId }).pipe(
+  cni.getSettings({ accountId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -33,7 +33,7 @@ const getSetting = (accountId: string) =>
 const baselineAsn = 13335;
 
 const setBaseline = (accountId: string) =>
-  cni.putSetting({ accountId, defaultAsn: baselineAsn }).pipe(
+  cni.updateSettings({ accountId, defaultAsn: baselineAsn }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

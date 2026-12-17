@@ -251,14 +251,6 @@ export type Job = Resource<
     pubsubTarget: scheduler.PubsubTarget | undefined;
     /** App Engine HTTP target, if set. */
     appEngineHttpTarget: scheduler.AppEngineHttpTarget | undefined;
-    /** Next scheduled attempt (RFC3339). */
-    scheduleTime: string | undefined;
-    /** Last attempt start (RFC3339). */
-    lastAttemptTime: string | undefined;
-    /** Last user update (RFC3339). */
-    userUpdateTime: string | undefined;
-    /** Last attempt status. */
-    status: scheduler.Status | undefined;
     /** Whether the job satisfies physical zone separation. */
     satisfiesPzs: boolean | undefined;
   },
@@ -448,10 +440,6 @@ const toAttrs = (job: scheduler.Job, project: string, region: string) => {
     httpTarget: job.httpTarget,
     pubsubTarget: job.pubsubTarget,
     appEngineHttpTarget: job.appEngineHttpTarget,
-    scheduleTime: job.scheduleTime,
-    lastAttemptTime: job.lastAttemptTime,
-    userUpdateTime: job.userUpdateTime,
-    status: job.status,
     satisfiesPzs: job.satisfiesPzs,
   };
 };

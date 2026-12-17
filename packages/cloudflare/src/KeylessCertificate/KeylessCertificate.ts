@@ -1,4 +1,4 @@
-import * as keylessCertificates from "@distilled.cloud/cloudflare/keyless-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -233,7 +233,7 @@ export const KeylessCertificateProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          keylessCertificates.listKeylessCertificates.pages({ zoneId: zone.id }).pipe(
+          ssl.listKeylessCertificates.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -324,7 +324,7 @@ export const KeylessCertificateProvider = () =>
       //    tolerate. On zones without the Enterprise entitlement this
       //    fails with the typed `KeylessSslNotAvailable` error.
       if (!observed) {
-        observed = yield* keylessCertificates.createKeylessCertificate({
+        observed = yield* ssl.createKeylessCertificate({
           zoneId,
           certificate: news.certificate,
           host: news.host,
@@ -352,7 +352,7 @@ export const KeylessCertificateProvider = () =>
         (desiredTunnel !== undefined && !sameTunnel(observed.tunnel ?? undefined, desiredTunnel));
 
       if (dirty) {
-        observed = yield* keylessCertificates.patchKeylessCertificate({
+        observed = yield* ssl.editKeylessCertificate({
           zoneId,
           keylessCertificateId: observed.id,
           ...desired,
@@ -367,7 +367,7 @@ export const KeylessCertificateProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       // Deleting an already-gone configuration answers with Cloudflare code
       // 1005 ("Invalid or missing Keyless SSL") — convergence, not failure.
-      yield* keylessCertificates
+      yield* ssl
         .deleteKeylessCertificate({
           zoneId: output.zoneId,
           keylessCertificateId: output.keylessCertificateId,
@@ -380,7 +380,7 @@ export const KeylessCertificateProvider = () =>
 // API helpers
 // ---------------------------------------------------------------------------
 
-type ObservedKeyless = keylessCertificates.GetKeylessCertificateResponse;
+type ObservedKeyless = ssl.GetKeylessCertificateResponse;
 
 /**
  * Read a Keyless SSL configuration by id, mapping "gone"
@@ -388,7 +388,7 @@ type ObservedKeyless = keylessCertificates.GetKeylessCertificateResponse;
  * missing Keyless SSL") and the "deleted" tombstone status to `undefined`.
  */
 const getKeylessCertificate = (zoneId: string, keylessCertificateId: string) =>
-  keylessCertificates.getKeylessCertificate({ zoneId, keylessCertificateId }).pipe(
+  ssl.getKeylessCertificate({ zoneId, keylessCertificateId }).pipe(
     Effect.map((observed): ObservedKeyless | undefined =>
       observed.status === "deleted" ? undefined : observed,
     ),
@@ -401,7 +401,7 @@ const getKeylessCertificate = (zoneId: string, keylessCertificateId: string) =>
  * oldest for determinism.
  */
 const findByName = (zoneId: string, name: string) =>
-  keylessCertificates.listKeylessCertificates.items({ zoneId }).pipe(
+  ssl.listKeylessCertificates.items({ zoneId }).pipe(
     Stream.filter((keyless) => keyless.name === name && keyless.status !== "deleted"),
     Stream.runCollect,
     Effect.map((chunk) =>

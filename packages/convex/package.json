@@ -64,8 +64,8 @@
   },
   "dependencies": {
     "@babel/parser": "7.28.5",
-    "@distilled.cloud/convex": "catalog:",
-    "@distilled.cloud/core": "1.0.0-rc.24",
+    "@distilled.cloud/convex": "workspace:*",
+    "@distilled.cloud/core": "workspace:*",
     "@noble/ciphers": "^2.3.0",
     "esbuild": "0.27.0"
   },

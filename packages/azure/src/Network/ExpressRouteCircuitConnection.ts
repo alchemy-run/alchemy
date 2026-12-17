@@ -2,11 +2,11 @@ import * as network from "@distilled.cloud/azure/network";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, reveal, sameId, secretChanged } from "./common.ts";
+import { lower, sameId, secretChanged } from "./common.ts";
 import { networkProvider } from "./generic.ts";
 
 export interface ExpressRouteCircuitConnectionProps {
@@ -41,7 +41,7 @@ export interface ExpressRouteCircuitConnectionProps {
    * Authorization key of the remote circuit (when it is in another
    * subscription). Write-only.
    */
-  authorizationKey?: string | Redacted.Redacted<string>;
+  authorizationKey?: Redacted.Redacted<string>;
 }
 
 export interface ExpressRouteCircuitConnection extends Resource<
@@ -152,7 +152,9 @@ export const ExpressRouteCircuitConnectionProvider = () =>
           },
           peerExpressRouteCircuitPeering: { id: news.peerCircuitPeeringId },
           addressPrefix: news.addressPrefix,
-          authorizationKey: reveal(news.authorizationKey),
+          // The API takes the authorization key as a plain string.
+          authorizationKey:
+            news.authorizationKey === undefined ? undefined : Redacted.value(news.authorizationKey),
           ipv6CircuitConnectionConfig:
             news.ipv6AddressPrefix === undefined
               ? undefined
