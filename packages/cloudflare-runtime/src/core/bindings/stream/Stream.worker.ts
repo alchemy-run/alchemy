@@ -29,6 +29,8 @@
  * (the plugin's node-side handler returns the latest entry URL).
  */
 import { DurableObject, RpcTarget, WorkerEntrypoint } from "cloudflare:workers";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { assert, BlobStore, Timers } from "../../internal/shared.worker.ts";
 import {
   BINDING_STREAM_BLOBS,
@@ -112,41 +114,28 @@ const LOCAL_SIGNING_KEY_ID = "local-mode-key";
 // of a real RS256 signature.
 const LOCAL_SIGNATURE = "local-mode-signature";
 
-type AccessRule =
-  | { type: "any"; action: "allow" | "block" }
-  | { type: "ip.src"; action: "allow" | "block"; ip: Array<string> }
-  | {
-      type: "ip.geoip.country" | "ip.src.country";
-      action: "allow" | "block";
-      country: Array<string>;
-    };
-
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
-const isIp = (value: string): boolean => {
-  const [address, prefix, ...rest] = value.split("/");
-  if (rest.length > 0 || address === undefined) return false;
+/** An IPv4 or IPv6 address, optionally with a CIDR prefix */
+const isIpOrCidr = (value: string): boolean => {
+  const [address = "", prefix, ...rest] = value.split("/");
+  if (rest.length > 0) return false;
   const v4 = IPV4.test(address);
   // An IPv6 address is whatever URL parsing accepts in brackets.
-  const v6 =
-    !v4 &&
-    address.includes(":") &&
-    (() => {
-      try {
-        new URL(`http://[${address}]/`);
-        return true;
-      } catch {
-        return false;
-      }
-    })();
-  if (!v4 && !v6) return false;
-  if (prefix === undefined) return true;
-  const bits = Number(prefix);
-  return /^\d+$/.test(prefix) && bits <= (v4 ? 32 : 128);
+  if (!v4 && !(address.includes(":") && URL.canParse(`http://[${address}]/`))) return false;
+  return prefix === undefined || (/^\d+$/.test(prefix) && Number(prefix) <= (v4 ? 32 : 128));
 };
 
-const isStringArray = (value: unknown): value is Array<string> =>
-  Array.isArray(value) && value.every((item) => typeof item === "string");
+const isBase64 = (value: string): boolean => {
+  try {
+    atob(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const AccessRuleAction = Schema.Literals(["allow", "block"]);
 
 /**
  * Mirrors the access rule codecs used by Stream's production token signer:
@@ -154,50 +143,47 @@ const isStringArray = (value: unknown): value is Array<string> =>
  * legacy `ip.src.country` is accepted alongside `ip.geoip.country`. Upstream
  * validates with zod; the error text after `invalid accessRules:` differs.
  */
-function parseAccessRules(value: unknown): Array<AccessRule> {
-  const invalid = (reason: string) => new BadRequestError(`invalid accessRules: ${reason}`);
-  if (!Array.isArray(value)) throw invalid("expected an array");
-  return value.map((rule: unknown, index): AccessRule => {
-    const at = `at index ${index}`;
-    if (typeof rule !== "object" || rule === null) throw invalid(`expected an object ${at}`);
-    const { type, action } = rule as Record<string, unknown>;
-    if (action !== "allow" && action !== "block") {
-      throw invalid(`action must be "allow" or "block" ${at}`);
-    }
-    if (type === "any") return { type, action };
-    if (type === "ip.src") {
-      const ip = (rule as { ip?: unknown }).ip;
-      if (!isStringArray(ip) || !ip.every(isIp)) {
-        throw invalid(`ip must be an array of IPs or CIDRs ${at}`);
-      }
-      return { type, action, ip };
-    }
-    if (type === "ip.geoip.country" || type === "ip.src.country") {
-      const country = (rule as { country?: unknown }).country;
-      if (!isStringArray(country)) throw invalid(`country must be an array of strings ${at}`);
-      return { type, action, country };
-    }
-    throw invalid(`unknown rule type ${JSON.stringify(type)} ${at}`);
-  });
-}
+const AccessRules = Schema.Array(
+  Schema.Union([
+    Schema.Struct({ type: Schema.Literal("any"), action: AccessRuleAction }),
+    Schema.Struct({
+      type: Schema.Literal("ip.src"),
+      action: AccessRuleAction,
+      ip: Schema.Array(Schema.String.check(Schema.makeFilter(isIpOrCidr))),
+    }),
+    Schema.Struct({
+      type: Schema.Literals(["ip.geoip.country", "ip.src.country"]),
+      action: AccessRuleAction,
+      country: Schema.Array(Schema.String),
+    }),
+  ]),
+);
 
-function parseTimestamp(value: unknown, field: string): number | undefined {
-  if (value === undefined) return undefined;
-  const seconds =
-    value instanceof Date ? value.getTime() / 1000 : typeof value === "number" ? value : NaN;
-  if (!Number.isFinite(seconds)) {
-    throw new BadRequestError(`${field} must be a valid Date or Unix timestamp`);
-  }
-  return seconds;
-}
+const SigningKey = Schema.Struct({
+  id: Schema.NonEmptyString,
+  pem: Schema.String.check(Schema.makeFilter((pem) => pem.trim().length > 0)),
+});
 
-function isValidBase64(value: string): boolean {
-  try {
-    atob(value);
-    return true;
-  } catch {
-    return false;
-  }
+/** A valid Date or a Unix timestamp in seconds */
+const Timestamp = Schema.Union([
+  Schema.instanceOf(Date).check(Schema.makeFilter((date) => !Number.isNaN(date.getTime()))),
+  Schema.Finite,
+]);
+
+const toSeconds = (value: Date | number | undefined) =>
+  value instanceof Date ? value.getTime() / 1000 : value;
+
+const ClipRange = Schema.Struct({ startTimeSeconds: Schema.Finite, endTimeSeconds: Schema.Finite });
+
+/** Decode `value` with `schema`, or throw a BadRequestError */
+function decodeOr<S extends Schema.ConstraintDecoder<unknown>>(
+  schema: S,
+  value: unknown,
+  message: (error: Schema.SchemaError) => string,
+): S["Type"] {
+  const result = Schema.decodeUnknownResult(schema)(value);
+  if (Result.isFailure(result)) throw new BadRequestError(message(result.failure));
+  return result.success;
 }
 
 const base64UrlEncode = (text: string) =>
@@ -218,47 +204,50 @@ function buildLocalSignedToken(
   options: StreamSignedTokenOptions | undefined,
   nowSeconds: number,
 ): string {
-  if (options !== undefined && (typeof options !== "object" || options === null)) {
-    throw new BadRequestError("options must be an object");
+  const opts =
+    decodeOr(
+      Schema.UndefinedOr(Schema.Record(Schema.String, Schema.Unknown)),
+      options,
+      () => "options must be an object",
+    ) ?? {};
+  const signingKey = decodeOr(
+    Schema.UndefinedOr(SigningKey),
+    opts.signingKey,
+    () => "signingKey requires both id and pem",
+  );
+  if (signingKey !== undefined && !isBase64(signingKey.pem)) {
+    throw new BadRequestError("signingKey.pem must be base64 encoded");
   }
-  const opts = (options ?? {}) as Record<string, unknown>;
-
-  let signingKeyId: string | undefined;
-  if (opts.signingKey !== undefined) {
-    const key = opts.signingKey as { id?: unknown; pem?: unknown } | null;
-    if (
-      typeof key !== "object" ||
-      key === null ||
-      typeof key.id !== "string" ||
-      key.id.length === 0 ||
-      typeof key.pem !== "string" ||
-      key.pem.trim().length === 0
-    ) {
-      throw new BadRequestError("signingKey requires both id and pem");
-    }
-    if (!isValidBase64(key.pem)) {
-      throw new BadRequestError("signingKey.pem must be base64 encoded");
-    }
-    signingKeyId = key.id;
-  }
-  const expiresAt = parseTimestamp(opts.expiresAt, "expiresAt");
-  const notBeforeAt = parseTimestamp(opts.notBefore, "notBefore");
-  if (opts.downloadable !== undefined && typeof opts.downloadable !== "boolean") {
-    throw new BadRequestError("downloadable must be a boolean");
-  }
-  const accessRules =
-    opts.accessRules === undefined ? undefined : parseAccessRules(opts.accessRules);
-  let flags: { original?: boolean } | undefined;
-  if (opts.flags !== undefined) {
-    if (typeof opts.flags !== "object" || opts.flags === null) {
-      throw new BadRequestError("flags must be an object");
-    }
-    const original = (opts.flags as { original?: unknown }).original;
-    if (original !== undefined && typeof original !== "boolean") {
-      throw new BadRequestError("flags.original must be a boolean");
-    }
-    flags = original === undefined ? {} : { original };
-  }
+  const timestamp = (field: "expiresAt" | "notBefore") =>
+    toSeconds(
+      decodeOr(
+        Schema.UndefinedOr(Timestamp),
+        opts[field],
+        () => `${field} must be a valid Date or Unix timestamp`,
+      ),
+    );
+  const expiresAt = timestamp("expiresAt");
+  const notBeforeAt = timestamp("notBefore");
+  const downloadable = decodeOr(
+    Schema.UndefinedOr(Schema.Boolean),
+    opts.downloadable,
+    () => "downloadable must be a boolean",
+  );
+  const accessRules = decodeOr(
+    Schema.UndefinedOr(AccessRules),
+    opts.accessRules,
+    (error) => `invalid accessRules: ${error.message}`,
+  );
+  const flags = decodeOr(
+    Schema.UndefinedOr(Schema.Record(Schema.String, Schema.Unknown)),
+    opts.flags,
+    () => "flags must be an object",
+  );
+  const original = decodeOr(
+    Schema.UndefinedOr(Schema.Boolean),
+    flags?.original,
+    () => "flags.original must be a boolean",
+  );
 
   const expires = Math.floor(expiresAt ?? nowSeconds + DEFAULT_TOKEN_WINDOW_SECONDS);
   const notBefore = Math.floor(notBeforeAt ?? nowSeconds - DEFAULT_TOKEN_WINDOW_SECONDS);
@@ -273,15 +262,15 @@ function buildLocalSignedToken(
     throw new BadRequestError("expiresAt must be within 24 hours");
   }
 
-  const keyId = signingKeyId ?? LOCAL_SIGNING_KEY_ID;
+  const keyId = signingKey?.id ?? LOCAL_SIGNING_KEY_ID;
   const payload = {
     sub: videoId,
     kid: keyId,
     exp: expires,
     nbf: notBefore,
     ...(accessRules !== undefined && { accessRules }),
-    ...(opts.downloadable === true && { downloadable: true }),
-    ...(flags !== undefined && { flags }),
+    ...(downloadable === true && { downloadable: true }),
+    ...(flags !== undefined && { flags: original === undefined ? {} : { original } }),
   };
 
   return [
@@ -620,16 +609,11 @@ export class StreamObject extends DurableObject<Env> {
    */
   async clipVideo(videoId: string, params: StreamClipParams | undefined): Promise<VideoRow> {
     // Params come from user code over RPC, so the declared type isn't guaranteed
-    const start = params?.startTimeSeconds;
-    const end = params?.endTimeSeconds;
-    if (
-      typeof start !== "number" ||
-      typeof end !== "number" ||
-      !Number.isFinite(start) ||
-      !Number.isFinite(end)
-    ) {
-      throw new BadRequestError("startTimeSeconds and endTimeSeconds must be numbers");
-    }
+    const { startTimeSeconds: start, endTimeSeconds: end } = decodeOr(
+      ClipRange,
+      params,
+      () => "startTimeSeconds and endTimeSeconds must be numbers",
+    );
 
     const source = this.#getVideoRow(videoId);
     if (source === undefined) throw new NotFoundError(`Video not found: ${videoId}`);

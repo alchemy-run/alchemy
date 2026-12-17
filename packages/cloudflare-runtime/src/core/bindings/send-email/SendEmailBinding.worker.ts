@@ -22,6 +22,8 @@
  * messages match Miniflare's.
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
+import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import PostalMime, { type Email } from "postal-mime";
 import type { SendEmailServiceProps } from "./SendEmailOptions.shared.ts";
 import {
@@ -110,22 +112,22 @@ function extractEmailAddress(addr: string | EmailAddress): string {
  * @throws {TypeError} If the address is an object missing `email` or `name`.
  */
 function assertEmailAddress(address: string | EmailAddress): void {
-  if (typeof address === "string") {
+  if (Predicate.isString(address)) {
     return;
   }
-  if (address === undefined || address === null) {
+  if (Predicate.isNullish(address)) {
     throw new TypeError(
       "Cannot initialize EmailAddress with required members from an undefined or null value.",
     );
   }
-  if (typeof address !== "object") {
+  if (!Predicate.isObjectKeyword(address)) {
     throw new TypeError(
       "Incorrect type: the provided value is not of type 'string or EmailAddress'.",
     );
   }
   // Like production, an array is read as an object, so it fails on `name`.
   for (const field of ["name", "email"] as const) {
-    if (typeof address[field] !== "string") {
+    if (!Predicate.isString(address[field])) {
       throw new TypeError(
         `Incorrect type for the '${field}' field on 'EmailAddress': the provided value is not of type 'string'.`,
       );
@@ -140,10 +142,7 @@ function assertEmailAddress(address: string | EmailAddress): void {
 function normalizeRecipients(
   value: string | EmailAddress | Array<string | EmailAddress> | undefined,
 ): Array<string | EmailAddress> {
-  if (value === undefined) {
-    return [];
-  }
-  return Array.isArray(value) ? value : [value];
+  return value === undefined ? [] : Arr.ensure(value);
 }
 
 /** Formats an email address for display. */

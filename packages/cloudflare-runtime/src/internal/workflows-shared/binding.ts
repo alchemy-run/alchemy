@@ -1,9 +1,13 @@
 // Alchemy modifications are licensed under Apache-2.0.
 // This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
-// Alchemy modifications: checks create options with a dependency-free validator that returns
-// Zod's messages instead of using Zod, uses Array<T> syntax for non-tuple arrays, and resolves
-// Workflow storage paths from the Engine namespace uniqueKey used by cloudflare-runtime.
+// Alchemy modifications: uses Effect Schema instead of Zod, formatting issues with Zod's messages,
+// uses Array<T> syntax for non-tuple arrays, and resolves Workflow storage paths from the Engine
+// namespace uniqueKey used by cloudflare-runtime.
 import { RpcTarget, WorkerEntrypoint } from "cloudflare:workers";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
+import * as SchemaIssue from "effect/SchemaIssue";
 import { ms } from "itty-time";
 import type {
   DatabaseInstance,
@@ -350,19 +354,46 @@ export type WorkflowBatchCreateResult = {
 const RETENTION_DURATION_ERROR_MESSAGE =
   "Duration must be a number or a string in format '{{number}} {{unit}}' where unit is second(s), minute(s), etc.";
 
-const LOCATION_HINTS: ReadonlyArray<string> = [
-  "wnam",
-  "weur",
-  "enam",
-  "eeur",
-  "apac",
-  "apac-ne",
-  "apac-se",
-  "oc",
-  "sam",
-  "afr",
-  "me",
-];
+// The production binding accepts any finite number of milliseconds and any
+// string that itty-time parses to a finite number, so durations do not have
+// to be positive. Like zod's union of number and string, a non-finite number
+// is "Invalid input".
+const retentionDurationSchema = Schema.Union([Schema.Number, Schema.String]).check(
+  Schema.makeFilter((value) => {
+    if (typeof value === "number") return Number.isFinite(value) || "Invalid input";
+    try {
+      return Number.isFinite(ms(value)) || RETENTION_DURATION_ERROR_MESSAGE;
+    } catch {
+      return RETENTION_DURATION_ERROR_MESSAGE;
+    }
+  }),
+);
+
+const workflowInstanceCreateOptionsSchema = Schema.Struct({
+  id: Schema.optional(Schema.String),
+  params: Schema.optional(Schema.Unknown),
+  retention: Schema.optional(
+    Schema.Struct({
+      successRetention: Schema.optional(retentionDurationSchema),
+      errorRetention: Schema.optional(retentionDurationSchema),
+    }),
+  ),
+  locationHint: Schema.optional(
+    Schema.Literals([
+      "wnam",
+      "weur",
+      "enam",
+      "eeur",
+      "apac",
+      "apac-ne",
+      "apac-se",
+      "oc",
+      "sam",
+      "afr",
+      "me",
+    ]),
+  ),
+});
 
 /** The type zod 4 names in its "received ..." messages. */
 function receivedType(value: unknown): string {
@@ -372,59 +403,65 @@ function receivedType(value: unknown): string {
   return typeof value;
 }
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+const ZOD_EXPECTED: Partial<Record<SchemaAST.AST["_tag"], string>> = {
+  Objects: "object",
+  String: "string",
+  Number: "number",
+  Boolean: "boolean",
+};
 
-// The production binding accepts any finite number of milliseconds and any
-// string that itty-time parses to a finite number, so durations do not have
-// to be positive. Like zod's union of number and string, any other value is
-// "Invalid input".
-function retentionDurationIssue(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? undefined : "Invalid input";
+/** zod's message for a value `ast` rejects by its type. */
+function zodTypeMessage(ast: SchemaAST.AST, input: unknown): string {
+  // An optional field is a union with undefined; zod names the defined type.
+  const types =
+    ast._tag === "Union" ? ast.types.filter((type) => type._tag !== "Undefined") : [ast];
+  if (types.length === 1 && types[0] !== ast) return zodTypeMessage(types[0]!, input);
+  if (types.length > 0 && types.every((type) => type._tag === "Literal")) {
+    const options = types.map((type) => JSON.stringify(type.literal)).join("|");
+    return `Invalid option: expected one of ${options}`;
   }
-  if (typeof value !== "string") return "Invalid input";
-  try {
-    return Number.isFinite(ms(value)) ? undefined : RETENTION_DURATION_ERROR_MESSAGE;
-  } catch {
-    return RETENTION_DURATION_ERROR_MESSAGE;
+  const expected = types.length === 1 ? ZOD_EXPECTED[ast._tag] : undefined;
+  return expected === undefined
+    ? "Invalid input"
+    : `Invalid input: expected ${expected}, received ${receivedType(input)}`;
+}
+
+/**
+ * The messages zod gives a schema's issues, in order, since the production
+ * binding checks create options with zod.
+ */
+function zodMessages(issue: SchemaIssue.Issue): Array<string> {
+  switch (issue._tag) {
+    case "Pointer":
+      return zodMessages(issue.issue);
+    case "Composite":
+      return issue.issues.flatMap(zodMessages);
+    case "Filter":
+      return [SchemaIssue.defaultCheckHook(issue) ?? "Invalid input"];
+    case "AnyOf": {
+      // A member whose type matched reports what failed inside it.
+      const inner = issue.issues.filter((member) => member._tag !== "InvalidType");
+      return inner.length > 0
+        ? inner.flatMap(zodMessages)
+        : [zodTypeMessage(issue.ast, issue.input)];
+    }
+    case "InvalidType":
+      return [zodTypeMessage(issue.ast, issue.input)];
+    default:
+      return ["Invalid input"];
   }
 }
 
 /**
- * Checks the options that create() and each createBatch() entry accept. The
- * production binding checks them with zod, so this returns zod's messages for
- * each issue, in the order zod reports them, joined as the `(body)` error.
+ * Checks the options that create() and each createBatch() entry accept,
+ * returning zod's messages for each issue joined as the `(body)` error.
  */
 function createOptionsIssues(options: unknown): string | undefined {
-  if (!isPlainObject(options)) {
-    return `Invalid input: expected object, received ${receivedType(options)}`;
-  }
-  const issues: Array<string> = [];
-  if (options.id !== undefined && typeof options.id !== "string") {
-    issues.push(`Invalid input: expected string, received ${receivedType(options.id)}`);
-  }
-  const retention = options.retention;
-  if (retention !== undefined) {
-    if (!isPlainObject(retention)) {
-      issues.push(`Invalid input: expected object, received ${receivedType(retention)}`);
-    } else {
-      for (const key of ["successRetention", "errorRetention"]) {
-        const issue = retentionDurationIssue(retention[key]);
-        if (issue !== undefined) issues.push(issue);
-      }
-    }
-  }
-  if (
-    options.locationHint !== undefined &&
-    !(typeof options.locationHint === "string" && LOCATION_HINTS.includes(options.locationHint))
-  ) {
-    issues.push(
-      `Invalid option: expected one of ${LOCATION_HINTS.map((hint) => JSON.stringify(hint)).join("|")}`,
-    );
-  }
-  return issues.length > 0 ? issues.join("; ") : undefined;
+  const result = Schema.decodeUnknownResult(workflowInstanceCreateOptionsSchema, {
+    errors: "all",
+    reportInput: true,
+  })(options);
+  return Result.isFailure(result) ? zodMessages(result.failure.issue).join("; ") : undefined;
 }
 
 function canStoreInstanceParams(params: unknown): boolean {

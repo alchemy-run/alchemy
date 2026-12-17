@@ -12,6 +12,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import type * as vite from "vite";
 import { isFileLoadingAllowed, normalizePath } from "vite";
@@ -37,26 +38,28 @@ import { MODULE_REFERENCE_REGEX } from "../rolldown/plugins/index.ts";
  * serializable properties are kept. Ported from `@cloudflare/vite-plugin`
  * (cloudflare/workers-sdk#17541).
  */
+const isJsonable = (value: unknown) => {
+  try {
+    JSON.stringify(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export function serializeInvokeResult(result: unknown): string {
   try {
     return JSON.stringify(result);
   } catch (serializationError) {
-    if (typeof result !== "object" || result === null || !("error" in result)) {
-      throw serializationError;
-    }
-    const error = (result.error ?? {}) as Record<string, unknown>;
-    const serializableError: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(error)) {
-      // JSON drops functions, except `toJSON`, which it calls and which may be
-      // what threw, so skip them all.
-      if (typeof value === "function") continue;
-      try {
-        JSON.stringify(value);
-        serializableError[key] = value;
-      } catch {
-        // Drop properties that can't be serialized.
-      }
-    }
+    if (!Predicate.hasProperty(result, "error")) throw serializationError;
+    const error = Predicate.isObjectKeyword(result.error) ? result.error : {};
+    // JSON drops functions, except `toJSON`, which it calls and which may be
+    // what threw, so skip them all, and drop properties that can't serialize.
+    const serializableError = Object.fromEntries(
+      Object.entries(error).filter(
+        ([, value]) => !Predicate.isFunction(value) && isJsonable(value),
+      ),
+    );
     return JSON.stringify({ error: serializableError });
   }
 }

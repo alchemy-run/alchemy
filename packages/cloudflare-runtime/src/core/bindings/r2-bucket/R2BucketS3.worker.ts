@@ -45,6 +45,7 @@
  * SDK v3 in Node, for bodies of 2 MB or more) get one from the proxy;
  * connecting to workerd's own port directly, they wait out their timeout.
  */
+import { crc32 } from "node:zlib";
 import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
 import { assert, hexEncode, type Awaitable } from "../../internal/shared.worker.ts";
 import {
@@ -1590,14 +1591,14 @@ const FLEXIBLE_CHECKSUMS = [
     algorithm: "CRC32",
     length: 4,
     partUpload: true,
-    digest: (body: ArrayBuffer) => crcBytes(crc(CRC32_TABLE, new Uint8Array(body))),
+    digest: (body: ArrayBuffer) => crcBytes(crc32(new Uint8Array(body))),
   },
   {
     header: "x-amz-checksum-crc32c",
     algorithm: "CRC32C",
     length: 4,
     partUpload: true,
-    digest: (body: ArrayBuffer) => crcBytes(crc(CRC32C_TABLE, new Uint8Array(body))),
+    digest: (body: ArrayBuffer) => crcBytes(crc32c(new Uint8Array(body))),
   },
   {
     header: "x-amz-checksum-sha1",
@@ -1742,26 +1743,18 @@ async function verifyFlexibleChecksums(
   return undefined;
 }
 
-/**
- * Reflected CRC-32 lookup table for `polynomial`. Upstream takes CRC-32 from
- * `node:zlib`; this worker is built without Node.js built-ins, so both CRCs
- * use a table.
- */
-const crcTable = (polynomial: number) =>
-  new Uint32Array(256).map((_, n) => {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? polynomial ^ (c >>> 1) : c >>> 1;
-    return c >>> 0;
-  });
+/** Reflected lookup table for Castagnoli CRC-32C, which `node:zlib` lacks */
+const CRC32C_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0x82f63b78 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
 
-/** IEEE CRC-32 */
-const CRC32_TABLE = crcTable(0xedb88320);
-/** Castagnoli CRC-32C */
-const CRC32C_TABLE = crcTable(0x82f63b78);
-
-function crc(table: Uint32Array, bytes: Uint8Array): number {
+function crc32c(bytes: Uint8Array): number {
   let value = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) value = table[(value ^ bytes[i]) & 0xff] ^ (value >>> 8);
+  for (let i = 0; i < bytes.length; i++) {
+    value = CRC32C_TABLE[(value ^ bytes[i]) & 0xff] ^ (value >>> 8);
+  }
   return (value ^ 0xffffffff) >>> 0;
 }
 
