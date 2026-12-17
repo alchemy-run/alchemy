@@ -15,7 +15,9 @@ import type { AlchemyContext } from "./AlchemyContext.ts";
 import type { ArtifactStore } from "./Artifacts.ts";
 import type { AuthProviders } from "./Auth/AuthProvider.ts";
 import type { CredentialsStore } from "./Auth/Credentials.ts";
+import { globalDirPath, rootDir } from "./Auth/Paths.ts";
 import type { ProfileStore } from "./Auth/Profile.ts";
+import type { DocumentStore } from "./Auth/Vault.ts";
 import type { Interaction } from "./Interaction.ts";
 import type { State } from "./State/State.ts";
 import { UserFacingError } from "./UserFacingError.ts";
@@ -65,6 +67,20 @@ export interface Contributions {
    * {@link LocalDev}). Every provider's contributions are merged.
    */
   readonly localDev?: Lazy<Effect.Effect<LocalDev, never, FileSystem.FileSystem | Path.Path>>;
+  /**
+   * Places the profile key can live, by the name `alchemy profile key move`
+   * takes, e.g. `{ "1password": ... }`. Only the coordinator (the global
+   * install in `~/.alchemy/global`) loads them, so a project dependency that
+   * declares one does nothing. `file`, `keyring` and `command` are built in.
+   */
+  readonly keySources?: Readonly<Record<string, KeySource>>;
+  /**
+   * Places profiles can be stored, by the name `profiles.store.backend`
+   * takes in `~/.alchemy/config.json`, e.g. a team's hosted vault.
+   * Coordinator only, like {@link keySources}. `file` (`~/.alchemy`) is
+   * built in.
+   */
+  readonly profileBackends?: Readonly<Record<string, ProfileBackend>>;
 }
 
 /** What a provider adds to `alchemy dev`'s local runtimes. */
@@ -79,6 +95,58 @@ export interface LocalDev {
    * `Command.Dev` spawns a process.
    */
   readonly caCertificateFiles?: ReadonlyArray<string>;
+}
+
+/** What key sources and profile backends run under. */
+export type CoordinatorServices = PlatformServices | HttpClient;
+
+/**
+ * Options a key source or profile backend was configured with in
+ * `~/.alchemy/config.json`. A key source is also passed `profile`: every
+ * profile has its own key.
+ */
+export type SourceOptions = Readonly<Record<string, unknown>>;
+
+export interface KeySource {
+  /** Shown when listing sources; no plugin code loads to show it. */
+  readonly description: string;
+  readonly load: Lazy<KeySourceImpl>;
+}
+
+/**
+ * A place profile keys are kept, 32 bytes each, one per profile
+ * (`options.profile`). Reading must tell "holds no key" (`undefined`) from
+ * "could not tell" (a failure): a new key is generated only for the first,
+ * so a locked vault or a network error never replaces the key a profile's
+ * sealed documents need.
+ */
+export interface KeySourceImpl {
+  readonly read: (
+    options: SourceOptions,
+  ) => Effect.Effect<Uint8Array | undefined, ContributionFailure, CoordinatorServices>;
+  /** Store the key. A source without it is read-only: the user puts the key there. */
+  readonly write?: (
+    key: Uint8Array,
+    options: SourceOptions,
+  ) => Effect.Effect<void, ContributionFailure, CoordinatorServices>;
+  /** Forget the key, after it has moved elsewhere. */
+  readonly remove?: (
+    options: SourceOptions,
+  ) => Effect.Effect<void, ContributionFailure, CoordinatorServices>;
+}
+
+export interface ProfileBackend {
+  /** Shown when listing backends; no plugin code loads to show it. */
+  readonly description: string;
+  /**
+   * The store, opened with its configured options. Documents arrive sealed
+   * with the profile key; the backend stores the strings as given.
+   */
+  readonly load: Lazy<
+    (
+      options: SourceOptions,
+    ) => Effect.Effect<DocumentStore, ContributionFailure, CoordinatorServices>
+  >;
 }
 
 /**
@@ -542,6 +610,22 @@ const discover = Effect.fn("Contributions.discover")(function* (cwd: string) {
   for (const name of dependencies) {
     const file = yield* findDependencyManifest(cwd, name);
     if (file !== undefined) yield* declare(file);
+  }
+  // Running from the global install (`~/.alchemy/global`): the providers
+  // installed beside it, after the project's. Only then, so a project never
+  // loads a package built against another copy of alchemy and effect.
+  const fs = yield* FileSystem.FileSystem;
+  const ownDir = path.dirname(yield* path.fromFileUrl(new URL("../package.json", import.meta.url)));
+  const globalDir = globalDirPath(yield* rootDir);
+  const realOwn = yield* fs.realPath(ownDir).pipe(Effect.orElseSucceed(() => ownDir));
+  const realGlobal = yield* fs.realPath(globalDir).pipe(Effect.orElseSucceed(() => globalDir));
+  if (realOwn.startsWith(`${realGlobal}${path.sep}`)) {
+    const global = yield* readManifest(path.join(globalDir, "package.json"));
+    for (const name of Object.keys(global?.dependencies ?? {})) {
+      if (name === own?.name) continue;
+      const file = path.join(globalDir, "node_modules", name, "package.json");
+      if (yield* fs.exists(file)) yield* declare(file, true);
+    }
   }
   // Developing alchemy itself: every package in the monorepo, so the CLI sees
   // all providers without the root installing them. Installed copies win.
