@@ -39,6 +39,21 @@ import { migrationWorkflowClass, workflowJurisdictionOf } from "./Version.ts";
 export const domainClassName = (modelName: string) =>
   `${modelName}.Domain`.replace(/[^A-Za-z0-9_.]/g, "_");
 
+/**
+ * Whether the host Worker runs the Workflow `className`. A Preview runs none:
+ * Cloudflare runs a Workflow on its Worker's deployed code and objects, never
+ * a Preview's. So a Domain in a Preview declares none, and the runs of its
+ * consumers begin on its first call.
+ */
+export const runsWorkflow = Effect.fn(function* (className: string) {
+  if (globalThis.__ALCHEMY_RUNTIME__) {
+    const env = Option.getOrUndefined(yield* Effect.serviceOption(WorkerEnvironment));
+    return env?.[className] !== undefined;
+  }
+  const worker = yield* CloudflareWorker;
+  return worker.Props?.preview === undefined;
+});
+
 export type Stub = DomainStub;
 export type Namespace = DurableObjectHostNamespace;
 export type ObjectImpl = DurableObjectHostImpl;
@@ -88,7 +103,7 @@ export interface Classes {
    * objects, which hold pages of object ids, are kept there too.
    */
   readonly jurisdiction: DurableObjectJurisdiction | undefined;
-  /** The migration Workflow's name, as deployed. */
+  /** The migration Workflow's name, as deployed; a Preview has none. */
   readonly workflowName: unknown;
   readonly env: Record<string, any> | undefined;
   /** Where the migration run's job tokens come from. */
@@ -178,7 +193,7 @@ export const domainClass = Effect.fn(function* (
     if (workflows === undefined) migrationWorkflows.set(host, (workflows = new Map()));
     const workflowClass = migrationWorkflowClass(jurisdiction);
     let workflow = workflows.get(workflowClass);
-    if (workflow === undefined) {
+    if (workflow === undefined && (yield* runsWorkflow(workflowClass))) {
       workflow = (yield* Workflow(
         workflowClass,
         // Its params carry object ids, so its instances stay in the jurisdiction too.
@@ -196,7 +211,7 @@ export const domainClass = Effect.fn(function* (
       retiring,
       namespace,
       jurisdiction,
-      workflowName: workflow.workflowName,
+      workflowName: workflow?.workflowName,
       // The Worker's bindings, at runtime: the old classes' among them.
       env: Option.getOrUndefined(yield* Effect.serviceOption(WorkerEnvironment)),
       random,

@@ -69,6 +69,7 @@ import {
   objectState,
   onCloudflare,
   routeView,
+  runsWorkflow,
 } from "./DomainClass.ts";
 import { BEFORE_VERSIONS, type RetiringDomainClass } from "./Migration.ts";
 import type { Providers } from "./Providers.ts";
@@ -429,6 +430,8 @@ const cloudflareHost = (
         // waits until every one is complete. Reconciliation starts it and waits.
         backfill: ({ modelName }, plansOf) =>
           Effect.gen(function* () {
+            if (!(yield* runsWorkflow(named(modelName, "DomainBackfill"))))
+              return () => Effect.void;
             const backfill = yield* Workflow(
               named(modelName, "DomainBackfill"),
               // Its steps' outputs name keys, in the errors a run reports.

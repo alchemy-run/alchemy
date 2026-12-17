@@ -34,7 +34,7 @@ export const call = (url: string) =>
   });
 
 /** Poll a route until it answers `expected`: views and sagas catch up after the command. */
-export const eventually = (url: string, expected: unknown) =>
+export const eventually = (url: string, expected: unknown, seconds = 30) =>
   call(url).pipe(
     Effect.flatMap((body) =>
       JSON.stringify(body) === JSON.stringify(expected)
@@ -44,7 +44,7 @@ export const eventually = (url: string, expected: unknown) =>
     Effect.retry({
       while: (error) => error._tag === "NotYet",
       schedule: Schedule.spaced("1 second"),
-      times: 30,
+      times: seconds,
     }),
   );
 
