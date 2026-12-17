@@ -3,6 +3,7 @@
  * and the run-time `CreatePostgresDatabase` binding.
  */
 import * as archil from "@distilled.cloud/archil";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -48,9 +49,6 @@ export interface PostgresConnection {
   /** When the database was created (ISO 8601). */
   createdAt: string;
 }
-
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
 
 /** Map an app instance, read with its secrets, to its connection. */
 export const toConnection = Effect.fn(function* (instance: archil.AppInstance) {
