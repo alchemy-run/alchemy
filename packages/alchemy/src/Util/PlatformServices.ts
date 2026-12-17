@@ -27,7 +27,7 @@ const importPlatformPeer = <A>(
       [
         `Alchemy could not load the required peer dependency "${peerDependency}".`,
         `Install a compatible version of "${peerDependency}" in the same project as "alchemy".`,
-        "If it is already installed, you may be running a globally installed Alchemy CLI; run the project-local CLI instead.",
+        `Outside a project, alchemy runs from its global install in ~/.alchemy/global: \`npm install --prefix ~/.alchemy/global ${peerDependency}\`.`,
       ].join("\n"),
     );
     process.exit(1);

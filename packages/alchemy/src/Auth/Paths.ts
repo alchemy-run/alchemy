@@ -14,7 +14,7 @@ import { optionalEnv } from "../Util/Env.ts";
  */
 export const rootDir: Effect.Effect<string> = Effect.gen(function* () {
   const home = yield* optionalEnv("ALCHEMY_HOME");
-  if (home !== undefined) return home;
+  if (home !== undefined) return path.resolve(home);
   return path.join(yield* Effect.sync(() => os.homedir()), ".alchemy");
 });
 
@@ -39,3 +39,10 @@ export const credentialsDirPath = (root: string) => path.join(root, "credentials
 
 export const profileCredentialsDirPath = (root: string, profile: string) =>
   path.join(credentialsDirPath(root), profile);
+
+/**
+ * The global install: an npm project holding alchemy, its peers and the
+ * providers and plugins installed for use outside any project. `bin/cli.js`
+ * sets it up and runs from it when no project-local alchemy is found.
+ */
+export const globalDirPath = (root: string) => path.join(root, "global");

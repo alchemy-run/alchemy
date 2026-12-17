@@ -39,10 +39,21 @@ import {
   rootDir,
 } from "@/Auth/Profile.ts";
 import { resolveProfileName, resolveProviderConfig } from "@/Auth/Resolve.ts";
+import { getVault } from "@/Auth/Vault.ts";
 import * as Interaction from "@/Interaction.ts";
 import { messageForCapabilities } from "@/Util/interactive.ts";
 
 const FAKE_PROVIDER = "FakeAuthProvider";
+
+/** A document under `ALCHEMY_HOME`, unsealed: files on disk are sealed. */
+const readDocument = (file: string) =>
+  Effect.gen(function* () {
+    const vault = yield* getVault;
+    const key = path.relative(yield* rootDir, file);
+    const document = yield* vault.read(key);
+    if (document._tag !== "Found") throw new Error(`${key}: ${document._tag}`);
+    return JSON.parse(document.text) as unknown;
+  });
 
 it.effect(
   "selects guidance from injected interaction capabilities",
@@ -320,8 +331,8 @@ it.live(
         expect(manifest.profiles.legacy!.providers.Cloudflare).toEqual({ method: "oauth" });
         expect(manifest.profiles.default!.id).toBe("default");
 
-        const providerFile = JSON.parse(
-          yield* fs.readFileString(profileProviderFilePath(root, "legacy", "Cloudflare")),
+        const providerFile = yield* readDocument(
+          profileProviderFilePath(root, "legacy", "Cloudflare"),
         );
         expect(providerFile).toEqual({
           format: PROFILE_FORMAT,
@@ -471,6 +482,11 @@ it.live(
         const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profiles = yield* ProfileStore;
+        yield* fs.makeDirectory(profileDirPath(root, "default"), { recursive: true });
+        yield* fs.writeFileString(
+          profileProviderFilePath(root, "default", "Cloudflare"),
+          "{not-json",
+        );
         yield* fs.writeFileString(
           profileProviderFilePath(root, "default", "Cloudflare"),
           "{not-json",
@@ -489,7 +505,7 @@ it.live(
         expect(manifest.profiles.default!.providers.Cloudflare).toBeUndefined();
         expect(manifest.profiles.default!.providers.Other).toEqual({ method: "stored" });
         const files = yield* fs.readDirectory(profileDirPath(root, "default"));
-        expect(files).toContain("other.json");
+        expect(files).toContain("other.sealed");
         expect(files.some((file) => file.startsWith("cloudflare.json.invalid-"))).toBe(true);
       }),
     ),
@@ -505,11 +521,12 @@ it.live(
         const fs = yield* FileSystem.FileSystem;
         const profiles = yield* ProfileStore;
         const file = profileProviderFilePath(root, "default", "Cloudflare");
+        yield* fs.makeDirectory(profileDirPath(root, "default"), { recursive: true });
         yield* fs.writeFileString(file, "{not-json");
 
         yield* profiles.setProviderConfig("default", "Cloudflare", { method: "oauth" });
 
-        expect(JSON.parse(yield* fs.readFileString(file))).toEqual({
+        expect(yield* readDocument(file)).toEqual({
           format: PROFILE_FORMAT,
           provider: "Cloudflare",
           metadata: {},
@@ -554,8 +571,11 @@ it.live(
         expect(error).toBeInstanceOf(AuthError);
         expect((error as AuthError).message).toContain("--add");
 
-        expect(yield* fs.exists(profileProviderFilePath(root, "ci", FAKE_PROVIDER))).toBe(false);
-        expect(yield* fs.exists(profileProviderFilePath(root, "ci", "Other"))).toBe(true);
+        // Documents are stored sealed, as `<provider>.sealed`.
+        const sealed = (provider: string) =>
+          profileProviderFilePath(root, "ci", provider).replace(/\.json$/, ".sealed");
+        expect(yield* fs.exists(sealed(FAKE_PROVIDER))).toBe(false);
+        expect(yield* fs.exists(sealed("Other"))).toBe(true);
       }),
     ),
   { tags: ["unit", "local"], exclusive: true },
