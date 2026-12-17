@@ -1889,8 +1889,6 @@ describe("a key takes each source's events in order", { tags: ["unit"] }, () => 
     "a scanner that starts while a commit waits in its instance's outbox: the key takes that commit first",
     () => {
       const handled: Array<string> = [];
-      /** Calls to the key that failed: refusals, each delivered again. */
-      const refused: Array<string> = [];
       /** c's second event is slow to leave its outbox. */
       const deliver = Deferred.makeUnsafe<void>();
       const registered = Deferred.makeUnsafe<void>();
@@ -1905,13 +1903,8 @@ describe("a key takes each source's events in order", { tags: ["unit"] }, () => 
         {
           intercept: ({ cls, method, args }, run) => {
             const counted =
-              cls === COUNTS && (method === "receive" || method === "bfPush")
-                ? run.pipe(
-                    Effect.tapCause(() => Effect.sync(() => refused.push(method))),
-                    Effect.ensuring(
-                      method === "bfPush" ? Deferred.succeed(pushed, undefined) : Effect.void,
-                    ),
-                  )
+              cls === COUNTS && method === "bfPush"
+                ? run.pipe(Effect.ensuring(Deferred.succeed(pushed, undefined)))
                 : run;
             if (
               cls === COUNTS &&
@@ -1969,7 +1962,6 @@ describe("a key takes each source's events in order", { tags: ["unit"] }, () => 
             ),
         );
         yield* Effect.sleep("200 millis");
-        console.log(JSON.stringify({ handled, refused }));
         expect(handled).toEqual(["Counter/c#1", "Counter/c#2", "Counter/c#3"]);
       }).pipe(Effect.scoped, Effect.provide(layer));
     },
