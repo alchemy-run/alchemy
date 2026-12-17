@@ -20,6 +20,8 @@ interface Env {
   REGISTRY_UPDATE_SECRET: ArrayBuffer;
   /** This runtime's id as a storage owner candidate. */
   REGISTRY_OWNER_ID: string;
+  /** One `StorageConnection` per storage directory. */
+  STORAGE_CONNECTION: DurableObjectNamespace<StorageConnection>;
 }
 
 // -----------------------------------------------------------------------------
@@ -170,8 +172,8 @@ export namespace Target {
     value = newValue;
   }
 
-  export interface Resolver {
-    resolve(): Fetcher | undefined;
+  export interface Resolver<A = Fetcher> {
+    resolve(): A | undefined;
   }
 
   /**
@@ -179,12 +181,12 @@ export namespace Target {
    * This reuses the same fetcher while the target's debug port address and workerd instance are unchanged.
    * The `toFetcher` function should use the debug port binding to create a fetcher for the target service.
    */
-  export function makeResolver<T extends Subscriber>(
+  export function makeResolver<T extends Subscriber, A = Fetcher>(
     subscriber: T,
-    toFetcher: (target: ResolvedTarget<T>) => Fetcher,
-  ): Resolver {
+    toFetcher: (target: ResolvedTarget<T>) => A,
+  ): Resolver<A> {
     const key = resolvedTargetKey(subscriber);
-    let fetcher: Fetcher | undefined;
+    let fetcher: A | undefined;
     let debugPortAddress: string | undefined;
     let instanceId: string | undefined;
     return {
@@ -553,35 +555,73 @@ class ExternalRpcTarget extends RpcTarget {
   }
 }
 
-/**
- * Each storage request opens a connection of its own to the owner's debug
- * port, and workerd listens with a backlog of `SOMAXCONN`: 128 on macOS. A
- * burst of a few hundred requests (Workers writing concurrently) overflows the
- * owner's accept queue while it is busy, and the kernel resets the connections
- * it drops, so the binding throws "Network connection lost." Bounding the
- * requests each runtime has in flight keeps the queue short.
- *
- * A request its client cancels never runs its `finally`, so a slot is also
- * freed once it is older than `STORAGE_SLOT_TTL_MS`.
- */
-const MAX_STORAGE_REQUESTS_IN_FLIGHT = 32;
-const STORAGE_SLOT_TTL_MS = 10_000;
-const storageSlots = new Set<{ readonly acquired: number }>();
+const HEADER_STORAGE_TARGET = "Alchemy-Storage-Target";
 
-async function acquireStorageSlot(): Promise<{ readonly acquired: number }> {
-  // Poll rather than queue on a promise: a promise another request resolves
-  // would cross request contexts, which workerd forbids.
-  for (;;) {
-    const now = Date.now();
-    for (const slot of storageSlots) {
-      if (now - slot.acquired > STORAGE_SLOT_TTL_MS) storageSlots.delete(slot);
+const notOwnedMessage = (scope: string) =>
+  `No runtime owns the local storage at "${scope}". The runtime that owned it stopped; another will take over within a few seconds.`;
+
+/**
+ * Holds this runtime's connection to the owner of one storage directory.
+ *
+ * workerd pins a debug-port connection to the request that opened it, so an
+ * entrypoint reaching the owner directly opens a TCP connection per call
+ * (Miniflare's `ExternalServiceProxy` does). A burst of a few hundred calls
+ * overflows the owner's accept queue (`SOMAXCONN`, 128 on macOS) and the
+ * kernel resets them: "Network connection lost." A Durable Object keeps one
+ * I/O context across its requests, so its connection is shared by every call,
+ * multiplexed over Cap'n Proto RPC.
+ */
+export class StorageConnection extends DurableObject<Env> {
+  private owner: Target.Resolver<Env.WorkerdDebugPortClient> | undefined;
+
+  // A `Request` passed as an RPC argument arrives with a body even for GET,
+  // so the target rides in a header to the native fetch handler instead.
+  override fetch(request: Request): Promise<Response> {
+    const target = JSON.parse(request.headers.get(HEADER_STORAGE_TARGET)!) as StorageTarget;
+    const headers = new Headers(request.headers);
+    headers.delete(HEADER_STORAGE_TARGET);
+    if (!this.entrypoint(target)) {
+      return Promise.resolve(new Response(notOwnedMessage(target.scope), { status: 503 }));
     }
-    if (storageSlots.size < MAX_STORAGE_REQUESTS_IN_FLIGHT) {
-      const slot = { acquired: now };
-      storageSlots.add(slot);
-      return slot;
+    return this.use(target, (fetcher) => fetcher.fetch(new Request(request, { headers })));
+  }
+
+  call(target: StorageTarget, method: string, args: unknown[]): Promise<unknown> {
+    return this.use(target, (fetcher) =>
+      (Reflect.get(fetcher, method) as (...args: unknown[]) => unknown)(...args),
+    );
+  }
+
+  property(target: StorageTarget, name: string): unknown {
+    return Reflect.get(this.ownerEntrypoint(target), name);
+  }
+
+  private async use<A>(target: StorageTarget, f: (fetcher: Fetcher) => A): Promise<Awaited<A>> {
+    try {
+      return await f(this.ownerEntrypoint(target));
+    } catch (error) {
+      // Reconnect on the next call if the owner dropped the connection.
+      if (error instanceof Error && error.message.startsWith("Network connection lost")) {
+        this.owner = undefined;
+      }
+      throw error;
     }
-    await scheduler.wait(1);
+  }
+
+  private ownerEntrypoint(target: StorageTarget): Fetcher {
+    const fetcher = this.entrypoint(target);
+    if (!fetcher) throw new Error(notOwnedMessage(target.scope));
+    return fetcher;
+  }
+
+  private entrypoint({ scope, service, entrypoint, props }: StorageTarget): Fetcher | undefined {
+    this.owner ??= Target.makeResolver({ kind: "storage-owner", scope }, (owner) => {
+      const debugPort = this.env.REGISTRY_DEBUG_PORT;
+      return owner.ownerId === this.env.REGISTRY_OWNER_ID && typeof debugPort.current === "function"
+        ? debugPort.current()
+        : debugPort.connect(owner.debugPortAddress);
+    });
+    return this.owner.resolve()?.getEntrypoint(service, entrypoint, props);
   }
 }
 
@@ -589,76 +629,38 @@ async function acquireStorageSlot(): Promise<{ readonly acquired: number }> {
  * Forwards a storage simulator binding (D1, R2, KV, ...) to the runtime that
  * owns the storage directory, so only one workerd process opens its SQLite
  * files (Miniflare's shared storage `ExternalServiceProxy` with
- * `storage: true`). Every runtime, including the owner, routes through here;
- * the owner reaches itself through the in-process debug port.
+ * `storage: true`). Every runtime, including the owner, routes through its
+ * `StorageConnection`; the owner reaches itself through the in-process debug
+ * port.
  */
 export class ExternalStorage extends WorkerEntrypoint<Env, StorageTarget> {
-  private storageOwner: Target.Resolver;
-
   constructor(ctx: ExecutionContext<StorageTarget>, env: Env) {
     super(ctx, env);
-    const { scope, service, entrypoint, props, rpcProperties } = ctx.props;
-    this.storageOwner = Target.makeResolver(
-      { kind: "storage-owner", scope },
-      (owner: ResolvedTarget<Subscriber.StorageOwner>) => {
-        const debugPort = env.REGISTRY_DEBUG_PORT;
-        const client =
-          owner.ownerId === env.REGISTRY_OWNER_ID && typeof debugPort.current === "function"
-            ? debugPort.current()
-            : debugPort.connect(owner.debugPortAddress);
-        return client.getEntrypoint(service, entrypoint, props);
-      },
-    );
+    const target = ctx.props;
+    const connection = env.STORAGE_CONNECTION.get(env.STORAGE_CONNECTION.idFromName(target.scope));
 
     return new Proxy(this, {
       get: (_, prop) => {
         if (Reflect.has(this, prop)) {
           return Reflect.get(this, prop);
         }
-        // workerd probes `scheduled` on every request it delivers here.
-        // Resolving the owner for it would open a debug-port connection that
-        // nothing uses, doubling the connections a burst opens.
-        if (typeof prop === "string" && (HANDLER_RESERVED_KEYS.has(prop) || prop === "scheduled")) {
+        // workerd probes `scheduled` on every request; storage has none.
+        if (typeof prop !== "string" || HANDLER_RESERVED_KEYS.has(prop) || prop === "scheduled") {
           return undefined;
         }
-        if (typeof prop === "string" && rpcProperties?.includes(prop)) {
-          return new ExternalRpcTarget(() => Reflect.get(this.resolveOwner(), prop) as object);
+        if (target.rpcProperties?.includes(prop)) {
+          return new ExternalRpcTarget(() => connection.property(target, prop) as object);
         }
-        const fetcher = this.storageOwner.resolve();
-        // Like the Durable Object proxy above: return a function that throws,
-        // since throwing in the trap would crash workerd's property probes.
-        if (!fetcher) {
-          return () => {
-            throw new Error(this.notFoundMessage());
-          };
-        }
-        return Reflect.get(fetcher, prop);
+        return (...args: unknown[]) => connection.call(target, prop, args);
       },
     });
   }
 
-  async fetch(request: Request): Promise<Response> {
-    const slot = await acquireStorageSlot();
-    try {
-      const fetcher = this.storageOwner.resolve();
-      if (!fetcher) {
-        return new Response(this.notFoundMessage(), { status: 503 });
-      }
-      return await fetcher.fetch(request);
-    } finally {
-      storageSlots.delete(slot);
-    }
-  }
-
-  private resolveOwner(): Fetcher {
-    const fetcher = this.storageOwner.resolve();
-    if (!fetcher) {
-      throw new Error(this.notFoundMessage());
-    }
-    return fetcher;
-  }
-
-  private notFoundMessage() {
-    return `No runtime owns the local storage at "${this.ctx.props.scope}". The runtime that owned it stopped; another will take over within a few seconds.`;
+  fetch(request: Request): Promise<Response> {
+    const headers = new Headers(request.headers);
+    headers.set(HEADER_STORAGE_TARGET, JSON.stringify(this.ctx.props));
+    return this.env.STORAGE_CONNECTION.get(
+      this.env.STORAGE_CONNECTION.idFromName(this.ctx.props.scope),
+    ).fetch(new Request(request, { headers }));
   }
 }
