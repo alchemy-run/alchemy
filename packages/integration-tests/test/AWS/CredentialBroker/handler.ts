@@ -3,6 +3,7 @@ import * as CredentialBroker from "@alchemy.run/aws/CredentialBroker";
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -137,7 +138,7 @@ export default CredentialBrokerTestFunction.make(
           const { accessToken, expiresAt } = result.success;
           return yield* HttpServerResponse.json({
             redacted: accessToken !== undefined && Redacted.isRedacted(accessToken),
-            accessToken: accessToken === undefined ? undefined : Redacted.value(accessToken),
+            accessToken: reveal(accessToken),
             expiresAt: expiresAt?.toISOString(),
           });
         }

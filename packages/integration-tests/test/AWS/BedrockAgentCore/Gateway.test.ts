@@ -4,6 +4,7 @@ import { Role } from "@alchemy.run/aws/IAM/Role";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as control from "@distilled.cloud/aws/bedrock-agentcore-control";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -83,11 +84,7 @@ test.provider(
       expect(updated.gatewayId).toBe(gateway.gatewayId);
       const observedUpdated = yield* control.getGateway({ gatewayIdentifier: gateway.gatewayId });
       const description = observedUpdated.description;
-      expect(
-        description !== undefined && Redacted.isRedacted(description)
-          ? Redacted.value(description)
-          : description,
-      ).toBe("updated");
+      expect(reveal(description)).toBe("updated");
 
       yield* stack.destroy();
       yield* assertGatewayGone(gateway.gatewayId);

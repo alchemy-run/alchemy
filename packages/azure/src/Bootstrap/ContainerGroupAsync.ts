@@ -66,6 +66,7 @@ const writeResponse = async (response: Response, res: ServerResponse) => {
 /** Serve `handler.fetch` on `PORT` until the container stops. */
 export const serve = (handler: AsyncHandler, envKeys: readonly string[]) => {
   const env: Record<string, unknown> = {};
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   for (const key of envKeys) env[key] = decode(process.env[key]);
   const fetch = handler.fetch;
   const server = createServer((req, res) => {
@@ -82,7 +83,9 @@ export const serve = (handler: AsyncHandler, envKeys: readonly string[]) => {
       res.end();
     });
   });
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   server.listen(Number(process.env.PORT ?? 3000), "0.0.0.0", () => {
+    // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
     console.log(`Azure container group listening on ${process.env.PORT ?? 3000}`);
   });
 };

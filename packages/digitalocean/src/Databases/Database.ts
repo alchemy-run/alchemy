@@ -15,6 +15,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -142,12 +143,7 @@ const withExecutor = Effect.fn(function* <A, E, R>(
   const cluster = yield* waitUntilOnline(clusterId);
   const { ca } = yield* DO.getDatabaseCa({ database_cluster_uuid: clusterId });
   const connection = cluster.connection;
-  const password =
-    connection.password === undefined
-      ? undefined
-      : typeof connection.password === "string"
-        ? connection.password
-        : Redacted.value(connection.password);
+  const password = reveal(connection.password);
   if (connection.host === undefined || password === undefined) {
     return yield* new MigrationError({
       message: `Database cluster ${clusterId} reports no public endpoint or admin password.`,

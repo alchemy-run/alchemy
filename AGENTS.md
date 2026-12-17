@@ -112,6 +112,10 @@ A package that uses another declares it in `package.json`: a `dependency` when i
 
 Provider suites, and core suites that deploy to a provider, live in `packages/integration-tests` and run with `pnpm test:integration`; `packages/alchemy/test` stays provider-free.
 
+## Shared utilities
+
+Small helpers that every package needs (unwrapping a `Redacted` value, hashing, encoding, deep-walking plain data) live in core's [`packages/alchemy/src/Util/`](./packages/alchemy/src/Util/), imported as `alchemy/Util/<Module>` (e.g. `import { reveal } from "alchemy/Util/Redaction"`). Look there before writing one. If it isn't there, add it there and import it, rather than inlining the expression or declaring a private copy in your file: inlined one-liners multiply across packages (one `Redacted` unwrap once existed as ~180 copies) and drift apart.
+
 # The Resource Factory Process
 
 Alchemy resource coverage is produced as a **software factory**: fleets of agents implement and live-test IaC resources in waves, and every API mismatch the tests surface is fed back as a patch to distilled. The factory was used to take Cloudflare from 36 to 239 cataloged resources (250 test files / 600+ test cases, 1000+ patched operations) and is the template for every future provider.
@@ -873,6 +877,40 @@ const cwd = yield* Effect.sync(() => process.cwd());
 
 Environment variables are configuration: read them through `effect/Config`, never `process.env`, so a provided `ConfigProvider` (`.env` files, profiles, tests) is honored. `Effect.sync` is only for process facts `Config` can't express, like `process.platform` or `process.cwd()`. Module-scope test gates (`test.skipIf(!!process.env.FAST)`) run outside Effect and are exempt.
 
+`node/no-process-env` is a lint error. Use these instead:
+
+```ts
+import { optionalEnv, envFlag } from "alchemy/Util/Env";
+import { readEnvValue, readEnvString } from "alchemy/RuntimeContext";
+
+const home = yield* optionalEnv("ALCHEMY_HOME"); // string | undefined, through Config
+const ci = yield* envFlag("CI");
+// a runtime host's `get`: a bound value, typed and Redacted as it was bound
+get: <T>(key: string) => readEnvValue<T>(key),
+// a fact about the running process in Construction code: a Config read there
+// is recorded at plan time and bound into the function's env
+const functionName = yield* readEnvString("AWS_LAMBDA_FUNCTION_NAME");
+```
+
+A child process inherits the environment with `extendEnv: true`; never spread `{ ...process.env }` into its `env`.
+
+The only `process.env` left is behind an `oxlint-disable-next-line node/no-process-env -- <reason>` on that line, for code that genuinely can't use `Config`: a bootstrap that fills the environment the runtime's `ConfigProvider` reads, handing a child the whole environment or withholding variables by prefix (`Config` can't list them), code that runs inside a framework with no Effect runtime (the Next.js cache handler, Vite plugin hooks), and settings a framework reads itself (`NODE_ENV`). A disable without a reason, or for a read `Config` can do, is a review failure.
+
+**Tests set configuration through a `ConfigProvider`, never by writing `process.env`.** Effect's default `ConfigProvider` snapshots the environment on its first read, so a variable a test sets afterwards is silently ignored, and the code under test falls back to its default. For `ALCHEMY_HOME` that default is the developer's real `~/.alchemy`: a test wired this way once overwrote a real Cloudflare login. `Test.make` builds a fresh provider per test; a hand-wired test provides one beneath the layers that read it (a sibling in `Layer.mergeAll` doesn't count):
+
+```ts
+Layer.provide(
+  ProfileStoreLive,
+  ConfigProvider.layer(ConfigProvider.fromUnknown({ ALCHEMY_HOME: dir })),
+);
+// or over the ambient config
+Effect.provideService(
+  effect,
+  ConfigProvider.ConfigProvider,
+  ConfigProvider.orElse(ConfigProvider.fromUnknown({ ALCHEMY_HOME: dir }), yield* ConfigProvider.ConfigProvider),
+);
+```
+
 This applies to **lifecycle operations, helpers, AND tests**. Tests must use `FileSystem.FileSystem`/`Path.Path` for any file/path access (see [Database.test.ts](./packages/integration-tests/test/Cloudflare/D1/Database.test.ts) for the pattern).
 :::
 
@@ -1318,7 +1356,7 @@ Output behavior (plain mode, the default):
 Runner semantics to know:
 
 - Everything runs in ONE bun process: files run concurrently (respecting `describe.sequential`), imports of all test files happen up-front (they must be lazy and pure — registration only, no top-level side effects beyond `Test.make`/`describe`/`test`).
-- Tests that mutate process-global state (e.g. `process.env.PATH`, `process.chdir`, `globalThis.__ALCHEMY_RUNTIME__`) must pass `{ exclusive: true }` in the test options to take the whole-process write lock. Tests that only contend for a shared cloud resource (an account singleton, a quota) pass a label instead — `{ exclusive: "aws:ses-account" }` serializes them with other holders of that label while the rest of the run continues. The same option works on `beforeAll`/`afterAll` hooks.
+- Tests that mutate process-global state (e.g. `process.chdir`, `globalThis.__ALCHEMY_RUNTIME__`) must pass `{ exclusive: true }` in the test options to take the whole-process write lock. Tests that only contend for a shared cloud resource (an account singleton, a quota) pass a label instead — `{ exclusive: "aws:ses-account" }` serializes them with other holders of that label while the rest of the run continues. The same option works on `beforeAll`/`afterAll` hooks.
 - The harness (`@alchemy.run/test` package) provides `describe`, `it`/`test` (incl. `it.effect`/`it.live`), hooks, `layer`, `expect`, and `assert`.
 - The runner runs in plain bun, so distilled resolves from `src/*.ts` via the `bun` export condition — a regenerated service is test-visible immediately, no `lib/` rebuild required.
 

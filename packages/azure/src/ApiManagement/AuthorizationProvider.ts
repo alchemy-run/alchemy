@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
@@ -175,12 +176,7 @@ const revealParameters = (
 ): Record<string, string> | undefined =>
   parameters === undefined
     ? undefined
-    : Object.fromEntries(
-        Object.entries(parameters).map(([key, value]) => [
-          key,
-          typeof value === "string" ? value : Redacted.value(value),
-        ]),
-      );
+    : Object.fromEntries(Object.entries(parameters).map(([key, value]) => [key, reveal(value)]));
 
 const redactParameters = (
   parameters: AuthorizationProviderGrantParameters | undefined,

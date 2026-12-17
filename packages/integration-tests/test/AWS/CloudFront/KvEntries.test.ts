@@ -1,11 +1,12 @@
 import * as AWS from "@alchemy.run/aws";
 import { KeyValueStore, KvEntries, KvRoutesUpdate } from "@alchemy.run/aws/CloudFront";
-import { extractValue, withKvsRegion } from "@alchemy.run/aws/CloudFront/common";
+import { withKvsRegion } from "@alchemy.run/aws/CloudFront/common";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
 import * as kvs from "@distilled.cloud/aws/cloudfront-keyvaluestore";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
@@ -186,7 +187,7 @@ const listNamespacedEntries = (store: string, namespace: string) =>
         const resp = yield* kvs.listKeys({ KvsARN: store, NextToken: nextToken, MaxResults: 50 });
         for (const item of resp.Items ?? []) {
           if (!item.Key.startsWith(prefix)) continue;
-          out[item.Key.slice(prefix.length)] = extractValue(item.Value);
+          out[item.Key.slice(prefix.length)] = reveal(item.Value);
         }
         nextToken = resp.NextToken;
       } while (nextToken);
@@ -196,7 +197,7 @@ const listNamespacedEntries = (store: string, namespace: string) =>
 
 const getNamespacedEntry = (store: string, namespace: string, key: string) =>
   withKvsRegion(kvs.getKey({ KvsARN: store, Key: `${namespace}:${key}` })).pipe(
-    Effect.map((resp) => extractValue(resp.Value)),
+    Effect.map((resp) => reveal(resp.Value)),
   );
 
 const entriesMatch = (got: Record<string, string>, expected: Record<string, string>) => {

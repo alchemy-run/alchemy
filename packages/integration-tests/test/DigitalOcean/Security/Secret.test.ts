@@ -2,6 +2,7 @@ import * as DigitalOcean from "@alchemy.run/digitalocean";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { getSecuritySecret } from "@distilled.cloud/digitalocean";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { logLevel, testName } from "../support.ts";
@@ -19,10 +20,7 @@ const observedValues = (name: string) =>
         secret.values === undefined || secret.values === null
           ? undefined
           : Object.fromEntries(
-              Object.entries(secret.values).map(([key, value]) => [
-                key,
-                value === undefined || typeof value === "string" ? value : Redacted.value(value),
-              ]),
+              Object.entries(secret.values).map(([key, value]) => [key, reveal(value)]),
             ),
     })),
   );

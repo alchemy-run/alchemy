@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { Worker, WorkerEnvironment } from "./Worker.ts";
@@ -61,8 +62,7 @@ interface Payload {
   readonly keyJwk?: SecretKeyJwk | undefined;
 }
 
-const unwrap = <A>(value: Redacted.Redacted<A> | undefined): A | undefined =>
-  value === undefined ? undefined : Redacted.value(value);
+const unwrap = <A>(value: Redacted.Redacted<A> | undefined): A | undefined => reveal(value);
 
 const importKey = (payload: Payload) =>
   payload.format === "jwk"

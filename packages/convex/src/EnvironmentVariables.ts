@@ -2,6 +2,7 @@ import * as deployment from "@distilled.cloud/convex/deployment";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { fromDeployment } from "./Credentials.ts";
@@ -55,12 +56,7 @@ const on = (url: string, token: Redacted.Redacted<string>) =>
   Effect.provide(fromDeployment({ url, token }));
 
 const plain = (env: EnvironmentVariablesProps["env"]) =>
-  Object.fromEntries(
-    Object.entries(env).map(([name, value]) => [
-      name,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  Object.fromEntries(Object.entries(env).map(([name, value]) => [name, reveal(value)]));
 
 export const EnvironmentVariablesProvider = () =>
   Provider.effect(

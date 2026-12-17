@@ -122,6 +122,3 @@ export const sameFingerprint = (
 ) =>
   (a === undefined && b === undefined) ||
   (a !== undefined && b !== undefined && Redacted.value(a) === Redacted.value(b));
-
-export const unredact = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
