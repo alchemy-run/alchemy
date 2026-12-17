@@ -3,9 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { unredact } from "./internal.ts";
 
 export interface GlossaryProps {
   /**
@@ -23,9 +24,9 @@ export interface GlossaryProps {
    * glossary in place.
    * @default a generated physical name
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /** What the glossary covers, up to 4096 characters. */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Whether the glossary's terms can be attached to assets. A disabled
    * glossary keeps its terms.
@@ -45,7 +46,7 @@ export interface Glossary extends Resource<
     /** The identifier of the project that owns the glossary. */
     projectId: string;
     /** The glossary's name. */
-    name: string;
+    name: Redacted.Redacted<string>;
     /** `ENABLED` or `DISABLED`. */
     status: string;
   },
@@ -64,7 +65,7 @@ export interface GlossaryLookup {
   /** The project that owns the glossary. */
   projectId: string;
   /** The name of the existing glossary. */
-  name: string;
+  name: Redacted.Redacted<string>;
 }
 
 /**
@@ -86,7 +87,7 @@ export interface GlossaryLookup {
  * const glossary = yield* AWS.DataZone.Glossary("BankGlossary", {
  *   domainId: domain.domainId,
  *   projectId: project.projectId,
- *   description: "What the bank's words mean.",
+ *   description: Redacted.make("What the bank's words mean."),
  * });
  * ```
  *
@@ -97,7 +98,7 @@ export interface GlossaryLookup {
  *
  * **Example:** Reference an existing glossary
  * ```typescript
- * const glossary = AWS.DataZone.Glossary.lookup({ domainId, projectId, name: "Finance" });
+ * const glossary = AWS.DataZone.Glossary.lookup({ domainId, projectId, name: Redacted.make("Finance") });
  * ```
  *
  * @resource
@@ -108,8 +109,11 @@ export const GlossaryProvider = () =>
   Provider.effect(
     Glossary,
     Effect.gen(function* () {
-      const createName = Effect.fn(function* (id: string, props: { readonly name?: string }) {
-        return props.name ?? (yield* createPhysicalName({ id, maxLength: 256 }));
+      const createName = Effect.fn(function* (
+        id: string,
+        props: { readonly name?: Redacted.Redacted<string> },
+      ) {
+        return props.name ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 256 }));
       });
 
       // A glossary that is gone, or whose domain is, is reported as either:
@@ -127,17 +131,22 @@ export const GlossaryProvider = () =>
 
       // The search index follows a write by a few seconds: a name that was
       // just given may not be found yet, which the create's conflict covers.
-      const findByName = Effect.fn(function* (domainId: string, projectId: string, name: string) {
+      const findByName = Effect.fn(function* (
+        domainId: string,
+        projectId: string,
+        name: Redacted.Redacted<string>,
+      ) {
         const found = yield* datazone
           .search({
             domainIdentifier: domainId,
             owningProjectIdentifier: projectId,
             searchScope: "GLOSSARY",
-            searchText: name,
+            // The search API takes its text as a plain string.
+            searchText: Redacted.value(name),
             maxResults: 50,
           })
           .pipe(Effect.catchTag("AccessDeniedException", () => Effect.undefined));
-        return (found?.items ?? []).find((item) => unredact(item.glossaryItem?.name ?? "") === name)
+        return (found?.items ?? []).find((item) => sameValue(item.glossaryItem?.name, name))
           ?.glossaryItem?.id;
       });
 
@@ -145,7 +154,7 @@ export const GlossaryProvider = () =>
         glossaryId: glossary.id,
         domainId: glossary.domainId,
         projectId: glossary.owningProjectId,
-        name: unredact(glossary.name),
+        name: glossary.name,
         status: glossary.status,
       });
 
@@ -229,20 +238,15 @@ export const GlossaryProvider = () =>
               created === undefined ? undefined : yield* getOrUndefined(domainId, created.id);
           }
           if (glossary === undefined) {
-            return yield* Effect.die(`The glossary ${name} could not be found after it was made.`);
+            return yield* Effect.die(`The glossary ${id} could not be found after it was made.`);
           }
 
           // Sync: what DataZone holds against what is asked for.
-          const observed = {
-            name: unredact(glossary.name),
-            description:
-              glossary.description === undefined ? undefined : unredact(glossary.description),
-            status: glossary.status,
-          };
           if (
-            observed.name !== name ||
-            (news.description !== undefined && observed.description !== news.description) ||
-            observed.status !== status
+            !sameValue(glossary.name, name) ||
+            (news.description !== undefined &&
+              !sameValue(glossary.description, news.description)) ||
+            glossary.status !== status
           ) {
             yield* datazone.updateGlossary({
               domainIdentifier: domainId,

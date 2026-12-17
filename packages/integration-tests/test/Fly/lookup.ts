@@ -39,7 +39,7 @@ export const expectFound = Effect.fn(function* (
         return yield* Fly.Secret("lookup-probe", {
           app,
           value: Output.map(lookup as Output.Output<unknown>, (attrs) =>
-            JSON.stringify(plain(attrs)),
+            Redacted.make(JSON.stringify(plain(attrs))),
           ),
         });
       }),

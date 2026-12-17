@@ -3,7 +3,6 @@ import * as workspaces from "@distilled.cloud/aws/workspaces";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment } from "../Environment.ts";
 import type { RegionID } from "../Region.ts";
@@ -31,17 +30,6 @@ export const inRegion =
 export const regionOf = Effect.fn(function* (region: string | undefined) {
   return region ?? (yield* AWSEnvironment.current).region;
 });
-
-/** The plain text of a body prop that may be wrapped in `Redacted`. */
-export const bodyText = (body: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(body) ? Redacted.value(body) : body;
-
-/** Whether two optional bodies carry the same text. */
-export const sameBody = (
-  a: string | Redacted.Redacted<string> | undefined,
-  b: string | Redacted.Redacted<string> | undefined,
-): boolean =>
-  (a === undefined ? undefined : bodyText(a)) === (b === undefined ? undefined : bodyText(b));
 
 /** The JSON text of a policy given as a document or as a JSON string. */
 export const policyText = (policy: object | string): string =>

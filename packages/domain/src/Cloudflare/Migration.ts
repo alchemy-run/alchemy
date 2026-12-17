@@ -661,7 +661,7 @@ const migrateModel = Effect.fn(function* ({
   // The old classes the upload kept, and their objects that may hold data. Models
   // that shared a class from before versions each bind it, and the upload keeps
   // only the binding of the model that keeps its data: the others move nothing.
-  const settings = yield* workers.getScriptScriptAndVersionSetting({
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({
     accountId,
     scriptName: news.scriptName,
   });
@@ -737,7 +737,7 @@ const migrateModel = Effect.fn(function* ({
       ),
       (group) =>
         workflows
-          .bulkInstance({
+          .createInstanceBatch({
             accountId,
             workflowName,
             body: group.map(({ id, params }) => ({ instanceId: id, params })),

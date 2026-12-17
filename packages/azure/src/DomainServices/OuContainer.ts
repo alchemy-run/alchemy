@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -48,7 +49,7 @@ export interface OuContainerProps {
    * Password of the service account. Write-only: Azure never returns it, so
    * a change is detected against the previous props.
    */
-  password: string | Redacted.Redacted<string>;
+  password: Redacted.Redacted<string>;
 }
 
 export interface OuContainerAccount {
@@ -136,9 +137,6 @@ export const OuContainer = GroupedResource<OuContainer>("Azure.DomainServices.Ou
 type Observed = domainservices.GetOuContainerResponse;
 
 const lower = (value: string | undefined) => value?.toLowerCase();
-
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
 
 const createOuName = (id: string) => createPhysicalName({ id, maxLength: 64, delimiter: "-" });
 
@@ -248,7 +246,7 @@ export const OuContainerProvider = () =>
       };
       const label = `OU container ${name}`;
       const get = getOuContainer(subscriptionId, resourceGroup, domainService, name);
-      const password = reveal(news.password);
+      const password = news.password;
 
       // Observe.
       let observed = yield* get;
@@ -260,7 +258,7 @@ export const OuContainerProvider = () =>
           ...where,
           accountName: news.accountName,
           spn: news.spn,
-          password,
+          password: news.password,
         });
       }
       observed = yield* waitForProvisioned(
@@ -276,13 +274,13 @@ export const OuContainerProvider = () =>
         (a) => lower(a.accountName) === lower(news.accountName),
       );
       const passwordChanged =
-        !created && (olds === undefined || reveal(olds.password) !== password);
+        !created && (olds === undefined || !sameValue(olds.password, password));
       if (account === undefined || account.spn !== news.spn || passwordChanged) {
         yield* domainservices.UpdateOuContainer({
           ...where,
           accountName: news.accountName,
           spn: news.spn,
-          password,
+          password: news.password,
         });
         observed = yield* waitForProvisioned(
           label,

@@ -1,4 +1,4 @@
-import * as resourceTagging from "@distilled.cloud/cloudflare/resource-tagging";
+import * as tagsUnstable from "@distilled.cloud/cloudflare/unstable/tags";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
@@ -158,7 +158,7 @@ export const AccountResourceTagsProvider = () =>
     // hydratable into the `read` Attributes shape.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* resourceTagging.listResourceTaggings.pages({ accountId }).pipe(
+      return yield* tagsUnstable.listResources.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -211,7 +211,7 @@ export const AccountResourceTagsProvider = () =>
       const workerId = output?.workerId ?? resolvedOlds?.workerId;
       if (!resourceId || !resourceType) return undefined;
 
-      const observed = yield* resourceTagging.getAccountTag({
+      const observed = yield* tagsUnstable.getTagsForAccount({
         accountId: acct,
         resourceId,
         resourceType,
@@ -247,7 +247,7 @@ export const AccountResourceTagsProvider = () =>
       // Observe — cloud state is authoritative. The GET never 404s for a
       // missing/untagged resource; it returns an empty tag set, so the
       // same call covers greenfield, update, and adoption.
-      const observed = yield* resourceTagging.getAccountTag({
+      const observed = yield* tagsUnstable.getTagsForAccount({
         accountId: acct,
         resourceId,
         resourceType: news.resourceType,
@@ -267,7 +267,7 @@ export const AccountResourceTagsProvider = () =>
         } satisfies AccountResourceTagsAttributes;
       }
 
-      const updated = yield* resourceTagging.putAccountTag({
+      const updated = yield* tagsUnstable.updateTagsForAccount({
         accountId: acct,
         resourceId,
         resourceType: news.resourceType,
@@ -287,7 +287,7 @@ export const AccountResourceTagsProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       // The DELETE endpoint is idempotent — Cloudflare returns 204 even
       // for resources that were never tagged.
-      yield* resourceTagging.deleteAccountTag({
+      yield* tagsUnstable.deleteTagsForAccount({
         accountId: output.accountId,
         resourceId: output.resourceId,
         resourceType: output.resourceType,

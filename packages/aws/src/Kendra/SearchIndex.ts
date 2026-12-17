@@ -5,8 +5,10 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -38,7 +40,7 @@ export interface IndexServerSideEncryption {
    * The identifier of the customer-managed KMS key. Kendra does not support
    * asymmetric keys.
    */
-  kmsKeyId?: string;
+  kmsKeyId?: Redacted.Redacted<string>;
 }
 
 /**
@@ -381,7 +383,7 @@ export const IndexProvider = () =>
           // Edition and encryption-at-rest are fixed at creation.
           if (
             (olds.edition ?? "DEVELOPER_EDITION") !== (news.edition ?? "DEVELOPER_EDITION") ||
-            olds.serverSideEncryption?.kmsKeyId !== news.serverSideEncryption?.kmsKeyId
+            !sameValue(olds.serverSideEncryption?.kmsKeyId, news.serverSideEncryption?.kmsKeyId)
           ) {
             return { action: "replace" } as const;
           }

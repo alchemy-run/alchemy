@@ -41,6 +41,7 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { termOf } from "./Expression.ts";
@@ -288,7 +289,7 @@ export const Glossary = Effect.fn(function* (
  * const glossary = yield* OntologyAWS.DataZoneGlossary(BankOntology, {
  *   domainId: domain.domainId,
  *   projectId: project.projectId,
- *   description: "What the bank's words mean.",
+ *   description: Redacted.make("What the bank's words mean."),
  * });
  * ```
  */
@@ -303,26 +304,31 @@ export const DataZoneGlossary = Effect.fn(function* (
      * The glossary's name.
      * @default the ontology's name
      */
-    readonly name?: string;
+    readonly name?: Redacted.Redacted<string>;
     /** What the glossary covers. */
-    readonly description?: string;
+    readonly description?: Redacted.Redacted<string>;
   },
 ) {
   const { name, classes, properties } = termOf(ontology);
   const glossary = yield* ZoneGlossary(`${name}DataZoneGlossary`, {
     domainId: props.domainId,
     projectId: props.projectId,
-    name: props.name ?? name,
+    name: props.name ?? Redacted.make(name),
     description: props.description,
   });
   for (const term of [...classes.values(), ...properties.values()]) {
     yield* ZoneGlossaryTerm(`${name}-DataZone-${term.name}`, {
       domainId: props.domainId,
       glossaryId: glossary.glossaryId,
-      name: term.name,
-      shortDescription: term.annotations.description?.slice(0, 1024),
+      // DataZone marks a term's name and definitions sensitive; they come
+      // from the ontology here.
+      name: Redacted.make(term.name),
+      shortDescription:
+        term.annotations.description === undefined
+          ? undefined
+          : Redacted.make(term.annotations.description.slice(0, 1024)),
       // DataZone keeps 4096 characters of a definition.
-      longDescription: describe(term).slice(0, 4096),
+      longDescription: Redacted.make(describe(term).slice(0, 4096)),
     });
   }
   return glossary;
@@ -538,8 +544,9 @@ const cellOf = (field: {
  * Redshift takes a recursive query only at the top of a statement, so an
  * ontology with a transitive property is refused when its store is built.
  * Redshift also refuses a subquery that reads its outer row through a
- * union, which is what a restriction over a property derived from a chain
- * compiles to: that read fails with Redshift's own error.
+ * union, which is what `Ontology.only` over a property derived from a chain
+ * compiles to: that read fails with Redshift's own error. `Ontology.some`
+ * and the counts over such a property are answered.
  *
  * **Example:** Keep the bank's facts in Redshift
  * ```typescript

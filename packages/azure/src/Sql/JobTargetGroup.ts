@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -13,7 +13,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createChildName, isServerOwnedByStack, lower } from "./common.ts";
@@ -38,9 +37,10 @@ export interface JobTargetGroupMember {
   shardMapName?: string;
   /**
    * ARM ID of the job credential used to enumerate the databases of a
-   * server, pool, or shard map target (omit with managed identity).
+   * server, pool, or shard map target (omit with managed identity). The
+   * API marks it sensitive.
    */
-  refreshCredential?: string;
+  refreshCredential?: Redacted.Redacted<string>;
 }
 
 const memberKey = (member: {
@@ -50,7 +50,7 @@ const memberKey = (member: {
   databaseName?: string;
   elasticPoolName?: string;
   shardMapName?: string;
-  refreshCredential?: string | Redacted.Redacted<string>;
+  refreshCredential?: Redacted.Redacted<string>;
 }) =>
   [
     lower(member.membershipType ?? "Include"),
@@ -59,7 +59,10 @@ const memberKey = (member: {
     lower(member.databaseName),
     lower(member.elasticPoolName),
     lower(member.shardMapName),
-    lower(reveal(member.refreshCredential)),
+    // Members compare by the credential ID's plain text.
+    lower(
+      member.refreshCredential === undefined ? undefined : Redacted.value(member.refreshCredential),
+    ),
   ].join("|");
 
 const sameMembers = (
@@ -225,7 +228,13 @@ export const JobTargetGroupProvider = () =>
           sql.JobTargetGroupsCreateOrUpdate({
             ...jobAgentPath(subscriptionId, scope),
             targetGroupName: name,
-            properties: desired,
+            // The SDK marks the refresh credential's resource id sensitive.
+            properties: {
+              members: desired.members.map((member) => ({
+                ...member,
+                refreshCredential: member.refreshCredential,
+              })),
+            },
           }),
         );
       }

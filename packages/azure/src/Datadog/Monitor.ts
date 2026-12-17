@@ -65,7 +65,7 @@ export interface DatadogOrganization {
    * OAuth client ID that issued `linkingAuthCode`.
    * @default unset
    */
-  linkingClientId?: string;
+  linkingClientId?: Redacted.Redacted<string>;
   /**
    * Redirect URI used when obtaining `linkingAuthCode`.
    * @default unset
@@ -257,18 +257,15 @@ const DEFAULT_SKU = "payg_v3_Monthly";
 
 const createMonitorName = (id: string) => createPhysicalName({ id, maxLength: 32 });
 
-const reveal = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
-
 /** Create-only organization fields, with secrets revealed for comparison. */
 const organizationIdentity = (org: DatadogOrganization | undefined) => ({
   name: org?.name,
   id: org?.id,
-  linkingAuthCode: reveal(org?.linkingAuthCode),
+  linkingAuthCode: org?.linkingAuthCode,
   linkingClientId: org?.linkingClientId,
   redirectUri: org?.redirectUri,
-  apiKey: reveal(org?.apiKey),
-  applicationKey: reveal(org?.applicationKey),
+  apiKey: org?.apiKey,
+  applicationKey: org?.applicationKey,
   enterpriseAppId: org?.enterpriseAppId,
 });
 
@@ -386,6 +383,10 @@ export const MonitorProvider = () =>
             userInfo: news.userInfo,
             datadogOrganizationProperties: {
               ...org,
+              linkingAuthCode: news.organization?.linkingAuthCode,
+              linkingClientId: news.organization?.linkingClientId,
+              apiKey: news.organization?.apiKey,
+              applicationKey: news.organization?.applicationKey,
               cspm: news.cspm,
               resourceCollection: news.resourceCollection,
             },

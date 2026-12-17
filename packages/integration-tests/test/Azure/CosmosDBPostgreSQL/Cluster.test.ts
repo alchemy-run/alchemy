@@ -54,7 +54,7 @@ test.provider(
           ...ref,
           location: COSMOS_PG_TEST_LOCATION,
           properties: {
-            administratorLoginPassword: "Aa1-probe-password-not-used",
+            administratorLoginPassword: Redacted.make("Aa1-probe-password-not-used"),
             postgresqlVersion: "16",
             coordinatorServerEdition: "BurstableMemoryOptimized",
             coordinatorVCores: 1,

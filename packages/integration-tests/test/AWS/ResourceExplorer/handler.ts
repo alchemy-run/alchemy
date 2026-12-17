@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -40,7 +41,7 @@ export default ResourceExplorerTestFunction.make(
 
         if (request.method === "GET" && pathname === "/search") {
           const q = url.searchParams.get("q") ?? "service:s3";
-          const result = yield* search({ QueryString: q, MaxResults: 25 });
+          const result = yield* search({ QueryString: Redacted.make(q), MaxResults: 25 });
           return yield* HttpServerResponse.json({
             viewArn: result.ViewArn,
             totalResources: result.Count?.TotalResources ?? 0,

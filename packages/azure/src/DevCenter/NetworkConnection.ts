@@ -298,7 +298,7 @@ export const NetworkConnectionProvider = () =>
             domainName: news.domainName,
             organizationUnit: news.organizationUnit,
             domainUsername: news.domainUsername,
-            domainPassword: password,
+            domainPassword: news.domainPassword,
           },
         });
       }
@@ -328,7 +328,7 @@ export const NetworkConnectionProvider = () =>
         olds !== undefined &&
         secret(olds.domainPassword) !== password
       ) {
-        changed.domainPassword = password;
+        changed.domainPassword = news.domainPassword;
       }
       const propsChanged = Object.keys(changed).length > 0;
       const tagsChanged = tagsDiffer(observed.tags, tags);

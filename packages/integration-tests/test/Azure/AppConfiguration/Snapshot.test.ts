@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as appconfiguration from "@distilled.cloud/azure/appconfiguration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 
@@ -57,7 +58,7 @@ const program = (compositionType: "Key" | "Key_Label") =>
       resourceGroup: group.resourceGroupName,
       configurationStore: store.configurationStoreName,
       key: "App:Color",
-      value: "blue",
+      value: Redacted.make("blue"),
     });
     const snapshot = yield* Azure.AppConfiguration.Snapshot("Release", {
       resourceGroup: group.resourceGroupName,
