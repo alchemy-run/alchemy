@@ -1127,7 +1127,10 @@ export const ServiceProvider = () =>
             ipv6Egress,
             imageUpdates,
             waitForChecks,
-            registryCredentialsHash: output?.registryCredentialsHash,
+            // The fingerprint describes the service it was written to, not a
+            // same-named one found in its place.
+            registryCredentialsHash:
+              found.id === output?.serviceId ? output.registryCredentialsHash : undefined,
           });
           if (output !== undefined) {
             // Keep the recorded ownership id even if the live list lags.
