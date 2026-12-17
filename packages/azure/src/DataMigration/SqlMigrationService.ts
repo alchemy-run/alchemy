@@ -21,7 +21,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -168,8 +167,8 @@ const toAttrs = (
   location: service.location,
   provisioningState: service.properties?.provisioningState,
   integrationRuntimeState: service.properties?.integrationRuntimeState,
-  authKey1: keys?.authKey1 ? secret(keys.authKey1) : undefined,
-  authKey2: keys?.authKey2 ? secret(keys.authKey2) : undefined,
+  authKey1: keys?.authKey1 ? keys.authKey1 : undefined,
+  authKey2: keys?.authKey2 ? keys.authKey2 : undefined,
   tags: userTags(service.tags),
 });
 

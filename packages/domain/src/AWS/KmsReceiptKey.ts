@@ -10,8 +10,7 @@ import { type KeptKeyOptions, keptReceiptKey, ReceiptKey, ReceiptKeyError } from
 /** What a receipt signing key is bound to: KMS unwraps it for no other use. */
 const CONTEXT = { purpose: "alchemy-domain-receipt-key" };
 
-const plain = (value: Uint8Array | Redacted.Redacted<Uint8Array>) =>
-  new Uint8Array(Redacted.isRedacted(value) ? Redacted.value(value) : value);
+const plain = (value: Redacted.Redacted<Uint8Array>) => new Uint8Array(Redacted.value(value));
 
 const failed = (cause: { readonly message: string }) =>
   ReceiptKeyError.make({ reason: cause.message });

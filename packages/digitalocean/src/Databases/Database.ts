@@ -177,9 +177,9 @@ const withExecutor = Effect.fn(function* <A, E, R>(
 });
 
 // The cluster's URIs point at its default database; point them at this one.
-const withDatabase = (uri: string | Redacted.Redacted<string> | undefined, database: string) =>
+const withDatabase = (uri: Redacted.Redacted<string> | undefined, database: string) =>
   Effect.sync(() => {
-    const raw = uri === undefined || typeof uri === "string" ? uri : Redacted.value(uri);
+    const raw = uri?.pipe(Redacted.value);
     if (raw === undefined || raw === "") return undefined;
     const url = new URL(raw);
     url.pathname = `/${encodeURIComponent(database)}`;

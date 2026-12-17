@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -87,12 +88,12 @@ export interface VirtualMachineProps {
    * Base64 cloud-init network data. Changing it replaces the virtual machine.
    * @default none
    */
-  networkDataContent?: string;
+  networkDataContent?: Redacted.Redacted<string>;
   /**
    * Base64 cloud-init user data. Changing it replaces the virtual machine.
    * @default none
    */
-  userDataContent?: string;
+  userDataContent?: Redacted.Redacted<string>;
   /**
    * Scheduling hints (affinity to racks/machines). Changing them replaces the virtual machine.
    * @default none

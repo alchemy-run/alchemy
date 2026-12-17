@@ -11,9 +11,6 @@ import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const documentStandardOutput = (
   granularity: bda.DocumentExtractionGranularityType[],
 ): bda.StandardOutputConfiguration => ({
@@ -78,7 +75,7 @@ test.provider(
       const project = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationProject("TestProject", {
-            projectDescription: "alchemy test project",
+            projectDescription: Redacted.make("alchemy test project"),
             standardOutputConfiguration: documentStandardOutput(["DOCUMENT", "PAGE"]),
             tags: { Environment: "test" },
           });
@@ -91,8 +88,8 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findProject(project.projectArn);
       expect(created).toBeDefined();
-      expect(unredact(created!.projectName)).toBe(project.projectName);
-      expect(unredact(created!.projectDescription ?? "")).toBe("alchemy test project");
+      expect(Redacted.value(created!.projectName)).toBe(project.projectName);
+      expect(created!.projectDescription?.pipe(Redacted.value) ?? "").toBe("alchemy test project");
       expect(
         created!.standardOutputConfiguration?.document?.extraction?.granularity?.types,
       ).toEqual(["DOCUMENT", "PAGE"]);
@@ -106,7 +103,7 @@ test.provider(
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationProject("TestProject", {
-            projectDescription: "alchemy test project v2",
+            projectDescription: Redacted.make("alchemy test project v2"),
             standardOutputConfiguration: documentStandardOutput(["DOCUMENT", "PAGE", "ELEMENT"]),
             tags: { Environment: "test" },
           });
@@ -115,7 +112,9 @@ test.provider(
       expect(updated.projectArn).toBe(project.projectArn);
 
       const afterUpdate = yield* findProject(project.projectArn);
-      expect(unredact(afterUpdate!.projectDescription ?? "")).toBe("alchemy test project v2");
+      expect(afterUpdate!.projectDescription?.pipe(Redacted.value) ?? "").toBe(
+        "alchemy test project v2",
+      );
       expect(
         afterUpdate!.standardOutputConfiguration?.document?.extraction?.granularity?.types,
       ).toEqual(["DOCUMENT", "PAGE", "ELEMENT"]);
@@ -139,20 +138,22 @@ test.provider(
         Effect.gen(function* () {
           const blueprint = yield* Blueprint("CustomBlueprint", {
             type: "DOCUMENT",
-            schema: JSON.stringify({
-              $schema: "http://json-schema.org/draft-07/schema#",
-              description: "Extract receipt fields",
-              class: "receipt",
-              type: "object",
-              definitions: {},
-              properties: {
-                total_amount: {
-                  type: "string",
-                  inferenceType: "explicit",
-                  instruction: "The total amount on the receipt",
+            schema: Redacted.make(
+              JSON.stringify({
+                $schema: Redacted.make("http://json-schema.org/draft-07/schema#"),
+                description: "Extract receipt fields",
+                class: "receipt",
+                type: "object",
+                definitions: {},
+                properties: {
+                  total_amount: {
+                    type: "string",
+                    inferenceType: "explicit",
+                    instruction: "The total amount on the receipt",
+                  },
                 },
-              },
-            }),
+              }),
+            ),
           });
           const project = yield* DataAutomationProject("CustomProject", {
             standardOutputConfiguration: documentStandardOutput(["DOCUMENT"]),

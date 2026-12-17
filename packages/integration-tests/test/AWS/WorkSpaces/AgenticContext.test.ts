@@ -64,7 +64,7 @@ describe(
                 contextType: "STEERING",
                 description: "alchemy agentic context lifecycle test",
                 targetFilePath: "alchemy-steering.md",
-                body: props.body,
+                body: Redacted.make(props.body),
                 tags: props.tags,
               });
               return {
@@ -134,7 +134,7 @@ describe(
                 name,
                 contextType,
                 targetFilePath: "alchemy-named.md",
-                body: "# Named",
+                body: Redacted.make("# Named"),
               });
               return { agenticContextId: context.agenticContextId, name: context.name };
             });

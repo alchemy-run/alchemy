@@ -320,7 +320,7 @@ export const VirtualMachineProvider = () =>
           tags,
           properties: {
             ...vmSettingsInput(news),
-            password: news.password === undefined ? undefined : Redacted.value(news.password),
+            password: news.password,
             expirationDate: news.expirationDate,
             ownerObjectId: news.ownerObjectId,
             ownerUserPrincipalName: news.ownerUserPrincipalName,

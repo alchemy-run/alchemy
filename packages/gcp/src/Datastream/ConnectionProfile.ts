@@ -276,7 +276,7 @@ export interface ConnectionProfileLookup {
  *     hostname: "10.0.0.8",
  *     port: 3306,
  *     username: "datastream",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  *   staticServiceIpConnectivity: {},
  *   force: true,

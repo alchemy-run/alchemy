@@ -280,13 +280,14 @@ const atTime =
       return yield* effect.pipe(Effect.provideService(Clock.Clock, clock));
     });
 
-const retainedOn = (disk: Disk, retention?: DurableObjects.Retention) =>
+const retainedOn = (
+  disk: Disk,
+  retention?: DurableObjects.Retention,
+  sim: ReturnType<typeof simHost> = simHost({ rowsRead: 0 }, { disk }),
+) =>
   Retained.layer(AuditBookingsLive).pipe(
     Layer.provideMerge(
-      DurableObjects.makePlatform(
-        simHost({ rowsRead: 0 }, { disk }).host,
-        retention === undefined ? {} : { retention },
-      ),
+      DurableObjects.makePlatform(sim.host, retention === undefined ? {} : { retention }),
     ),
     Layer.provideMerge(SecureRandom.layerWebCrypto),
   );
@@ -1008,6 +1009,7 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
     "rows kept from before an upgrade age from the first commit after it",
     () => {
       const disk: Disk = { objects: new Map() };
+      const sim = simHost({ rowsRead: 0 }, { disk });
       const now = { millis: T0 };
       return Effect.gen(function* () {
         yield* bookAs("c-1");
@@ -1022,6 +1024,8 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
             }
           }
         expect(marks(disk)).toEqual(["seen:Ledger/main:1"]);
+        // The upgrade deploys new code: every instance starts again.
+        yield* sim.evict;
 
         now.millis = T0 + 100 * DAY;
         yield* bookAs("c-2");
@@ -1037,7 +1041,7 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         now.millis = T0 + 130 * DAY + 1;
         yield* bookAs("c-4");
         expect(ledgerRows(disk)).toEqual(["receipt:c-3", "receipt:c-4"]);
-      }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
+      }).pipe(Effect.scoped, Effect.provide(retainedOn(disk, undefined, sim)), atTime(now));
     },
     { timeout: 60_000 },
   );
@@ -1406,6 +1410,59 @@ describe("a projection key fed by many sources", { tags: ["unit"] }, () => {
     { timeout: 60_000 },
   );
 
+  it.live(
+    "takes a call's deliveries at once: each source's cursor read once, each written once",
+    () => {
+      const t = countingSim();
+      return Effect.gen(function* () {
+        yield* count("a");
+        // 300 from two sources in one call, with a late and a repeated one.
+        const deliveries = [
+          ...Array.from({ length: 150 }, (_, n) => counted("a", n + 2)),
+          counted("a", 1),
+          ...Array.from({ length: 150 }, (_, n) => counted("b", n + 1)),
+          counted("b", 150),
+        ];
+        const read = t.stats.rowsRead;
+        yield* t.sim.call(COUNTS, "all", "receive", "all", deliveries);
+        // One read per source and a few for the key, not a few per delivery;
+        // and the call drains what it took without reading it back.
+        expect(t.stats.rowsRead - read).toBeLessThan(20);
+        yield* eventually(() => t.handled.length === 301);
+        expect(t.handled).toEqual([
+          "Counter/a#1",
+          ...Array.from({ length: 150 }, (_, n) => `Counter/a#${n + 2}`),
+          ...Array.from({ length: 150 }, (_, n) => `Counter/b#${n + 1}`),
+        ]);
+        expect(t.meta()).toMatchObject({ accepted: 301, processed: 301 });
+        expect(t.prefixed("intake:")).toEqual({ "Counter/a": 151, "Counter/b": 150 });
+        expect(t.prefixed("in:")).toEqual({});
+      }).pipe(Effect.scoped, Effect.provide(t.layer()));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "is sent what an outbox staged in one call, not a call per 128",
+    () => {
+      let calls = 0;
+      const t = countingSim({
+        around: (call, run) => {
+          if (call.cls === COUNTS && call.method === "receive") calls += 1;
+          return run;
+        },
+      });
+      return Effect.gen(function* () {
+        const counters = yield* Counter;
+        const events = Array.from({ length: 1_000 }, (_, n) => new Counted({ n: n + 1 }));
+        yield* counters.import(Counter.ref("a"), events, { commandId: "bulk" });
+        yield* eventually(() => t.handled.length === 1_000);
+        expect(calls).toBeLessThanOrEqual(2);
+      }).pipe(Effect.scoped, Effect.provide(t.layer()));
+    },
+    { timeout: 60_000 },
+  );
+
   it.effect("a drain that runs longer than its lease is never joined by a second one", () => {
     const t = countingSim();
     /** Let virtual time pass, a second at a time, until `done`. */
@@ -1423,8 +1480,19 @@ describe("a projection key fed by many sources", { tags: ["unit"] }, () => {
       expect(t.handled).toEqual(["Counter/k0#1"]);
       // 90 more at a second each: one drain needs longer than a lease lasts.
       t.store.millisPerBatch = 1_000;
-      for (let n = 1; n <= 90; n++) yield* t.receive(counted(`k${n}`, 1));
-      yield* until(() => t.handled.length >= 91, 240);
+      // From 90 sources at once: a call drains what it took, so the first runs
+      // the lot, and each later call finds it holding the key.
+      let sent = false;
+      const sending = yield* Effect.forkChild(
+        Effect.forEach(
+          Array.from({ length: 90 }, (_, n) => n + 1),
+          (n) => t.receive(counted(`k${n}`, 1)),
+          { concurrency: "unbounded", discard: true },
+        ).pipe(Effect.ensuring(Effect.sync(() => (sent = true)))),
+      );
+      // The calls return once their drains do, in virtual time too.
+      yield* until(() => sent && t.handled.length >= 91, 240);
+      yield* Fiber.join(sending);
       // Each input once: no drain started beside the one still running.
       expect(t.handled).toHaveLength(91);
       expect(new Set(t.handled).size).toBe(91);

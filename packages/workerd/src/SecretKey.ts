@@ -38,14 +38,14 @@ export type SecretKeyProps = {
       /** The format of the key material: raw bytes, or DER for `pkcs8` and `spki`. */
       format: "raw" | "pkcs8" | "spki";
       /** The key material, base64-encoded. */
-      keyBase64: string | Redacted.Redacted<string>;
+      keyBase64: Redacted.Redacted<string>;
       keyJwk?: never;
     }
   | {
       /** The key material is a JSON Web Key. */
       format: "jwk";
       /** The key material, as a JSON Web Key. */
-      keyJwk: SecretKeyJwk | Redacted.Redacted<SecretKeyJwk>;
+      keyJwk: Redacted.Redacted<SecretKeyJwk>;
       keyBase64?: never;
     }
 );
@@ -61,8 +61,8 @@ interface Payload {
   readonly keyJwk?: SecretKeyJwk | undefined;
 }
 
-const unwrap = <T>(value: T | Redacted.Redacted<T> | undefined): T | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
+const unwrap = <A>(value: Redacted.Redacted<A> | undefined): A | undefined =>
+  value === undefined ? undefined : Redacted.value(value);
 
 const importKey = (payload: Payload) =>
   payload.format === "jwk"

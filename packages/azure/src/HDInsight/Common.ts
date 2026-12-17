@@ -1,6 +1,5 @@
 import * as hdinsight from "@distilled.cloud/azure/hdinsight";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 import { canonicalJson as canonical } from "../internal/Json.ts";
 export { canonical };
@@ -28,10 +27,6 @@ export const clusterOwnedByStage = Effect.fn(function* (
     observed?.tags?.["alchemy::stack"] === stack && observed?.tags?.["alchemy::stage"] === stage
   );
 });
-
-/** Plain value of a secret given either redacted or as a string. */
-export const reveal = (value: Redacted.Redacted<string> | string | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 export const lower = (value: string | undefined) => value?.toLowerCase();
 

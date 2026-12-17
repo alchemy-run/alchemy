@@ -33,17 +33,6 @@ export const isTransitional = (status: string): boolean =>
   status === "CREATING" || status === "UPDATING" || status === "DELETING";
 
 /**
- * The plain value of a credential the SDK may hand back as a string or as
- * `Redacted`. `String(redacted)` is `"<redacted>"`, not the value.
- */
-export const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
-/** Wrap a credential the SDK may hand back as a plain string. */
-export const redact = (value: string | Redacted.Redacted<string>): Redacted.Redacted<string> =>
-  Redacted.isRedacted(value) ? value : Redacted.make(value);
-
-/**
  * A stable JSON rendering of a configuration, with every `Redacted` unwrapped,
  * for comparing the configuration last deployed with the one wanted now. The
  * API never returns credential values, so they can't be compared with what

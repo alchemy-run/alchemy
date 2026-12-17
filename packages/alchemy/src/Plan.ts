@@ -26,6 +26,7 @@ import {
 } from "./Artifacts.ts";
 import { demandRemoteCredentials, failCredentialsRequired } from "./Auth/Demand.ts";
 import {
+  type DeletedItem,
   dedupeBindings,
   diffBindings,
   havePropsChanged,
@@ -175,6 +176,8 @@ export interface Update<R extends ResourceLike = ResourceLike> extends ApplyNode
   action: "update" | "adopted";
   /** True while this is the first reconcile after a cold adoption. */
   adopting?: boolean;
+  /** What the provider's diff says this update destroys ({@link UpdateDiff.deletes}). */
+  deletes?: DeletedItem[];
   props: R["Props"];
   state:
     | CreatedResourceState
@@ -965,6 +968,7 @@ const makePlan = <A>(
                 instanceId: oldState.instanceId,
                 news: props,
                 output: oldState.attr,
+                force: !!options.force,
                 oldBindings,
                 newBindings,
               })
@@ -2043,6 +2047,7 @@ const makePlan = <A>(
                 instanceId: oldState.instanceId,
                 output: oldState.attr,
                 news,
+                force: !!options.force,
                 oldBindings,
                 newBindings,
               })
@@ -2135,6 +2140,7 @@ const makePlan = <A>(
             action: "update",
             props: applyProps,
             state: oldState,
+            deletes: diff.action === "update" ? diff.deletes : undefined,
           });
         } else {
           // we started to update a resource but now believe we should replace it
@@ -2203,6 +2209,7 @@ const makePlan = <A>(
             action: "update",
             props: applyProps,
             state: oldState,
+            deletes: diff.deletes,
           });
         } else {
           // Cleanup is still pending, but the current "new" resource has already
@@ -2235,6 +2242,7 @@ const makePlan = <A>(
           adopting: forceUpdateAfterAdoption,
           props: applyProps,
           state: oldState,
+          deletes: diff.deletes,
         });
       } else if (diff.action === "replace") {
         return Node<Replace>({
