@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   desiredTags,
   ensureRegistered,
@@ -16,7 +17,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createContainerAppsName, getEnvironment, lower, sameLocation } from "./common.ts";
@@ -74,7 +74,7 @@ export interface ManagedCertificate extends Resource<
     /** Hostname the certificate is issued for. */
     subjectName: string | undefined;
     /** TXT token for `TXT` domain control validation. */
-    validationToken: string | undefined;
+    validationToken: Redacted.Redacted<string> | undefined;
     /** Provisioning state (`Succeeded` once issued). */
     provisioningState: string | undefined;
     /** User tags (Alchemy ownership tags stripped). */
@@ -144,7 +144,7 @@ const toAttrs = (
   resourceGroup,
   location: observed.location,
   subjectName: observed.properties?.subjectName,
-  validationToken: reveal(observed.properties?.validationToken),
+  validationToken: observed.properties?.validationToken,
   provisioningState: observed.properties?.provisioningState,
   tags: userTags(observed.tags),
 });

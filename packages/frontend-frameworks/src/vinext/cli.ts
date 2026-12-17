@@ -71,7 +71,7 @@ export const runVinextBuild = (options: {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     yield* Effect.sync(() => {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- sets NODE_ENV for vite/vinext, not config reading
+      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets NODE_ENV for vite/vinext, not config reading
       process.env.NODE_ENV = "production";
     });
     const vite = yield* loadProjectModule<typeof import("vite")>(root, "vite");
@@ -127,8 +127,10 @@ export const runVinextBuild = (options: {
           __VINEXT_SHARED_PRERENDER_SECRET: randomBytes(32).toString("hex"),
         };
         const previous = Object.fromEntries(
+          // oxlint-disable-next-line node/no-process-env -- the vinext CLI is a plain Node script; vinext reads its environment itself
           Object.keys(shared).map((key) => [key, process.env[key]]),
         );
+        // oxlint-disable-next-line node/no-process-env -- the vinext CLI is a plain Node script; vinext reads its environment itself
         Object.assign(process.env, shared);
         return previous;
       }),
@@ -254,9 +256,9 @@ export const runVinextBuild = (options: {
       (previous) =>
         Effect.sync(() => {
           for (const [key, value] of Object.entries(previous)) {
-            // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
+            // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
             if (value === undefined) delete process.env[key];
-            // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
+            // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
             else process.env[key] = value;
           }
         }),

@@ -34,6 +34,7 @@ const ModuleRunnerWorker = {
 const WrapperWorker = {
   worker: () => loadInternalWorker("#cloudflare-runtime-vite-worker/module-runner/wrapper.worker"),
 };
+import { optionalEnv } from "../core/internal/Env.ts";
 import * as ViteAssets from "./assets/ViteAssets.ts";
 import { renderExportWrappers } from "./export-types.ts";
 import type { EntryEnvironment } from "./module-runner/constants.shared.ts";
@@ -98,9 +99,11 @@ export const createDefaultContext = async (): Promise<
 > => {
   const scope = Scope.makeUnsafe();
 
-  return await RuntimeServices.layerRuntime({
-    api: { accountId: process.env.CLOUDFLARE_ACCOUNT_ID! },
-  }).pipe(
+  return await Layer.unwrap(
+    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
+    ),
+  ).pipe(
     Layer.provideMerge(PlatformServices),
     Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
     Layer.buildWithScope(scope),

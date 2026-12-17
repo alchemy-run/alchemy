@@ -6,6 +6,7 @@ import * as alloydb from "@distilled.cloud/gcp/alloydb_v1";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { interruptDestroy } from "../../interruptDestroy.ts";
@@ -69,7 +70,7 @@ test.provider.skipIf(!runLifecycle)(
             pscConfig: { pscEnabled: true },
             displayName: "alchemy-test-instance-cluster",
             labels: { env: "test" },
-            initialUser: { user: "postgres", password: "AlchemyTest1" },
+            initialUser: { user: "postgres", password: Redacted.make("AlchemyTest1") },
             automatedBackupPolicy: { enabled: false },
             continuousBackupConfig: { enabled: false },
           });
@@ -166,7 +167,7 @@ const appliedMigrations = (instance: string) =>
     .executeSqlProjectsLocationsClustersInstances({
       database: "postgres",
       user: "postgres",
-      password: MIGRATIONS_PASSWORD,
+      password: Redacted.make(MIGRATIONS_PASSWORD),
       sqlStatement: "SELECT name FROM __alchemy_migrations ORDER BY id",
       instance,
     })
@@ -191,7 +192,7 @@ test.provider.skipIf(!!process.env.FAST)(
         const cluster = yield* GCP.AlloyDB.Cluster("MigrationsDb", {
           location: "us-central1",
           pscConfig: { pscEnabled: true },
-          initialUser: { user: "postgres", password: MIGRATIONS_PASSWORD },
+          initialUser: { user: "postgres", password: Redacted.make(MIGRATIONS_PASSWORD) },
           automatedBackupPolicy: { enabled: false },
           continuousBackupConfig: { enabled: false },
         });
@@ -202,7 +203,7 @@ test.provider.skipIf(!!process.env.FAST)(
           dataApiAccess: "ENABLED",
           migrations: dir,
           migrationsUser: "postgres",
-          migrationsPassword: MIGRATIONS_PASSWORD,
+          migrationsPassword: Redacted.make(MIGRATIONS_PASSWORD),
         });
       });
 

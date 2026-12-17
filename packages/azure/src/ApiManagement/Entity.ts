@@ -5,6 +5,7 @@ import type { Input } from "alchemy/Input";
 import type { ResourceContext } from "alchemy/ResourceContext";
 import type { Stack } from "alchemy/Stack";
 import type { Stage } from "alchemy/Stage";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -241,10 +242,6 @@ export const policyInSync = (
 export const serviceEntityId = (subscriptionId: string, key: EntityKey, path: string) =>
   `/subscriptions/${subscriptionId}/resourceGroups/${key.resourceGroup}/providers/Microsoft.ApiManagement/service/${key.serviceName}/${path}`;
 
-/** Plain value of a possibly-redacted secret. */
-export const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 /** Whether two maps of (possibly redacted) secrets hold the same values. */
 export const sameSecrets = (
   a: Record<string, string | Redacted.Redacted<string>> | undefined,
@@ -253,6 +250,6 @@ export const sameSecrets = (
   const left = Object.entries(a ?? {});
   return (
     left.length === Object.keys(b ?? {}).length &&
-    left.every(([key, value]) => reveal(value) === reveal(b?.[key]))
+    left.every(([key, value]) => sameValue(value, b?.[key]))
   );
 };

@@ -18,12 +18,13 @@ import * as Path from "effect/Path";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { expectFound } from "../lookup.ts";
 import { DataBucket, Tweets } from "./fixtures/bound-resources.ts";
 import Worker from "./fixtures/container-worker.ts";
 import EffectApiCaller from "./fixtures/effect-apis/caller.ts";
 import BoundContainerService from "./fixtures/service-bound-container.ts";
-import ExtraFilesService from "./fixtures/service-extra-files.ts";
+import ExtraFilesService, { ExtraFilesServiceWithoutRoot } from "./fixtures/service-extra-files.ts";
 import PublishOnlyService from "./fixtures/service-publish-only.ts";
 import BoundRedisService from "./fixtures/service-redis.ts";
 import SidecarService from "./fixtures/service-sidecar.ts";
@@ -817,11 +818,39 @@ test.provider(
         }),
       );
 
-      const body = yield* fetchJson<{ public: string; root: string }>(out.uri!);
+      const body = yield* fetchJson<{ public: string; root: string | null }>(out.uri!);
       expect(body).toEqual({ public: "hello from public", root: "hello from root" });
+
+      // Dropping an entry rebuilds in the same build context: the dropped
+      // file must not ship with the new image.
+      const updated = yield* stack.deploy(
+        Effect.gen(function* () {
+          const service = yield* ExtraFilesServiceWithoutRoot;
+          return { uri: service.uri, name: service.name };
+        }),
+      );
+      expect(updated.name).toEqual(out.name);
+      const after = yield* fetchJson<{ public: string; root: string | null }>(updated.uri!);
+      expect(after).toEqual({ public: "hello from public", root: null });
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(out.name)).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 420_000 },
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
+);
+
+test.provider(
+  "Effect-native Container updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-container", import.meta.url),
+        resource: "SourceChangeContainer",
+      });
+      expect(updated.name).toBe(created.name);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
 );

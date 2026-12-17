@@ -13,6 +13,7 @@ import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { unpackEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import * as State from "alchemy/State";
+import { reveal } from "alchemy/Util/Redaction";
 import { isUnknown } from "alchemy/Util/unknown";
 import { Data } from "effect";
 import * as Config from "effect/Config";
@@ -1282,7 +1283,7 @@ export const capturedConfigHostProvider = () =>
     diff: () => Effect.succeed({ action: "noop" as const }),
     reconcile: Effect.fn(function* ({ news }) {
       const mode = unpackEnvValue(news.env?.CAPTURED_MODE as string);
-      return { mode: Redacted.isRedacted(mode) ? Redacted.value(mode) : mode };
+      return { mode: reveal(mode) };
     }),
     delete: Effect.fn(function* () {}),
   });

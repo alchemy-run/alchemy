@@ -5,6 +5,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -305,9 +306,6 @@ const serviceIdOf = (value: unknown): string | undefined => {
   return typeof rec.serviceId === "string" && rec.serviceId.length > 0 ? rec.serviceId : undefined;
 };
 
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const digestOf = (plain: string) =>
   Effect.sync(() => createHash("sha256").update(Buffer.from(plain, "utf8")).digest("hex"));
 
@@ -328,7 +326,7 @@ const toAttrs = (input: {
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -377,7 +375,7 @@ const upsertVariable = (input: {
     projectId: input.projectId,
     environmentId: input.environmentId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
     ...(input.serviceId !== undefined ? { serviceId: input.serviceId } : {}),
   });
@@ -503,7 +501,7 @@ export const VariableProvider = () =>
       const serviceId =
         props.service !== undefined ? serviceIdOf(props.service) : output?.serviceId;
       const name = yield* resolveName(id, props.name, output?.name);
-      const desiredPlain = unwrapSecret(props.value);
+      const desiredPlain = reveal(props.value);
 
       let current =
         output !== undefined

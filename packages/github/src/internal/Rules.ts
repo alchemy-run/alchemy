@@ -8,10 +8,10 @@ export interface RulesetBypassActor {
   /**
    * The type of actor that can bypass the ruleset.
    */
-  actorType: "RepositoryRole" | "Team" | "Integration" | "OrganizationAdmin";
+  actorType: "RepositoryRole" | "Team" | "Integration" | "OrganizationAdmin" | "User";
 
   /**
-   * The ID of the actor (role ID, team ID, or integration ID).
+   * The ID of the actor (role ID, team ID, integration ID, or user ID).
    * RepositoryRole IDs are 2 for write, 4 for maintain, and 5 for admin.
    */
   actorId?: number;
@@ -90,7 +90,8 @@ export interface RulesetRules {
     requiredReviewThreadResolution?: boolean;
 
     /**
-     * Merge methods allowed for pull requests. GitHub allows all three when omitted.
+     * Merge methods allowed for pull requests.
+     * @default ["merge", "squash", "rebase"]
      */
     allowedMergeMethods?: Array<"merge" | "squash" | "rebase">;
 
@@ -250,13 +251,11 @@ export const rulesOf = (
       require_code_owner_review: pullRequest.requireCodeOwnerReview ?? false,
       require_last_push_approval: pullRequest.requireLastPushApproval ?? false,
       required_review_thread_resolution: pullRequest.requiredReviewThreadResolution ?? false,
-      ...(pullRequest.allowedMergeMethods !== undefined && {
-        allowed_merge_methods: pullRequest.allowedMergeMethods,
-      }),
-      ...(pullRequest.requireExtraApprovalForUnattributedChanges !== undefined && {
-        require_extra_approval_for_unattributed_changes:
-          pullRequest.requireExtraApprovalForUnattributedChanges,
-      }),
+      allowed_merge_methods: pullRequest.allowedMergeMethods ?? ["merge", "squash", "rebase"],
+      require_extra_approval_for_unattributed_changes:
+        pullRequest.requireExtraApprovalForUnattributedChanges ?? true,
+      required_reviewers: [],
+      dismissal_restriction: { enabled: false, allowed_actors: [] },
     };
     out.push({ type: "pull_request", parameters });
   }
@@ -285,6 +284,7 @@ export const rulesOf = (
         })),
         strict_required_status_checks_policy:
           rules.requiredStatusChecks.strictRequiredStatusChecksPolicy ?? false,
+        do_not_enforce_on_create: false,
       },
     });
   }

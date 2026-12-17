@@ -41,9 +41,9 @@ export interface WebhookProps {
    */
   location?: string;
   /** Endpoint that receives the notifications (POST). */
-  serviceUri: string | Redacted.Redacted<string>;
+  serviceUri: Redacted.Redacted<string>;
   /** Extra headers sent with each notification (e.g. an auth header). */
-  customHeaders?: Record<string, string | Redacted.Redacted<string>>;
+  customHeaders?: Record<string, Redacted.Redacted<string>>;
   /** Registry events that trigger a notification. */
   actions: WebhookAction[];
   /**
@@ -137,22 +137,20 @@ const getWebhook = (
     }),
   );
 
-const reveal = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
-const revealHeaders = (headers: Record<string, string | Redacted.Redacted<string>> | undefined) =>
-  Object.fromEntries(Object.entries(headers ?? {}).map(([key, value]) => [key, reveal(value)]));
-
 const sameHeaders = (
   observed: Record<string, string | undefined> | undefined,
-  desired: Record<string, string>,
+  desired: Record<string, Redacted.Redacted<string>>,
 ) => {
+  // The callback config returns the headers as plain strings.
   const have = Object.entries(observed ?? {}).filter(
     (entry): entry is [string, string] => entry[1] !== undefined,
   );
   return (
     have.length === Object.keys(desired).length &&
-    have.every(([key, value]) => desired[key] === value)
+    have.every(([key, value]) => {
+      const want = desired[key];
+      return want !== undefined && Redacted.value(want) === value;
+    })
   );
 };
 
@@ -220,8 +218,8 @@ export const WebhookProvider = () =>
       const { resourceGroup, registry } = news;
       const name = news.name ?? output?.webhookName ?? (yield* createRegistryName(id));
       const tags = yield* desiredTags(id, news.tags);
-      const serviceUri = reveal(news.serviceUri);
-      const customHeaders = revealHeaders(news.customHeaders);
+      const serviceUri = news.serviceUri;
+      const customHeaders = news.customHeaders ?? {};
       const scope = news.scope ?? "";
       const status = news.status ?? "enabled";
       const where = {
@@ -252,8 +250,8 @@ export const WebhookProvider = () =>
           location: location ?? "",
           tags,
           properties: {
-            serviceUri,
-            customHeaders,
+            serviceUri: news.serviceUri,
+            customHeaders: news.customHeaders,
             actions: news.actions,
             scope,
             status,
@@ -266,9 +264,10 @@ export const WebhookProvider = () =>
         const callback = yield* containerregistry.GetWebhookCallbackConfig(where);
         const props = observed.properties;
         const changed: containerregistry.WebhookPropertiesUpdateParameters = {};
-        if (callback.serviceUri !== serviceUri) changed.serviceUri = serviceUri;
+        // The callback config returns the endpoint as a plain string.
+        if (callback.serviceUri !== Redacted.value(serviceUri)) changed.serviceUri = serviceUri;
         if (!sameHeaders(callback.customHeaders, customHeaders)) {
-          changed.customHeaders = customHeaders;
+          changed.customHeaders = news.customHeaders;
         }
         if (!sameSet(props?.actions, news.actions)) {
           changed.actions = news.actions;

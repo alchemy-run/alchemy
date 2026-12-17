@@ -11,6 +11,7 @@ import { installStorageEmulator, listen } from "./FunctionsLocalCore.ts";
 export const serve = async (handler: AsyncHandler, envKeys: readonly string[]): Promise<void> => {
   installStorageEmulator();
   const env: Record<string, unknown> = {};
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   for (const key of envKeys) env[key] = decode(process.env[key]);
   const fetch = handler.fetch;
   await listen(

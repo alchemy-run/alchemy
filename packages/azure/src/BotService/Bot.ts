@@ -4,8 +4,10 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -22,7 +24,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { DEFAULT_BOT_LOCATION, isSubset, reveal, sameArm } from "./Common.ts";
+import { DEFAULT_BOT_LOCATION, isSubset, sameArm } from "./Common.ts";
 
 export type BotKind = "azurebot" | "bot" | "designer" | "function" | "sdk";
 export type BotSku = "F0" | "S1";
@@ -357,8 +359,10 @@ export const BotProvider = () =>
       };
       // Secrets are write-only (GET masks them): previous props are the
       // only hint of what is deployed.
-      const appInsightsApiKey = reveal(news.developerAppInsightsApiKey);
-      const luisKey = reveal(news.luisKey);
+      const appInsightsApiKey = news.developerAppInsightsApiKey;
+      const luisKey = news.luisKey;
+      // The API takes the LUIS key as a plain string.
+      const plainLuisKey = reveal(luisKey);
 
       // Observe.
       let observed: ObservedBot | undefined = yield* getBot(subscriptionId, resourceGroup, name);
@@ -379,8 +383,8 @@ export const BotProvider = () =>
             msaAppId: news.msaAppId,
             msaAppTenantId,
             msaAppMSIResourceId: news.msaAppMSIResourceId,
-            developerAppInsightsApiKey: appInsightsApiKey,
-            luisKey,
+            developerAppInsightsApiKey: news.developerAppInsightsApiKey,
+            luisKey: plainLuisKey,
           },
         });
       } else {
@@ -392,10 +396,10 @@ export const BotProvider = () =>
             (delta as Record<string, unknown>)[key] = value;
           }
         }
-        if (appInsightsApiKey !== reveal(olds?.developerAppInsightsApiKey)) {
-          delta.developerAppInsightsApiKey = appInsightsApiKey;
+        if (!sameValue(appInsightsApiKey, olds?.developerAppInsightsApiKey)) {
+          delta.developerAppInsightsApiKey = news.developerAppInsightsApiKey;
         }
-        if (luisKey !== reveal(olds?.luisKey)) delta.luisKey = luisKey;
+        if (!sameValue(luisKey, olds?.luisKey)) delta.luisKey = plainLuisKey;
         const skuChanged = observed.sku?.name !== sku;
         const tagsChanged = tagsDiffer(observed.tags, tags);
         const propsChanged = Object.keys(delta).length > 0;

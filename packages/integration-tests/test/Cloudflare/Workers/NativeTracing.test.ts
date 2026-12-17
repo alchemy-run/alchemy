@@ -8,6 +8,7 @@ import {
 import type { WorkerProps } from "@alchemy.run/cloudflare/Workers/Worker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as observabilitySdk from "@distilled.cloud/cloudflare/observability";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import type { InputProps } from "alchemy/Input";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -33,7 +34,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
  * can be checked directly) plus the `effect.exit` attribute the tracer
  * forwards on span end, and the `exception.*` attributes of a failed span.
  */
-interface SpanRow extends workers.ObservabilitySharedQueriesGetResponseEventsEventsItemMetadata {
+interface SpanRow extends observabilitySdk.TelemetryEventMetadata {
   exit: unknown;
   exception: Record<string, unknown> | undefined;
 }
@@ -60,7 +61,7 @@ const querySpans = (accountId: string, service: string) =>
   // The timeframe is re-evaluated per poll: rows are keyed by ingestion
   // time, so a window fixed at the first attempt never sees late arrivals.
   Effect.suspend(() =>
-    workers.queryObservabilityTelemetry({
+    observabilitySdk.queryTelemetry({
       accountId,
       queryId: "adhoc-native-tracing",
       view: "events",
@@ -120,7 +121,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });
@@ -166,7 +167,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });
@@ -190,7 +191,7 @@ test.provider(
 
 const logsSettings = (accountId: string, scriptName: string) =>
   workers
-    .getScriptScriptAndVersionSetting({ accountId, scriptName })
+    .getLegacyScriptAndVersionSettings({ accountId, scriptName })
     .pipe(Effect.map((settings) => settings.observability?.logs));
 
 const LOGS_TAGS = ["provider:cloudflare", "provider:cloudflare:worker", "live"];
@@ -292,7 +293,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });
@@ -468,7 +469,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: deployed.workerName,
       });
@@ -1032,7 +1033,7 @@ test.provider(
           ),
         );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });

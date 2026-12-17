@@ -9,6 +9,7 @@ import * as machines from "@distilled.cloud/fly-io/machines";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -68,11 +69,10 @@ export interface CertificateProps {
    */
   fullchain?: string;
   /**
-   * PEM-encoded private key. Required when `kind` is `"custom"`. Wrap
-   * with `Redacted.make` to keep it out of logs. Never stored in
-   * attributes.
+   * PEM-encoded private key. Required when `kind` is `"custom"`. Never
+   * stored in attributes.
    */
-  privateKey?: Redacted.Redacted<string> | string;
+  privateKey?: Redacted.Redacted<string>;
 }
 
 export type Certificate = Resource<
@@ -234,13 +234,6 @@ const appNameOf = (value: unknown): string | undefined => {
     return rec.name;
   }
   return undefined;
-};
-
-const unwrapSecret = (
-  value: Redacted.Redacted<string> | string | undefined,
-): string | undefined => {
-  if (value === undefined) return undefined;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
 };
 
 const normalizePem = (pem: string | undefined): string => (pem ?? "").replace(/\r\n/g, "\n").trim();
@@ -406,7 +399,7 @@ const createCustom = (appName: string, hostname: string, fullchain: string, priv
       app_name: appName,
       hostname,
       fullchain,
-      private_key: privateKey,
+      private_key: Redacted.make(privateKey),
     })
     .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
 
@@ -422,7 +415,7 @@ const replaceCustom = (appName: string, hostname: string, fullchain: string, pri
       app_name: appName,
       hostname,
       fullchain,
-      private_key: privateKey,
+      private_key: Redacted.make(privateKey),
     });
   });
 
@@ -515,7 +508,7 @@ export const CertificateProvider = () =>
       if (current === undefined) {
         if (kind === "custom") {
           const fullchain = props.fullchain;
-          const privateKey = unwrapSecret(props.privateKey);
+          const privateKey = reveal(props.privateKey);
           const missing = requireCustomMaterial(hostname, fullchain, privateKey);
           if (missing !== undefined) return yield* missing;
           const created = yield* createCustom(appName, hostname, fullchain!, privateKey!);
@@ -533,11 +526,11 @@ export const CertificateProvider = () =>
 
       if (kind === "custom") {
         const fullchain = props.fullchain;
-        const privateKey = unwrapSecret(props.privateKey);
+        const privateKey = reveal(props.privateKey);
         const missing = requireCustomMaterial(hostname, fullchain, privateKey);
         if (missing !== undefined) return yield* missing;
         const previousChain = olds?.fullchain;
-        const previousKey = unwrapSecret(olds?.privateKey);
+        const previousKey = reveal(olds?.privateKey);
         const materialChanged =
           olds === undefined ||
           normalizePem(fullchain) !== normalizePem(previousChain) ||

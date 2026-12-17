@@ -10,13 +10,13 @@ import * as Region from "@distilled.cloud/aws/Region";
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
 import { RuntimeConfigProviderLive } from "alchemy/Runtime";
 import { entrypointLayer, entrypointTag, stackFromEnv } from "alchemy/Runtime/Bootstrap";
+import { DebugLogLevel } from "alchemy/Util/Env";
 import { layerWebCrypto as secureRandomLayer } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { layer as fetchHttpClientLayer } from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import { MinimumLogLevel } from "effect/References";
 import * as Scope from "effect/Scope";
 import { registerLambdaExtension } from "../Lambda/RuntimeExtension.ts";
 import { SecretEnvLive } from "../Lambda/SecretEnv.ts";
@@ -60,7 +60,7 @@ export const bootstrap = async (entrypoint: unknown): Promise<unknown> => {
     // Secrets the function's configuration only names, read into
     // `process.env` first: the runtime ConfigProvider snapshots it.
     Layer.provideMerge(SecretEnvLive),
-    Layer.provideMerge(Layer.succeed(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info")),
+    Layer.provideMerge(DebugLogLevel),
   );
 
   const handlerEffect: Effect.Effect<unknown, unknown> = Layer.buildWithScope(

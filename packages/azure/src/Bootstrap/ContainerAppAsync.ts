@@ -67,7 +67,9 @@ const send = async (res: ServerResponse, response: Response, head: boolean) => {
 /** Serve `handler.fetch` on `PORT` (default 8080) for every request. */
 export const serve = (handler: AsyncHandler, envKeys: readonly string[]) => {
   const env: Record<string, unknown> = {};
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   for (const key of envKeys) env[key] = decode(process.env[key]);
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   const port = Number(process.env.PORT ?? "8080");
   createServer((req, res) => {
     const fetch = handler.fetch;
