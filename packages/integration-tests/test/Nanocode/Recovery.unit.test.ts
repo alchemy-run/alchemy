@@ -74,8 +74,8 @@ describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () =
           const path = yield* Path.Path;
           const dir = yield* fs.makeTempDirectoryScoped();
           const run = (tenant: string) =>
-            Effect.sync(() => {
-              const { stdout, stderr, exitCode } = Bun.spawnSync(
+            Effect.promise(async (signal) => {
+              const child = Bun.spawn(
                 [
                   process.execPath,
                   path.join(import.meta.dir, "fixtures/Crash.ts"),
@@ -83,10 +83,15 @@ describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () =
                   mode,
                   tenant,
                 ],
-                { timeout: 8000 },
+                { timeout: 8000, signal, stdout: "pipe", stderr: "pipe" },
               );
-              expect(stderr.toString()).toBe("");
-              return { code: exitCode, output: stdout.toString().trim() };
+              const [code, output, error] = await Promise.all([
+                child.exited,
+                new Response(child.stdout).text(),
+                new Response(child.stderr).text(),
+              ]);
+              expect(error).toBe("");
+              return { code, output: output.trim() };
             });
           const tenants = mode === "receipt" ? ["first", "second"] : [mode];
           for (const tenant of tenants)
@@ -103,7 +108,6 @@ describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () =
             if (mode === "unknown") expect(output).not.toContain("recover");
             restarted(output, tenant);
           }
-          // Restarting changed nothing outside: every charge still ran once.
           expect(yield* charged()).toHaveLength(tenants.length);
         }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
       { timeout: 20000 },
