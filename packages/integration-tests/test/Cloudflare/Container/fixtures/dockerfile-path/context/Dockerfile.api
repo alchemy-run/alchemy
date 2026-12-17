@@ -1,3 +1,6 @@
 FROM busybox:stable
+COPY . /context
+# Dockerfile.api.dockerignore excludes ignored.txt; the build fails if it got in.
+RUN test ! -e /context/ignored.txt
 EXPOSE 8080
 CMD ["httpd", "-f", "-p", "8080"]

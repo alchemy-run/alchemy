@@ -83,6 +83,10 @@ describe(
  * #3320: a relative `dockerfile` resolves against `context` (it used to
  * resolve against the working directory and failed with `NotFound`), and an
  * absolute `dockerfile` is used as-is.
+ *
+ * #4473: the build applies the Dockerfile's own `Dockerfile.api.dockerignore`.
+ * The Dockerfile was streamed on stdin, so BuildKit could not find it and sent
+ * the ignored file; the fixture's `RUN test ! -e` then fails the build.
  */
 describe(
   "local container dockerfile path",
@@ -96,11 +100,12 @@ describe(
   },
   () => {
     test.provider(
-      "resolves a relative dockerfile against context",
+      "resolves a relative dockerfile against context and applies its own .dockerignore",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
-          // The deploy is the assertion: before #3320 it failed resolving the Dockerfile.
+          // The deploy is the assertion: before #3320 it failed resolving the
+          // Dockerfile, and before #4473 the build saw the ignored file.
           const { worker } = yield* stack.deploy(
             Effect.gen(function* () {
               return { worker: yield* DockerfilePathWorker };
