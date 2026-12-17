@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import { cases, ctx } from "./bindings-cases.ts";
 import { MP3_BEEP, mp3DataUri } from "./fixtures.ts";
 import DiscordBindingsWorker, { Channel, Guild, Hook } from "./fixtures/bindings-worker.ts";
-import { dc } from "./helpers.ts";
+import { dc, testGuildId } from "./helpers.ts";
 
 const providers = Layer.mergeAll(Cloudflare.providers(), Discord.providers());
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
@@ -42,7 +42,8 @@ const Stack = Alchemy.Stack(
   }),
 );
 
-const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
+// Refuse a bot that is in any guild besides the test guild before deploying.
+const stack = beforeAll(Effect.andThen(testGuildId, deploy(Stack)), { timeout: 300_000 });
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 300_000 });
 
 export type Answer = { data?: any; error?: { _tag: string; message: string } };

@@ -2,7 +2,7 @@ import * as Discord from "@alchemy.run/discord";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
-import { tags } from "./helpers.ts";
+import { tags, testGuildId } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -16,6 +16,7 @@ test.provider(
   "a URL that doesn't answer Discord's PING is refused",
   (stack) =>
     Effect.gen(function* () {
+      yield* testGuildId;
       yield* stack.destroy();
       const error = yield* stack
         .deploy(

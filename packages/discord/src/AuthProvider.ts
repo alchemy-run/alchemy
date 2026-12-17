@@ -57,7 +57,7 @@ const discordAuth = makeStoredAuthProvider<DiscordResolvedCredentials>({
   ],
   toResolved: (values, source) => ({
     botToken: storedSecret(values.botToken) ?? Redacted.make(""),
-    apiBaseUrl: storedValueText(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
+    apiBaseUrl: storedValueText(values.apiBaseUrl) || DEFAULT_API_BASE_URL,
     source: { type: source },
   }),
   readEnvironment,

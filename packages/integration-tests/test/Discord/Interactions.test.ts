@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import DiscordInteractionsWorker from "./fixtures/interactions-worker.ts";
-import { dc, tags } from "./helpers.ts";
+import { dc, tags, testGuildId } from "./helpers.ts";
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Cloudflare.providers(), Discord.providers()),
@@ -26,6 +26,7 @@ test.provider(
   "consumeInteractions and consumeWebhookEvents register a verified endpoint",
   (stack) =>
     Effect.gen(function* () {
+      yield* testGuildId;
       yield* stack.destroy();
       const app = dc(discord.getMyApplication({}));
       const before = yield* app;

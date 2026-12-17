@@ -30,19 +30,28 @@ export class TestGuildMissing extends Data.TaggedError("TestGuildMissing")<{
 
 /**
  * The guild the Discord suites deploy into: the bot's guild named
- * `DISCORD_TEST_GUILD` (default `alchemy-test`), or the bot's only guild.
- * Create a server, invite the testing bot with Administrator
- * (`https://discord.com/oauth2/authorize?client_id=<app id>&scope=bot+applications.commands&permissions=8`),
- * and name it `alchemy-test`.
+ * `DISCORD_TEST_GUILD` (default `alchemy-test`).
+ *
+ * The suites give the bot Administrator and rewrite its application (global
+ * commands, description, interactions endpoint), so the testing bot must be a
+ * dedicated application that is in the test guild and nowhere else. Any other
+ * guild fails every suite before it deploys anything. Create a server named
+ * `alchemy-test` and invite the testing bot with Administrator
+ * (`https://discord.com/oauth2/authorize?client_id=<app id>&scope=bot+applications.commands&permissions=8`).
  */
 export const testGuildId = Effect.gen(function* () {
   const name = yield* Config.String("DISCORD_TEST_GUILD").pipe(Config.withDefault("alchemy-test"));
   const guilds = (yield* dc(discord.listMyGuilds({ limit: 200 }))) ?? [];
-  const guild =
-    guilds.find((g) => g.name === name) ?? (guilds.length === 1 ? guilds[0] : undefined);
+  const others = guilds.filter((g) => g.name !== name);
+  if (others.length > 0) {
+    return yield* new TestGuildMissing({
+      message: `The Discord testing bot is also in ${others.map((g) => `'${g.name}'`).join(", ")}. The suites rewrite the bot's application and act as Administrator, so use a dedicated application whose bot is only in '${name}'.`,
+    });
+  }
+  const guild = guilds[0];
   if (guild === undefined) {
     return yield* new TestGuildMissing({
-      message: `The Discord testing bot is in ${guilds.length} guild(s) and none is named '${name}'. Invite it to a test server named '${name}' (Administrator).`,
+      message: `The Discord testing bot is in no guild. Invite it to a test server named '${name}' (Administrator).`,
     });
   }
   return guild.id;
@@ -50,11 +59,13 @@ export const testGuildId = Effect.gen(function* () {
 
 /** The testing bot's application id. */
 export const testApplicationId = Effect.gen(function* () {
+  yield* testGuildId;
   return (yield* dc(discord.getMyApplication({}))).id;
 });
 
 /** The testing bot's user id. */
 export const testBotUserId = Effect.gen(function* () {
+  yield* testGuildId;
   return (yield* dc(discord.getMyUser({}))).id;
 });
 

@@ -4,7 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
 import { PNG_32, pngDataUri } from "./fixtures.ts";
-import { dc, tags } from "./helpers.ts";
+import { dc, tags, testGuildId } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -14,6 +14,7 @@ test.provider(
   "set the bot's username and avatar, restore the username on destroy",
   (stack) =>
     Effect.gen(function* () {
+      yield* testGuildId;
       yield* stack.destroy();
       const me = dc(discord.getMyUser({}));
       const before = yield* me;
