@@ -4,9 +4,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -68,7 +68,7 @@ const convexAuth = makeStoredAuthProvider<ConvexResolvedCredentials>({
     type: "accessToken",
     accessToken: storedSecret(values.accessToken) ?? Redacted.make(""),
     apiBaseUrl: DEFAULT_API_BASE_URL,
-    teamId: storedValueText(values.teamId),
+    teamId: reveal(values.teamId),
     source: { type: source },
   }),
   readEnvironment,

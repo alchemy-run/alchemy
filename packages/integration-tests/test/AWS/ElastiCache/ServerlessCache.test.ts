@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ElastiCache from "@distilled.cloud/aws/elasticache";
 import * as Lambda from "@distilled.cloud/aws/lambda";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
@@ -104,7 +105,7 @@ test.provider.skipIf(!!process.env.FAST)(
       // Distilled decodes Lambda env values as sensitive (Redacted) strings.
       const envValue = (key: string) => {
         const value = env[key];
-        return value === undefined || typeof value === "string" ? value : Redacted.value(value);
+        return reveal(value);
       };
       expect(envValue(`${prefix}_HOST`)).toBe(cache.endpointAddress);
       expect(envValue(`${prefix}_PORT`)).toBe(String(cache.endpointPort));

@@ -8,6 +8,7 @@ import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -1152,12 +1153,7 @@ const normalizeImageId = (image: Service.Image): string | undefined =>
 const normalizeEnvironment = (
   environment: Record<string, string | Redacted.Redacted<string>> | undefined,
 ) =>
-  Object.fromEntries(
-    Object.entries(environment ?? {}).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  Object.fromEntries(Object.entries(environment ?? {}).map(([key, value]) => [key, reveal(value)]));
 
 /** Platform-injected env (`props.env`) after Output resolution. */
 const normalizeBoundEnv = (env: Record<string, any> | undefined): Record<string, string> =>

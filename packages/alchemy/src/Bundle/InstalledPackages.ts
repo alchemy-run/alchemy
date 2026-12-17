@@ -380,7 +380,6 @@ const runNpmInstall = (
     ChildProcess.setCwd(
       ChildProcess.make("npm", args, {
         shell: false,
-        env: { ...process.env },
       }),
       directory,
     ),
@@ -413,7 +412,6 @@ const printBunBinaryLockfile = (
   Effect.sync(() =>
     ChildProcess.make("bun", [lockfilePath], {
       shell: false,
-      env: { ...process.env },
     }),
   ).pipe(
     Effect.flatMap(exec),

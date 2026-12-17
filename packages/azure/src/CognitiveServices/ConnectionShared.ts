@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type * as cognitiveservices from "@distilled.cloud/azure/cognitiveservices";
+import { revealDeep } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ownershipMarkers, sameValue, withoutMarkers } from "./Common.ts";
@@ -85,22 +86,12 @@ export interface ConnectionAttrs {
 
 const CREDENTIALS_HASH = "alchemy::credentials";
 
-const reveal = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return Redacted.value(value);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, reveal(v)]),
-    );
-  }
-  return value;
-};
-
 /** Desired connection properties (credentials revealed) and metadata. */
 export const desiredConnection = Effect.fn(function* (id: string, settings: ConnectionSettings) {
   const credentials =
     settings.credentials === undefined
       ? undefined
-      : (reveal(settings.credentials) as Record<string, unknown>);
+      : (revealDeep(settings.credentials) as Record<string, unknown>);
   const hash =
     credentials === undefined
       ? undefined

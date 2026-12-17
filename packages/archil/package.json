@@ -72,6 +72,7 @@
     "@alchemy.run/docker": "workspace:*",
     "@distilled.cloud/archil": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
+    "@distilled.cloud/s3": "workspace:*",
     "rolldown": "catalog:"
   },
   "devDependencies": {

@@ -1041,10 +1041,15 @@ export const makeContainerImageSource = Effect.gen(function* () {
           content: file.content,
         })),
       });
+      // The context directory is reused across builds: drop an earlier
+      // build's extra files so one removed from `extraFiles` doesn't ship.
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const extraDir = path.join(contextDir, EXTRA_DIR);
+      yield* fs.remove(extraDir, { recursive: true, force: true });
       const extraFiles = (source as BundledImageSource).extraFiles;
       if (extraFiles !== undefined && extraFiles.length > 0) {
-        const path = yield* Path.Path;
-        yield* copyExtraFiles(path.join(contextDir, EXTRA_DIR), extraFiles);
+        yield* copyExtraFiles(extraDir, extraFiles);
       }
       yield* session.note(`Building container image ${imageUri}...`);
       yield* buildAndPush(target, {

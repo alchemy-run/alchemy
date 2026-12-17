@@ -15,7 +15,9 @@ import type { Plan } from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
 import { State } from "alchemy/State";
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { isResourceState } from "alchemy/State/State";
+import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import { initialCwd } from "alchemy/Util/Node";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -2159,6 +2161,68 @@ export default { fetch() { return new Response("${version}"); } };
 
           yield* stack.destroy();
           yield* waitForWorkerToBeDeleted(v1.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 240_000 },
+    );
+
+    // #4442: a `Redacted` env value became a `secret_text` binding holding the
+    // plain string, and binding data is persisted in the Worker's state
+    // record, so a `StateEncryption` (which seals only `Redacted` values)
+    // wrote the secret to state in plain text.
+    test.provider(
+      "a Redacted env value is sealed in state and still reaches the Worker",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const secret = "worker-sealed-secret-4442";
+          const program = Cloudflare.Worker("SealedSecretWorker", {
+            script: `export default { fetch(_request, env) { return Response.json({ API_KEY: env.API_KEY, CONFIG: env.CONFIG }); } };`,
+            workersDev: true,
+            env: {
+              API_KEY: Redacted.make(secret),
+              CONFIG: Redacted.make({ token: `${secret}-json` }),
+            },
+          });
+          const worker = yield* stack.deploy(program);
+
+          // The record a `StateEncryption` writes holds neither secret.
+          const address = { stack: stack.name, stage: stack.stage, fqn: "SealedSecretWorker" };
+          const sealed = yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            const row = yield* state.get(address);
+            expect(isResourceState(row)).toBe(true);
+            return yield* makeSealingCodec(yield* StateEncryption).encode(address, row!);
+          }).pipe(
+            Effect.provide(
+              Layer.merge(stack.state, passphraseEncryption({ passphrase: Redacted.make("test") })),
+            ),
+          );
+          expect(sealed.includes(worker.workerName)).toBe(true);
+          expect(sealed.includes(secret)).toBe(false);
+
+          // The upload still sends the values: the Worker reads both.
+          const body = yield* requestWorker(HttpClientRequest.get(worker.url!)).pipe(
+            Effect.flatMap((response) => response.json),
+            Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 10 }),
+          );
+          expect(body).toEqual({
+            API_KEY: secret,
+            CONFIG: JSON.stringify({ token: `${secret}-json` }),
+          });
+
+          // Sealing changes nothing a plan compares: a redeploy is a noop.
+          const plan = yield* stack.plan(program);
+          expect(
+            Object.values(plan.resources).find(
+              (node) => node.resource.LogicalId === "SealedSecretWorker",
+            )?.action,
+          ).toBe("noop");
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 240_000 },
     );

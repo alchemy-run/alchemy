@@ -1,8 +1,8 @@
 import {
   type BaseRuntimeContext,
+  readEnvValue,
   RuntimeContext,
   sanitizeKey,
-  unpackEnvValue,
   unwrapRedactedMarker,
 } from "alchemy/RuntimeContext";
 import type { GenericActionCtx } from "convex/server";
@@ -19,21 +19,35 @@ import {
 } from "../Function.ts";
 
 /**
- * `Config` over the deployment's environment variables. Effect's default
- * provider reads `import.meta`, which Convex's runtime lacks, and lists
- * `process.env`, which Convex only answers by name. So each name is read
- * on its own: `Config.String("API_URL")` reads `process.env.API_URL`, with
- * a value `Convex.Functions` bound from a constructor's `Config` unwrapped.
+ * The deployment's environment variables, raw. Effect's default provider
+ * reads `import.meta`, which Convex's runtime lacks, and lists
+ * `process.env`, which Convex only answers by name. So each name is read on
+ * its own.
  */
-export const deploymentVariables = ConfigProvider.make((path) => {
-  const value = process.env[sanitizeKey(path.map(String).join("_"))];
-  // A secret Alchemy set is marker-packed; Config reads the plain value.
+const deploymentEnvironment = ConfigProvider.make((path) => {
+  // oxlint-disable-next-line node/no-process-env -- the ConfigProvider over Convex's environment, which can only be read by name
+  const value = process.env[path.map(String).join("_")];
   return Effect.succeed(
-    value === undefined || value === ""
-      ? undefined
-      : ConfigProvider.makeValue(unwrapRedactedMarker(value)),
+    value === undefined || value === "" ? undefined : ConfigProvider.makeValue(value),
   );
 });
+
+/**
+ * `Config` over the deployment's environment variables:
+ * `Config.String("API_URL")` reads `API_URL`, with a value
+ * `Convex.Functions` bound from a constructor's `Config` unwrapped.
+ */
+export const deploymentVariables = ConfigProvider.make((path) =>
+  deploymentEnvironment
+    .load([sanitizeKey(path.map(String).join("_"))])
+    .pipe(
+      Effect.map((node) =>
+        node?.value === undefined
+          ? node
+          : ConfigProvider.makeValue(unwrapRedactedMarker(node.value)),
+      ),
+    ),
+);
 
 /**
  * What Alchemy bindings read at runtime: the variables `Convex.Functions`
@@ -43,9 +57,7 @@ export const runtimeContext: BaseRuntimeContext = {
   Type: "Convex.Functions",
   id: "Convex.Functions",
   env: {},
-  get: <T>(key: string) =>
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the raw value: Config would unwrap what unpackEnvValue decodes
-    Effect.sync(() => unpackEnvValue<T>(process.env[key])),
+  get: <T>(key: string) => readEnvValue<T>(key, deploymentEnvironment),
   // `yield* output` sets, then gets. The value was set at deploy, so setting
   // here only names the key.
   set: (key) => Effect.succeed(key),

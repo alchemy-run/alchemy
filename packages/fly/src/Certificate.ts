@@ -9,6 +9,7 @@ import * as machines from "@distilled.cloud/fly-io/machines";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -234,9 +235,6 @@ const appNameOf = (value: unknown): string | undefined => {
   }
   return undefined;
 };
-
-const unwrapSecret = (value: Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.value(value);
 
 const normalizePem = (pem: string | undefined): string => (pem ?? "").replace(/\r\n/g, "\n").trim();
 
@@ -510,7 +508,7 @@ export const CertificateProvider = () =>
       if (current === undefined) {
         if (kind === "custom") {
           const fullchain = props.fullchain;
-          const privateKey = unwrapSecret(props.privateKey);
+          const privateKey = reveal(props.privateKey);
           const missing = requireCustomMaterial(hostname, fullchain, privateKey);
           if (missing !== undefined) return yield* missing;
           const created = yield* createCustom(appName, hostname, fullchain!, privateKey!);
@@ -528,11 +526,11 @@ export const CertificateProvider = () =>
 
       if (kind === "custom") {
         const fullchain = props.fullchain;
-        const privateKey = unwrapSecret(props.privateKey);
+        const privateKey = reveal(props.privateKey);
         const missing = requireCustomMaterial(hostname, fullchain, privateKey);
         if (missing !== undefined) return yield* missing;
         const previousChain = olds?.fullchain;
-        const previousKey = unwrapSecret(olds?.privateKey);
+        const previousKey = reveal(olds?.privateKey);
         const materialChanged =
           olds === undefined ||
           normalizePem(fullchain) !== normalizePem(previousChain) ||

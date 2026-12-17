@@ -1,5 +1,6 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -1558,7 +1559,7 @@ const buildSecrets = (secrets: Record<string, string | Redacted.Redacted<string>
   Object.entries(secrets ?? {}).forEach(([id, value], index) => {
     const variable = `ALCHEMY_BUILD_SECRET_${index}`;
     args.push("--secret", `id=${id},env=${variable}`);
-    env[variable] = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+    env[variable] = reveal(value);
   });
   return { args, env };
 };
