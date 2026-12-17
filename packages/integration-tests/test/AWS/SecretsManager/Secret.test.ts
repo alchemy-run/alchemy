@@ -444,6 +444,74 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:iam", "provider:aws:secretsmanager", "live"] },
 );
 
+// `blockPublicPolicy` is checked by AWS only on the `PutResourcePolicy` call
+// that carries it, so turning it on over an unchanged public policy must
+// still re-put the policy and fail, rather than leave it attached.
+test.provider(
+  "blockPublicPolicy refuses a public policy, including one already attached",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { accountId } = yield* AWSEnvironment.current;
+      const publicPolicy: PolicyDocument = {
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Sid: "AllowAnyoneRead",
+            Effect: "Allow",
+            Principal: { AWS: "*" },
+            Action: ["secretsmanager:GetSecretValue"],
+            Resource: "*",
+          },
+        ],
+      };
+      const accountPolicy: PolicyDocument = {
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Sid: "AllowAccountRead",
+            Effect: "Allow",
+            Principal: { AWS: `arn:aws:iam::${accountId}:root` },
+            Action: ["secretsmanager:GetSecretValue"],
+            Resource: "*",
+          },
+        ],
+      };
+      const deploy = (resourcePolicy: PolicyDocument, blockPublicPolicy?: boolean) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* Secret("BlockPublicPolicySecret", {
+              secretString: Redacted.make("block-public-value"),
+              resourcePolicy,
+              blockPublicPolicy,
+            });
+          }),
+        );
+
+      // The flag is off by default, so a public policy attaches.
+      const secret = yield* deploy(publicPolicy);
+      const attached = yield* secretsmanager.getResourcePolicy({ SecretId: secret.secretArn });
+      expect(normalizePolicyDocument(attached.ResourcePolicy ?? "")).toBe(
+        normalizePolicyDocument(publicPolicy),
+      );
+
+      // Turning the flag on over the same policy fails the deploy.
+      const failure = yield* deploy(publicPolicy, true).pipe(Effect.flip);
+      expect(failure._tag).toBe("PublicPolicyException");
+
+      // An account-scoped policy passes the check and replaces the public one.
+      yield* deploy(accountPolicy, true);
+      const replaced = yield* secretsmanager.getResourcePolicy({ SecretId: secret.secretArn });
+      expect(normalizePolicyDocument(replaced.ResourcePolicy ?? "")).toBe(
+        normalizePolicyDocument(accountPolicy),
+      );
+
+      yield* stack.destroy();
+      yield* assertSecretDeleted(secret.secretArn);
+    }),
+  { tags: ["provider:aws", "provider:aws:iam", "provider:aws:secretsmanager", "live"] },
+);
+
 // Canonical `list()` test (AWS account/region-scoped collection): deploy a real
 // secret, resolve the provider from context via the typed `findProvider`, call
 // `list()`, and assert the deployed secret appears in the exhaustively-paginated
