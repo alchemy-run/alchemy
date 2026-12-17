@@ -104,9 +104,7 @@ export const makeBlobStoreR2 = (bucket: ReadWriteBucketClient): BlobStoreShape =
       bucket
         .resumeMultipartUpload(key, uploadId)
         .pipe(Effect.flatMap((upload) => upload.uploadPart(partNumber, part))),
-    ).pipe(
-      Effect.mapError(r2Error(`part ${partNumber} of ${key}`)),
-    ),
+    ).pipe(Effect.mapError(r2Error(`part ${partNumber} of ${key}`))),
   delete: (keys) =>
     bucket
       .delete(typeof keys === "string" ? keys : [...keys])
@@ -119,6 +117,7 @@ export const makeBlobStoreR2 = (bucket: ReadWriteBucketClient): BlobStoreShape =
           const metas = page.objects.map((object): BlobMeta => ({
             key: object.key,
             size: object.size,
+            uploaded: object.uploaded?.getTime(),
           }));
           return [
             metas,

@@ -102,7 +102,9 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
         }
         switch (action) {
           case "create":
-            return yield* HttpServerResponse.json({ id: yield* session.create(name!, body.tools) });
+            return yield* HttpServerResponse.json({
+              id: yield* session.create(name!, body.tools, body.reviseTools),
+            });
           case "prompt":
             return yield* HttpServerResponse.json(
               yield* session.prompt(name!, body.text, body.requestId),
@@ -122,7 +124,12 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
           case "offered":
             return yield* HttpServerResponse.json(yield* session.offered(name!));
           case "section":
-            return yield* HttpServerResponse.json({ section: yield* session.section(name!) });
+            return yield* HttpServerResponse.json({
+              section: yield* session.section(name!, body.key),
+            });
+          case "instruct":
+            yield* session.instruct(name!, body.text);
+            return yield* HttpServerResponse.json({ ok: true });
           case "programs":
             return yield* HttpServerResponse.json(yield* session.programs(name!));
           case "results":

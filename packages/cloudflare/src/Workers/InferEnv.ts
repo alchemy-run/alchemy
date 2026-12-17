@@ -30,6 +30,7 @@ import type { MtlsCertificate } from "../MtlsCertificate/MtlsCertificate.ts";
 import type * as PipelinesNs from "../Pipelines/index.ts";
 import type * as Queues from "../Queues/index.ts";
 import type * as R2 from "../R2/index.ts";
+import type * as SecretsStoreNs from "../SecretsStore/index.ts";
 import type * as StreamNs from "../Stream/index.ts";
 import type { VpcService } from "../VpcService/VpcService.ts";
 import type { DispatchNamespace as DispatchNamespaceResource } from "../WorkersForPlatforms/DispatchNamespace.ts";
@@ -47,6 +48,7 @@ import type { VersionMetadataBinding } from "./VersionMetadataBinding.ts";
 import type { Self, Worker } from "./Worker.ts";
 import type { WorkerEntrypointBinding } from "./WorkerEntrypoint.ts";
 import type { WorkerLoader as WorkerLoaderResource } from "./WorkerLoader.ts";
+import type { RpcMethods } from "./WorkerRuntime.ts";
 
 export type InferEnv<W> =
   W extends Effect.Effect<infer A, infer _E, infer _R>
@@ -134,53 +136,57 @@ type GetResourceBindingType<T> =
                                                 ? RateLimit
                                                 : T extends SecretKeyBinding
                                                   ? CryptoKey
-                                                  : T extends ImagesNs.ImagesBinding
-                                                    ? ImagesBinding
-                                                    : T extends BrowserBinding
-                                                      ? BrowserRun
-                                                      : // The ambient global `StreamBinding` from
-                                                        // @cloudflare/workers-types (the alchemy binding value
-                                                        // type of the same name is only reachable as
-                                                        // `StreamNs.StreamBinding`).
-                                                        T extends StreamNs.StreamBinding
-                                                        ? StreamBinding
-                                                        : T extends StreamNs.MediaBinding
-                                                          ? MediaBinding
-                                                          : T extends HyperdriveNs.Connection
-                                                            ? Hyperdrive
-                                                            : T extends VersionMetadataBinding
-                                                              ? WorkerVersionMetadata
-                                                              : T extends WorkerLoaderResource
-                                                                ? WorkerLoader
-                                                                : T extends
-                                                                      | WorkflowLike<infer Params>
-                                                                      | WorkflowBinding<
-                                                                          infer Params
+                                                  : T extends SecretsStoreNs.Secret
+                                                    ? SecretsStoreSecret
+                                                    : T extends ImagesNs.ImagesBinding
+                                                      ? ImagesBinding
+                                                      : T extends BrowserBinding
+                                                        ? BrowserRun
+                                                        : // The ambient global `StreamBinding` from
+                                                          // @cloudflare/workers-types (the alchemy binding value
+                                                          // type of the same name is only reachable as
+                                                          // `StreamNs.StreamBinding`).
+                                                          T extends StreamNs.StreamBinding
+                                                          ? StreamBinding
+                                                          : T extends StreamNs.MediaBinding
+                                                            ? MediaBinding
+                                                            : T extends HyperdriveNs.Connection
+                                                              ? Hyperdrive
+                                                              : T extends VersionMetadataBinding
+                                                                ? WorkerVersionMetadata
+                                                                : T extends WorkerLoaderResource
+                                                                  ? WorkerLoader
+                                                                  : T extends
+                                                                        | WorkflowLike<infer Params>
+                                                                        | WorkflowBinding<
+                                                                            infer Params
+                                                                          >
+                                                                        | WorkflowLookup<
+                                                                            infer Params
+                                                                          >
+                                                                    ? Workflow<Params>
+                                                                    : T extends DurableObjectLike
+                                                                      ? DurableObjectNamespace<
+                                                                          Exclude<
+                                                                            T["Shape"],
+                                                                            undefined
+                                                                          >
                                                                         >
-                                                                      | WorkflowLookup<infer Params>
-                                                                  ? Workflow<Params>
-                                                                  : T extends DurableObjectLike
-                                                                    ? DurableObjectNamespace<
-                                                                        Exclude<
-                                                                          T["Shape"],
-                                                                          undefined
-                                                                        >
-                                                                      >
-                                                                    : T extends
-                                                                          | VpcService
-                                                                          | MtlsCertificate
-                                                                      ? Fetcher
                                                                       : T extends
-                                                                            | PipelinesNs.Stream
-                                                                            | PipelinesNs.LegacyPipeline
-                                                                        ? Pipeline
-                                                                        : T extends K2Ns.Stream
-                                                                          ? K2StreamBinding
-                                                                          : T extends Redacted<any>
-                                                                            ? // redacteds are always stored as secret_text, so are always string
-                                                                              // we JSON.stringify when not a Redacted<string>
-                                                                              string
-                                                                            : T;
+                                                                            | VpcService
+                                                                            | MtlsCertificate
+                                                                        ? Fetcher
+                                                                        : T extends
+                                                                              | PipelinesNs.Stream
+                                                                              | PipelinesNs.LegacyPipeline
+                                                                          ? Pipeline
+                                                                          : T extends K2Ns.Stream
+                                                                            ? K2StreamBinding
+                                                                            : T extends Redacted<any>
+                                                                              ? // redacteds are always stored as secret_text, so are always string
+                                                                                // we JSON.stringify when not a Redacted<string>
+                                                                                string
+                                                                              : T;
 
 /**
  * Cloudflare service-binding wire shape for an Effect-native Worker.
@@ -189,23 +195,25 @@ type GetResourceBindingType<T> =
  * `RpcErrorEnvelope`, `RpcStreamEnvelope`), so the mapped types reflect what
  * the raw binding actually resolves to. `fetch` is dropped from the user
  * shape and re-introduced via `Service` so callers get the standard
- * `(input, init?) => Promise<Response>` signature.
+ * `(input, init?) => Promise<Response>` signature. Event handlers
+ * (`scheduled`, `email`, `queue`, …) and index signatures are dropped too:
+ * they are not RPC methods.
  *
  * Use {@link toRpcAsync} to wrap a binding into a Promise<T>-flavored view
  * where envelopes are decoded for you.
  */
 export type RpcWireShape<Shape> = {
-  [K in keyof Shape as K extends "fetch" ? never : K]: Shape[K] extends (
+  [K in keyof RpcMethods<Shape> as K extends "fetch" ? never : K]: RpcMethods<Shape>[K] extends (
     ...args: infer A
   ) => Effect.Effect<infer T, any, any>
     ? (...args: A) => Promise<T | RpcErrorEnvelope>
-    : Shape[K] extends (...args: infer A) => Stream.Stream<any, any, any>
+    : RpcMethods<Shape>[K] extends (...args: infer A) => Stream.Stream<any, any, any>
       ? (...args: A) => Promise<RpcStreamEnvelope | RpcErrorEnvelope>
-      : Shape[K] extends Effect.Effect<infer T, any, any>
+      : RpcMethods<Shape>[K] extends Effect.Effect<infer T, any, any>
         ? Promise<T | RpcErrorEnvelope>
-        : Shape[K] extends Stream.Stream<any, any, any>
+        : RpcMethods<Shape>[K] extends Stream.Stream<any, any, any>
           ? Promise<RpcStreamEnvelope | RpcErrorEnvelope>
-          : Shape[K] extends (...args: infer A) => infer R
+          : RpcMethods<Shape>[K] extends (...args: infer A) => infer R
             ? (...args: A) => Promise<Awaited<R>>
-            : Promise<Shape[K]>;
+            : Promise<RpcMethods<Shape>[K]>;
 };
