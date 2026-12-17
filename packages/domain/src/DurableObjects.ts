@@ -103,7 +103,6 @@ import {
   keptRecalls,
   type Reached,
   recallOf,
-  receiptEvidence,
   reviseInputs,
   revisionKey,
   type RewriteInput,
@@ -111,6 +110,9 @@ import {
   type RewriteStatus,
   type SeedResult,
   type SendResult,
+  type ReceiptLookup,
+  receiptResult,
+  type ReceiptResult,
   reusedBy,
   sendResultOf,
   stampRevisions,
@@ -1715,14 +1717,7 @@ const aggregateObject = Effect.fn(function* (
           yield* receiptRows(
             `receipt:${meta.commandId}`,
             resultRow(
-              storedResult(
-                result.version,
-                result.events.length,
-                result.reply,
-                meta.fingerprint,
-                meta.commandTag,
-                meta.principal,
-              ),
+              storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
             ),
           ),
         );
@@ -2622,11 +2617,11 @@ const aggregateObject = Effect.fn(function* (
     importEvents: (id: string, events: ReadonlyArray<Json>, meta: ImportMeta) =>
       whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
     state: () => reportDefects(currentMeta),
-    receipt: (commandId: string) =>
+    receipt: (id: string, lookup: ReceiptLookup) =>
       reportDefects(
-        state.storage
-          .get<StoredResultRow>(`receipt:${commandId}`)
-          .pipe(Effect.map((row) => receiptEvidence(row && resultOfRow(row)))),
+        Effect.flatMap(receiptOf(lookup.commandId), (stored) =>
+          receiptResult(stored, lookup, (found) => resent(id, found)),
+        ),
       ),
     after: (after: number) => reportDefects(eventsAfter(after)),
     eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
@@ -4485,9 +4480,9 @@ export const makePlatform = <R>(
                         ),
                       ),
                     ),
-                  receipt: (id, commandId) =>
-                    unwrapDefects<Aggregate.ReceiptEvidence | undefined>(
-                      namespace.getByName(id).receipt(commandId),
+                  receipt: (id, lookup) =>
+                    unwrapDefects<ReceiptResult | undefined>(
+                      namespace.getByName(id).receipt(id, lookup),
                     ),
                   state: (id) =>
                     announce.pipe(

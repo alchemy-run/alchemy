@@ -38,7 +38,7 @@ import {
   reviseInputs,
   type StoredViewInput,
   revisionKey,
-  receiptEvidence,
+  receiptResult,
   reusedBy,
   sendResultOf,
   stampRevisions,
@@ -925,14 +925,7 @@ export const make = (
               };
               current.receipts.set(
                 meta.commandId,
-                storedResult(
-                  result.version,
-                  result.events.length,
-                  result.reply,
-                  meta.fingerprint,
-                  meta.commandTag,
-                  meta.principal,
-                ),
+                storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
               );
               yield* announce(id);
               yield* enqueue(live.send, kit.deliver);
@@ -1221,8 +1214,12 @@ export const make = (
               ),
             state: (id) =>
               Effect.sync(() => ({ state: instance(id).state, version: instance(id).version })),
-            receipt: (id, commandId) =>
-              Effect.sync(() => receiptEvidence(instances.get(id)?.receipts.get(commandId))),
+            receipt: (id, lookup) => {
+              const current = instances.get(id);
+              return receiptResult(current?.receipts.get(lookup.commandId), lookup, (stored) =>
+                Effect.succeed(sendResultOf(`${kit.name}/${id}`, stored, current?.events ?? [])),
+              );
+            },
             events: (id) => Effect.sync(() => [...instance(id).events]),
             changes: (id) =>
               Stream.unwrap(

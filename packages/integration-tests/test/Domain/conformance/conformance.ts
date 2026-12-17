@@ -467,7 +467,40 @@ export const conformance = ({
       );
       // The commit deletes receipts past their window (a runner's sweep may have already).
       expect(yield* call(`/increment/${id}`)).toEqual({ accepted: 2, version: 2 });
+      expect(yield* call(`/receipt/${id}?command=first`)).toEqual({ receipt: null });
       expect(yield* call(`/increment/${id}?command=first`)).toEqual({ accepted: 3, version: 3 });
+    }),
+    options,
+  );
+
+  test(
+    "a receipt reads back what a command id committed, without sending it again",
+    Effect.gen(function* () {
+      const id = fresh("receipt");
+      expect(yield* call(`/receipt/${id}?by=2&command=first`)).toEqual({ receipt: null });
+      expect(yield* call(`/increment/${id}?by=2&command=first`)).toEqual({
+        accepted: 2,
+        version: 1,
+      });
+      expect(yield* call(`/increment/${id}?by=1`)).toEqual({ accepted: 3, version: 2 });
+      // The first command's receipt, as it was answered, however far the instance has moved.
+      expect(yield* call(`/receipt/${id}?by=2&command=first`)).toEqual({
+        accepted: 2,
+        version: 1,
+        events: 1,
+      });
+      // The id was accepted for another input.
+      expect(yield* call(`/receipt/${id}?by=3&command=first`)).toEqual({
+        rejected: "CommandIdReused",
+      });
+      // A rejected command accepted nothing, and an id is scoped to its instance.
+      expect(yield* call(`/increment/${id}?by=11&command=big`)).toEqual({ rejected: "TooBig" });
+      expect(yield* call(`/receipt/${id}?by=11&command=big`)).toEqual({ receipt: null });
+      expect(yield* call(`/receipt/${fresh("receipt")}?by=2&command=first`)).toEqual({
+        receipt: null,
+      });
+      // Reading sent nothing.
+      expect(yield* call(`/counter/${id}`)).toEqual({ total: 3 });
     }),
     options,
   );

@@ -1069,7 +1069,7 @@ const build = <A, E, R>(
         unschedule: () => Effect.die(new Error(`${decision.decisionName} cannot be scheduled`)),
         import: () => Effect.die(new Error(`${decision.decisionName} cannot import events`)),
         get: () => Effect.die(new Error(`${decision.decisionName} has no state`)),
-        receipt: () => Effect.die(new Error(`${decision.decisionName} has no aggregate receipts`)),
+        receipt: () => Effect.die(new Error(`${decision.decisionName} keeps no receipts`)),
         rewrite: () => Effect.die(new Error(`${decision.decisionName} has no events to rewrite`)),
         rewritten: () => Effect.die(new Error(`${decision.decisionName} has no events to rewrite`)),
         compact: () => Effect.die(new Error(`${decision.decisionName} has no events to compact`)),
@@ -1574,14 +1574,7 @@ const aggregateClient = (
           const result = yield* store.send(
             id,
             encoded,
-            fingerprint === undefined
-              ? meta
-              : {
-                  ...meta,
-                  commandTag: command._tag,
-                  fingerprint,
-                  ...(options?.principal === undefined ? {} : { principal: options.principal }),
-                },
+            fingerprint === undefined ? meta : { ...meta, fingerprint },
           );
           yield* Effect.annotateCurrentSpan(
             "domain.outcome",
@@ -1628,6 +1621,35 @@ const aggregateClient = (
         Effect.withSpan(`Domain.schedule ${aggregate.aggregateName}.${command._tag}`, {
           kind: "client",
           attributes: { "domain.aggregate": aggregate.aggregateName },
+        }),
+      ),
+    receipt: (command, options) =>
+      Effect.gen(function* () {
+        const target = yield* targetFor(command);
+        const id = Aggregate.targetId(target);
+        // The same fingerprint a send under this id stored, so a lookup
+        // matches the command exactly as a resend would.
+        const fingerprint = yield* Effect.orDie(
+          Vault.commandFingerprint(yield* kernel.encodeCommand(aggregate, command), vault, [
+            modelName,
+            aggregate.aggregateName,
+            id,
+            options.commandId,
+          ]),
+        );
+        const result = yield* store.receipt(id, { commandId: options.commandId, fingerprint });
+        if (result === undefined) return undefined;
+        if (result._tag === "Reused") {
+          return yield* Command.CommandIdReused.make({ commandId: result.commandId });
+        }
+        return yield* kernel.decodeReceipt(aggregate, command._tag, result.receipt);
+      }).pipe(
+        Effect.withSpan(`Domain.receipt ${aggregate.aggregateName}.${command._tag}`, {
+          kind: "client",
+          attributes: {
+            "domain.aggregate": aggregate.aggregateName,
+            "domain.command_id": options.commandId,
+          },
         }),
       ),
     unschedule: (target, commandId) =>
@@ -1701,8 +1723,6 @@ const aggregateClient = (
       store
         .state(Aggregate.targetId(target))
         .pipe(Effect.map(({ state }) => kernel.decodeState(aggregate, state))),
-    receipt: (target, commandId) =>
-      store.receipt?.(Aggregate.targetId(target), commandId) ?? Effect.succeed(undefined),
     rewrite: (target, rewrite, options) =>
       Effect.gen(function* () {
         const id = Aggregate.targetId(target);
