@@ -84,6 +84,7 @@ Stages, credential profiles, auth providers, secrets and config, local developme
 - [Doppler](https://alchemy.run/environments/doppler) — Load a Doppler config into your Stack — log in with the browser on your machine, use a service token in CI.
 - [Infisical](https://alchemy.run/environments/infisical) — Load an Infisical environment into your Stack — a machine identity on your machine, the platform's own OIDC token in CI.
 - [1Password](https://alchemy.run/environments/1password) — Read 1Password Environments and op:// vault references into Effect Config using desktop authorization or a service account token.
+- [Proton Pass](https://alchemy.run/environments/proton-pass) — Read Proton Pass items and pass:// references into Effect Config through the Proton Pass CLI, with its own login locally and a personal access token in CI.
 - [Local development](https://alchemy.run/environments/local-development) — How alchemy dev provides hot reloading, local execution, and local emulation with per-resource opt-in to real cloud services.
 - [Worktrees](https://alchemy.run/environments/worktrees) — Run alchemy deploy, dev, and tests from several git worktrees at once — one stage per worktree, so parallel agents never touch each other's resources.
 - [CI](https://alchemy.run/environments/ci) — Set up CI/CD pipelines for alchemy projects with GitHub Actions, automated deployments, and PR previews — with provider credentials managed as code.
@@ -1356,6 +1357,7 @@ A git server you build in one file, use like any remote, and reshape one block a
 - [Part 6: Protect a branch](https://alchemy.run/git/tutorial/part-6) — Authorize parsed Git mutations in ordinary HTTP handlers, using the request's user before committing changes.
 - [Cloning & pushing](https://alchemy.run/git/clone-and-push) — Standard git clients over smart HTTP. What the wire supports, where credentials go, and what to do when something hangs.
 - [Repositories](https://alchemy.run/git/repositories) — Create, fork, import, and manage repositories over the typed REST plane.
+- [Garbage collection](https://alchemy.run/git/garbage-collection) — Reclaim storage on your Git host after a force-push or branch deletion, schedule follow-up runs, and check when bytes are actually deleted.
 - [Pull requests](https://alchemy.run/git/pull-requests) — Server-side merge base, tree diffs, and fast-forward or three-way merges, computed inside the repository.
 - [GitHub API compatibility](https://alchemy.run/git/github-api) — Point the gh CLI and Octokit at your host with the /api/v3 facade.
 - [Overview](https://alchemy.run/git/blocks) — One layer graph, provided once, builds the Worker and every Durable Object behind it. Each line is a decision with implementations you choose or write.

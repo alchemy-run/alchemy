@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { AsyncContainer, AsyncFunction } from "./fixtures/async-stack.ts";
 import CosmosFunction, { CosmosAccount } from "./fixtures/cosmos-function.ts";
 import EffectFunction from "./fixtures/effect-function.ts";
@@ -412,4 +413,20 @@ test.provider(
       expect(read.result.text).toBe("still-here");
     }),
   { tags, timeout: 900_000 },
+);
+
+test.provider(
+  "Effect-native Function updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change", import.meta.url),
+        resource: "SourceChangeFunction",
+      });
+      expect(updated.functionAppName).toBe(created.functionAppName);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(Effect.asVoid),
+  { tags: ["provider:azure", "provider:azure:functions", "live"], timeout: 900_000 },
 );

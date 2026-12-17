@@ -4,7 +4,14 @@ import { hashObject, encodeTypeSize, makeSha1 } from "@alchemy.run/git/Protocol/
 import { bufferRandomAccess } from "@alchemy.run/git/Protocol/PackParser";
 import { packHeader } from "@alchemy.run/git/Protocol/PackWriter";
 import * as Zlib from "@alchemy.run/git/Protocol/Zlib";
-import { ingestPackFrom, ingestStoreOf } from "@alchemy.run/git/RepoObject";
+import { ingestPackFrom, ingestStoreOf, PUMP_AHEAD_BYTES } from "@alchemy.run/git/RepoObject";
+import {
+  BaseCache,
+  coalesceRanges,
+  makeSignal,
+  ReadWindow,
+} from "@alchemy.run/git/Store/IngestFlow";
+import { EntryIndex, LocWire, OidMap } from "@alchemy.run/git/Store/IngestIndex";
 import { makeObjectStore } from "@alchemy.run/git/Store/ObjectStore";
 import { sliceRandomAccess } from "@alchemy.run/git/Store/PackSource";
 import { makeStreamingSource } from "@alchemy.run/git/Store/StreamingSource";
@@ -395,4 +402,239 @@ describe("spill by the hasher (DESIGN §22.10)", { tags: ["unit", "local"] }, ()
     },
     { timeout: 30_000 },
   );
+});
+
+const oidOf = (i: number) => i.toString(16).padStart(40, "0");
+
+describe("IngestFlow", { tags: ["unit", "local"] }, () => {
+  test("a Signal waiter wakes only once its condition holds; an interrupted waiter does not break later notifies", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const signal = makeSignal();
+        let ready = false;
+        let woke = false;
+        const waiter = yield* Effect.forkChild(
+          signal.waitUntil(() => ready).pipe(Effect.andThen(Effect.sync(() => (woke = true)))),
+        );
+        yield* Effect.yieldNow;
+        signal.notify();
+        yield* Effect.yieldNow;
+        expect(woke).toBe(false);
+        ready = true;
+        signal.notify();
+        yield* Fiber.join(waiter);
+        expect(woke).toBe(true);
+
+        const abandoned = yield* Effect.forkChild(signal.waitUntil(() => false));
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(abandoned);
+        signal.notify();
+        // Already true: no wait at all.
+        yield* signal.waitUntil(() => true);
+      }),
+    );
+  });
+
+  test("ReadWindow lets the producer read only so far past what is still needed", () => {
+    const window = new ReadWindow(100);
+    expect(window.mayRead(112)).toBe(true);
+    expect(window.mayRead(113)).toBe(false);
+    window.settle(500);
+    expect(window.mayRead(600)).toBe(true);
+    expect(window.mayRead(601)).toBe(false);
+    // A large entry streaming from 520 holds the window there, wherever
+    // the settled boundary is.
+    window.streamTo(520);
+    expect(window.neededFrom()).toBe(520);
+    expect(window.mayRead(621)).toBe(false);
+    // A straddler being stitched may pull the producer past the window.
+    window.want(2000);
+    expect(window.mayRead(1999)).toBe(true);
+    expect(window.mayRead(2000)).toBe(false);
+    window.settle(700);
+    expect(window.neededFrom()).toBe(700);
+    expect(window.mayRead(1999)).toBe(false);
+    window.finish();
+    expect(window.mayRead(1_000_000)).toBe(true);
+  });
+
+  test("coalesceRanges merges neighbours within the gap, up to the read size", () => {
+    const at = (a: number, length: number) => ({ at: a, length, put: () => {} });
+    const groups = coalesceRanges([at(300, 10), at(0, 10), at(15, 10), at(1000, 600)], {
+      gapBytes: 10,
+      maxBytes: 500,
+    });
+    expect(groups.map((g) => [g.start, g.end, g.items.length])).toEqual([
+      [0, 25, 2],
+      [300, 310, 1],
+      // Larger than one read on its own: read alone.
+      [1000, 1600, 1],
+    ]);
+    // Within the gap but past the read size: a new read.
+    expect(coalesceRanges([at(0, 300), at(305, 300)], { gapBytes: 10, maxBytes: 500 }).length).toBe(
+      2,
+    );
+  });
+
+  test("BaseCache evicts the oldest past its budget and keeps no oversized base", () => {
+    const bytes = (n: number) => ({ bytes: new Uint8Array(n) });
+    const cache = new BaseCache(100);
+    cache.set(1, bytes(25));
+    cache.set(2, bytes(25));
+    cache.set(3, bytes(25));
+    cache.set(1, bytes(25)); // set again: now the newest
+    cache.set(4, bytes(25));
+    expect(cache.bytes).toBe(100);
+    cache.set(5, bytes(10));
+    expect(cache.get(2)).toBeUndefined();
+    expect(cache.get(1)).toBeDefined();
+    expect(cache.bytes).toBe(85);
+    cache.set(6, bytes(26)); // over a quarter of the budget
+    expect(cache.get(6)).toBeUndefined();
+  });
+});
+
+describe("IngestIndex", { tags: ["unit", "local"] }, () => {
+  test("OidMap stores, finds and lists oids across growth", () => {
+    const map = new OidMap();
+    for (let i = 0; i < 5000; i++) map.set(oidOf(i * 7919), i);
+    expect(map.size).toBe(5000);
+    expect(map.get(oidOf(7919 * 1234))).toBe(1234);
+    expect(map.has(oidOf(1))).toBe(false);
+    map.set(oidOf(0), 99);
+    expect(map.get(oidOf(0))).toBe(0);
+    expect(Array.from(map.oids()).length).toBe(5000);
+  });
+
+  test("EntryIndex finds entries by header offset and by oid", () => {
+    const index = new EntryIndex();
+    for (let i = 0; i < 3000; i++) {
+      const at = index.add(12 + i * 100, 14 + i * 100, 50);
+      if (i % 2 === 0) index.identify(at, oidOf(i), 3);
+    }
+    index.locate(10, LocWire);
+    expect(index.atOffset(12 + 10 * 100)).toBe(10);
+    expect(index.atOffset(13)).toBe(-1);
+    expect(index.withOid(oidOf(2998))).toBe(2998);
+    expect(index.withOid(oidOf(1))).toBe(-1);
+    expect(index.oid(2998)).toBe(oidOf(2998));
+    expect(index.loc[10]).toBe(LocWire);
+  });
+});
+
+/** Pushes `pack` behind a fake command section through the spilled pipeline. */
+const ingestSpilled = (pack: Uint8Array, options?: { readonly partBytes?: number }) =>
+  Effect.gen(function* () {
+    const head = new Uint8Array(137).fill(0x20);
+    const body = concat([head, pack]);
+    const blobs = yield* BlobStore;
+    const feeder = makeStreamingSource({ retainBytes: 8 << 20, backpressureBytes: 2 << 20 });
+    const sql = makeTestSqlClient();
+    const store = makeObjectStore({ sql, blobs, repoId: "R" });
+    const hasher = yield* Hasher;
+    const ingest = yield* Effect.forkChild(
+      Effect.result(
+        ingestPackFrom(sliceRandomAccess(feeder.source, head.length), {
+          store: ingestStoreOf(store),
+          pushId: "p",
+          hasher,
+          partBytes: options?.partBytes,
+          spill: {
+            body: feeder.source,
+            feeder,
+            packStart: head.length,
+            blobs,
+            key: "R/incoming/X.pack",
+            packId: "wire-X",
+            repoId: "R",
+            threshold: 0,
+          },
+        }),
+      ),
+    );
+    for (let at = 0; at < body.length; at += 65536)
+      yield* feeder.push(body.subarray(at, at + 65536));
+    feeder.end();
+    const r = yield* Fiber.join(ingest).pipe(Effect.timeout("60 seconds"));
+    if (r._tag === "Failure") throw new Error(r.failure.reason);
+    const rows = yield* sql.all<{ oid: string; location: string }>(
+      `SELECT oid, location FROM objects WHERE staged_push = 'p' ORDER BY oid`,
+    );
+    return { result: r.success, rows, blobs };
+  });
+
+const withBlobs = <A, E>(effect: Effect.Effect<A, E, BlobStore | Hasher | RuntimeContext>) => {
+  const blobs = makeMemoryBlobStore();
+  return effect.pipe(
+    Effect.provide(Layer.provideMerge(HasherInline, Layer.succeed(BlobStore, blobs))),
+    Effect.provide(RuntimeContext.phantom),
+    Effect.map((a) => ({ a, blobs })),
+  );
+};
+
+describe("bounded-memory push ingest (DESIGN §22.16)", { tags: ["unit", "local"] }, () => {
+  test("a spilled ofs-delta pack in 64-byte parts: deltas resolve from ranged reads, scratch is deleted", async () => {
+    const { a, blobs } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = path.join(import.meta.dirname, "fixtures", "packs");
+          const pack = yield* fs.readFile(path.join(dir, "ofs-delta.pack"));
+          const manifest = JSON.parse(
+            yield* fs.readFileString(path.join(dir, "manifest.json")),
+          ) as {
+            packs: Record<string, { oids: ReadonlyArray<string> }>;
+          };
+          const out = yield* ingestSpilled(pack, { partBytes: 64 });
+          return { out, expected: [...manifest.packs["ofs-delta"]!.oids].sort() };
+        }).pipe(Effect.provide(BunServices.layer)),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.result.phases?.unresolved).toBeGreaterThan(0);
+    expect(a.out.result.phases?.rangeReads).toBeGreaterThan(0);
+    expect(blobs.gets.some((g) => g.key === "R/incoming/X.pack" && g.offset !== undefined)).toBe(
+      true,
+    );
+    expect([...blobs.objects.keys()].some((key) => /\.s\d+\.pack$/.test(key))).toBe(false);
+  });
+
+  test("runs of chunk-sized blobs past the read-ahead window and a blob too large to hold all stage", async () => {
+    const blob = (bytes: number) => {
+      const content = new Uint8Array(bytes);
+      for (let at = 0; at < bytes; at += 65536) {
+        crypto.getRandomValues(content.subarray(at, Math.min(bytes, at + 65536)));
+      }
+      return content;
+    };
+    // Incompressible blobs about as large as a 1 MiB hash chunk leave whole
+    // chunks without an entry boundary; together they outrun the producer's
+    // read-ahead. The last is larger than STREAM_ENTRY_BYTES.
+    const contents = [
+      ...Array.from({ length: Math.ceil(PUMP_AHEAD_BYTES / (900 * 1024)) + 3 }, () =>
+        blob(900 * 1024),
+      ),
+      blob(5 * 1024 * 1024 + 17),
+    ];
+    const { a } = await Effect.runPromise(
+      withBlobs(
+        Effect.gen(function* () {
+          const pieces: Array<Uint8Array> = [packHeader(contents.length)];
+          for (const content of contents) {
+            pieces.push(encodeTypeSize(3, content.length), yield* Zlib.deflate(content));
+          }
+          const body = concat(pieces);
+          const sha = makeSha1();
+          sha.update(body);
+          const pack = concat([body, sha.digest()]);
+          const expected: Array<string> = [];
+          for (const content of contents) expected.push(yield* hashObject(3, content));
+          return { out: yield* ingestSpilled(pack), expected: expected.sort() };
+        }),
+      ),
+    );
+    expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
+    expect(a.out.rows.every((r) => r.location === "pack")).toBe(true);
+  });
 });

@@ -68,6 +68,13 @@ export interface HashPartOptions {
   readonly base: number;
   readonly remaining: number;
   readonly maxObjectSize: number;
+  /**
+   * Bound on what in-chunk delta resolution returns (see `scanPart`);
+   * deltas past it come back unresolved. A remote hasher may ignore it.
+   */
+  readonly resolveBudget?: number | undefined;
+  /** Inflated in-chunk delta bases the scan keeps (see `scanPart`'s `cacheBytes`). */
+  readonly cacheBytes?: number | undefined;
   /** The payload is a raw chunk: find the first boundary first (DESIGN §22.9). */
   readonly resync?: boolean | undefined;
   /**
@@ -173,10 +180,27 @@ export const makeInlineHasher = (blobs: BlobStoreShape): HasherShape => ({
   hashBoundsPart: (payload, bounds, options) => hashBounds(payload, bounds, options),
 });
 
-/** Runs the scan in-process (tests, or a deployment without a self binding). */
+/** Chunk size of {@link HasherInline}: 1 MiB, scanned one at a time. */
+export const INLINE_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * Runs the scan in-process (tests, or a deployment without a self binding).
+ *
+ * Small chunks, one at a time (DESIGN §22.16): a chunk's scan result
+ * carries the fresh zlib and content of every delta it resolved — several
+ * times the chunk for a history pack — so 8 MiB chunks scanned ahead of the
+ * consumer piled results up past a 128 MB isolate. In-process scanning gains
+ * nothing from concurrency, and the pump uploads the 8 MiB spill parts
+ * itself (`writesSpill: false`).
+ */
 export const HasherInline: Layer.Layer<Hasher, never, BlobStore> = Layer.effect(
   Hasher,
-  Effect.map(BlobStore, makeInlineHasher),
+  Effect.map(BlobStore, (blobs) => ({
+    ...makeInlineHasher(blobs),
+    writesSpill: false,
+    chunkBytes: INLINE_CHUNK_BYTES,
+    concurrency: 1,
+  })),
 );
 
 /**
