@@ -38,6 +38,20 @@ export interface InflatedEntry {
   readonly bytesConsumed: number;
 }
 
+/**
+ * `output` as a Uint8Array that owns no more memory than it shows. An
+ * engine's output can be a view into a larger chunk (workerd's node:zlib
+ * hands back a slice of its output chunk): kept as is, every small tree a
+ * scan inflates would pin the whole chunk, and a chunk of 5,000 trees
+ * pinned far more than a Worker has (DESIGN §22.16). The copy must be
+ * `Uint8Array.prototype.slice`: the engine hands back a `Buffer`, whose
+ * own `slice` is a view, so `output.slice()` would copy nothing.
+ */
+const exactBytes = (output: Uint8Array): Uint8Array =>
+  output.byteLength + 4096 < output.buffer.byteLength
+    ? Uint8Array.prototype.slice.call(output)
+    : new Uint8Array(output.buffer, output.byteOffset, output.length);
+
 /** Feed granularity for the streaming inflater. */
 const CHUNK = 65536;
 
@@ -85,10 +99,12 @@ const inflateEntryInfoSync = (
       info: true,
     } as zlib.ZlibOptions) as unknown as {
       buffer?: Uint8Array;
-      engine?: { bytesWritten?: number };
+      engine?: { bytesWritten?: number; close?: () => void };
     };
     const output = result?.buffer;
     const bytesConsumed = result?.engine?.bytesWritten;
+    // `info` hands the engine back open: release its native state now.
+    result?.engine?.close?.();
     if (
       output === undefined ||
       typeof bytesConsumed !== "number" ||
@@ -99,7 +115,7 @@ const inflateEntryInfoSync = (
       return undefined;
     }
     return {
-      content: new Uint8Array(output.buffer, output.byteOffset, output.length),
+      content: exactBytes(output),
       bytesConsumed,
     };
   } catch {
@@ -145,7 +161,7 @@ const inflateEntryUnsafeSync = (
       return inflateEntryInfoSync(buf, offset, maxOutput, expectedSize);
     }
     return {
-      content: new Uint8Array(output.buffer, output.byteOffset, output.length),
+      content: exactBytes(output),
       bytesConsumed,
     };
   } catch {
@@ -169,10 +185,26 @@ export const inflateEntrySync = (
     readonly maxOutput?: number | undefined;
     readonly expectedSize: number;
   },
-): InflatedEntry | undefined =>
-  offset >= 0 && offset < buf.length
-    ? inflateEntryUnsafeSync(buf, offset, options.maxOutput, options.expectedSize)
-    : undefined;
+): InflatedEntry | undefined => {
+  if (offset < 0 || offset >= buf.length) return undefined;
+  // First over a window that holds any zlib stream of the declared size
+  // (zlib's worst-case expansion plus framing), not the whole rest of the
+  // buffer: a scan inflates thousands of entries per chunk, and workerd's
+  // engine paths cost per input byte offered. The windowless path decides
+  // anything the window cannot (an unusual encoder's longer stream).
+  const bound = options.expectedSize + (options.expectedSize >>> 12) + 64;
+  const end = offset + bound;
+  if (end < buf.length) {
+    const windowed = inflateEntryInfoSync(
+      buf.subarray(0, end),
+      offset,
+      options.maxOutput,
+      options.expectedSize,
+    );
+    if (windowed !== undefined) return windowed;
+  }
+  return inflateEntryUnsafeSync(buf, offset, options.maxOutput, options.expectedSize);
+};
 
 export const inflateEntry = (
   buf: Uint8Array,
@@ -326,3 +358,73 @@ export const inflateExactSpan = (
         reason: `inflateSync failed: ${error instanceof Error ? error.message : String(error)}`,
       }),
   });
+
+/** An incremental inflater over one zlib stream (DESIGN §22.16). */
+export interface StreamInflater {
+  /**
+   * Feeds the next compressed bytes. Resolves `true` once the stream has
+   * ended (bytes past its end are ignored), `false` when it wants more.
+   */
+  readonly write: (bytes: Uint8Array) => Effect.Effect<boolean, ZlibError>;
+  /** Compressed bytes the stream spanned; valid once `write` returned true. */
+  readonly consumed: () => number;
+  readonly close: () => void;
+}
+
+/**
+ * Inflates one zlib stream fed in pieces, handing each output piece to
+ * `onData` instead of collecting it: an entry too large to hold (a 60 MiB
+ * blob in a 128 MB isolate) is hashed as it arrives. Fails past
+ * `maxOutput` bytes of output, on a corrupt stream, or when fed after it
+ * ended.
+ */
+export const makeStreamInflater = (
+  onData: (piece: Uint8Array) => void,
+  maxOutput: number,
+): StreamInflater => {
+  const inflater = zlib.createInflate();
+  let out = 0;
+  let fed = 0;
+  let ended = false;
+  let failure: string | undefined;
+  inflater.on("data", (piece: Uint8Array) => {
+    out += piece.length;
+    if (out > maxOutput) {
+      failure ??= `inflated output exceeds ${maxOutput} bytes`;
+      return;
+    }
+    onData(piece);
+  });
+  inflater.on("error", (error: Error) => {
+    failure ??= `inflate failed: ${error.message}`;
+  });
+  inflater.on("end", () => {
+    ended = true;
+  });
+  /** The engine stops consuming at the stream's end: fewer bytes taken than fed means it ended. */
+  const done = () => ended || (inflater.bytesWritten > 0 && inflater.bytesWritten < fed);
+  return {
+    write: (bytes) =>
+      Effect.callback<boolean, ZlibError>((resume) => {
+        if (failure !== undefined || ended) {
+          resume(Effect.fail(ZlibError.make({ reason: failure ?? "write after end of stream" })));
+          return;
+        }
+        fed += bytes.length;
+        inflater.write(bytes, () => {
+          // Let a pending "end" (emitted after the last data) land first.
+          setTimeout(() => {
+            if (failure !== undefined) {
+              resume(Effect.fail(ZlibError.make({ reason: failure })));
+            } else {
+              resume(Effect.succeed(done()));
+            }
+          }, 0);
+        });
+      }),
+    consumed: () => inflater.bytesWritten,
+    close: () => {
+      inflater.destroy();
+    },
+  };
+};
