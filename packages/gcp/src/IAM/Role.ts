@@ -312,8 +312,10 @@ export const RoleProvider = () =>
             })
             .pipe(
               // Lost a race: another create won, or a delete soft-deleted the id.
-              Effect.catchTag("RoleAlreadyExists", () => getByName(name)),
-              Effect.catchTag("RoleIdReserved", () => iam.undeleteProjectsRoles({ name })),
+              Effect.catchTags({
+                RoleAlreadyExists: () => getByName(name),
+                RoleIdReserved: () => iam.undeleteProjectsRoles({ name }),
+              }),
             ),
         );
       } else if (current.deleted === true) {
