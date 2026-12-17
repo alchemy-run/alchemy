@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -60,9 +61,7 @@ const memberKey = (member: {
     lower(member.elasticPoolName),
     lower(member.shardMapName),
     // Members compare by the credential ID's plain text.
-    lower(
-      member.refreshCredential === undefined ? undefined : Redacted.value(member.refreshCredential),
-    ),
+    lower(reveal(member.refreshCredential)),
   ].join("|");
 
 const sameMembers = (

@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
@@ -532,6 +533,11 @@ const buildMutableBody = (
   ownershipChallenge: news.ownershipChallenge,
 });
 
+// Cloudflare validates the destination with a test write. R2 answers it with
+// 401 for a few seconds after an API token is minted, so a token created in
+// the same deploy fails the check until it propagates. Retry only that lag.
+const destinationUnauthorizedSchedule = Schedule.exponential("1 second");
+
 const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
   (scope.zoneId !== undefined
     ? logpush.createJobForZone({ zoneId: scope.zoneId, dataset, ...body })
@@ -540,7 +546,14 @@ const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
         dataset,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobForAccountResponse => job));
+  ).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "DestinationUnauthorized",
+      schedule: destinationUnauthorizedSchedule,
+      times: 5,
+    }),
+    Effect.map((job): logpush.GetJobForAccountResponse => job),
+  );
 
 const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
   (scope.zoneId !== undefined
@@ -550,7 +563,14 @@ const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
         jobId,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobForAccountResponse => job));
+  ).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "DestinationUnauthorized",
+      schedule: destinationUnauthorizedSchedule,
+      times: 5,
+    }),
+    Effect.map((job): logpush.GetJobForAccountResponse => job),
+  );
 
 const asNumber = (v: "0" | number | null | undefined): number | undefined =>
   v == null ? undefined : typeof v === "string" ? Number(v) : v;

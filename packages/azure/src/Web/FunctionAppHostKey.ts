@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -184,7 +185,7 @@ export const FunctionAppHostKeyProvider = () =>
       const keyType = news.keyType ?? "functionKeys";
       const keyName = news.name ?? output?.keyName ?? (yield* createKeyName(id));
       // The API takes and returns the key value as a plain string.
-      const desired = news.value === undefined ? undefined : Redacted.value(news.value);
+      const desired = reveal(news.value);
       const where = {
         subscriptionId,
         resourceGroupName: resourceGroup,

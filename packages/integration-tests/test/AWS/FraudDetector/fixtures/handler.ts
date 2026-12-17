@@ -1,6 +1,7 @@
 import * as FraudDetector from "@alchemy.run/aws/FraudDetector";
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -216,7 +217,7 @@ export default FraudDetectorTestFunction.make(
         if (request.method === "GET" && pathname === "/list") {
           const { elements } = yield* getListElements({});
           return yield* HttpServerResponse.json({
-            elements: (elements ?? []).map((e) => (typeof e === "string" ? e : Redacted.value(e))),
+            elements: (elements ?? []).map((e) => reveal(e)),
           });
         }
 

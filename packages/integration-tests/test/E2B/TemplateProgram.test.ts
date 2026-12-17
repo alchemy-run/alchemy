@@ -3,10 +3,10 @@ import * as E2B from "@alchemy.run/e2b";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as sandboxes from "@distilled.cloud/e2b/sandboxes";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { OtelCollector, waitForWorkSpan, withCollectorUrl } from "../Utils/Telemetry.ts";
 import ProgramTemplate from "./fixtures/program.ts";
@@ -37,9 +37,7 @@ const fetchFromSandbox = <A = void, E = never, R = never>(
           .get(`https://3000-${sandbox.sandboxID}.${sandbox.domain ?? "e2b.app"}${path}`, {
             headers: token
               ? {
-                  "e2b-traffic-access-token": Redacted.isRedacted(token)
-                    ? Redacted.value(token)
-                    : token,
+                  "e2b-traffic-access-token": reveal(token),
                 }
               : {},
           })

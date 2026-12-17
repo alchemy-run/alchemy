@@ -1519,6 +1519,10 @@ import {
   ServiceAccountKey as IamServiceAccountKey,
   ServiceAccountKeyProvider as IamServiceAccountKeyProvider,
 } from "./IAM/ServiceAccountKey.ts";
+import {
+  ServiceAccountPublicKey as IamServiceAccountPublicKey,
+  ServiceAccountPublicKeyProvider as IamServiceAccountPublicKeyProvider,
+} from "./IAM/ServiceAccountPublicKey.ts";
 import { WorkloadIdentityPool, WorkloadIdentityPoolProvider } from "./IAM/WorkloadIdentityPool.ts";
 import {
   WorkloadIdentityProvider,
@@ -3589,6 +3593,7 @@ const makeProviders = () =>
           JobTemplate,
           IamServiceAccount,
           IamServiceAccountKey,
+          IamServiceAccountPublicKey,
           WorkloadIdentityPool,
           WorkloadIdentityProvider,
           ProjectService,
@@ -4708,6 +4713,7 @@ const makeProviders = () =>
                 IamRoleProvider(),
                 IamServiceAccountProvider(),
                 IamServiceAccountKeyProvider(),
+                IamServiceAccountPublicKeyProvider(),
                 WorkloadIdentityPoolProvider(),
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),

@@ -1,3 +1,4 @@
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -6,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type { HttpEffect } from "./Http.ts";
 import type { Output } from "./Output.ts";
+import { reveal } from "./Util/Redaction.ts";
 
 export interface BaseRuntimeContext {
   Type: string;
@@ -30,9 +32,10 @@ export interface BaseRuntimeContext {
    * Serve even when the impl shape has no `fetch` handler and no RPC
    * methods. Set by runtimes whose served handler carries routes of its
    * own — e.g. a runtime that routes Durable Object calls itself, so a
-   * worker that only hosts Durable Objects still serves.
+   * worker that only hosts Durable Objects still serves. An Effect when the
+   * answer comes from configuration the runtime reads as it starts.
    */
-  alwaysServe?: boolean;
+  alwaysServe?: boolean | Effect.Effect<boolean>;
   shape?: () => Record<string, unknown>;
   /** additional services to provide to the plan  */
   planServices?: Layer.Layer<any>;
@@ -200,7 +203,7 @@ export const packEnvValue = (value: unknown): string =>
  * it bound a value is already an env string, so it passes through unchanged.
  */
 export const envString = (value: unknown): string | undefined => {
-  const plain = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+  const plain = reveal(value);
   if (plain === undefined || plain === null) return undefined;
   return typeof plain === "string" ? plain : JSON.stringify(plain);
 };
@@ -259,6 +262,33 @@ export const unpackEnvValue = <T>(raw: string | undefined): T | undefined => {
 };
 
 /**
+ * The process environment as a `ConfigProvider`, read when it is first loaded.
+ * Build one per read so a variable a bootstrap set a moment ago (a secret
+ * loader filling the environment) is seen.
+ */
+export const processEnvProvider = (): ConfigProvider.ConfigProvider =>
+  ConfigProvider.fromEnv({ preserveEmptyStrings: true });
+
+/**
+ * Read a value Alchemy bound with {@link packEnvValue} from the process
+ * environment, typed as it was bound: a `Redacted` comes back `Redacted`, a
+ * number or record as itself. `undefined` when the variable is unset.
+ *
+ * It reads the raw environment through {@link processEnvProvider}, not the
+ * ambient provider: the runtime's provider has already unwrapped the
+ * `Redacted` marker by the time `Config` sees a value. A platform whose
+ * environment can only be read by name passes its own raw `provider`.
+ */
+export const readEnvValue = <T>(
+  key: string,
+  provider: ConfigProvider.ConfigProvider = processEnvProvider(),
+): Effect.Effect<T | undefined> =>
+  provider.load([key]).pipe(
+    Effect.map((node) => unpackEnvValue<T>(node?.value)),
+    Effect.orElseSucceed(() => undefined),
+  );
+
+/**
  * If `raw` is a `{"_tag":"Redacted","value":...}` marker, return its value as
  * a string; otherwise return `raw` unchanged, even when it parses as JSON.
  *
@@ -296,3 +326,18 @@ export class RuntimeContext extends Context.Service<RuntimeContext, BaseRuntimeC
 export const CurrentRuntimeContext = Effect.serviceOption(RuntimeContext).pipe(
   Effect.map(Option.getOrUndefined),
 );
+
+/**
+ * Read a variable from the process environment as the string it is, without
+ * unpacking it. For facts about the running process (a Lambda's function
+ * name), read outside the ambient `Config` so a deploy never records them as
+ * values to bind. `undefined` when unset or empty.
+ */
+export const readEnvString = (
+  key: string,
+  provider: ConfigProvider.ConfigProvider = processEnvProvider(),
+): Effect.Effect<string | undefined> =>
+  provider.load([key]).pipe(
+    Effect.map((node) => node?.value || undefined),
+    Effect.orElseSucceed(() => undefined),
+  );

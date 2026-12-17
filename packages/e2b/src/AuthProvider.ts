@@ -16,11 +16,11 @@ import { refreshAndSave } from "alchemy/Auth/Refresh";
 import {
   collectFieldValues,
   storedSecret,
-  storedValueText,
   validateFieldValues,
   type StoredValues,
 } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -115,7 +115,7 @@ const storedConfig = (values: StoredValues): E2BAuthConfig => ({
   method: "stored",
   ...Object.fromEntries(
     Object.entries(values).flatMap(([key, value]) => {
-      const text = storedValueText(value);
+      const text = reveal(value);
       return text === undefined ? [] : [[key, text]];
     }),
   ),
@@ -151,7 +151,7 @@ const oauthFields: ReadonlyArray<ConfigureField> = [
 ];
 
 const oauthTeamId = (values: StoredValues) => {
-  const teamId = storedValueText(values.teamId);
+  const teamId = reveal(values.teamId);
   return teamId === undefined
     ? Effect.fail(AuthError.make({ message: "E2B: the browser login needs a team id" }))
     : Effect.succeed(teamId);

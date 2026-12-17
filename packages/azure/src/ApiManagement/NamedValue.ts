@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -235,12 +236,7 @@ export const NamedValueProvider = () =>
         serviceName,
         namedValueId: name,
       };
-      const value =
-        news.value === undefined
-          ? undefined
-          : typeof news.value === "string"
-            ? news.value
-            : Redacted.value(news.value);
+      const value = reveal(news.value);
       const secret = news.keyVault !== undefined ? true : (news.secret ?? false);
       const desired: apim.NamedValueCreateContractProperties = {
         displayName: news.displayName ?? name,

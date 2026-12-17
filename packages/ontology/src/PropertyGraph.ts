@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * An ontology's facts as a property graph, in any database that speaks
  * openCypher: a node per individual, an edge per pair of a property between
@@ -420,8 +421,7 @@ export const Neo4j = <E = never, R = never>(options: {
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
       const given = Effect.isEffect(options.password) ? yield* options.password : options.password;
-      const password =
-        given !== undefined && Redacted.isRedacted(given) ? Redacted.value(given) : given;
+      const password = reveal(given);
       const endpoint = `${options.url.replace(/\/+$/, "")}/db/${options.database ?? "neo4j"}/query/v2`;
       return {
         query: Effect.fn(function* (statement: string, parameters = {}) {
