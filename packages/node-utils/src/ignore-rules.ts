@@ -91,49 +91,57 @@ type GitIgnoreMatch = (path: string, isDirectory: boolean) => boolean | undefine
 const gitIgnoreMatches = new WeakMap<IgnoreRules, GitIgnoreMatch>();
 
 /**
- * Git's rule over gitignore files ordered outermost first: a path is excluded
- * when a parent directory is, otherwise by the last rule matching the path
- * itself, where a deeper file's rules come after an outer file's. The parent
- * walk starts below the walk root.
+ * Gitignore files ordered outermost first, read as git reads them: a deeper
+ * file's rules come after an outer file's, so the innermost file with a rule
+ * matching the path decides.
  */
-const gitIgnores =
-  (matches: ReadonlyArray<GitIgnoreMatch>) => (relativePath: string, isDirectory?: boolean) => {
+const innermostMatch =
+  (matches: ReadonlyArray<GitIgnoreMatch>): GitIgnoreMatch =>
+  (path, isDirectory) => {
+    for (let scope = matches.length - 1; scope >= 0; scope--) {
+      const excluded = matches[scope]!(path, isDirectory);
+      if (excluded !== undefined) return excluded;
+    }
+    return undefined;
+  };
+
+/**
+ * Git's rule: a path is excluded when a parent directory is, otherwise by the
+ * last rule matching the path itself. The parent walk starts below the walk
+ * root; directory-only patterns need the trailing slash.
+ */
+const gitIgnoreRules = (match: GitIgnoreMatch): IgnoreRules => {
+  const ignores = (relativePath: string, isDirectory?: boolean) => {
     const segments = normalizeRelativePath(relativePath).split("/").filter(Boolean);
     for (let index = 0; index < segments.length; index++) {
-      const path = segments.slice(0, index + 1).join("/");
       const isLast = index === segments.length - 1;
-      let excluded: boolean | undefined;
-      for (let scope = matches.length - 1; scope >= 0 && excluded === undefined; scope--) {
-        excluded = matches[scope]!(path, !isLast || isDirectory === true);
-      }
+      const excluded = match(
+        segments.slice(0, index + 1).join("/"),
+        !isLast || isDirectory === true,
+      );
       if (isLast) return excluded === true;
       if (excluded === true) return true;
     }
     return false;
   };
-
-const gitIgnoreRules = (matches: ReadonlyArray<GitIgnoreMatch>): IgnoreRules => {
-  const ignores = gitIgnores(matches);
-  return {
+  const rules: IgnoreRules = {
     dialect: "gitignore",
     ignores,
     // Git cannot re-include anything below an excluded directory.
     prunes: (relativeDirectory) => ignores(relativeDirectory, true),
   };
+  gitIgnoreMatches.set(rules, match);
+  return rules;
 };
 
 const parseGitIgnore = (lines: ReadonlyArray<string>, prefix: string): IgnoreRules => {
   const matcher = createGitIgnore().add(lines);
   const base = normalizeRelativePath(prefix).replace(/\/+$/, "");
   const full = (path: string) => (base.length === 0 ? path : `${base}/${path}`);
-  // Directory-only patterns need the trailing slash.
-  const match: GitIgnoreMatch = (path, isDirectory) => {
+  return gitIgnoreRules((path, isDirectory) => {
     const result = matcher.matches(isDirectory ? `${full(path)}/` : full(path));
     return result.ignored ? true : result.unignored ? false : undefined;
-  };
-  const rules = gitIgnoreRules([match]);
-  gitIgnoreMatches.set(rules, match);
-  return rules;
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -463,15 +471,7 @@ export const combineIgnoreRules = (
 ): IgnoreRules => {
   const matches = rules.map((rule) => gitIgnoreMatches.get(rule));
   if (dialect === "gitignore" && matches.every((match) => match !== undefined)) {
-    const combined = gitIgnoreRules(matches);
-    gitIgnoreMatches.set(combined, (path, isDirectory) => {
-      for (let scope = matches.length - 1; scope >= 0; scope--) {
-        const excluded = matches[scope]!(path, isDirectory);
-        if (excluded !== undefined) return excluded;
-      }
-      return undefined;
-    });
-    return combined;
+    return gitIgnoreRules(innermostMatch(matches));
   }
   return {
     dialect,

@@ -288,6 +288,36 @@ test.provider(
 );
 
 test.provider(
+  "default memo never hashes .git, even when a .gitignore re-includes it",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* stack.destroy();
+
+      // A build at the repository root whose `.gitignore` re-includes `.git*`.
+      const repo = yield* fs.makeTempDirectoryScoped();
+      yield* fs.copy(FIXTURE_DIR, repo);
+      yield* fs.makeDirectory(pathe.join(repo, ".git"));
+      yield* fs.writeFileString(pathe.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      yield* fs.writeFileString(pathe.join(repo, ".gitignore"), "!.git*\n");
+
+      const deploy = () =>
+        stack.deploy(
+          Command.Build("test-build", { command: "bash build.sh", cwd: repo, outdir: "dist" }),
+        );
+      const build1 = yield* deploy();
+
+      // A commit changes `.git`, not the build's inputs.
+      yield* fs.writeFileString(pathe.join(repo, ".git", "HEAD"), "ref: refs/heads/other\n");
+      const build2 = yield* deploy();
+      expect(build2.hash.input).toBe(build1.hash.input);
+
+      yield* stack.destroy();
+    }),
+  { tags: ["unit", "local"], timeout: 60000 },
+);
+
+test.provider(
   "rebuilds when a single-file output changes",
   (stack) =>
     Effect.gen(function* () {
