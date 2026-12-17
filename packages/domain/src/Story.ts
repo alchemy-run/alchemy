@@ -17,6 +17,7 @@ import type { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import * as Aggregate from "./Aggregate.ts";
 import type * as Command from "./Command.ts";
 import type * as Compaction from "./Compaction.ts";
+import * as Decision from "./Decision.ts";
 import * as ExternalSystem from "./ExternalSystem.ts";
 import * as Implemented from "./Implemented.ts";
 import * as InMemory from "./InMemory.ts";
@@ -1238,7 +1239,8 @@ const instancesOf = (
   }
   const decision = definitions.decisions?.find((d) => d.decisionName === command._tag);
   if (decision === undefined) return [];
-  const ids = decision.definition.keyOf(command);
+  const ids = Decision.keysNow(decision.definition, command, context);
+  if (ids === undefined) return [];
   return Object.entries(decision.reads).flatMap(([name, aggregate]) =>
     [ids[name]!].flat().map((id) => Aggregate.makeRef(aggregate, id)),
   );

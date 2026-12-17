@@ -7,6 +7,8 @@
  *   `&command=c` sends it under the command id `c`
  * - `/again/:id?by=n` sends `Increment` twice under one command id
  * - `/give/:from?to=id&by=n&id=commandId` sends `Give`, decided across both counters;
+ * - `/give-own/:from?to=id&by=n` sends `GiveOwn` as `from`, with no session: the sender
+ *   provides whose counter it is;
  *   `{ accepted: total, commits }` or `{ rejected: tag }`
  * - `/counter/:id`, `/echo/:id`, `/total/:id` read the counter, what the saga wrote, the view
  * - `/totals/:id?order=&take=&after=` lists a page of the view's entries
@@ -42,6 +44,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { runCases } from "../vault/cases.ts";
 import {
@@ -76,7 +79,9 @@ import {
   CounterTotal,
   Echo,
   Give,
+  GiveOwn,
   Giving,
+  GivingOwn,
   HiddenTotal,
   Hold,
   Hop,
@@ -85,6 +90,8 @@ import {
   LatencyApi,
   Memo,
   MemoForward,
+  Owner,
+  OwnerSessionLive,
   MemoText,
   Mirrored,
   Pass,
@@ -111,8 +118,11 @@ export const app = Effect.gen(function* () {
   const memoTexts = yield* MemoText;
   const hops = yield* Hop;
   const giving = yield* Giving;
+  const givingOwn = yield* GivingOwn;
   const hidden = yield* HiddenTotal;
-  const api = yield* ConformanceApi.pipe(Effect.provide(TicketLive));
+  const api = yield* ConformanceApi.pipe(
+    Effect.provide(Layer.mergeAll(TicketLive, OwnerSessionLive)),
+  );
   const recorded = yield* Recorded;
   const tallies = yield* Tallies;
   const drained = yield* Drained;
@@ -321,6 +331,17 @@ export const app = Effect.gen(function* () {
             ),
         );
       }
+      case "give-own":
+        return yield* HttpServerResponse.json(
+          yield* givingOwn.send(new GiveOwn({ to: url.searchParams.get("to") ?? "", by })).pipe(
+            Effect.provideService(Owner, id),
+            Effect.map((receipt) => ({
+              accepted: receipt.reply.total,
+              commits: receipt.commits,
+            })),
+            Effect.catchTag("Short", (rejection) => Effect.succeed({ rejected: rejection._tag })),
+          ),
+        );
       case "import": {
         const n = Number(url.searchParams.get("n") ?? "1");
         const at = url.searchParams.get("at");

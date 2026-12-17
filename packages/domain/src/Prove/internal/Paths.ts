@@ -410,8 +410,11 @@ export const decided = (
         site,
         `the decision for ${command.tag} is not written with keyOf and decide`,
       );
+    // A `keyOf` written as an `Effect.fn` reads the command's request context.
     const keys = yield* strict(
-      interpreter.call(yield* interpreter.evaluate(keyNode, env), [commandValue], site),
+      interpreter
+        .call(yield* interpreter.evaluate(keyNode, env), [commandValue], site)
+        .pipe(Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made)))),
       site,
       "keyOf",
     );

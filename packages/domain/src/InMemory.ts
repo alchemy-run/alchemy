@@ -1293,7 +1293,7 @@ export const make = (
           return {
             send: (command, meta) =>
               Effect.gen(function* () {
-                const reads = yield* kit.reads(command);
+                const reads = yield* kit.reads(command, meta.context);
                 const types = [...new Set(reads.map((read) => read.aggregate))].sort();
                 const decide = Effect.gen(function* () {
                   const duplicate = receipts.get(meta.commandId);
