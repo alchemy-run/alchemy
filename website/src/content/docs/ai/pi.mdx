@@ -259,6 +259,55 @@ yield* harness.createConversation({ name: "review", extensions: [Guard] });
 yield* harness.configure("review", { extensions: { remove: [House] } });
 ```
 
+## Documents
+
+A **document** is a typed value the harness keeps for each conversation, beside its transcript. Declare it with a Schema and the value it starts from:
+
+```typescript title="src/documents.ts"
+import * as Pi from "@alchemy.run/pi";
+import * as Schema from "effect/Schema";
+
+export const Assignment = Pi.Document("acme.assignment", {
+  schema: Schema.Struct({ summary: Schema.String }),
+  initial: { summary: "" },
+});
+```
+
+A tool updates it for the conversation that called it, in one commit:
+
+```typescript
+const Assign = AI.Tool(
+  "assign",
+  {
+    description: "Record what the current assignment is.",
+    parameters: Schema.Struct({ summary: Schema.String }),
+    success: Schema.Void,
+  },
+  Effect.fn(function* ({ summary }) {
+    yield* Assignment.update((a) => ({ ...a, summary })).pipe(Effect.orDie);
+  }),
+);
+```
+
+An extension's section reads it before each model request, so the model sees the latest value without a copy of it in the prompt:
+
+```typescript
+export class Tasks extends Pi.Extension<Tasks>()(
+  "tasks",
+  {},
+  Effect.succeed({
+    sections: {
+      assignment: Effect.fn(function* () {
+        const { summary } = yield* Assignment.get;
+        return summary ? `Current assignment: ${summary}` : undefined;
+      }),
+    },
+  }),
+) {}
+```
+
+A section only reads: `update` there fails with `DocumentUnavailable`. A section whose read fails is left out of that request.
+
 ## Surviving a crash
 
 Cloudflare can evict a Durable Object at any moment: after a deploy, on a hardware fault, or when it has been idle. A Pi harness keeps the object's alarm set for as long as there is work, and the alarm wakes a fresh instance that continues every unfinished run from its last stored step. You write no alarm handler.
