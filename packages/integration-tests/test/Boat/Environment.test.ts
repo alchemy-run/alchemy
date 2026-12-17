@@ -55,7 +55,6 @@ team.test.provider(
       expect(created?.passAgentsCredentials).toBe(false);
       expect(created?.proxyAiCredentials).toBe(false);
       expect(created?.credentialProfileId).toBeNull();
-      // The list is one sealed value only when a customer key is on; this org has none.
       const secretFiles = created?.secretFiles;
       expect(
         Array.isArray(secretFiles) ? secretFiles.map((file) => file.path) : secretFiles,

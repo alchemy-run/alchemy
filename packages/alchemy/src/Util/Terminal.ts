@@ -9,9 +9,8 @@ import { optionalEnv } from "./Env.ts";
  * The canonical color-support decision, shared by raw terminal strings and
  * terminal capability detection so the two can never disagree.
  */
-export const colorsEnabled = (
-  stream: Pick<NodeJS.WriteStream, "isTTY"> = process.stdout,
-): boolean => detectColorLevel(stream) > 0;
+export const colorsEnabled = (stream: { readonly isTTY?: boolean } = process.stdout): boolean =>
+  detectColorLevel(stream) > 0;
 
 /** The canonical Unicode-support decision for raw terminal strings. */
 export const unicodeEnabled = detectUnicodeSupport;
@@ -34,7 +33,7 @@ export const pipedColorEnv: Effect.Effect<Record<string, string>> = Effect.gen(f
  */
 export const terminalStyle = (
   options: {
-    readonly stream?: Pick<NodeJS.WriteStream, "isTTY">;
+    readonly stream?: { readonly isTTY?: boolean };
     readonly colors?: boolean;
   } = {},
 ): ChalkInstance =>
