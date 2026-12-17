@@ -106,13 +106,25 @@ const toCredentials = Effect.fnUntraced(function* (
   },
   apiBaseUrl: string | undefined,
 ) {
+  const token = response?.accessToken;
+  const value = Redacted.isRedacted(token) ? Redacted.value(token) : token;
+  const expiresIn = response?.expiresIn;
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    typeof expiresIn !== "number" ||
+    !Number.isFinite(expiresIn) ||
+    expiresIn < 0
+  ) {
+    return yield* AuthError.make({
+      message: "Infisical login did not return a valid access token and expiry.",
+    });
+  }
   const now = yield* Clock.currentTimeMillis;
   return {
-    token: Redacted.isRedacted(response.accessToken)
-      ? response.accessToken
-      : Redacted.make(response.accessToken),
+    token: Redacted.isRedacted(token) ? token : Redacted.make(value),
     apiBaseUrl: apiBaseUrl ?? DEFAULT_API_BASE_URL,
-    expires: now + response.expiresIn * 1000,
+    expires: now + expiresIn * 1000,
   } satisfies InfisicalResolvedCredentials;
 });
 
@@ -132,7 +144,6 @@ export const mintAccessToken = (config: {
     Retry.none,
     Effect.provide(anonymous({ apiBaseUrl: config.apiBaseUrl })),
     Effect.timeout(API_TIMEOUT),
-    Effect.flatMap((response) => toCredentials(response, config.apiBaseUrl)),
     Effect.mapError((cause) =>
       AuthError.make({
         message:
@@ -140,6 +151,7 @@ export const mintAccessToken = (config: {
         cause,
       }),
     ),
+    Effect.flatMap((response) => toCredentials(response, config.apiBaseUrl)),
   );
 
 /**
@@ -158,13 +170,13 @@ export const mintAccessTokenFromOidc = (config: {
     Retry.none,
     Effect.provide(anonymous({ apiBaseUrl: config.apiBaseUrl })),
     Effect.timeout(API_TIMEOUT),
-    Effect.flatMap((response) => toCredentials(response, config.apiBaseUrl)),
     Effect.mapError((cause) =>
       AuthError.make({
         message: `Infisical rejected the OIDC login for identity '${config.identityId}': ${cause.message}. Check that the identity's OIDC auth trusts this platform's issuer, subject, and audience.`,
         cause,
       }),
     ),
+    Effect.flatMap((response) => toCredentials(response, config.apiBaseUrl)),
   );
 
 /**

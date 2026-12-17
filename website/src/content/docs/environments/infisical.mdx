@@ -3,6 +3,8 @@ title: Infisical
 description: Load an Infisical environment into your Stack — a machine identity on your machine, the platform's own OIDC token in CI.
 ---
 
+> Clanked by Sol 6.2
+
 [Infisical](https://infisical.com) keeps secrets in projects, split
 into environments with folders inside each. `Infisical.Secrets`
 downloads one folder, with
@@ -33,6 +35,33 @@ imported one. With a user token, your
 replace the shared values, as with `infisical run`. A machine identity
 has none, so it reads the shared values.
 
+## Select individual secrets
+
+Use `Infisical.SecretReferences` to read specific shared secrets into Effect
+Config under the keys you choose. Each reference names a secret in the selected
+project and environment. Set `path` to select its folder or omit it to use the
+root folder.
+
+```typescript
+secrets: [
+  Infisical.SecretReferences(({ stage }) => ({
+    project: "my-app",
+    environment: stage === "prod" ? "prod" : "dev",
+    references: {
+      DATABASE_URL: { name: "PRIMARY_URL", path: "/database" },
+      API_KEY: { name: "SERVICE_TOKEN" },
+    },
+  })),
+],
+```
+
+Read these values with `Config.Redacted("DATABASE_URL")` and
+`Config.Redacted("API_KEY")`. Infisical includes imported secrets and expands
+references inside the values. Alchemy reads each distinct folder and secret name
+once per stack load. If a read fails, the stack reports its config key and stops.
+Each request has a 30-second timeout. If Infisical returns HTTP `429`, wait for
+the rate limit window to reset before you run the command again.
+
 ## Connect your account
 
 Alchemy authenticates with an Infisical machine identity or user token. Create a
@@ -52,6 +81,15 @@ alchemy profile edit --add Infisical --method universal-auth \
   --set clientId=env:INFISICAL_CLIENT_ID \
   --set clientSecret=env:INFISICAL_CLIENT_SECRET
 ```
+
+## Use a self-hosted instance
+
+Both `Infisical.Secrets` and `Infisical.SecretReferences` use the host from
+your Infisical credentials. In an Alchemy profile, set `apiBaseUrl` to your
+instance's base URL, for example `--set apiBaseUrl=https://secrets.example.com`.
+With environment credentials, set
+`INFISICAL_API_URL=https://secrets.example.com`. Your instance must serve the
+[Infisical v4 secrets API](https://infisical.com/docs/api-reference/endpoints/secrets/read).
 
 ## In CI
 
