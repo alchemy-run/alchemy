@@ -517,7 +517,10 @@ export const IpAssignmentProvider = () =>
       }
 
       if (current === undefined) {
-        const created = yield* machines
+        // Fly can allocate the address and still answer 500, so blindly retrying the create
+        // allocates a second one. Retry by hand instead, looking the address up after each 500:
+        // none matched before the first attempt, so one that matches now is ours.
+        current = yield* machines
           .createAppIPAssignment({
             app_name: appName,
             type: props.type,
@@ -527,16 +530,26 @@ export const IpAssignmentProvider = () =>
             service_name: props.serviceName,
           })
           .pipe(
-            // Fly can allocate the address and still answer 500, so a retry could allocate a
-            // second one. Look the address up instead; none matched before the create.
             Retry.none,
-            Effect.catchTag(["Conflict", "InternalServerError"], () => Effect.undefined),
+            Effect.catchTag("Conflict", () => findMatching(appName, props)),
+            Effect.catchTag("InternalServerError", (error) =>
+              findMatching(appName, props).pipe(
+                Effect.flatMap((found) =>
+                  found === undefined ? Effect.fail(error) : Effect.succeed(found),
+                ),
+              ),
+            ),
+            Effect.retry({
+              while: (error) => error._tag === "InternalServerError",
+              schedule: Schedule.exponential("500 millis"),
+              times: 5,
+            }),
+            Effect.flatMap((created) =>
+              created !== undefined && created.ip !== undefined
+                ? Effect.succeed(created)
+                : findMatching(appName, props),
+            ),
           );
-        if (created !== undefined && created.ip !== undefined) {
-          current = created;
-        } else {
-          current = yield* findMatching(appName, props);
-        }
       }
 
       if (current === undefined || current.ip === undefined) {

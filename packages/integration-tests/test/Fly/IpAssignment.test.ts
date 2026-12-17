@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
@@ -42,6 +43,34 @@ const listedHas = (appName: string, ip: string) =>
   machines
     .listAppIPAssignments({ app_name: appName })
     .pipe(Effect.map((res) => (res.ips ?? []).find((item) => item.ip === ip)));
+
+const assignedAddresses = (appName: string) =>
+  machines
+    .listAppIPAssignments({ app_name: appName })
+    .pipe(Effect.map((res) => (res.ips ?? []).filter((item) => item.egress !== true)));
+
+// Fly sometimes answers 500 to an IP allocation. This wraps the real fetch and answers the
+// first allocation with a 500: after sending it to Fly when `allocated` (Fly allocated the
+// address anyway), or without sending it (nothing was allocated).
+const failFirstAllocation = (allocated: boolean) => {
+  let failed = false;
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const isAllocation =
+      init?.method === "POST" &&
+      /\/v1\/apps\/[^/]+\/ip_assignments$/.test(new URL(String(input)).pathname);
+    if (failed || !isAllocation) return globalThis.fetch(input, init);
+    failed = true;
+    const internalError = () =>
+      new Response(JSON.stringify({ error: "internal server error" }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      });
+    return allocated
+      ? globalThis.fetch(input, init).then(internalError)
+      : Promise.resolve(internalError());
+  };
+  return Effect.provideService(FetchHttpClient.Fetch, fetch);
+};
 
 // Every case deploys its own stack, so they run concurrently; the flyApi limit
 // caps the load on Fly.
@@ -563,5 +592,49 @@ describe.concurrent("IpAssignment", () => {
       ],
       timeout: 120_000,
     },
+  );
+
+  test.provider(
+    "a 500 that still allocated the address does not allocate a second one",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const { app, ip } = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("IpAllocated500App");
+              const ip = yield* Fly.IpAssignment("Ip", { app, type: "v6" });
+              return { app, ip };
+            }),
+          )
+          .pipe(failFirstAllocation(true));
+        const assigned = yield* assignedAddresses(app.appName);
+        expect(assigned.map((item) => item.ip)).toEqual([ip.ip]);
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
+      }).pipe(logLevel),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "a 500 that allocated nothing retries the allocation",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const { app, ip } = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("IpFailed500App");
+              const ip = yield* Fly.IpAssignment("Ip", { app, type: "v6" });
+              return { app, ip };
+            }),
+          )
+          .pipe(failFirstAllocation(false));
+        const assigned = yield* assignedAddresses(app.appName);
+        expect(assigned.map((item) => item.ip)).toEqual([ip.ip]);
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
+      }).pipe(logLevel),
+    { tags, timeout: 120_000 },
   );
 });
