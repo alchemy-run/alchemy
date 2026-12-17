@@ -1,7 +1,7 @@
 # @distilled.cloud/vendor-workers-shared
 
 Private workspace package vendoring raw TypeScript source from
-[`@cloudflare/workers-shared`](https://github.com/cloudflare/workers-sdk/tree/d691b651a13f794400c66107fcb1669ed21a59a8/packages/workers-shared).
+[`@cloudflare/workers-shared`](https://github.com/cloudflare/workers-sdk/tree/b2bcd66cb72e37683f467be18117fe7b71964ec8/packages/workers-shared).
 This package does not bundle or publish; consumer packages in this monorepo
 import the `.ts` files directly and apply their own bundling.
 
@@ -28,7 +28,7 @@ project references:
 ## Provenance
 
 Sourced from [`cloudflare/workers-sdk`](https://github.com/cloudflare/workers-sdk)
-at commit [`d691b651a13f794400c66107fcb1669ed21a59a8`](https://github.com/cloudflare/workers-sdk/commit/d691b651a13f794400c66107fcb1669ed21a59a8) (path:
+at commit [`b2bcd66cb72e37683f467be18117fe7b71964ec8`](https://github.com/cloudflare/workers-sdk/commit/b2bcd66cb72e37683f467be18117fe7b71964ec8) (path:
 `packages/workers-shared`). Upstream license: MIT OR Apache-2.0.
 
 | Upstream path                                                                                         | Vendored path                                      |
