@@ -174,7 +174,9 @@ test.provider(
       yield* stack.destroy();
       expect(yield* waitUntilGone(rotated.key.name, { accountDeleted: true })).toEqual("gone");
     }).pipe(logLevel),
-  { timeout: 180_000, tags: ["provider:gcp", "provider:gcp:iam", "live"] },
+  // Four deploys of IAM writes; under a shared project's write quota a
+  // single key delete has taken ~55s of throttled retries.
+  { timeout: 300_000, tags: ["provider:gcp", "provider:gcp:iam", "live"] },
 );
 
 test.provider(
