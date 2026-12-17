@@ -217,3 +217,21 @@ test.provider(
     }).pipe(logLevel),
   { timeout: 180_000, tags: ["provider:gcp", "provider:gcp:iam", "live"] },
 );
+
+test.provider(
+  "destroys a key whose account was deleted out of band",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(signerKey(CERT_A));
+      const accountName = created.key.name.replace(/\/keys\/[^/]+$/, "");
+      // Deleting the account takes its keys with it; deleting the key
+      // afterwards is a 403, which destroy must treat as gone.
+      yield* iam.deleteProjectsServiceAccounts({ name: accountName });
+      expect(yield* waitUntilGone(created.key.name, { accountDeleted: true })).toEqual("gone");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { timeout: 180_000, tags: ["provider:gcp", "provider:gcp:iam", "live"] },
+);

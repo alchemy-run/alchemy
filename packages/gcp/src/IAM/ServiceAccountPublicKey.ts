@@ -204,8 +204,16 @@ export const ServiceAccountPublicKeyProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* iam
-        .deleteProjectsServiceAccountsKeys({ name: output.name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+      yield* iam.deleteProjectsServiceAccountsKeys({ name: output.name }).pipe(
+        Effect.catchTag("NotFound", () => Effect.void),
+        // Deleting an account deletes its keys, but deleting one of them
+        // afterwards is a 403, not a 404. It is gone only if its account is.
+        Effect.catchTag("Forbidden", (error) =>
+          iam.getProjectsServiceAccounts({ name: output.name.replace(/\/keys\/[^/]+$/, "") }).pipe(
+            Effect.flatMap(() => Effect.fail(error)),
+            Effect.catchTag("NotFound", () => Effect.void),
+          ),
+        ),
+      );
     }),
   });
