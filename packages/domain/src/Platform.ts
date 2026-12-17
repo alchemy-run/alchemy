@@ -387,13 +387,16 @@ export const receiptEvidence = (
 /**
  * An accepted command's receipt as a row: `v` its version, `n` how many
  * events it committed, `r` its reply when not `null`, and `f` its
- * fingerprint in base64url (43 characters per hash, separated by a dot).
+ * fingerprint in base64url (43 characters per hash, separated by a dot),
+ * `c` its command tag and `p` the principal it was sent with.
  */
 export interface ReceiptRow {
   readonly v: number;
   readonly n: number;
   readonly r?: Json;
   readonly f?: string;
+  readonly c?: string;
+  readonly p?: string;
 }
 
 /** What a store keeps under a command id: a {@link ReceiptRow}, or a result in an earlier form. */
@@ -419,7 +422,7 @@ const base64UrlToHex = (text: string) => {
 /** A result as a row. A rejection keeps its form: it is decided again on a resend. */
 export const resultRow = (result: StoredResult): StoredResultRow => {
   if (result._tag === "Rejected" || "receipt" in result) return result;
-  const { version, count, reply, fingerprint } = result.stored;
+  const { version, count, reply, fingerprint, commandTag, principal } = result.stored;
   return {
     v: version,
     n: count,
@@ -432,6 +435,8 @@ export const resultRow = (result: StoredResult): StoredResultRow => {
             .map((part) => (HEX_FINGERPRINT.test(part) ? hexToBase64Url(part) : part))
             .join("."),
         }),
+    ...(commandTag === undefined ? {} : { c: commandTag }),
+    ...(principal === undefined ? {} : { p: principal }),
   };
 };
 
@@ -444,6 +449,8 @@ export const resultOfRow = (row: StoredResultRow): StoredResult =>
         row.n,
         row.r ?? null,
         row.f && row.f.split(".").map(base64UrlToHex).join("."),
+        row.c,
+        row.p,
       );
 
 /**
