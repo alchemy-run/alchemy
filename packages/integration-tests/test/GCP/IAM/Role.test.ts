@@ -94,7 +94,7 @@ test.provider(
 
       const deleted = yield* iam
         .getProjectsRoles({ name: created.name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+        .pipe(Effect.catchTag("RoleNotFound", () => Effect.undefined));
       expect(deleted === undefined || deleted.deleted === true).toBe(true);
 
       // Recreating with the same roleId within the 37-day retention window
@@ -131,7 +131,7 @@ test.provider(
 
       const existing = yield* iam
         .getProjectsRoles({ name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+        .pipe(Effect.catchTag("RoleNotFound", () => Effect.undefined));
       if (existing === undefined) {
         yield* iam.createProjectsRoles({
           parent: `projects/${project}`,
