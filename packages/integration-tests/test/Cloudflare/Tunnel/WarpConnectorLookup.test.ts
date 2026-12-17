@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as mesh from "@distilled.cloud/cloudflare/mesh";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import { expectDeployFails, missingName } from "../../lookup.ts";
@@ -66,7 +66,7 @@ test.provider(
 
       // Destroying the stack removes its route but leaves the connector.
       yield* stack.destroy();
-      const survivor = yield* zeroTrust.getTunnelWarpConnector({ accountId, tunnelId });
+      const survivor = yield* mesh.getNode({ accountId, tunnelId });
       expect(survivor.name).toBe(name);
       expect(survivor.deletedAt ?? undefined).toBeUndefined();
     }),

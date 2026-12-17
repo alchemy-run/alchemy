@@ -15,7 +15,13 @@ import { EventLifetime } from "../EventLifetime.ts";
 import { WorkerEnvironment } from "../WorkerEnvironment.ts";
 import { makeRequestEffect } from "./HttpServer.ts";
 import { fromWorkerdSocket, type TcpSocket } from "./Socket.ts";
-import { ExportedHandlerMethods, isWorkerEvent, type WorkerEvent } from "./WorkerEvent.ts";
+import {
+  EventHandlerMethods,
+  ExportedHandlerMethods,
+  isExportedHandlerMethod,
+  isWorkerEvent,
+  type WorkerEvent,
+} from "./WorkerEvent.ts";
 
 /** Something a hosted class or capture exports onto its Worker's bundle. */
 export interface WorkerExportLike {
@@ -54,6 +60,21 @@ const makeConnectHandler =
     isWorkerEvent(event) && event.type === "connect"
       ? handler(fromWorkerdSocket(event.input as cf.Socket))
       : undefined;
+
+/**
+ * A shape's event handler (`scheduled`, `email`, `queue`, …), run for each
+ * event of its type with the event's input (a `ScheduledController`, a
+ * `ForwardableEmailMessage`, a `MessageBatch`, …). A bare Effect runs as is.
+ * A failure fails the event.
+ */
+const makeShapeEventHandler =
+  (type: WorkerEvent["type"], handler: unknown): FunctionListener =>
+  (event) => {
+    if (!isWorkerEvent(event) || event.type !== type) return undefined;
+    const eff: unknown = typeof handler === "function" ? handler(event.input) : handler;
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the shape is untyped; `listen` provides its requirements
+    return Effect.isEffect(eff) ? Effect.orDie(eff as Effect.Effect<unknown, unknown>) : undefined;
+  };
 
 export interface WorkerRuntimeContext extends FunctionContext {
   export(name: string, value: any): Effect.Effect<void>;
@@ -98,18 +119,29 @@ export const makeWorkerRuntimeContext = (
       handler: HttpEffect<Req> | Effect.Effect<HttpEffect<Req>>,
       options?: { shape?: Record<string, unknown> },
     ) => {
-      // Capture the user's full default-export shape so `exports` can
-      // expose any non-handler methods on it as RPC methods on the
-      // deployed `WorkerEntrypoint` subclass — see `__rpc__` below.
-      if (options?.shape) userShape = options.shape;
-      // The shape's `connect` handler (inbound TCP) runs in the same
-      // context as `fetch`; its requirements are the shape's `Req` too.
-      const connect = options?.shape?.connect as
-        | Parameters<typeof makeConnectHandler>[0]
-        | undefined;
-      return Effect.andThen(
-        ctx.listen(makeRequestHandler(handler)),
-        typeof connect === "function" ? ctx.listen(makeConnectHandler(connect)) : Effect.void,
+      const shape = options?.shape;
+      // Capture the rest of the user's default-export shape so `exports`
+      // can expose it as RPC methods on the deployed `WorkerEntrypoint`
+      // subclass — see `__rpc__` below. Handler methods (`fetch`,
+      // `scheduled`, `email`, …) are events, not RPC methods.
+      if (shape) {
+        userShape = Object.fromEntries(
+          Object.entries(shape).filter(([key]) => !isExportedHandlerMethod(key)),
+        );
+      }
+      // The shape's `connect` handler (inbound TCP) and event handlers run
+      // in the same context as `fetch`; their requirements are the shape's
+      // `Req` too.
+      const connect = shape?.connect as Parameters<typeof makeConnectHandler>[0] | undefined;
+      return Effect.all(
+        [
+          ctx.listen(makeRequestHandler(handler)),
+          ...(typeof connect === "function" ? [ctx.listen(makeConnectHandler(connect))] : []),
+          ...EventHandlerMethods.filter((type) => shape?.[type] != null).map((type) =>
+            ctx.listen(makeShapeEventHandler(type, shape![type])),
+          ),
+        ],
+        { discard: true },
       ) as Effect.Effect<void, never, Req>;
     },
     listen: ((handler: FunctionListener | Effect.Effect<FunctionListener>) =>

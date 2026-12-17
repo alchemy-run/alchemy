@@ -53,7 +53,7 @@ export interface NamedValueProps {
    * Literal value. Exactly one of `value` and `keyVault` must be set.
    * @default not set
    */
-  value?: string | Redacted.Redacted<string>;
+  value?: Redacted.Redacted<string>;
   /**
    * Store the value encrypted and hide it in the portal and API responses.
    * @default false (always `true` for Key Vault references)

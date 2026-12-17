@@ -202,7 +202,7 @@ export interface ConnectionProfileLookup {
  *     host: "10.0.0.8",
  *     port: 3306,
  *     username: "dms",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  *   labels: { env: "test" },
  * });
@@ -216,7 +216,7 @@ export interface ConnectionProfileLookup {
  *       sourceId: source.name,
  *       databaseVersion: "MYSQL_8_0",
  *       tier: "db-n1-standard-1",
- *       rootPassword: process.env.MYSQL_ROOT_PASSWORD,
+ *       rootPassword: yield* Config.redacted("MYSQL_ROOT_PASSWORD"),
  *     },
  *   },
  * });

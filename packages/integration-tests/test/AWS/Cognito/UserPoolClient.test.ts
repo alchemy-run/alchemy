@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cip from "@distilled.cloud/aws/cognito-identity-provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -52,7 +53,7 @@ test.provider(
           return { pool, client };
         }),
       );
-      expect(updated.client.clientId).toBe(outputs.client.clientId);
+      expect(Redacted.value(updated.client.clientId)).toBe(outputs.client.clientId);
 
       const afterUpdate = yield* cip.describeUserPoolClient({
         UserPoolId: outputs.pool.userPoolId,

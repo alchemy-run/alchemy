@@ -26,9 +26,7 @@ export interface CreateApiKeyRequest extends ag.CreateApiKeyRequest {}
  *   name: `customer-${customerId}`,
  *   enabled: true,
  * });
- * const plaintext = Redacted.isRedacted(key.value)
- *   ? Redacted.value(key.value)
- *   : key.value;
+ * const plaintext = key.value === undefined ? undefined : Redacted.value(key.value);
  * ```
  *
  * @binding

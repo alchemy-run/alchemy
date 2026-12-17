@@ -13,7 +13,7 @@ import type { Providers } from "../Providers.ts";
 export type TriggerOutput =
   | { mode: "none" }
   | { mode: "email"; email: string }
-  | { mode: "slack"; webhookUrl: string | Redacted.Redacted<string> };
+  | { mode: "slack"; webhookUrl: Redacted.Redacted<string> };
 
 export type TriggerProps = {
   /**
@@ -103,10 +103,7 @@ const outputOf = (output: TriggerOutput | undefined) =>
       : {
           mode: "slack",
           slack: {
-            webhook_url:
-              typeof output.webhookUrl === "string"
-                ? output.webhookUrl
-                : Redacted.value(output.webhookUrl),
+            webhook_url: Redacted.value(output.webhookUrl),
           },
         };
 

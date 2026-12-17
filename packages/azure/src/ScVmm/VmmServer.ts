@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -24,7 +25,6 @@ import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
-  reveal,
   SCVMM_NAMESPACE,
   type ScVmmExtendedLocation,
   sameId,
@@ -71,7 +71,7 @@ export interface VmmServerProps {
    * re-sent in place when changed.
    * @default no credentials are sent
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * User tags. Alchemy ownership tags (`alchemy::stack`, `alchemy::stage`,
    * `alchemy::id`) are merged in automatically.
@@ -249,7 +249,7 @@ export const VmmServerProvider = () =>
       // previous props) through the PUT upsert.
       const credentialsChanged =
         olds !== undefined &&
-        (news.username !== olds.username || reveal(news.password) !== reveal(olds.password));
+        (news.username !== olds.username || !sameValue(news.password, olds.password));
       if (observed === undefined || credentialsChanged) {
         yield* scvmm.VmmServersCreateOrUpdate({
           ...where,

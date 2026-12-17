@@ -308,7 +308,9 @@ export const FormulaProvider = () =>
           properties: {
             ...desired,
             formulaContent:
-              content === undefined ? undefined : { properties: { ...content, password } },
+              content === undefined
+                ? undefined
+                : { properties: { ...content, password: news.formulaContent?.password } },
           },
         });
         observed = yield* wait;

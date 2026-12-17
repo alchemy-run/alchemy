@@ -19,7 +19,6 @@ import {
   sameSecret,
   secretFingerprint,
   syncSetting,
-  unwrapSecret,
 } from "./common.ts";
 
 /** The policy is a singleton named `default`. */
@@ -146,7 +145,7 @@ const settingSync = (
   resourceGroup: string,
   workspace: string,
   desired: synapse.ServerBlobAuditingPolicyProperties,
-  storageAccountAccessKey: string | undefined,
+  storageAccountAccessKey: Redacted.Redacted<string> | undefined,
 ) => ({
   label: `synapse workspace auditing on ${workspace}`,
   get: getPolicy(subscriptionId, resourceGroup, workspace),
@@ -216,7 +215,7 @@ export const WorkspaceAuditingSettingProvider = () =>
           ...auditingProperties(news),
           isDevopsAuditEnabled: news.isDevopsAuditEnabled,
         },
-        unwrapSecret(news.storageAccountAccessKey),
+        news.storageAccountAccessKey,
       );
       const observed = yield* sync.get;
       if (keyChanged && observed !== undefined && sync.matches(observed)) {

@@ -23,9 +23,7 @@ export interface GenerateRandomRequest extends kms.GenerateRandomRequest {}
  * const generateRandom = yield* AWS.KMS.GenerateRandom();
  *
  * const { Plaintext } = yield* generateRandom({ NumberOfBytes: 32 });
- * const bytes = Redacted.isRedacted(Plaintext)
- *   ? Redacted.value(Plaintext)
- *   : Plaintext;
+ * const bytes = Plaintext === undefined ? undefined : Redacted.value(Plaintext);
  * ```
  *
  * @binding
