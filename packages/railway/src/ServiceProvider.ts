@@ -1,7 +1,6 @@
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import {
   Railway,
-  type Builder,
   type DeploymentTriggerCreateInput,
   type DeploymentTriggerUpdateInput,
   type RestartPolicyType,
@@ -46,6 +45,11 @@ import { assertHostDisk, type MountSpec } from "./MountVolume.ts";
 import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { Service } from "./Service.ts";
+import {
+  readServiceBuilder,
+  syncServiceBuilder,
+  validateServiceBuilder,
+} from "./ServiceBuilder.ts";
 import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
 import {
   deleteOwnedServiceDomain,
@@ -66,6 +70,7 @@ import { withEnvironmentConfigLock } from "./transient.ts";
 import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
 
+export { ServiceBuilderConflict, ServiceBuilderNotApplied } from "./ServiceBuilder.ts";
 export { ServiceIpv6EgressNotApplied } from "./ServiceIpv6Egress.ts";
 export {
   ServiceImageUpdatesInvalid,
@@ -93,7 +98,6 @@ const instanceFields = <E>(instance: Query<RailwayServiceInstance, E>) => ({
     Query.map((deployment) => ({ id: deployment.id, status: deployment.status })),
   ),
   buildCommand: instance.buildCommand,
-  builder: instance.builder,
   cronSchedule: instance.cronSchedule,
   dockerfilePath: instance.dockerfilePath,
   drainingSeconds: instance.drainingSeconds,
@@ -287,7 +291,6 @@ const instanceSettingsDelta = (input: {
     overlapSeconds?: number;
     sleepApplication?: boolean;
     dockerfilePath?: string | null;
-    builder?: Builder;
     watchPatterns?: string[];
   };
 }): ServiceInstanceUpdateInput | undefined => {
@@ -404,7 +407,6 @@ const instanceSettingsDelta = (input: {
       input.props.dockerfilePath,
       instance?.dockerfilePath,
     ) || changed;
-  changed = assignIfChanged(delta, "builder", input.props.builder, instance?.builder) || changed;
 
   const watchPatterns = input.props.watchPatterns;
   if (watchPatterns !== undefined && !sameWatchPatterns(instance?.watchPatterns, watchPatterns)) {
@@ -894,6 +896,7 @@ const toAttrs = (input: {
   region: string | undefined;
   replicas?: number | undefined;
   limits?: ServiceLimits | undefined;
+  builder?: string | undefined;
   ipv6Egress: boolean | undefined;
   imageUpdates?: ObservedImageUpdates | undefined;
   waitForChecks?: boolean | undefined;
@@ -909,6 +912,7 @@ const toAttrs = (input: {
   replicas: input.replicas ?? input.instance?.numReplicas ?? undefined,
   limits: input.limits,
   buildCommand: input.instance?.buildCommand ?? undefined,
+  builder: input.builder,
   startCommand: input.instance?.startCommand ?? undefined,
   cronSchedule: input.instance?.cronSchedule ?? undefined,
   rootDirectory: input.instance?.rootDirectory ?? undefined,
@@ -1033,6 +1037,11 @@ export const ServiceProvider = () =>
                   serviceId: found.id,
                 })
               : undefined;
+          const builder = yield* readServiceBuilder({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
           const ipv6Egress =
             resolvedEnvId.length > 0
               ? yield* readServiceIpv6Egress({
@@ -1063,6 +1072,7 @@ export const ServiceProvider = () =>
             region: placement?.region,
             replicas: placement?.replicas,
             limits,
+            builder,
             ipv6Egress,
             imageUpdates,
             waitForChecks,
@@ -1131,6 +1141,7 @@ export const ServiceProvider = () =>
             replicas: undefined,
             limits: undefined,
             buildCommand: undefined,
+            builder: undefined,
             startCommand: undefined,
             cronSchedule: undefined,
             rootDirectory: undefined,
@@ -1190,6 +1201,13 @@ export const ServiceProvider = () =>
                 "Railway.Service `waitForChecks` applies only to a `repo` service (Wait for CI gates GitHub deploys).",
             });
           }
+          // A Dockerfile path puts Railway in DOCKERFILE mode, so another
+          // builder could never apply: fail before any cloud write.
+          yield* validateServiceBuilder({
+            builder: props.builder,
+            dockerfilePath: props.dockerfilePath,
+            context: source.mode === "context",
+          });
           const hostedMain = source.mode === "main" ? source.main : undefined;
           const localContext: RailwayLocalContextSource | undefined =
             source.mode === "context" ? source : undefined;
@@ -1408,6 +1426,16 @@ export const ServiceProvider = () =>
             serviceId,
             limits: props.limits,
           });
+          const builderResult = yield* syncServiceBuilder({
+            environmentId,
+            projectId,
+            serviceId,
+            builder: props.builder,
+            dockerfilePath,
+          });
+          // Only a source Railway builds from code picks up a new builder;
+          // an image service would redeploy the same image.
+          if (builderResult.changed && source.mode !== "image") needsDeploy = true;
           const placeIpv6Egress = () =>
             syncServiceIpv6Egress({
               environmentId,
@@ -1570,6 +1598,7 @@ export const ServiceProvider = () =>
             region: placement.region,
             replicas: placement.replicas,
             limits,
+            builder: builderResult.builder,
             ipv6Egress,
             imageUpdates,
             waitForChecks,
