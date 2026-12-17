@@ -3,6 +3,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ps from "@distilled.cloud/planetscale";
 import { adopt } from "alchemy/AdoptPolicy";
+import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Data, Schedule } from "effect";
@@ -630,9 +631,25 @@ describe
               outOfBand.id,
             );
 
+            // `alchemy drift` sees the change and resets it, keeping the
+            // declared parameters.
+            const target = { name: stack.name, stage: stack.stage };
+            const detect = Drift.detect(target).pipe(Effect.provide(stack.state));
+            const drifted = yield* detect;
+            expect(drifted.resources.ParametersDatabase?.action).toEqual("drifted");
+            expect(drifted.resources.ParametersBranch?.action).toEqual("unchanged");
+            const repaired = yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+            expect(repaired.resources.ParametersDatabase?.action).toEqual("repaired");
+            const afterRepair = yield* liveParameters(organization, first.database.name, "main");
+            expect(afterRepair.get("pgconf.log_lock_waits")?.value).toEqual(
+              afterRepair.get("pgconf.log_lock_waits")?.defaultValue,
+            );
+            expect(afterRepair.get("pgconf.work_mem")?.value).toEqual("8MB");
+            expect((yield* detect).resources.ParametersDatabase?.action).toEqual("unchanged");
+
             // Drop `jit` and the pgbouncer setting, change `work_mem`, and
             // remove the branch's parameters entirely: everything undeclared
-            // goes back to its default, including the out-of-band change.
+            // goes back to its default.
             const second = yield* stack.deploy(
               program({ pgconf: { work_mem: "16MB" } }, undefined),
             );
@@ -643,11 +660,7 @@ describe
 
             const databaseReset = yield* liveParameters(organization, second.database.name, "main");
             expect(databaseReset.get("pgconf.work_mem")?.value).toEqual("16MB");
-            for (const key of [
-              "pgconf.jit",
-              "pgbouncer.default_pool_size",
-              "pgconf.log_lock_waits",
-            ]) {
+            for (const key of ["pgconf.jit", "pgbouncer.default_pool_size"]) {
               expect(databaseReset.get(key)?.value).toEqual(databaseReset.get(key)?.defaultValue);
             }
             const branchReset = yield* liveParameters(
