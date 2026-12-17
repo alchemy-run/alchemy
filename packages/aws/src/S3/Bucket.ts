@@ -18,7 +18,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
 import { durationToDays } from "../IAM/common.ts";
-import type { PolicyStatement } from "../IAM/Policy.ts";
+import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
 import { dnsSuffixOf, type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
@@ -268,8 +268,11 @@ export interface Bucket extends Resource<
     // is unset are not managed and are not observed.
     /** Tags on the bucket, as observed. */
     tags?: Record<string, string>;
-    /** Bucket policy document (explicit statements plus bindings), as observed. */
-    policy?: unknown;
+    /**
+     * Bucket policy document (explicit statements plus bindings), as observed.
+     * The raw text when S3 returns a policy that is not JSON.
+     */
+    policy?: PolicyDocument | string;
     /** Default encryption, as observed. */
     encryption?: {
       sseAlgorithm?: string;
@@ -883,16 +886,16 @@ export const BucketProvider = () =>
         return yield* written;
       });
 
-      const parsePolicy = (policy: string): unknown => {
+      const parsePolicy = (policy: string): PolicyDocument | string => {
         try {
-          return JSON.parse(policy);
+          return JSON.parse(policy) as PolicyDocument;
         } catch {
           return policy;
         }
       };
       const readBucketPolicy = (bucketName: string) =>
         s3.getBucketPolicy({ Bucket: bucketName }).pipe(
-          Effect.map((r): unknown => (r.Policy === undefined ? undefined : parsePolicy(r.Policy))),
+          Effect.map((r) => (r.Policy === undefined ? undefined : parsePolicy(r.Policy))),
           Effect.catchTag("NoSuchBucketPolicy", () => Effect.undefined),
         );
 
