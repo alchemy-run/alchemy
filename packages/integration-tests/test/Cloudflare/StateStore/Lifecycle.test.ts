@@ -25,8 +25,10 @@ import { currentProfileName } from "alchemy/Auth/Profile";
 import { checkHttpStateStoreAuth } from "alchemy/State/HttpStateStore";
 import { State } from "alchemy/State/State";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -400,6 +402,135 @@ test.provider(
 
       yield* teardownStateStore({ workerName });
       expect(yield* scriptExists(accountId, workerName)).toBe(false);
+    }),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:statestore", "live"],
+    timeout: 300_000,
+  },
+);
+
+/** The immutable ID of `scriptName`, which an Access `worker` destination names. */
+const workerId = (accountId: string, scriptName: string) =>
+  workers.listScripts.items({ accountId }).pipe(
+    Stream.filter((script) => script.id === scriptName),
+    Stream.runHead,
+    Effect.map((script) => (script._tag === "Some" ? script.value.tag : undefined)),
+  );
+
+/**
+ * Whether Cloudflare Access answers for `url`. An application that admits only
+ * service tokens has no login to redirect to: it answers 403, naming itself in
+ * `cf-access-aud`.
+ */
+const accessIntercepts = (url: string) =>
+  Effect.promise((signal) =>
+    fetch(url, { redirect: "manual", cache: "no-store", signal }).then(
+      (res) => res.headers.has("cf-access-aud"),
+      () => false,
+    ),
+  );
+
+test.provider(
+  "a state store behind Cloudflare Access serves and redeploys with a service token",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      // A worktree's stage is longer than a store's 54-character Worker name.
+      const stage = yield* Effect.sync(() =>
+        crypto.createHash("sha256").update(stack.stage).digest("hex").slice(0, 12),
+      );
+      const workerName = `alchemy-state-store-access-${stage}`;
+      const record = {
+        kind: "resource" as const,
+        resourceType: "Test.Resource",
+        namespace: undefined,
+        fqn: "access/a",
+        logicalId: "a",
+        instanceId: "kept",
+        providerVersion: 1,
+        status: "created" as const,
+        downstream: [],
+        bindings: [],
+        props: { hello: "world" },
+        attr: { id: "kept" },
+      };
+      yield* stack.destroy();
+      yield* teardownStateStore({ workerName, accountId });
+
+      // Deploy the store in the open, in its own memo map: Access remembers,
+      // for the life of a process, that a host had no application in front of
+      // it.
+      yield* Effect.gen(function* () {
+        const open = yield* State.pipe(
+          Effect.flatten,
+          Effect.provide(Cloudflare.state({ workerName, accountId })),
+        );
+        yield* open.set({ stack: "access", stage: "test", fqn: "access/a", value: record });
+      }).pipe(Effect.provideService(Layer.CurrentMemoMap, Layer.makeMemoMapUnsafe()));
+
+      // Then put an Access application in front of its Worker that admits only
+      // a service token.
+      const id = yield* workerId(accountId, workerName);
+      expect(id).toBeDefined();
+      const token = yield* stack.deploy(
+        Effect.gen(function* () {
+          const token = yield* Cloudflare.Access.ServiceToken("StateStoreToken", {});
+          yield* Cloudflare.Access.Application("StateStoreAccess", {
+            type: "self_hosted",
+            destinations: [{ type: "worker", workerId: id! }],
+            policies: [
+              {
+                decision: "non_identity",
+                include: [{ serviceToken: { tokenId: token.serviceTokenId } }],
+              },
+            ],
+          });
+          return token;
+        }),
+      );
+      const { subdomain } = yield* workers.getSubdomain({ accountId });
+      const intercepted = yield* accessIntercepts(
+        `https://${workerName}.${subdomain}.workers.dev`,
+      ).pipe(
+        Effect.repeat({ until: (yes) => yes, schedule: Schedule.spaced("5 seconds"), times: 24 }),
+      );
+      expect(intercepted).toBe(true);
+
+      // The service token reaches Alchemy as configuration, as it would from
+      // the shell or `.env`.
+      const config = yield* ConfigProvider.ConfigProvider;
+      yield* Effect.provideService(
+        Effect.gen(function* () {
+          // Opening the store checks its cached credentials through Access.
+          const state = yield* State.pipe(
+            Effect.flatten,
+            Effect.provide(Cloudflare.state({ workerName, accountId })),
+          );
+          expect(yield* state.get({ stack: "access", stage: "test", fqn: "access/a" })).toEqual(
+            record,
+          );
+
+          // A redeploy waits for the new version on `/version` through Access.
+          const redeployed = yield* bootstrap({ workerName, accountId, force: true });
+          expect(
+            yield* redeployed.get({ stack: "access", stage: "test", fqn: "access/a" }),
+          ).toEqual(record);
+        }),
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.orElse(
+          ConfigProvider.fromEnv({
+            env: {
+              CLOUDFLARE_ACCESS_CLIENT_ID: token.clientId,
+              CLOUDFLARE_ACCESS_CLIENT_SECRET: Redacted.value(token.clientSecret!),
+            },
+          }),
+          config,
+        ),
+      );
+
+      yield* teardownStateStore({ workerName, accountId });
+      expect(yield* scriptExists(accountId, workerName)).toBe(false);
+      yield* stack.destroy();
     }),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:statestore", "live"],

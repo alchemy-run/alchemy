@@ -4,7 +4,7 @@ import * as containerregistry from "@distilled.cloud/azure/containerregistry";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
@@ -984,7 +984,8 @@ export const JobProvider = () =>
           });
         }),
 
-        diff: Effect.fn(function* ({ news, output }) {
+        diff: Effect.fn(function* ({ news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || output === undefined) return undefined;
           const props = news as JobProps;
           if (

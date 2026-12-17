@@ -12718,6 +12718,9 @@ importers:
       '@alchemy.run/prisma':
         specifier: workspace:*
         version: link:../prisma
+      '@alchemy.run/proton-pass':
+        specifier: workspace:*
+        version: link:../proton-pass
       '@alchemy.run/railway':
         specifier: workspace:*
         version: link:../railway
@@ -12742,6 +12745,9 @@ importers:
       '@alchemy.run/workerd':
         specifier: workspace:*
         version: link:../workerd
+      '@aws-sdk/client-sqs':
+        specifier: 3.984.0
+        version: 3.984.0
       '@cloudflare/containers':
         specifier: 'catalog:'
         version: 0.3.7
@@ -13499,6 +13505,21 @@ importers:
       ws:
         specifier: 'catalog:'
         version: 8.23.1
+
+  packages/proton-pass:
+    devDependencies:
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
 
   packages/railway:
     dependencies:

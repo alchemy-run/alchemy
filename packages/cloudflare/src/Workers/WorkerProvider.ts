@@ -42,7 +42,11 @@ import {
 import { localRuntimeServices } from "../LocalRuntime.ts";
 import { CloudflareLogs } from "../Logs.ts";
 import { detachQueueConsumersOfScript } from "../Queues/Consumer.ts";
-import { resolveZoneId, type Reference as ZoneReference } from "../Zone/lookup.ts";
+import {
+  resolveZoneId,
+  zoneReferenceKey,
+  type Reference as ZoneReference,
+} from "../Zone/lookup.ts";
 import {
   getAssetsPathPrefix,
   mergeAssetsConfigFiles,
@@ -5029,7 +5033,9 @@ export const LiveWorkerProvider = () =>
                   d.name,
                   d.aliases,
                   [...d.redirects].sort(),
-                  d.zone ?? null,
+                  // A zone object is compared by its id: `Zone.lookup`
+                  // re-reads the zone's changing attributes on every plan.
+                  zoneReferenceKey(d.zone) ?? null,
                   d.previews === true,
                 ]);
           // An omitted `domain` unmanages the surface (#942): reconcile
@@ -5185,6 +5191,19 @@ export const LiveWorkerProvider = () =>
                 // Workers are uploaded into it.
                 ...(props.namespace !== undefined
                   ? { namespace: resolveNamespaceName(props.namespace) }
+                  : undefined),
+                // A zone object is compared by its id: `Zone.lookup`
+                // re-reads the zone's changing attributes on every plan.
+                ...(typeof props.domain === "object" && props.domain !== null
+                  ? { domain: { ...props.domain, zone: zoneReferenceKey(props.domain.zone) } }
+                  : undefined),
+                ...(props.routes !== undefined
+                  ? {
+                      routes: props.routes.map((route) => ({
+                        ...route,
+                        zone: zoneReferenceKey(route.zone),
+                      })),
+                    }
                   : undefined),
                 ...(props.main !== undefined ? { main: "<source>" } : undefined),
                 ...(props.assets

@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { withManagedEnvironment } from "../gates.ts";
 import {
   APP_LOCATION,
@@ -496,4 +497,31 @@ describe.sequential(
       { timeout: 900_000 },
     );
   },
+);
+
+test.provider(
+  "Effect-native container app updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      // Runs in the suite's managed environment: a subscription holds few.
+      const { environmentId } = yield* runtime;
+      yield* stack.destroy();
+      const config = yield* ConfigProvider.ConfigProvider;
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-app", import.meta.url),
+        resource: "SourceChangeApp",
+      }).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.orElse(
+            ConfigProvider.fromEnv({ env: { SOURCE_CHANGE_ENVIRONMENT_ID: environmentId } }),
+            config,
+          ),
+        ),
+      );
+      expect(updated.containerAppName).toBe(created.containerAppName);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:azure", "provider:azure:containerapps", "live"], timeout: 900_000 },
 );

@@ -309,14 +309,10 @@ export type Instance = Resource<
     region: string;
     /** Database engine and version. */
     databaseVersion: string | undefined;
-    /** Installed version including minor, if reported. */
-    databaseInstalledVersion: string | undefined;
     /** Machine type. */
     tier: string | undefined;
     /** Edition (`ENTERPRISE`, …). */
     edition: string | undefined;
-    /** Serving state (`RUNNABLE`, `PENDING_CREATE`, …). */
-    state: string | undefined;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** Connection name `project:region:instance`. */
@@ -763,10 +759,8 @@ const toAttrs = (instance: sqladmin.DatabaseInstance, project: string, defaultRe
     project: instance.project ?? project,
     region: normalizeRegion(instance.region, defaultRegion),
     databaseVersion: instance.databaseVersion,
-    databaseInstalledVersion: instance.databaseInstalledVersion,
     tier: settings?.tier,
     edition: settings?.edition,
-    state: instance.state,
     labels: userLabels(settings?.userLabels),
     connectionName: instance.connectionName,
     gceZone: instance.gceZone ?? settings?.locationPreference?.zone,
