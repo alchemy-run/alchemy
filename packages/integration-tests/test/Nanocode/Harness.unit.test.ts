@@ -103,9 +103,18 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
               },
             },
           );
-          expect((yield* session.submit("test", "one")).submitted).toBe("accepted");
-          expect(yield* session.pending).toHaveLength(1);
-          expect((yield* session.cancel("one")).turn?.report.status).toBe("cancelled");
+          yield* Effect.tryPromise(async () => {
+            const result = await session.submit(provider, {
+              prompt: "test",
+              request_id: "one",
+              metadata: {},
+            });
+            expect(result.submitted).toBe("accepted");
+            expect(await session.pending(provider)).toHaveLength(1);
+            expect((await session.cancel(provider, "one", {})).turn?.report.status).toBe(
+              "cancelled",
+            );
+          });
         }
       }).pipe(Effect.scoped, Effect.provide(SqliteStorage(":memory:"))),
     { timeout: 10000 },

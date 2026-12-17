@@ -3,6 +3,7 @@ import type { Callbacks } from "alchemy/Callback";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
 import { AgentRuntime, type Contracts } from "nanocode-ts";
 
 /** The Nanocode module source and the SQL database that holds its GateLog. */
@@ -33,14 +34,16 @@ export const failure = (cause: unknown) =>
  * **Example:** Read the first page without driving pending turns
  * ```ts
  * const runtime = yield* open(config, options, host)
- * const page = yield* runtime.use(agent => agent.page(config.scope, 0, 100))
+ * const page = yield* Effect.tryPromise(() => runtime.page(config.scope, 0, 100))
  * ```
  */
-export const open = Effect.fn("Nanocode.open")(function* (
+export const open: (
   config: Contracts.AgentConfiguration,
   options: Contracts.RuntimeOptions,
-  host: Contracts.HostOptions = {},
-) {
+  host?: Contracts.HostOptions,
+) => Effect.Effect<AgentRuntime.AgentRuntime, HarnessError, Storage | Scope.Scope> = Effect.fn(
+  "Nanocode.open",
+)(function* (config, options, host = {}) {
   const storage = yield* Storage;
   const sql = yield* sqlHost(storage);
   const agent = yield* Effect.acquireRelease(
@@ -50,20 +53,6 @@ export const open = Effect.fn("Nanocode.open")(function* (
     }),
     (agent) => Effect.promise(() => agent.dispose()),
   );
-  const use = <A>(call: (agent: AgentRuntime.AgentRuntime) => Promise<A>) =>
-    Effect.tryPromise({ try: () => call(agent), catch: failure });
-  yield* use((agent) => agent.open(config, options));
-  return {
-    use,
-    submit: (prompt: string, requestId: string, metadata: unknown = {}) =>
-      use((agent) => agent.submit(config.scope, { prompt, request_id: requestId, metadata })),
-    pending: use((agent) => agent.pending(config.scope)),
-    drive: (requestId?: string) => use((agent) => agent.drive(requestId)),
-    turn: (requestId: string) => use((agent) => agent.turn(config.scope, requestId)),
-    page: (after = 0, limit = 100, options?: Contracts.LogPageOptions) =>
-      use((agent) => agent.page(config.scope, after, limit, options)),
-    cancel: (requestId: string) => use((agent) => agent.cancel(config.scope, requestId, {})),
-    steer: (id: string, prompt: string, into?: string) =>
-      use((agent) => agent.steer(id, prompt, into)),
-  };
+  yield* Effect.tryPromise({ try: () => agent.open(config, options), catch: failure });
+  return agent;
 });

@@ -44,15 +44,16 @@ account ID per tenant. Use short-lived grants for socket access.
 
 ```ts
 import {
-  createRunner,
+  Split,
   Forward,
   Remote,
-  type RunnerEnv,
+  type App,
 } from "@alchemy.run/nanocode/Cloudflare/SessionRunner";
 
-type Env = RunnerEnv & { ACCESS_TOKEN: string; ANTHROPIC_API_KEY: string };
+type Env = App.Env & { ACCESS_TOKEN: string; ANTHROPIC_API_KEY: string };
 
-const runner = createRunner<Env>({
+const runner = Split.create<Env>({
+  hands: "attached",
   authenticate: (request, env) =>
     env.ACCESS_TOKEN && Remote.bearerToken(request) === env.ACCESS_TOKEN
       ? "owner"
@@ -81,7 +82,7 @@ const runner = createRunner<Env>({
 });
 
 export const SessionRunner = runner.SessionRunner;
-export default runner;
+export default { fetch: runner.fetch.bind(runner) };
 ```
 
 Use a model enabled for your account. Send `POST /sessions/demo/turns`

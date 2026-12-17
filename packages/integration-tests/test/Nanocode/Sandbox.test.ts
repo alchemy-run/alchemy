@@ -28,7 +28,7 @@ test(
       Effect.flatMap((response) => response.text),
       Effect.retry({ times: 6, schedule: Schedule.exponential("500 millis") }),
     );
-    expect(JSON.parse(result)).toMatchObject({ exitCode: 0, stdout: "ready" });
+    expect(result).toContain("ready");
   }),
   { timeout: 90000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );

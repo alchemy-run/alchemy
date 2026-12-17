@@ -13,7 +13,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import {
-  Art,
+  CodeViewerLive,
   Viewer,
   ViewerLive,
   Vision,
@@ -43,18 +43,10 @@ const layer = (streamText: typeof draw, called: (key: string) => void, code = fa
       );
     }),
   );
-  const viewer = code
-    ? Viewer.toLayer({ description: "Draw in code." })`Use ${AI.CodeMode(Art)}.`
-    : ViewerLive;
+  const viewer = code ? CodeViewerLive : ViewerLive;
   return viewer.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(
-        HarnessLive,
-        AI.DefaultModel(Vision),
-        RuntimeContext.phantom,
-        artClient(http),
-        AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
-      ),
+      Layer.mergeAll(HarnessLive, AI.DefaultModel(Vision), RuntimeContext.phantom, artClient(http)),
     ),
     Layer.provideMerge(Layer.mergeAll(vision(streamText), SqliteStorage(":memory:"))),
   );
@@ -103,19 +95,16 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
     "Code Mode attaches a selected MCP image and isolates identical call IDs by session",
     () => {
       const keys: string[] = [];
-      const live = layer(
-        (options) => draw(options, true),
-        (key) => keys.push(key),
-        true,
-      );
+      const live = layer(draw, (key) => keys.push(key), true);
       return Effect.gen(function* () {
         const viewer = yield* Viewer;
         for (const key of ["a", "b"]) {
           const answer = yield* viewer.get(key).prompt("Which color?");
           expect(answer.text).toContain("Viewer/" + key);
         }
-        expect(new Set(keys).size).toBe(2);
-        for (const key of keys) expect(key).toMatch(/^[a-f0-9-]{36}\/toolu_draw-0$/);
+        expect(keys).toHaveLength(4);
+        expect(new Set(keys).size).toBe(4);
+        for (const key of keys) expect(key).toMatch(/^[a-f0-9-]{36}\/toolu_draw\/code-[12]$/);
       }).pipe(Effect.provide(live));
     },
     { timeout: 10000 },

@@ -6,7 +6,6 @@ import { SecureRandom } from "effect/crypto";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import type { Contracts } from "nanocode-ts";
 
 type Block =
   | { type: "text"; text: string }
@@ -17,6 +16,7 @@ type Block =
 interface RequestBody {
   model: string;
   system?: string | Block[];
+  tools?: { name: string; description?: string; input_schema: Record<string, unknown> }[];
   messages: Array<{ role: "user" | "system" | "assistant"; content: string | Block[] }>;
 }
 
@@ -89,7 +89,6 @@ export const messagesStream = (
   model: ModelService,
   acting: Stored | undefined,
   request: RequestBody,
-  tools: Contracts.HostTool[],
   live: (text: string) => void,
   signal: AbortSignal,
 ) =>
@@ -111,7 +110,6 @@ export const messagesStream = (
             emit,
             request,
             model.options.images === true,
-            tools,
             live,
           ).pipe(Effect.provide(model.languageModel), model.round(acting));
           yield* emit("message_delta", finish);
@@ -129,16 +127,15 @@ const writeMessages = (
   emit: (type: string, data: object) => Effect.Effect<boolean>,
   request: RequestBody,
   images: boolean,
-  tools: Contracts.HostTool[],
   live: (text: string) => void,
 ) =>
   Effect.gen(function* () {
     const lm = yield* LanguageModel.LanguageModel;
     const toolkit: Toolkit.WithHandler<Record<string, ReturnType<typeof Tool.dynamic>>> = {
       tools: Object.fromEntries(
-        tools.map((t) => [
+        (request.tools ?? []).map((t) => [
           t.name,
-          Tool.dynamic(t.name, { description: t.description, parameters: t.parameters }),
+          Tool.dynamic(t.name, { description: t.description, parameters: t.input_schema }),
         ]),
       ),
       handle: () => Effect.die("Nanocode executes tools"),

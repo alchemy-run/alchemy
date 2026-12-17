@@ -18,6 +18,10 @@ export const ViewerLive = Viewer.toLayer({ description: "Inspect drawings." })`
   Identify the pixel in ${Art}.
 `;
 
+export const CodeViewerLive = Viewer.toLayer({
+  description: "Draw in code.",
+})`Use ${AI.CodeMode(Art)}.`;
+
 export const pixel =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 
@@ -78,7 +82,8 @@ const usage = Response.Usage.make({
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 });
 
-export const draw = ({ prompt }: LanguageModel.ProviderOptions, code = false) => {
+export const draw = ({ prompt, tools }: LanguageModel.ProviderOptions) => {
+  const code = tools.some((tool) => tool.name === "exec");
   const result = prompt.content
     .flatMap((message) => (message.role === "tool" ? message.content : []))
     .find((part) => part.type === "tool-result");
@@ -89,11 +94,11 @@ export const draw = ({ prompt }: LanguageModel.ProviderOptions, code = false) =>
       { type: "reasoning-end", id: "thought" },
       {
         type: "tool-call",
-        name: code ? "execute" : "art_draw",
+        name: code ? "exec" : "art_draw",
         id: "toolu_draw",
         params: code
           ? {
-              code: "const result = await tools.art.draw({}); await tools.attachImage({call:0,image:0}); return result;",
+              code: "const [first, second] = await Promise.all([tools.art_draw({}), tools.art_draw({})]); image(second.content[1]); text(first.content[0].text);",
             }
           : {},
       },
@@ -109,7 +114,11 @@ export const draw = ({ prompt }: LanguageModel.ProviderOptions, code = false) =>
   );
   return Stream.make<Array<Response.StreamPartEncoded>>(
     { type: "text-start", id: "reply" },
-    { type: "text-delta", id: "reply", delta: image ? String(result.result) : "Image missing" },
+    {
+      type: "text-delta",
+      id: "reply",
+      delta: image ? String(result.result).trim().split("\n").at(-1)! : "Image missing",
+    },
     { type: "text-end", id: "reply" },
     { type: "finish", reason: "stop", usage },
   );

@@ -34,7 +34,12 @@ For a separate API Worker that uses the same Alchemy sessions, bind
 `AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.
 The private host keeps the process, model credentials and WebAssembly.
 
-Use `mcpHttp` for MCP servers that deduplicate writes by session and call ID.
+Nanocode runs `AI.CodeMode` groups in native cells. Use `image(block)` to send
+an MCP image to the model. Provide `CodingTools` with `AI.Sandboxes` to let
+Nanocode use its own workspace tools. `open` returns the SDK's AgentRuntime
+and releases it when the Effect scope closes.
+
+Use `mcpHttp` for Effect MCP servers that deduplicate writes by session and call ID.
 Use `harness({ recover, onMetric, pricing })` to look up receipts and track
 usage. The guide covers the metadata format and Code Mode image attachments.
 

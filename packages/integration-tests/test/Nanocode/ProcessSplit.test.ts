@@ -36,7 +36,7 @@ test(
     expect(yield* read).toEqual({ text: "first-marker", count: 2 });
     const replay = yield* SessionClient.events(url.replace(/^http/, "ws"), {
       after: 1,
-      reconnect: false,
+      reconnect: (_closed, attempt) => (attempt <= 4 ? "1 second" : undefined),
     }).pipe(
       Stream.filter((event) => event.type === "item"),
       Stream.runHead,

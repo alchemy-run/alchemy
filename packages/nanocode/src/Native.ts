@@ -56,22 +56,27 @@ function authenticated(
   wire: Contracts.WireProvider,
   model: string,
   key: Redacted.Redacted<string>,
+  servers: Contracts.AgentConfiguration["mcp_servers"],
   send: (request: Request) => Promise<Response> = fetch,
 ): Dispatch {
+  const mcp = new Set(servers?.map(({ url }) => new URL(url).href));
   const legacyClaude =
     wire === "claude" &&
     /^(?:claude-)?(?:(?:haiku|sonnet|opus)-)?[34](?:[.-]|$)/i.test(model.trim().split("/").at(-1)!);
   return async (request, signal) => {
     const url = new URL(request.endpoint);
-    if (url.origin !== origin || request.method !== "POST")
-      throw new Error("Unexpected Nanocode model destination");
+    const modelRequest = request.provider !== null;
+    if (request.method !== "POST" || (modelRequest ? url.origin !== origin : !mcp.has(url.href)))
+      throw new Error("Unexpected Nanocode destination");
     const headers = new Headers(request.headers);
-    if (wire === "claude") headers.set("x-api-key", reveal(key));
-    else if (wire === "codex") headers.set("authorization", "Bearer " + reveal(key));
-    else headers.set("x-goog-api-key", reveal(key));
+    if (modelRequest) {
+      if (wire === "claude") headers.set("x-api-key", reveal(key));
+      else if (wire === "codex") headers.set("authorization", "Bearer " + reveal(key));
+      else headers.set("x-goog-api-key", reveal(key));
+    }
     let body = request.body instanceof Uint8Array ? request.body.slice() : request.body;
     const beta = headers.get("anthropic-beta");
-    if (legacyClaude && beta?.includes("mid-conversation-system")) {
+    if (modelRequest && legacyClaude && beta?.includes("mid-conversation-system")) {
       // Older Claude models reject system messages in the conversation.
       const blocks = (value: string | unknown[]) =>
         typeof value === "string" ? [{ type: "text", text: value }] : value;
@@ -134,7 +139,14 @@ export class Native implements ModelOptions {
     } else {
       const { apiKey, fetch, ...config } = options;
       this.config = { ...defaults, ...config };
-      this.dispatch = authenticated(new URL(endpoint).origin, wire, model, apiKey, fetch);
+      this.dispatch = authenticated(
+        new URL(endpoint).origin,
+        wire,
+        model,
+        apiKey,
+        config.mcp_servers,
+        fetch,
+      );
     }
   }
 }

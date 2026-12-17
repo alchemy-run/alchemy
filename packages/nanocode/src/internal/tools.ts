@@ -1,5 +1,5 @@
-import { CodeModeConvention, renderEvaluation, isCodeMode } from "@alchemy.run/ai/CodeMode";
-import type { DeclaredTool } from "@alchemy.run/ai/Declarations";
+import { isCodeMode } from "@alchemy.run/ai/CodeMode";
+import { CodingTools } from "@alchemy.run/ai/CodingTools";
 import { grantsOf, type LiveTool, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
 import {
@@ -25,37 +25,30 @@ import { bytesToBase64 } from "alchemy/Util/base64";
 import { McpClient } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
+import { workspaceHost } from "./workspace.ts";
 
-interface Image {
-  type: "input_image";
-  image_url: string;
-  detail: "auto";
-}
+type Content =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string; detail: "auto" };
 
 interface ToolOutput {
   text: string;
-  structured?: unknown;
-  images?: Image[];
+  content?: Content[];
+  structured_result?: unknown;
 }
 
 interface Tool {
-  namespace?: string;
-  declaration: DeclaredTool;
   spec: Contracts.HostTool;
-  call: (
-    input: unknown,
-    id: string,
-    signal: AbortSignal,
-  ) => Effect.Effect<ToolOutput, unknown, RuntimeContext>;
+  call: (input: unknown, id: string) => Effect.Effect<ToolOutput, unknown, RuntimeContext>;
 }
 
 const resolve = Effect.fn(function* (
   ref: unknown,
   session: string,
   sandbox: Sandbox["Service"],
+  workspace: Set<string>,
 ): Effect.fn.Return<readonly Tool[], unknown, RuntimeContext> {
   if (isMcpServer(ref)) {
     const { client } = yield* ref;
@@ -70,35 +63,34 @@ const resolve = Effect.fn(function* (
       };
       return {
         spec: { ...spec, effect: "external", content: true },
-        namespace: ref.serverName,
-        declaration: {
-          ...spec,
-          name: t.name,
-          callAs: spec.name,
-          success: t.outputSchema,
-        },
         call: (input, callId) =>
           Effect.gen(function* () {
             const result = yield* (yield* McpClient.McpClient).callTool({
               tool: t,
               arguments: input as Record<string, unknown>,
             });
-            const images: Image[] = [];
-            const parts: string[] = [];
-            for (const block of result.content) {
-              if (block.type === "image") {
-                images.push({
-                  type: "input_image",
-                  image_url: "data:" + block.mimeType + ";base64," + bytesToBase64(block.data),
-                  detail: "auto",
-                });
-              } else parts.push(block.type === "text" ? block.text : JSON.stringify(block));
-            }
-            const text = parts.join("\n");
+            const content = result.content.map((block): Content =>
+              block.type === "image"
+                ? {
+                    type: "input_image",
+                    image_url: "data:" + block.mimeType + ";base64," + bytesToBase64(block.data),
+                    detail: "auto",
+                  }
+                : {
+                    type: "input_text",
+                    text: block.type === "text" ? block.text : JSON.stringify(block),
+                  },
+            );
             const structured = result.structuredContent;
-            const output = !text && structured !== undefined ? JSON.stringify(structured) : text;
-            if (result.isError) return yield* failure(output);
-            return { text: output, structured, images };
+            const text =
+              content
+                .flatMap((part) => (part.type === "input_text" ? [part.text] : []))
+                .join("\n") ||
+              JSON.stringify(structured) ||
+              "";
+            if (result.isError) return yield* failure(text);
+            if (!content.length && text) content.push({ type: "input_text", text });
+            return { text, content, structured_result: structured };
           }).pipe(
             Effect.provide(client),
             Effect.provideService(ToolCall, { conversationId: session, callId }),
@@ -110,8 +102,12 @@ const resolve = Effect.fn(function* (
   let handler: ToolHandler<ToolSpec>;
   if (isToolTag(ref)) {
     const impl = yield* Effect.service(ref as unknown as Context.Key<never, ToolTagService>);
-    if (impl.kind !== "tool")
-      return yield* failure("Cannot use " + impl.engine + " tools on Nanocode");
+    if (impl.kind === "native") {
+      if (impl.engine !== "nanocode")
+        return yield* failure("Cannot use " + impl.engine + " tools on Nanocode");
+      workspace.add(ref.toolName);
+      return [];
+    }
     ({ spec, handler } = impl);
   } else if (isTool(ref)) {
     spec = ref.spec;
@@ -124,7 +120,6 @@ const resolve = Effect.fn(function* (
   } else return yield* failure("Unsupported Nanocode tool");
   return [
     {
-      declaration: { name: ref.toolName, ...spec },
       spec: {
         name: ref.toolName,
         description: spec.description,
@@ -144,15 +139,13 @@ const resolve = Effect.fn(function* (
   ];
 });
 
-const flatten = (ref: unknown): unknown[] =>
-  isToolGroup(ref) ? ref.tools.flatMap(flatten) : [ref];
-
 export const toolset = Effect.fn(function* (
   refs: readonly unknown[],
   session: string,
   key: string,
   sandboxes: Sandboxes["Service"] | undefined,
   grants: readonly SessionGrants[],
+  root: string | undefined,
   progress: (tool: LiveTool) => void,
 ) {
   const context = yield* Effect.context<RuntimeContext>();
@@ -176,17 +169,18 @@ export const toolset = Effect.fn(function* (
     },
     grantsOf(grants, session),
   );
-  const list = refs.flatMap(flatten);
-  const resolveAll = (entries: unknown[]) =>
-    Effect.map(
-      Effect.forEach([...new Set(entries)], (ref) => resolve(ref, session, sandbox)),
-      (groups) => groups.flat(),
-    );
-  const direct = yield* resolveAll(list.filter((ref) => !isCodeMode(ref)));
-  const grouped = yield* resolveAll(
-    list.filter(isCodeMode).flatMap((group) => group.tools.flatMap(flatten)),
+  const workspace = new Set<string>();
+  let codeMode = false;
+  const flatten = (ref: unknown): unknown[] => {
+    if (isCodeMode(ref)) codeMode = true;
+    return isToolGroup(ref) || isCodeMode(ref) ? ref.tools.flatMap(flatten) : [ref];
+  };
+  const groups = yield* Effect.forEach([...new Set(refs.flatMap(flatten))], (ref) =>
+    resolve(ref, session, sandbox, workspace),
   );
-  if (grouped.length) direct.push(yield* codeMode(grouped));
+  if (workspace.size && !CodingTools.tools.every((t) => workspace.has(t.toolName)))
+    return yield* failure("Nanocode workspace access requires the full AI.CodingTools group");
+  const direct = groups.flat();
   const handlers = new Map(direct.map((tool) => [tool.spec.name, tool]));
   if (handlers.size !== direct.length) return yield* failure("Duplicate Nanocode tool name");
   const run = Effect.runPromiseWith(context);
@@ -198,112 +192,21 @@ export const toolset = Effect.fn(function* (
       const event = { callId, name, input };
       progress({ ...event, status: "in_progress" });
       try {
-        const { text, images, structured } = await run(handler.call(input, callId, signal), {
+        const { text, content, structured_result } = await run(handler.call(input, callId), {
           signal,
         });
         progress({ ...event, status: "completed", output: text.slice(-4096) });
-        if (handler.spec.content && (images?.length || structured !== undefined)) {
-          return {
-            content: [...(text ? [{ type: "input_text", text }] : []), ...(images ?? [])],
-            structured_result: structured,
-          };
-        }
-        return text;
+        return content ? { content, structured_result } : text;
       } catch (error) {
         progress({ ...event, status: "failed", output: String(error).slice(-4096) });
         throw error;
       }
     },
   };
-  return { specs: direct.map(({ spec }) => spec), tools };
-});
-
-const codeMode = Effect.fn(function* (grouped: readonly Tool[]) {
-  const mode = (yield* Effect.serviceOption(CodeModeConvention)).pipe(Option.getOrUndefined);
-  if (mode?.kind !== "shared")
-    return yield* failure("Nanocode requires AI.CodeModeAsync or AI.CodeModeEffect");
-  const convention = yield* mode.convention;
-  const namespaces = new Map<string, DeclaredTool[]>();
-  const tools: DeclaredTool[] = [];
-  for (const { namespace, declaration } of grouped) {
-    if (namespace === undefined) tools.push(declaration);
-    else {
-      const entries = namespaces.get(namespace) ?? [];
-      entries.push(declaration);
-      namespaces.set(namespace, entries);
-    }
-  }
-  if (namespaces.has("attachImage") || tools.some((tool) => tool.name === "attachImage"))
-    return yield* failure("Code Mode tool name attachImage is reserved");
-  tools.push({
-    name: "attachImage",
-    description:
-      "Attach an image from a completed tool call to the model. Count calls in invocation order across all tools. Both indexes start at zero.",
-    parameters: {
-      type: "object",
-      properties: { call: { type: "integer" }, image: { type: "integer" } },
-      required: ["call", "image"],
-    },
-    success: { type: "boolean" },
-  });
-  const program = convention.program({
+  return {
+    specs: direct.map(({ spec }) => spec),
     tools,
-    namespaces: [...namespaces].map(([name, tools]) => ({ name, tools })),
-  });
-  const parameters = {
-    type: "object",
-    properties: { code: { type: "string" } },
-    required: ["code"],
+    codeMode,
+    workspace: workspace.size || root ? yield* workspaceHost(sandbox, root) : undefined,
   };
-  const description = [convention.intro, convention.heading, program.declarations].join("\n");
-  const execute: Tool = {
-    spec: { name: "execute", description, parameters, effect: "external", content: true },
-    declaration: { name: "execute", description, parameters },
-    call: (input, id, signal) =>
-      Effect.gen(function* () {
-        if (
-          !input ||
-          typeof input !== "object" ||
-          !("code" in input) ||
-          typeof input.code !== "string"
-        )
-          return yield* failure("Expected code");
-        const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
-        const available: Image[][] = [];
-        const attached: Image[] = [];
-        const calls = Object.fromEntries(
-          grouped.map((t) => [
-            t.spec.name,
-            async (args: unknown) => {
-              signal.throwIfAborted();
-              const index = available.length;
-              available.push([]);
-              const result = await run(t.call(args ?? {}, id + "-" + index, signal), { signal });
-              available[index] = result.images ?? [];
-              return result.structured ?? result.text;
-            },
-          ]),
-        );
-        calls.attachImage = async (args: unknown) => {
-          signal.throwIfAborted();
-          if (
-            !args ||
-            typeof args !== "object" ||
-            !("call" in args) ||
-            !("image" in args) ||
-            typeof args.call !== "number" ||
-            typeof args.image !== "number"
-          )
-            throw new Error("Expected call and image indexes");
-          const image = available[args.call]?.[args.image];
-          if (!image) throw new Error("Image not found");
-          attached.push(image);
-          return true;
-        };
-        const result = renderEvaluation(yield* mode.evaluator.run(program.wrap(input.code), calls));
-        if (result.isError) return yield* failure(result.text);
-        return { ...result, images: attached };
-      }),
-  };
-  return execute;
 });

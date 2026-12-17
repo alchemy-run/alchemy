@@ -11,7 +11,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 const [path, mode, tenant] = Bun.argv.slice(2);
-const receipt = (session: string, call: string) => path + "." + session + "." + call;
+const cell = mode === "cell";
+const receipt = (session: string, call: string) =>
+  path + "." + session + "." + encodeURIComponent(call);
 class Charge extends AI.Tool<Charge>()("charge", {
   description: "Charge once.",
   parameters: Schema.Struct({}),
@@ -32,7 +34,7 @@ const charge = Charge.make(
 );
 class Cashier extends (AI.Process<Cashier>()("Cashier", {
   description: "Charge once.",
-})`Use ${Charge}.`) {}
+})`Use ${cell ? AI.CodeMode(Charge) : Charge}.`) {}
 class Model extends AI.Model<Model>()("cashier") {}
 const usage = Response.Usage.make({
   inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
@@ -58,9 +60,9 @@ const model = Model.layer(
           : Stream.make<Array<Response.StreamPartEncoded>>(
               {
                 type: "tool-call",
-                name: "charge",
+                name: cell ? "exec" : "charge",
                 id: mode === "receipt" && !results.length ? "toolu_declined" : "toolu_once",
-                params: {},
+                params: cell ? { code: "text(await tools.charge({}))" } : {},
               },
               { type: "finish", reason: "tool-calls", usage },
             );

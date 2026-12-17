@@ -1,13 +1,9 @@
-import {
-  createRunner,
-  Forward,
-  Remote,
-  type RunnerEnv,
-} from "@alchemy.run/nanocode/Cloudflare/SessionRunner";
+import { Split, Forward, Remote, type App } from "@alchemy.run/nanocode/Cloudflare/SessionRunner";
 
-type Env = RunnerEnv & { TOKEN: string };
-type Runner = ReturnType<typeof createRunner<Env>>;
-const runner: Runner = createRunner<Env>({
+type Env = App.Env & { TOKEN: string };
+type Runner = ReturnType<typeof Split.create<Env>>;
+const runner: Runner = Split.create<Env>({
+  hands: "attached",
   authenticate: (request, env) =>
     env.TOKEN && Remote.bearerToken(request) === env.TOKEN ? "test" : null,
   egress: () =>
@@ -52,4 +48,4 @@ const runner: Runner = createRunner<Env>({
 });
 
 export const SessionRunner: Runner["SessionRunner"] = runner.SessionRunner;
-export default runner;
+export default { fetch: runner.fetch.bind(runner) };

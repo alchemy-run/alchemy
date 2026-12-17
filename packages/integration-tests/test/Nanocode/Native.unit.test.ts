@@ -12,7 +12,7 @@ class Agent extends (AI.Process<Agent>()("Native", {
   description: "Test native dispatch.",
 })`Answer simply.`) {}
 
-const claude = [
+const messages = (tool?: string) => [
   {
     type: "message_start",
     message: {
@@ -24,12 +24,42 @@ const claude = [
       usage: { input_tokens: 1, output_tokens: 0 },
     },
   },
-  { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-  { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello" } },
+  {
+    type: "content_block_start",
+    index: 0,
+    content_block: tool
+      ? { type: "tool_use", id: "toolu_lookup", name: tool, input: {} }
+      : { type: "text", text: "" },
+  },
+  {
+    type: "content_block_delta",
+    index: 0,
+    delta: tool
+      ? { type: "input_json_delta", partial_json: "{}" }
+      : { type: "text_delta", text: "Hello" },
+  },
   { type: "content_block_stop", index: 0 },
-  { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+  {
+    type: "message_delta",
+    delta: { stop_reason: tool ? "tool_use" : "end_turn" },
+    usage: { output_tokens: 1 },
+  },
   { type: "message_stop" },
 ];
+const claude = messages();
+const stream = (frames: readonly object[]) =>
+  new Response(
+    frames
+      .map(
+        (frame) =>
+          ("type" in frame ? "event: " + frame.type + "\n" : "") +
+          "data: " +
+          JSON.stringify(frame) +
+          "\n\n",
+      )
+      .join(""),
+    { headers: { "content-type": "text/event-stream" } },
+  );
 const item = {
   id: "msg_1",
   role: "assistant",
@@ -94,18 +124,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           fetch: async (request) => {
             requests.push(request);
             body = await request.text();
-            return new Response(
-              frames
-                .map(
-                  (frame) =>
-                    ("type" in frame ? "event: " + frame.type + "\n" : "") +
-                    "data: " +
-                    JSON.stringify(frame) +
-                    "\n\n",
-                )
-                .join(""),
-              { headers: { "content-type": "text/event-stream" } },
-            );
+            return stream(frames);
           },
         });
         return Effect.gen(function* () {
@@ -152,6 +171,70 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
     );
   }
   test.effect(
+    "native MCP discovery and execution keep the server and model credentials separate",
+    () => {
+      const url = "https://catalog.example/mcp";
+      const methods: string[] = [];
+      const live = nativeModel(Direct, {
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        code_mode: false,
+        claude_orchestration: "direct",
+        mcp_servers: [{ name: "catalog", url, bearer_token: "catalog-key" }],
+        apiKey: Redacted.make("model-key"),
+        fetch: async (request) => {
+          const body = await request.json();
+          if (request.url === url) {
+            expect(request.headers.get("authorization")).toBe("Bearer catalog-key");
+            expect(request.headers.has("x-api-key")).toBe(false);
+            expect(request.redirect).toBe("error");
+            methods.push(body.method);
+            const result =
+              body.method === "initialize"
+                ? {
+                    protocolVersion: body.params.protocolVersion,
+                    serverInfo: { name: "catalog", version: "1" },
+                    capabilities: { tools: {} },
+                  }
+                : body.method === "tools/list"
+                  ? {
+                      tools: [
+                        {
+                          name: "lookup",
+                          description: "Look up a record.",
+                          inputSchema: { type: "object", properties: {} },
+                        },
+                      ],
+                    }
+                  : { content: [{ type: "text", text: "found-record" }] };
+            return Response.json({ jsonrpc: "2.0", id: body.id, result });
+          }
+          expect(request.headers.get("x-api-key")).toBe("model-key");
+          expect(request.headers.has("authorization")).toBe(false);
+          const done = methods.includes("tools/call");
+          if (done) expect(JSON.stringify(body.messages)).toContain("found-record");
+          else
+            expect(body.tools).toContainEqual(
+              expect.objectContaining({ name: "mcp__catalog__lookup" }),
+            );
+          return stream(done ? claude : messages("mcp__catalog__lookup"));
+        },
+      });
+      return Effect.gen(function* () {
+        const result = yield* (yield* Agent).get("catalog").prompt("Look up the record.");
+        expect(result.text).toBe("Hello");
+        expect(methods).toEqual(["initialize", "tools/list", "tools/call"]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom).pipe(
+            Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:"))),
+          ),
+        ),
+      );
+    },
+    { timeout: 10000 },
+  );
+  test.effect(
     "a rejected backend switch leaves the original queue and transcript usable",
     () => {
       class Other extends AI.Model<Other>()("other") {}
@@ -165,12 +248,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           await new Response(
             request.body instanceof Uint8Array ? request.body.slice() : request.body,
           ).text();
-          return new Response(
-            claude
-              .map((frame) => "event: " + frame.type + "\ndata: " + JSON.stringify(frame) + "\n\n")
-              .join(""),
-            { headers: { "content-type": "text/event-stream" } },
-          );
+          return stream(claude);
         },
       });
       const other = nativeModel(Other, {

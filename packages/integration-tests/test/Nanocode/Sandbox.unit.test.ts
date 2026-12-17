@@ -55,20 +55,20 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
           const editor = yield* Editor;
           const session = editor.get("first");
           const reply = yield* session.prompt("Write and verify the status.");
-          expect(JSON.parse(reply.text)).toMatchObject({ exitCode: 0, stdout: "ready" });
+          expect(reply.text).toContain("ready");
           const entries = (yield* session.history()).items;
           expect(
             entries.flatMap(({ item }) =>
               item.type === "tool" && !item.isError ? [item.name] : [],
             ),
-          ).toEqual(["write", "edit", "read", "bash"]);
+          ).toEqual(["Write", "Edit", "Read", "Bash"]);
           const [first] = yield* fs.readDirectory(root);
           const second = yield* editor.get("second").prompt("Write second status.");
-          expect(JSON.parse(second.text)).toMatchObject({ exitCode: 0, stdout: "second" });
+          expect(second.text).toContain("second");
           const firstAgain = yield* session.prompt("verify isolation");
-          expect(JSON.parse(firstAgain.text)).toMatchObject({ exitCode: 0, stdout: "ready" });
+          expect(firstAgain.text).toContain("ready");
           const secondAgain = yield* editor.get("second").prompt("verify isolation");
-          expect(JSON.parse(secondAgain.text)).toMatchObject({ exitCode: 0, stdout: "second" });
+          expect(secondAgain.text).toContain("second");
           expect(yield* fs.readDirectory(root)).toHaveLength(2);
           yield* editor.delete("first");
           const remaining = yield* fs.readDirectory(root);

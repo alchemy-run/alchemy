@@ -9,7 +9,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
-import { artClient, draw, Viewer, ViewerLive, Vision, vision } from "./Vision.ts";
+import { artClient, draw, Viewer, CodeViewerLive, Vision, vision } from "./Vision.ts";
 import VisionMcp from "./VisionMcp.ts";
 
 const ArtLive = Layer.unwrap(
@@ -36,7 +36,7 @@ const ArtLive = Layer.unwrap(
 ).pipe(Layer.provide(Cloudflare.Workers.FetchBinding));
 
 const Sessions = AICloudflare.DurableObjectSessions(
-  ViewerLive.pipe(
+  CodeViewerLive.pipe(
     Layer.provide(
       Layer.mergeAll(
         HarnessLive.pipe(Layer.provide(DurableObjectStorage())),

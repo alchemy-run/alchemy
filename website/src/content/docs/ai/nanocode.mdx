@@ -32,7 +32,17 @@ export const Sessions = AICloudflare.DurableObjectSessions(
 
 Provide `Sessions` to your Worker. By default the harness uses Nanocode's Claude orchestration with the language model you supply. The model layer owns credentials and sends requests. For example, the [shipping clerk](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-nanocode) calls a lookup tool through Workers AI without an Anthropic key.
 
-A process can mention Alchemy tools, MCP servers and code mode groups. Provide `AI.CodeModeAsync` or `AI.CodeModeEffect` and an evaluator for code mode. For shell and filesystem tools, provide `AI.Sandboxes` as well. Each session gets its own sandbox on first use.
+## Use native tools and Code Mode
+
+Nanocode chooses the model-facing tools and runs them. Alchemy supplies Effect handlers, MCP connections and sandbox bindings. With an Effect language model, tools are direct by default. Wrap a tool or server in `AI.CodeMode` to enable Nanocode Code Mode for the session.
+
+```typescript
+const ViewerLive = Viewer.toLayer({ description: "Inspect drawings." })`Use ${AI.CodeMode(Drawings)}.`;
+```
+
+Nanocode exposes `exec` and `wait` to the model. All the session's tools are available inside its JavaScript cells, including any tools mentioned outside the group. The harness supplies `AI.CodeModeConvention`. Nanocode runs the cells in WebAssembly, assigns nested call IDs and records progress for recovery.
+
+For workspace access, mention `AI.CodingTools` and provide `Nanocode.CodingTools` with an `AI.Sandboxes` layer. Each session gets its own sandbox. Nanocode selects the workspace tools for the backend. For example, Claude supplies `Bash`, `Write`, `Read` and `Edit`. Use the complete group because the SDK grants access to the workspace as a unit. To expose only a single operation, supply an individual Effect tool with that permission.
 
 ## Keep a session across requests
 
@@ -71,7 +81,9 @@ Use `AI.DefaultModel(Direct).pipe(Layer.provideMerge(DirectLive))` in the proces
 
 A native session keeps the Alchemy model tag, backend and model ID it started with. Choose a new session key to change any of them, including switching to an alias for the same model. Keep the existing model registration available until its queue drains. Sessions backed by Effect language models can switch models between messages.
 
-Bun and Node include all four backends. On Cloudflare, `DurableObjectStorage()` uses the smaller Claude module. Import `codex` or `full` from `@alchemy.run/nanocode/Cloudflare/Modules` and pass it to `DurableObjectStorage(codex)` or `DurableObjectStorage(full)` for the Codex or multi-backend build. Check the compressed Worker size against your plan.
+Native models use the SDK's orchestration settings. For direct Claude tools, set `code_mode: false` and `claude_orchestration: "direct"`. For direct Codex tools, use `codex_orchestration: "direct"` with `code_mode: false`. Use `mcp_servers` for MCP connections managed by Nanocode. Use `AI.McpServer` when you need Effect services such as a Worker binding or a per-session credential.
+
+Bun, Node and `DurableObjectStorage()` use the full module with all four backends and local Code Mode. On Cloudflare, check the compressed Worker size against your plan. For a smaller direct-only deployment, pass `claude` or `codex` from `@alchemy.run/nanocode/Cloudflare/Modules` to `DurableObjectStorage`. Those builds require a separate cell host for Code Mode.
 
 ## Give each session its own MCP credentials
 
@@ -93,19 +105,20 @@ const DrawingsLive = Drawings.layer(
 );
 ```
 
-Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. Direct MCP tools preserve image blocks. Set `{ images: true }` on an Effect model that accepts files. Other Effect models receive an omission notice. In Code Mode, a script can select which images to send to the model. Call and image indexes start at zero. Calls are numbered in invocation order across the program.
+Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. Direct MCP tools preserve image blocks. Set `{ images: true }` on an Effect model that accepts files. Other Effect models receive an omission notice. In a Nanocode cell, use the tool name in the SDK’s `exec` description. Select an MCP image with the built-in `image` function and send text with `text`.
 
 ```typescript
-const drawing = await tools.drawings.crop({ page: 2 });
-await tools.attachImage({ call: 0, image: 0 });
-return drawing;
+const drawing = await tools.drawings_crop({ page: 2 });
+const crop = drawing.content.find(block => block.type === "image");
+if (crop) image(crop);
+if (drawing.structuredContent) text(drawing.structuredContent);
 ```
 
-`Nanocode.mcpHttp` adds `params._meta["alchemy.run/idempotencyKey"]` to each MCP `tools/call` request. The key is the durable session ID, a slash and the call ID. Nested Code Mode calls add a zero-based suffix to the outer call ID. The server must authorize the caller, deduplicate writes and store a receipt under that key. An ordinary `McpClient.layerHttp` still works for servers that do not use this metadata.
+`Nanocode.mcpHttp` adds `params._meta["alchemy.run/idempotencyKey"]` to each MCP `tools/call` request. The key is the durable session ID, a slash and the call ID. Nanocode supplies the call ID, including the ID of each nested call. Treat it as opaque. The server must authorize the caller, deduplicate writes and store a receipt under that key. An ordinary `McpClient.layerHttp` still works for servers that do not use this metadata.
 
 ## Reconcile a tool after a crash
 
-The harness treats MCP calls, code mode and tools without `replay: "safe"` as external effects. Nanocode reports an uncertain result after a crash. Only opt into replay for operations that can safely repeat.
+Nanocode owns recovery of turns and Code Mode cells. An interrupted nested call can return an unknown outcome. Never assume that the write failed. The harness registers Effect MCP calls and tools as external effects unless the tool declares `replay: "safe"`. Only opt into replay for operations that can safely repeat.
 
 For tools with a durable receipt, use `Nanocode.harness({ recover })` in place of `HarnessLive`. In your tool, record the operation using `Nanocode.currentSession`'s ID and `AI.ToolCall`'s call ID. The recovery handler should only look up a result.
 
@@ -118,7 +131,7 @@ const Harness = Nanocode.harness({
 });
 ```
 
-Return the confirmed tool output or `undefined` when the outcome is still unknown. The harness stores confirmed receipts alongside the session and supplies them to the model on replay. The native log retains the original interruption. Recovery requires a matching call ID. Avoid putting secrets in tool results.
+Return the confirmed tool output or `undefined` when the outcome is still unknown. The harness passes the lookup to Nanocode’s `tools.recover` hook. For direct external calls, the pinned GateLog can mark an interruption as unknown without calling that hook. In that case the harness looks up the matching ID and supplies a confirmed receipt to the model on replay. The log retains the interruption. Code Mode relies on Nanocode’s own cell journal. Avoid putting secrets in tool results.
 
 ## Observe sessions
 
@@ -158,7 +171,7 @@ Declare both Workers in your stack. The API Worker can authorize requests and us
 
 ## Use the native runtime
 
-For native Pi, Codex, Claude or Antigravity sessions, `Nanocode.open` takes the SDK's configuration, runtime options and optional host options. Save the generated session ID and reuse it with the same scope and database to resume. Supply your own authenticated model dispatch function. The default Worker module contains Claude only. Pass a matching compiled module to `DurableObjectStorage` for another backend.
+For native Pi, Codex, Claude or Antigravity sessions, `Nanocode.open` takes the SDK's configuration, runtime options and optional host options. Save the generated session ID and reuse it with the same scope and database to resume. Supply your own authenticated model dispatch function. Effect closes the runtime when the scope ends.
 
 ```typescript
 import * as Nanocode from "@alchemy.run/nanocode";
@@ -174,10 +187,15 @@ export const ask = (sessionId: string, options: Nanocode.Contracts.RuntimeOption
       endpoint: "https://api.anthropic.com",
       subscription: false,
     }, options);
-    yield* session.submit("Summarize this ticket.", "ticket-123");
-    yield* session.drive("ticket-123");
-    return yield* session.page();
+    return yield* Effect.tryPromise(async () => {
+      await session.submit("support", {
+        prompt: "Summarize this ticket.",
+        request_id: "ticket-123",
+        metadata: {},
+      });
+      return session.drive("ticket-123");
+    });
   }).pipe(Effect.scoped, Effect.provide(SqliteStorage("./support.sqlite")));
 ```
 
-Generate a session ID with `Nanocode.Contracts.sessionUuid()`. Use `session.use(agent => ...)` for the full [native SDK](https://github.com/nanocodexyz/nanocode-ts) within the same Effect scope. The native API leaves scheduling and recovery to the caller.
+Generate a session ID with `Nanocode.Contracts.sessionUuid()`. `open` returns the [SDK’s AgentRuntime](https://github.com/nanocodexyz/nanocode-ts). The example runs one drive step. A standalone caller must handle waiting, retries and reopening. Use the SDK’s `Session.open` for its managed loop or `AI.Process` for Alchemy session APIs.

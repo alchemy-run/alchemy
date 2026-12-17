@@ -21,8 +21,9 @@ export interface SplitProps extends Pick<
  * Durable Objects and calls the runner over RPC for alarms and socket turns.
  *
  * The runner is private by default. Supply a domain or enable workersDev to
- * accept external requests. Use createRunner in the runner module to configure
- * authentication and model egress. The SESSIONS binding is reserved.
+ * accept external requests. Use the SDK’s Split.create with hands set to "attached"
+ * in the runner. Configure authentication and model egress there. The SESSIONS
+ * binding is reserved.
  *
  * @example
  * ```ts

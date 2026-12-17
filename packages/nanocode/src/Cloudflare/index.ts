@@ -4,12 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { Sql } from "nanocode-ts/cloudflare";
 import { Storage } from "../Runtime.ts";
+import { full } from "./Modules.ts";
 
 /**
  * Store Nanocode sessions in the SQLite database of the current Durable Object.
  * Import a compiled module so the Worker never has to compile WebAssembly.
  *
- * **Example:** Use the Claude build with AI.Process
+ * **Example:** Use the full build with AI.Process
  * ```ts
  * import { DurableObjectStorage } from "@alchemy.run/nanocode/Cloudflare";
  * const StorageLive = DurableObjectStorage();
@@ -21,8 +22,7 @@ import { Storage } from "../Runtime.ts";
  * @provides Nanocode.Storage
  */
 export const DurableObjectStorage = (
-  module: ReturnType<Storage["Service"]["module"]> = async () =>
-    (await import("nanocode-ts/nanocode_wasm_claude.wasm")).default,
+  module: ReturnType<Storage["Service"]["module"]> = full,
   observe?: (sample: Sql.Observation) => void,
 ) =>
   Layer.effect(

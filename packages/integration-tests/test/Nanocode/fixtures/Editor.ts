@@ -17,10 +17,10 @@ const usage = Response.Usage.make({
 
 export const file = "notes/status.txt";
 const steps = (value: string) => [
-  { name: "write", params: { path: file, content: "draft" } },
-  { name: "edit", params: { path: file, oldText: "draft", newText: value } },
-  { name: "read", params: { path: file } },
-  { name: "bash", params: { command: "cat notes/status.txt" } },
+  { name: "Write", params: { file_path: file, content: "draft" } },
+  { name: "Edit", params: { file_path: file, old_string: "draft", new_string: value } },
+  { name: "Read", params: { file_path: file } },
+  { name: "Bash", params: { command: "cat notes/status.txt" } },
 ];
 
 export const model = Scripted.layer(

@@ -1,3 +1,4 @@
+import { CodeModeConvention } from "@alchemy.run/ai/CodeMode";
 import {
   makeHarness,
   type Engine,
@@ -67,6 +68,7 @@ interface Session {
   entry: Identity;
   inbox: ReturnType<ReturnType<typeof store>["tables"]>["inbox"];
   reusable: boolean;
+  receipts: boolean;
 }
 
 /** Configure session metrics and recovery of uncertain writes for an AI.Process harness. */
@@ -84,7 +86,7 @@ export const harness = (options: HarnessOptions = {}) =>
       );
       return makeHarness<Storage>("nanocode", (engine) => makeEngine(engine, options, pool));
     }),
-  );
+  ).pipe(Layer.merge(Layer.succeed(CodeModeConvention, { kind: "native", engine: "nanocode" })));
 
 function makeEngine(
   { models, grants, resume: restore }: EngineOptions,
@@ -250,12 +252,20 @@ function makeEngine(
         const { model, native } = await resolveModel(entry.model, entry);
         const { host, inbox, calls } = tables(entry.id);
         const acting = await run(storedAs(values, name));
-        const { specs, tools } = await run(
-          toolset(options.tools, name, "nc-" + entry.id, sandboxes, grants, (tool) => {
-            timing?.tool(tool);
-            const others = state.live?.tools.filter((t) => t.callId !== tool.callId) ?? [];
-            live(state.live?.text ?? "", [...others, tool]);
-          }).pipe(Effect.provideService(ToolSession, { name, id: entry.id, acting })),
+        const { specs, tools, codeMode, workspace } = await run(
+          toolset(
+            options.tools,
+            name,
+            "nc-" + entry.id,
+            sandboxes,
+            grants,
+            native?.config.workspace,
+            (tool) => {
+              timing?.tool(tool);
+              const others = state.live?.tools.filter((t) => t.callId !== tool.callId) ?? [];
+              live(state.live?.text ?? "", [...others, tool]);
+            },
+          ).pipe(Effect.provideService(ToolSession, { name, id: entry.id, acting })),
         );
         const dispatch: Contracts.RuntimeOptions["dispatch"] = async (request, signal, timing) => {
           if (native)
@@ -270,69 +280,94 @@ function makeEngine(
             request.body instanceof Uint8Array ? request.body.slice() : request.body,
           ).json();
           const selected = await run(findModel(entry.model));
-          return run(messagesStream(selected, acting, body, specs, live, signal), { signal });
+          return run(messagesStream(selected, acting, body, live, signal), { signal });
         };
+        const config: Contracts.AgentConfiguration = {
+          scope: name,
+          session_id: entry.id,
+          ...(native?.config ?? {
+            endpoint: "https://api.anthropic.com",
+            provider: "claude",
+            subscription: false,
+            code_mode: codeMode,
+            claude_orchestration: codeMode ? "code_mode" : "direct",
+            subagents: false,
+            web_search: false,
+          }),
+          tools: specs,
+          workspace: workspace?.root,
+        };
+        if (
+          config.provider === "pi" &&
+          !specs.length &&
+          !config.workspace &&
+          !config.mcp_servers?.length
+        )
+          config.code_mode ??= false;
+        const orchestration =
+          config.provider === "codex" ? config.codex_orchestration : config.claude_orchestration;
+        if (
+          codeMode &&
+          (config.code_mode === false || (orchestration && orchestration !== "code_mode"))
+        )
+          throw new Error("AI.CodeMode requires Nanocode Code Mode orchestration");
+        if (codeMode) config.code_mode = true;
+        const cells =
+          config.code_mode !== false &&
+          (config.provider === "claude" || config.provider === "codex") &&
+          (orchestration === undefined || orchestration === "code_mode");
         const uncertain = new Set<string>();
-        const bridge = recover
+        const lookupReceipt: typeof tools.recover = recover
+          ? async (name, signal, context) => {
+              const event = { type: "recovery" as const, name, callId: context.call_id };
+              try {
+                const lookup = recover(name, signal, context);
+                const result = await (Effect.isEffect(lookup) ? run(lookup, { signal }) : lookup);
+                metric({
+                  ...event,
+                  outcome:
+                    result === undefined || result === Contracts.running ? "unknown" : "confirmed",
+                });
+                return result;
+              } catch (error) {
+                metric({ ...event, outcome: "failed" });
+                throw error;
+              }
+            }
+          : undefined;
+        const receipts =
+          !cells && specs.some((spec) => spec.effect === "external") && lookupReceipt;
+        const bridge = receipts
           ? await recoverCalls(
               calls,
-              async (name, signal, context) => {
-                const event = { type: "recovery" as const, name, callId: context.call_id };
-                try {
-                  const lookup = recover(name, signal, context);
-                  const result = await (Effect.isEffect(lookup) ? run(lookup, { signal }) : lookup);
-                  metric({
-                    ...event,
-                    outcome:
-                      result === undefined || typeof result === "symbol" ? "unknown" : "confirmed",
-                  });
-                  return result;
-                } catch (error) {
-                  metric({ ...event, outcome: "failed" });
-                  throw error;
-                }
-              },
+              receipts,
               tools,
               specs,
               () => entry.active,
               uncertain,
               dispatch,
             )
-          : { tools, dispatch };
+          : { tools: { ...tools, recover: lookupReceipt }, dispatch };
         const runtime = await AgentRuntime.instantiate(storage.module(), host, {
           wake: () => Deferred.doneUnsafe(wake, Effect.void),
         });
         try {
-          await runtime.open(
-            {
-              scope: name,
-              session_id: entry.id,
-              endpoint: "https://api.anthropic.com",
-              provider: "claude",
-              subscription: false,
-              code_mode: false,
-              claude_orchestration: "direct",
-              codex_orchestration: "direct",
-              subagents: false,
-              web_search: false,
-              ...native?.config,
-              tools: specs,
-            },
-            {
-              instructions: options.instructions,
-              ...bridge,
-            },
-          );
+          await runtime.open(config, {
+            instructions: options.instructions,
+            workspace: workspace?.host,
+            ...bridge,
+          });
           const session = {
             runtime,
             inbox,
             entry,
-            reusable: !waitUntil && !recover && !acting && !options.tools.length,
+            receipts: !!receipts,
+            reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
           };
           if (entry.active) {
             metric({ type: "resume" });
             if (
-              recover &&
+              receipts &&
               native &&
               Contracts.wireProvider(native.identity.provider, native.identity.model) === "codex"
             ) {
@@ -397,7 +432,10 @@ function makeEngine(
         for (const waiter of waiters.values()) Deferred.doneUnsafe(waiter, failed);
         waiters.clear();
       };
-      const finish = async ({ runtime, entry }: Session, report: Contracts.TurnReport) => {
+      const finish = async (
+        { runtime, entry, receipts }: Session,
+        report: Contracts.TurnReport,
+      ) => {
         const calls: Metric[] = [];
         const entries = await transcript(
           runtime,
@@ -422,7 +460,7 @@ function makeEngine(
           key,
           JSON.stringify({ ...entry, size, active: undefined }),
           report.request_id,
-          !!recover,
+          receipts,
         );
         for (const call of calls) metric(call);
         timing?.finish(report.status, runtime.memoryBytes);
@@ -502,11 +540,15 @@ function makeEngine(
                       ? "resumed"
                       : "idle",
             });
-            if (++retries > 8)
-              throw new Error("Nanocode could not finish this turn after 8 retries");
-            if (result.waiting)
-              await run(wake.pipe(Deferred.await, Effect.timeoutOption("500 millis")));
-            else if (result.busy || result.retry) await run(Effect.sleep("500 millis"));
+            if (result.retry || result.busy) {
+              if (++retries > 8)
+                throw new Error("Nanocode could not finish this turn after 8 retries");
+              await run(Effect.sleep("500 millis"));
+            } else {
+              retries = 0;
+              if (result.waiting || result.idle)
+                await run(wake.pipe(Deferred.await, Effect.timeoutOption("500 millis")));
+            }
             continue;
           }
           retries = 0;
@@ -734,5 +776,6 @@ function makeEngine(
  *
  * @layer
  * @provides AI.Harness
+ * @provides AI.CodeModeConvention
  */
 export const HarnessLive = harness();
