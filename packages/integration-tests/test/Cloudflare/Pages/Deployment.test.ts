@@ -28,7 +28,7 @@ const LIST_PROJECT_NAME = testName("alchemy-e3-pages-deploy-list");
 // declared in the distilled error union) on the test's own out-of-band
 // verification calls.
 const getDeployment = (accountId: string, projectName: string, deploymentId: string) =>
-  pages.getProjectDeployment({ accountId, projectName, deploymentId }).pipe(
+  pages.getDeployment({ accountId, projectName, deploymentId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -51,7 +51,7 @@ const expectDeploymentGone = (accountId: string, projectName: string, deployment
   );
 
 const expectProjectGone = (accountId: string, projectName: string) =>
-  pages.getProject({ accountId, projectName }).pipe(
+  pages.getPage({ accountId, projectName }).pipe(
     Effect.flatMap(() => Effect.fail({ _tag: "ProjectNotDeleted" } as const)),
     Effect.catchTag("ProjectNotFound", () => Effect.void),
     Effect.retry({
@@ -64,7 +64,7 @@ const expectProjectGone = (accountId: string, projectName: string) =>
 // project starts from a clean slate (deleting the project deletes all of
 // its deployments).
 const purgeProject = (accountId: string, projectName: string) =>
-  pages.deleteProject({ accountId, projectName }).pipe(
+  pages.deletePage({ accountId, projectName }).pipe(
     Effect.catchTag("ProjectNotFound", () => Effect.void),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -147,8 +147,8 @@ test.provider(
   },
 );
 
-// `list()` fans out over `pages.listProjects` → per-project
-// `pages.listProjectDeployments`.
+// `list()` fans out over `pages.listPages` → per-project
+// `pages.listDeployments`.
 test.provider(
   "list enumerates deployments across Pages projects",
   (stack) =>

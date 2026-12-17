@@ -118,7 +118,7 @@ export const KmsKeyWrap = <E = never, R = never>(
       const makeUnder = Effect.fn(function* (subject: string, binding: string) {
         const made = yield* newKey;
         const sealed = yield* encrypt({
-          plaintext: made,
+          plaintext: Redacted.make(made),
           additionalAuthenticatedData: aad(binding),
         }).pipe(Effect.mapError(failed(subject)));
         if (sealed.ciphertext === undefined) return yield* missing(subject);
@@ -130,9 +130,8 @@ export const KmsKeyWrap = <E = never, R = never>(
           additionalAuthenticatedData: aad(binding),
         }).pipe(Effect.mapError(failed(subject)));
         if (opened.plaintext === undefined) return yield* missing(subject);
-        // Cloud KMS decodes the plaintext as a secret (`Redacted`).
-        const plaintext: string | Redacted.Redacted<string> = opened.plaintext;
-        return Redacted.isRedacted(plaintext) ? Redacted.value(plaintext) : plaintext;
+        // Cloud KMS decodes the plaintext as a secret (`Redacted`); the key is used as text.
+        return Redacted.value(opened.plaintext);
       });
       type Calls = {
         readonly make: (subject: string) => Effect.Effect<WrappedKey, VaultError>;

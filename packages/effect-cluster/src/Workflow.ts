@@ -11,6 +11,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
 import type { Self } from "alchemy/Self";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   type Execute,
   type Implemented,
@@ -415,7 +416,7 @@ const routeOf = (
     if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRoute(resourceId(name), service);
     return {
       url: url ?? "",
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : reveal(token),
       service,
     } satisfies GatewayTarget;
   });

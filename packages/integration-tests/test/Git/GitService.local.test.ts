@@ -656,6 +656,55 @@ test(
 );
 
 test(
+  "git: one push of a 20,000-commit linear history",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const { remote } = yield* createRepo(url, "acme", "wire-long-history");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+
+    // Each commit's generation depends on its parent's, so the push walks
+    // the whole chain in one go (vite's 10k-commit history overflowed it).
+    const count = 20_000;
+    const stream: Array<string> = [];
+    for (let i = 1; i <= count; i++) {
+      stream.push(
+        "commit refs/heads/main",
+        `mark :${i}`,
+        `committer Test User <test@example.com> ${1_700_000_000 + i} +0000`,
+        `data ${`c${i}`.length}`,
+        `c${i}`,
+      );
+      if (i === 1) stream.push("M 644 inline file.txt", "data 5", "seed");
+      else stream.push(`from :${i - 1}`);
+      stream.push("");
+    }
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", remote, "a");
+    const a = path.join(tmp, "a");
+    const streamFile = path.join(tmp, "history.fi");
+    yield* fs.writeFileString(streamFile, `${stream.join("\n")}\n`);
+    const imported = yield* ChildProcess.make(
+      "sh",
+      ["-ec", `git fast-import --quiet < "${streamFile}"`],
+      { cwd: a },
+    ).pipe(Effect.flatMap((handle) => handle.exitCode));
+    expect(imported).toBe(0);
+    yield* mustGit(a, "reset", "--hard", "main");
+    yield* mustGit(a, "push", "origin", "main");
+
+    yield* mustGit(tmp, "clone", remote, "b");
+    const b = path.join(tmp, "b");
+    expect((yield* mustGit(b, "rev-parse", "HEAD")).stdout).toBe(yield* revParse(a, "HEAD"));
+    expect((yield* mustGit(b, "rev-list", "--count", "HEAD")).stdout).toBe(String(count));
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+test(
   "git: force-push CAS, branch + annotated tag lifecycle",
   Effect.gen(function* () {
     const { url } = yield* stack;
@@ -764,6 +813,52 @@ test(
       query: { name: "refs/heads/main" },
     });
     expect(mainRef.oid).toBe(head);
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+test(
+  "git: a push that fails in ingest reports the reason as git's unpack status",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const { client: admin, remote } = yield* createRepo(url, "acme", "wire-unpack-failure");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+    const params = { owner: "acme", repo: "wire-unpack-failure" };
+
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", remote, "work");
+    const work = path.join(tmp, "work");
+    yield* fs.writeFileString(path.join(work, "f.txt"), "one\n");
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c1");
+    yield* mustGit(work, "push", "origin", "main");
+    const base = yield* revParse(work, "HEAD");
+
+    // git stores and pushes a commit with no author header; ingest refuses it
+    // after the commands were read, so the failure must reach the client in
+    // the side-band framing git negotiated.
+    const tree = yield* revParse(work, "HEAD^{tree}");
+    const raw = path.join(tmp, "authorless-commit");
+    yield* fs.writeFileString(raw, `tree ${tree}\nparent ${base}\n\nno author\n`);
+    const commit = (yield* mustGit(work, "hash-object", "-t", "commit", "--literally", "-w", raw))
+      .stdout;
+    yield* mustGit(work, "update-ref", "refs/heads/main", commit);
+
+    const failed = yield* mustFailGit(work, "push", "origin", "main");
+    expect(failed.stderr).toContain("remote unpack failed");
+    expect(failed.stderr).toContain("commit has no author header");
+    expect(failed.stderr).toContain("main (unpacker error)");
+    expect(failed.stderr).not.toContain("bad band");
+
+    const mainRef = yield* admin.refs.get({
+      params,
+      query: { name: "refs/heads/main" },
+    });
+    expect(mainRef.oid).toBe(base);
   }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
@@ -1041,23 +1136,30 @@ test(
     yield* mustGit(work, "push", "origin", "main");
     const head = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
 
-    yield* Effect.sleep("4 seconds");
-
     // Hand-built v0 upload-pack request: one `want`, flush, `done` — the
     // shape a fresh clone sends. No capabilities, so the response is
     // `NAK` followed by the raw pack.
     const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
     const body = `${pkt(`want ${head}\n`)}0000${pkt("done\n")}`;
     const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.post(`${url}/acme/bundle-wire.git/git-upload-pack`).pipe(
-        HttpClientRequest.setHeaders({
-          authorization: `Bearer ${repo.token}`,
-          "content-type": "application/x-git-upload-pack-request",
+    // The first bundle is cut a few seconds after the first push; ask until it covers HEAD.
+    const response = yield* client
+      .execute(
+        HttpClientRequest.post(`${url}/acme/bundle-wire.git/git-upload-pack`).pipe(
+          HttpClientRequest.setHeaders({
+            authorization: `Bearer ${repo.token}`,
+            "content-type": "application/x-git-upload-pack-request",
+          }),
+          HttpClientRequest.bodyText(body),
+        ),
+      )
+      .pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("500 millis"),
+          until: (r) => r.headers["x-git-bundle"] !== undefined,
+          times: 40,
         }),
-        HttpClientRequest.bodyText(body),
-      ),
-    );
+      );
     expect(response.status).toBe(200);
     // The header is only set on the bundle path (DESIGN.md §12.2).
     expect(response.headers["x-git-bundle"]).toBeDefined();
@@ -1212,6 +1314,157 @@ test(
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
     timeout: 180_000,
+  },
+);
+
+test(
+  "clone bundles: a small push keeps the bundle; clones get bundle + increment",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const repo = yield* createRepo(url, "acme", "bundle-policy");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", repo.remote, "work");
+    const work = path.join(tmp, "work");
+    yield* fs.writeFileString(path.join(work, "f.txt"), "hello\n");
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c1");
+    yield* mustGit(work, "push", "origin", "main");
+    const first = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+
+    const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+    const client = yield* HttpClient.HttpClient;
+    const want = (oid: string) =>
+      client
+        .execute(
+          HttpClientRequest.post(`${url}/acme/bundle-policy.git/git-upload-pack`).pipe(
+            HttpClientRequest.setHeaders({
+              authorization: `Bearer ${repo.token}`,
+              "content-type": "application/x-git-upload-pack-request",
+            }),
+            HttpClientRequest.bodyText(`${pkt(`want ${oid}\n`)}0000${pkt("done\n")}`),
+          ),
+        )
+        .pipe(
+          Effect.flatMap((response) =>
+            Effect.as(response.arrayBuffer, {
+              status: response.status,
+              bundle: response.headers["x-git-bundle"],
+              servedBy: response.headers["x-git-served-by"],
+            }),
+          ),
+        );
+
+    // The repository's first bundle is cut a few seconds after its first push.
+    const cut = yield* want(first).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("500 millis"),
+        until: (r) => r.bundle !== undefined,
+        times: 40,
+      }),
+    );
+    expect(cut.bundle).toBeDefined();
+
+    // One small commit is far below the re-cut threshold (DESIGN §22.17):
+    // the bundle is not cut again after the push settles, so it still names
+    // the first commit. (Before the policy every push re-cut it two seconds
+    // later, and the bundle stopped covering the first commit.)
+    yield* fs.writeFileString(path.join(work, "g.txt"), "world\n");
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c2");
+    yield* mustGit(work, "push", "origin", "main");
+    const second = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+    yield* Effect.sleep("8 seconds");
+
+    const after = yield* want(first);
+    expect(after.status).toBe(200);
+    expect(after.bundle).toBe(cut.bundle);
+
+    // A clone of the new tip is the bundle plus the objects it lacks
+    // (DESIGN §22.18), not a pack the Durable Object builds from scratch.
+    const spliced = yield* want(second);
+    expect(spliced.status).toBe(200);
+    expect(spliced.servedBy).toBe("do-bundle:splice");
+
+    // The spliced pack is valid: no object twice, nothing missing.
+    yield* mustGit(tmp, "-c", "transfer.fsckObjects=true", "clone", repo.remote, "clone");
+    const clone = path.join(tmp, "clone");
+    yield* mustGit(clone, "fsck", "--strict");
+    expect((yield* mustGit(clone, "rev-parse", "HEAD")).stdout).toBe(second);
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+test(
+  "fetch: an incremental fetch sends only what changed, not the whole tree",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const repo = yield* createRepo(url, "acme", "pruned-fetch");
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* tempDir;
+
+    yield* mustGit(tmp, "-c", "init.defaultBranch=main", "clone", repo.remote, "work");
+    const work = path.join(tmp, "work");
+    yield* fs.makeDirectory(path.join(work, "dir"));
+    for (let i = 0; i < 20; i++) {
+      yield* fs.writeFileString(path.join(work, `root-${i}.txt`), `root ${i}\n`);
+      yield* fs.writeFileString(path.join(work, "dir", `file-${i}.txt`), `dir ${i}\n`);
+    }
+    yield* mustGit(work, "add", "-A");
+    yield* mustGit(work, "commit", "-m", "c1");
+    yield* mustGit(work, "push", "origin", "main");
+    const first = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+
+    // A one-line change in a subdirectory.
+    yield* fs.writeFileString(path.join(work, "dir", "file-3.txt"), "changed\n");
+    yield* mustGit(work, "commit", "-am", "c2");
+    yield* mustGit(work, "push", "origin", "main");
+    const second = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+
+    // A client that has the first commit fetches the second.
+    const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.execute(
+      HttpClientRequest.post(`${url}/acme/pruned-fetch.git/git-upload-pack`).pipe(
+        HttpClientRequest.setHeaders({
+          authorization: `Bearer ${repo.token}`,
+          "content-type": "application/x-git-upload-pack-request",
+        }),
+        HttpClientRequest.bodyText(
+          `${pkt(`want ${second}\n`)}0000${pkt(`have ${first}\n`)}${pkt("done\n")}`,
+        ),
+      ),
+    );
+    expect(response.status).toBe(200);
+    const body = new Uint8Array(yield* response.arrayBuffer);
+    const at = Buffer.from(body).indexOf("PACK");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const count = new DataView(body.buffer, body.byteOffset + at + 8, 4).getUint32(0);
+    // The commit, the root tree, `dir`'s tree and the changed blob. The
+    // 39 unchanged files the client already has are not sent again.
+    expect(count).toBe(4);
+
+    // A real fetch of the same change lands complete.
+    yield* mustGit(tmp, "clone", "--branch", "main", repo.remote, "reader");
+    const reader = path.join(tmp, "reader");
+    yield* mustGit(reader, "reset", "--hard", first);
+    yield* fs.writeFileString(path.join(work, "root-0.txt"), "changed too\n");
+    yield* mustGit(work, "commit", "-am", "c3");
+    yield* mustGit(work, "push", "origin", "main");
+    const third = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
+    yield* mustGit(reader, "-c", "transfer.fsckObjects=true", "fetch", "origin");
+    yield* mustGit(reader, "fsck", "--strict");
+    expect((yield* mustGit(reader, "rev-parse", "origin/main")).stdout).toBe(third);
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
   },
 );
 

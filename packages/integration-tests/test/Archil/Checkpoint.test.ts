@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as archil from "@distilled.cloud/archil";
 import * as Objects from "@distilled.cloud/archil/Objects";
 import * as Effect from "effect/Effect";
+import { getObjectText } from "./objects.ts";
 
 const { test } = Test.make({ providers: Archil.providers() });
 
@@ -34,13 +35,12 @@ test.provider(
       // The branch holds what the checkpoint captured; a later write on the
       // root doesn't reach it.
       yield* archil.execDisk({ id: seed.diskId, command: "echo changed > /mnt/archil/marker.txt" });
-      const root = yield* Objects.getObjectText({ disk: seed.diskId }, "marker.txt").pipe(
-        Effect.provide(Objects.ObjectCredentialsFromApiKey),
+      const root = yield* getObjectText(seed.diskId, "marker.txt").pipe(
+        Effect.provide(Objects.layerS3()),
       );
-      const forked = yield* Objects.getObjectText(
-        { disk: seed.diskId, branch: branch.name },
-        "marker.txt",
-      ).pipe(Effect.provide(Objects.ObjectCredentialsFromApiKey));
+      const forked = yield* getObjectText(`${seed.diskId}.${branch.name}`, "marker.txt").pipe(
+        Effect.provide(Objects.layerS3()),
+      );
       expect(root.trim()).toBe("changed");
       expect(forked.trim()).toBe("seeded");
 

@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -227,7 +228,7 @@ describe.concurrent("Certificate", () => {
               hostname: CUSTOM_HOSTNAME,
               kind: "custom",
               fullchain: CERT_1A,
-              privateKey: KEY_1A,
+              privateKey: Redacted.make(KEY_1A),
             });
             return { app, cert };
           }),
@@ -260,7 +261,7 @@ describe.concurrent("Certificate", () => {
               hostname: CUSTOM_HOSTNAME,
               kind: "custom",
               fullchain: CERT_1B,
-              privateKey: KEY_1B,
+              privateKey: Redacted.make(KEY_1B),
             });
             return { app, cert };
           }),
@@ -311,7 +312,7 @@ describe.concurrent("Certificate", () => {
               hostname: CUSTOM_HOSTNAME,
               kind: "custom",
               fullchain: CERT_1A,
-              privateKey: KEY_1A,
+              privateKey: Redacted.make(KEY_1A),
             });
             return { app, cert };
           }),
@@ -327,7 +328,7 @@ describe.concurrent("Certificate", () => {
               hostname: REPLACE_HOSTNAME,
               kind: "custom",
               fullchain: CERT_2,
-              privateKey: KEY_2,
+              privateKey: Redacted.make(KEY_2),
             });
             return { app, cert };
           }),
@@ -380,7 +381,7 @@ describe.concurrent("Certificate", () => {
               hostname: CUSTOM_HOSTNAME,
               kind: "custom",
               fullchain: CERT_1A,
-              privateKey: KEY_1A,
+              privateKey: Redacted.make(KEY_1A),
             });
             return { app, cert };
           }),

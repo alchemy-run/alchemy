@@ -1,6 +1,6 @@
 import * as automation from "@distilled.cloud/azure/automation";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -15,14 +15,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import {
-  accountOwnedByStage,
-  childNuke,
-  createChildName,
-  reveal,
-  sameName,
-  sameText,
-} from "./Common.ts";
+import { accountOwnedByStage, childNuke, createChildName, sameName, sameText } from "./Common.ts";
 
 export type SourceControlType = "GitHub" | "VsoGit" | "VsoTfvc";
 
@@ -173,14 +166,20 @@ const toAttrs = (
 });
 
 const toToken = (token: SourceControlSecurityToken) => ({
-  accessToken: reveal(token.accessToken) as string,
-  refreshToken:
-    token.refreshToken === undefined ? undefined : (reveal(token.refreshToken) as string),
+  accessToken: token.accessToken,
+  refreshToken: token.refreshToken,
+  tokenType: token.tokenType ?? "PersonalAccessToken",
+});
+
+const toRequestToken = (token: SourceControlSecurityToken) => ({
+  accessToken: token.accessToken,
+  refreshToken: token.refreshToken,
   tokenType: token.tokenType ?? "PersonalAccessToken",
 });
 
 const sameToken = (a: SourceControlSecurityToken | undefined, b: SourceControlSecurityToken) =>
-  a !== undefined && JSON.stringify(toToken(a)) === JSON.stringify(toToken(b));
+  // deepEqual compares the tokens by value.
+  a !== undefined && deepEqual(toToken(a), toToken(b));
 
 export const SourceControlProvider = () =>
   Provider.succeed(SourceControl, {
@@ -258,7 +257,7 @@ export const SourceControlProvider = () =>
           properties: {
             repoUrl: news.repoUrl,
             sourceType: news.sourceType,
-            securityToken: toToken(news.securityToken),
+            securityToken: toRequestToken(news.securityToken),
             ...desired,
           },
         });
@@ -284,7 +283,7 @@ export const SourceControlProvider = () =>
             properties: {
               ...desired,
               description: desired.description ?? "",
-              securityToken: tokenChanged ? toToken(news.securityToken) : undefined,
+              securityToken: tokenChanged ? toRequestToken(news.securityToken) : undefined,
             },
           });
         }

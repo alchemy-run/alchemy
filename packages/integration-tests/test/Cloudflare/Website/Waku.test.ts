@@ -189,7 +189,7 @@ describe.concurrent(
           // Out-of-band via the cloud API: the worker's write landed in the
           // REAL namespace the stack provisioned.
           const rawValue = yield* kv
-            .getNamespaceValue({
+            .getKey({
               accountId,
               namespaceId: siteKv.namespaceId,
               keyName: "waku-live-key",

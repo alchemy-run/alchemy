@@ -9,6 +9,7 @@ import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import { toWireDays, toWireSeconds } from "alchemy/Util/Duration";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -74,7 +75,7 @@ export interface AgentProps {
    * interact with users. Must be at least 40 characters for the agent to be
    * preparable.
    */
-  instruction: string;
+  instruction: Redacted.Redacted<string>;
   /**
    * A description of the agent.
    */
@@ -180,8 +181,7 @@ export interface AgentLookup {
  *
  * const agent = yield* Bedrock.Agent("assistant", {
  *   foundationModel: "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
- *   instruction:
- *     "You are a helpful assistant that answers questions concisely.",
+ *   instruction: Redacted.make("You are a helpful assistant that answers questions concisely."),
  * });
  * ```
  *
@@ -189,7 +189,7 @@ export interface AgentLookup {
  * ```typescript
  * const agent = yield* Bedrock.Agent("assistant", {
  *   foundationModel: "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
- *   instruction: "You are a careful, policy-compliant support agent.",
+ *   instruction: Redacted.make("You are a careful, policy-compliant support agent."),
  *   idleSessionTTL: "30 minutes",
  *   guardrailConfiguration: {
  *     guardrailIdentifier: guardrail.guardrailId,
@@ -204,7 +204,7 @@ export interface AgentLookup {
  * // through the GetAgentMemory binding.
  * const agent = yield* Bedrock.Agent("assistant", {
  *   foundationModel: "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
- *   instruction: "You are a helpful assistant that remembers past sessions.",
+ *   instruction: Redacted.make("You are a helpful assistant that remembers past sessions."),
  *   memoryConfiguration: {
  *     enabledMemoryTypes: ["SESSION_SUMMARY"],
  *     storage: "30 days",

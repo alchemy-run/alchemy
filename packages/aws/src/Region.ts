@@ -1,5 +1,6 @@
 import { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as Region from "@distilled.cloud/aws/Region";
+import { optionalEnv } from "alchemy/Util/Env";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,7 +19,10 @@ declare module "@distilled.cloud/aws/Region" {
 export const of = (region: string) => Layer.succeed(Region.Region, Effect.succeed(region));
 
 export const fromEnvOrElse = (region: string) =>
-  Layer.succeed(Region.Region, Effect.succeed(process.env.AWS_REGION ?? region));
+  Layer.succeed(
+    Region.Region,
+    Effect.map(optionalEnv("AWS_REGION"), (configured) => configured ?? region),
+  );
 
 // Deferred with `Effect.suspend` so it does not dereference `AWSEnvironment`
 // during module evaluation. `Region.ts` and `Environment.ts` are part of an

@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectProbe } from "../bindingHost.ts";
 import SecretManagerBindingsHost, {
   MOUNT_PATH,
@@ -186,7 +187,7 @@ describe(
         (_stack) =>
           Effect.gen(function* () {
             yield* secretmanager.addVersionProjectsSecrets({
-              payload: { data: btoa(SEEDED) },
+              payload: { data: Redacted.make(btoa(SEEDED)) },
               parent: secrets.readOnly,
             });
             const out = yield* expectProbe<{

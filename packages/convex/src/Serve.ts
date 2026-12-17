@@ -8,7 +8,7 @@ import type { ProviderCollectionLike } from "alchemy/Provider";
 import {
   type BaseRuntimeContext,
   RuntimeContext,
-  unpackEnvValue,
+  readEnvValue,
   unwrapRedactedMarker,
 } from "alchemy/RuntimeContext";
 import type { Stack } from "alchemy/Stack";
@@ -33,6 +33,7 @@ import {
 import { ConvexError, type Value } from "convex/values";
 import * as Cause from "effect/Cause";
 import type { ConfigError } from "effect/Config";
+import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -70,21 +71,35 @@ const isolateScope = Scope.makeUnsafe();
 const deterministic = new EffectScheduler.MixedScheduler("sync");
 
 /**
- * `Config` over the deployment's environment variables. Effect's default
- * provider reads `import.meta`, which Convex's runtime lacks, and lists
- * `process.env`, which Convex only answers by name. So each name is read
- * on its own: `Config.String("API_URL")` reads `process.env.API_URL`, with
- * a value `Convex.Functions` bound from a constructor's `Config` unwrapped.
+ * The deployment's environment variables, raw. Effect's default provider
+ * reads `import.meta`, which Convex's runtime lacks, and lists
+ * `process.env`, which Convex only answers by name. So each name is read on
+ * its own.
  */
-const deploymentVariables = ConfigProvider.make((path) => {
+const deploymentEnvironment = ConfigProvider.make((path) => {
+  // oxlint-disable-next-line node/no-process-env -- the ConfigProvider over Convex's environment, which can only be read by name
   const value = process.env[path.map(String).join("_")];
-  // A secret Alchemy set is marker-packed; Config reads the plain value.
   return Effect.succeed(
-    value === undefined || value === ""
-      ? undefined
-      : ConfigProvider.makeValue(unwrapRedactedMarker(value)),
+    value === undefined || value === "" ? undefined : ConfigProvider.makeValue(value),
   );
 });
+
+/**
+ * `Config` over the deployment's environment variables:
+ * `Config.String("API_URL")` reads `API_URL`, with a value
+ * `Convex.Functions` bound from a constructor's `Config` unwrapped.
+ */
+const deploymentVariables = ConfigProvider.make((path) =>
+  deploymentEnvironment
+    .load(path)
+    .pipe(
+      Effect.map((node) =>
+        node?.value === undefined
+          ? node
+          : ConfigProvider.makeValue(unwrapRedactedMarker(node.value)),
+      ),
+    ),
+);
 
 /**
  * What Alchemy bindings read at runtime: the variables `Convex.Functions`
@@ -94,9 +109,7 @@ const runtimeContext: BaseRuntimeContext = {
   Type: "Convex.Functions",
   id: "Convex.Functions",
   env: {},
-  get: <T>(key: string) =>
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the raw value: Config would unwrap what unpackEnvValue decodes
-    Effect.sync(() => unpackEnvValue<T>(process.env[key])),
+  get: <T>(key: string) => readEnvValue<T>(key, deploymentEnvironment),
   // `yield* output` sets, then gets. The value was set at deploy, so setting
   // here only names the key.
   set: (key) => Effect.succeed(key),
@@ -112,17 +125,20 @@ export type DeclarationServices = ProviderCollectionLike | Stack | Stage;
  * The services a constructor resolves resources and bindings with: the
  * runtime context, and the stack `Convex.Functions` deployed it from.
  */
-const runtimeServices = (): Layer.Layer<RuntimeContext | Stack | Stage> => {
-  // Unset when the app was pushed without `functions`: nothing declares a
-  // resource then, so the stack is never read.
-  const name = process.env.ALCHEMY_STACK_NAME ?? "";
-  const stage = process.env.ALCHEMY_STAGE ?? "";
-  return Layer.mergeAll(
-    Layer.succeed(RuntimeContext, runtimeContext),
-    Layer.succeed(StackContext, { name, stage, bindings: {}, resources: {}, actions: {} }),
-    Layer.succeed(Stage, stage),
+const runtimeServices = (): Layer.Layer<RuntimeContext | Stack | Stage, ConfigError> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      // Unset when the app was pushed without `functions`: nothing declares a
+      // resource then, so the stack is never read.
+      const name = yield* Config.String("ALCHEMY_STACK_NAME").pipe(Config.withDefault(""));
+      const stage = yield* Config.String("ALCHEMY_STAGE").pipe(Config.withDefault(""));
+      return Layer.mergeAll(
+        Layer.succeed(RuntimeContext, runtimeContext),
+        Layer.succeed(StackContext, { name, stage, bindings: {}, resources: {}, actions: {} }),
+        Layer.succeed(Stage, stage),
+      );
+    }),
   );
-};
 
 /**
  * The services a function of `kind` runs with. The handler's type only lets

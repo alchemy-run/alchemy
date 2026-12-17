@@ -58,7 +58,7 @@ test.provider(
       const detect = Drift.detect(target).pipe(Effect.provide(stack.state));
       expect((yield* detect).resources.DomainBucket?.action).toBe("unchanged");
       const scope = { accountId, bucketName: bucket.bucketName, domain: domain! };
-      yield* r2.updateBucketDomainCustom({ ...scope, enabled: false });
+      yield* r2.editBucketDomainCustom({ ...scope, enabled: false });
       expect((yield* detect).resources.DomainBucket).toMatchObject({
         action: "drifted",
         attr: { domains: [{ domain, enabled: false }] },

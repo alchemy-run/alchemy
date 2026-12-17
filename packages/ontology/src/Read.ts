@@ -19,6 +19,7 @@ import {
   domainOf,
   type IndividualOf,
   isDataProperty,
+  keyOf,
   type PropertyExpression,
   rangeOf,
   termOf,
@@ -108,12 +109,19 @@ export const has: {
     const store = yield* ontology.Store;
     const expression = toClass(self);
     const allowed = yield* readableOf(ontology, expression);
-    // One read says yes. A no is then told apart from what may not be read.
-    if (yield* store.has(and(expression, allowed), individual)) return true;
-    yield* readableAs(ontology, expression, allowed, individual);
-    return false;
+    // One read answers both: whether it is of the class, and whether it may be read at all.
+    const [is, readable] = yield* store.hasEach([and(expression, allowed), allowed], individual);
+    if (is !== true && readable !== true) return yield* notReadable(ontology, expression);
+    return is === true;
   }),
 );
+
+const notReadable = <R>(ontology: Ontology<string, R>, expression: ClassExpression) =>
+  NotReadable.make({
+    kind: kindsOf(ontology, expression)
+      .map((kind) => kind.name)
+      .join(" or "),
+  });
 
 /** Fails with `NotReadable` unless the individual is among what the caller may read. */
 const readableAs = Effect.fn(function* <R>(
@@ -123,13 +131,7 @@ const readableAs = Effect.fn(function* <R>(
   individual: unknown,
 ) {
   const store = yield* ontology.Store;
-  if (!(yield* store.has(allowed, individual))) {
-    return yield* NotReadable.make({
-      kind: kindsOf(ontology, expression)
-        .map((kind) => kind.name)
-        .join(" or "),
-    });
-  }
+  if (!(yield* store.has(allowed, individual))) return yield* notReadable(ontology, expression);
 });
 
 /**
@@ -181,6 +183,81 @@ export const values: {
     if (listed !== undefined) return listed;
     const found = yield* store.values(self, subject);
     return yield* Effect.filter(found, (value) => store.has(allowed, value));
+  }),
+);
+
+/**
+ * Many subjects' values of a property, in a few reads however many
+ * subjects there are: a pair for each value a subject has. A subject the
+ * caller may not read has no pair, and nor does a value that is an
+ * individual they may not read: unlike `values`, nothing fails.
+ *
+ * **Example:** The balance of every account on a page
+ * ```typescript
+ * const balances = new Map(yield* Ontology.pairs(Balance, accountIds, BankOntology));
+ * ```
+ */
+export const pairs: {
+  <D, Name extends string, R>(
+    subjects: ReadonlyArray<D>,
+    ontology: Ontology<Name, R>,
+  ): <Rng>(
+    self: PropertyExpression<D, Rng>,
+  ) => Effect.Effect<
+    ReadonlyArray<readonly [subject: D, value: Rng]>,
+    NotReadable | StoreError,
+    StoreKey<Name> | R
+  >;
+  <D, Rng, Name extends string, R>(
+    self: PropertyExpression<D, Rng>,
+    subjects: ReadonlyArray<NoInfer<D>>,
+    ontology: Ontology<Name, R>,
+  ): Effect.Effect<
+    ReadonlyArray<readonly [subject: D, value: Rng]>,
+    NotReadable | StoreError,
+    StoreKey<Name> | R
+  >;
+} = dual(
+  3,
+  Effect.fn(function* <R>(
+    given: PropertyExpression,
+    subjects: ReadonlyArray<unknown>,
+    ontology: Ontology<string, R>,
+  ) {
+    const self = termOf(given);
+    const store = yield* ontology.Store;
+    const mayReadSubject = yield* readableOf(ontology, domainOf(self));
+    const mayReadValue = isDataProperty(self)
+      ? undefined
+      : yield* readableOf(ontology, rangeOf(self));
+    const found = yield* store.pairs(self, subjects);
+    if (found.length === 0) return found;
+    /** Which of some individuals the caller may read, by key: one read for all of them. */
+    const readable = Effect.fn(function* (
+      individuals: ReadonlyArray<unknown>,
+      allowed: ClassExpression,
+    ) {
+      const distinct = [...new Map(individuals.map((one) => [keyOf(one), one])).values()];
+      const listed = yield* store
+        .members(and(oneOf(...distinct), allowed))
+        .pipe(
+          Effect.catchTag("NotListable", () =>
+            Effect.filter(distinct, (one) => store.has(allowed, one)),
+          ),
+        );
+      return new Set(listed.map(keyOf));
+    });
+    const ofSubjects = yield* readable(
+      found.map(([subject]) => subject),
+      mayReadSubject,
+    );
+    const mine = found.filter(([subject]) => ofSubjects.has(keyOf(subject)));
+    if (mayReadValue === undefined || mine.length === 0) return mine;
+    const ofValues = yield* readable(
+      mine.map(([, value]) => value),
+      mayReadValue,
+    );
+    return mine.filter(([, value]) => ofValues.has(keyOf(value)));
   }),
 );
 

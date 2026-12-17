@@ -171,7 +171,7 @@ export const LeakedCredentialCheckProvider = () =>
       if (observedEnabled === desired) {
         return { zoneId, enabled: observedEnabled, initialEnabled };
       }
-      const set = yield* lcc.createLeakedCredentialCheck({
+      const set = yield* lcc.updateLeakedCredentialCheck({
         zoneId,
         enabled: desired,
       });
@@ -185,7 +185,7 @@ export const LeakedCredentialCheckProvider = () =>
       // run). The singleton always exists, so nothing here can 404.
       const observed = yield* lcc.getLeakedCredentialCheck({ zoneId });
       if ((observed.enabled ?? false) === initialEnabled) return;
-      yield* lcc.createLeakedCredentialCheck({
+      yield* lcc.updateLeakedCredentialCheck({
         zoneId,
         enabled: initialEnabled,
       });
