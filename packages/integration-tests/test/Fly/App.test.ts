@@ -125,6 +125,48 @@ describe.concurrent("App", () => {
   );
 
   test.provider(
+    "keep an explicit name longer than 30 characters",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        // An App name is a DNS label, so Fly accepts up to 63 characters.
+        const name =
+          `fly-long-name-${stack.stage.toLowerCase().replace(/[^a-z0-9-]+/g, "-")}-explicit-app`
+            .slice(0, 63)
+            .replace(/-+$/, "");
+        expect(name.length).toBeGreaterThan(30);
+
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.App("LongNameSite", { name });
+          }),
+        );
+
+        expect(created.appName).toEqual(name);
+        expect(created.url).toEqual(`https://${name}.fly.dev`);
+        const fetched = yield* machines.getApp({ app_name: name });
+        expect(fetched.name).toEqual(name);
+
+        const redeployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.App("LongNameSite", { name });
+          }),
+        );
+        expect(redeployed.appId).toEqual(created.appId);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(name);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
     "list enumerates the deployed app",
     (stack) =>
       Effect.gen(function* () {
