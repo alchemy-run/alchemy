@@ -1,4 +1,4 @@
-import * as connectivity from "@distilled.cloud/cloudflare/connectivity";
+import * as workersVpc from "@distilled.cloud/cloudflare/unstable/workers_vpc";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -173,7 +173,7 @@ const createServiceName = (id: string, name: string | undefined) =>
 
 const findServiceByName = Effect.fn(function* (name: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  return yield* connectivity.listDirectoryServices.items({ accountId }).pipe(
+  return yield* workersVpc.listServices.items({ accountId }).pipe(
     Stream.filter((s) => s.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -185,7 +185,7 @@ export const VpcServiceProvider = () =>
     stables: ["serviceId", "accountId"],
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* connectivity.listDirectoryServices.pages({ accountId }).pipe(
+      return yield* workersVpc.listServices.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -225,10 +225,10 @@ export const VpcServiceProvider = () =>
       // Observe — re-fetch the cached service; fall back to a name
       // scan so we recover from out-of-band deletes or partial state
       // persistence failures.
-      let observed: connectivity.GetDirectoryServiceResponse | undefined;
+      let observed: workersVpc.GetServiceResponse | undefined;
       if (output?.serviceId) {
-        observed = yield* connectivity
-          .getDirectoryService({
+        observed = yield* workersVpc
+          .getService({
             accountId: acct,
             serviceId: output.serviceId,
           })
@@ -236,7 +236,7 @@ export const VpcServiceProvider = () =>
       }
       if (!observed) {
         const match = yield* findServiceByName(name);
-        observed = match as connectivity.GetDirectoryServiceResponse | undefined;
+        observed = match as workersVpc.GetServiceResponse | undefined;
       }
 
       // Ensure — create if missing. Cloudflare rejects a duplicate
@@ -244,8 +244,8 @@ export const VpcServiceProvider = () =>
       // service (when the caller opted in) and re-applying the
       // desired configuration.
       if (!observed || !observed.serviceId) {
-        const result = yield* connectivity
-          .createDirectoryService({
+        const result = yield* workersVpc
+          .createService({
             accountId: acct,
             name,
             type: news.serviceType ?? "http",
@@ -261,7 +261,7 @@ export const VpcServiceProvider = () =>
                 if (!existing || !existing.serviceId) {
                   return yield* Effect.fail(err as never);
                 }
-                return yield* connectivity.updateDirectoryService({
+                return yield* workersVpc.updateService({
                   accountId: acct,
                   serviceId: existing.serviceId,
                   name,
@@ -279,7 +279,7 @@ export const VpcServiceProvider = () =>
       // Sync — the Cloudflare update API replaces all mutable fields
       // (name, ports, host) atomically, so always issue it so
       // adoption and routine updates converge.
-      const result = yield* connectivity.updateDirectoryService({
+      const result = yield* workersVpc.updateService({
         accountId: acct,
         serviceId: observed.serviceId,
         name,
@@ -291,8 +291,8 @@ export const VpcServiceProvider = () =>
       return formatVpcService(result, acct);
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* connectivity
-        .deleteDirectoryService({
+      yield* workersVpc
+        .deleteService({
           accountId: output.accountId,
           serviceId: output.serviceId,
         })
@@ -301,8 +301,8 @@ export const VpcServiceProvider = () =>
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if (output?.serviceId) {
-        return yield* connectivity
-          .getDirectoryService({
+        return yield* workersVpc
+          .getService({
             accountId: output.accountId,
             serviceId: output.serviceId,
           })
@@ -322,12 +322,10 @@ export const VpcServiceProvider = () =>
         const existing = yield* findServiceByName(props.name);
         return existing ? formatVpcService(existing, accountId) : undefined;
       }
-      return yield* connectivity
-        .getDirectoryService({ accountId, serviceId: props.serviceId })
-        .pipe(
-          Effect.map((service) => formatVpcService(service, accountId)),
-          Effect.catchTag("VpcServiceNotFound", () => Effect.undefined),
-        );
+      return yield* workersVpc.getService({ accountId, serviceId: props.serviceId }).pipe(
+        Effect.map((service) => formatVpcService(service, accountId)),
+        Effect.catchTag("VpcServiceNotFound", () => Effect.undefined),
+      );
     }),
   });
 
@@ -342,7 +340,7 @@ export const formatVpcService = (
     updatedAt?: string | null;
     httpPort?: number | null;
     httpsPort?: number | null;
-    host: connectivity.GetDirectoryServiceResponse["host"];
+    host: workersVpc.ServiceHost;
   },
   accountId: string,
 ): Attributes => {

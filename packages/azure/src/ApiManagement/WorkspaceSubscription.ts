@@ -1,12 +1,13 @@
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, sameName } from "./Common.ts";
-import { entityLifecycle, reveal } from "./Entity.ts";
+import { entityLifecycle } from "./Entity.ts";
 import type { Subscription, SubscriptionProps } from "./Subscription.ts";
 
 export interface WorkspaceSubscriptionProps extends SubscriptionProps {
@@ -147,8 +148,10 @@ export const WorkspaceSubscriptionProvider = () =>
             displayName: news.displayName ?? key.subscriptionName,
             state: news.state ?? "active",
             allowTracing: news.allowTracing,
-            primaryKey: reveal(news.primaryKey),
-            secondaryKey: reveal(news.secondaryKey),
+            // The API takes the keys as plain strings.
+            primaryKey: news.primaryKey === undefined ? undefined : Redacted.value(news.primaryKey),
+            secondaryKey:
+              news.secondaryKey === undefined ? undefined : Redacted.value(news.secondaryKey),
           },
         }),
       remove: (subscriptionId, key) =>
@@ -167,8 +170,8 @@ export const WorkspaceSubscriptionProvider = () =>
             (props.allowTracing ?? false) === news.allowTracing) &&
           ((news.primaryKey === undefined && news.secondaryKey === undefined) ||
             (olds !== undefined &&
-              reveal(olds.primaryKey) === reveal(news.primaryKey) &&
-              reveal(olds.secondaryKey) === reveal(news.secondaryKey)))
+              sameValue(olds.primaryKey, news.primaryKey) &&
+              sameValue(olds.secondaryKey, news.secondaryKey)))
         );
       },
       toAttrs: (_subscriptionId, key, observed) => ({

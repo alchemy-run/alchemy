@@ -3,6 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as r2 from "@distilled.cloud/cloudflare/r2";
+import * as r2Unstable from "@distilled.cloud/cloudflare/unstable/r2";
 import * as Drift from "alchemy/Drift";
 import * as Nuke from "alchemy/Nuke";
 import { findProviderByType } from "alchemy/Provider";
@@ -799,7 +800,7 @@ test.provider(
       expect(bucket.locks).toBeUndefined();
 
       // Another tool locks the bucket.
-      yield* r2.putBucketLock({
+      yield* r2.replaceBucketLock({
         accountId,
         bucketName: bucket.bucketName,
         rules: [
@@ -934,7 +935,7 @@ test.provider(
       );
 
       // Drift: overwrite the CORS configuration out-of-band.
-      yield* r2.putBucketCors({ accountId, bucketName, rules: [foreignRule] });
+      yield* r2.replaceBucketCors({ accountId, bucketName, rules: [foreignRule] });
 
       // Re-deploy with a changed rule. Reconcile diffs desired against
       // *observed* cloud state (not olds), so the foreign rule is replaced
@@ -956,7 +957,7 @@ test.provider(
 
       // Adoption: re-drift the CORS config, then wipe local state so the next
       // deploy adopts via `read` (output defined, olds undefined).
-      yield* r2.putBucketCors({ accountId, bucketName, rules: [foreignRule] });
+      yield* r2.replaceBucketCors({ accountId, bucketName, rules: [foreignRule] });
       yield* Effect.gen(function* () {
         const state = yield* yield* State;
         yield* state.delete({ stack: stack.name, stage: stack.stage, fqn: "DriftCorsBucket" });
@@ -1001,7 +1002,7 @@ test.provider(
       const before = yield* r2.getBucket(scope);
       expect((yield* detect).resources.ConfigBucket?.action).toBe("unchanged");
 
-      yield* r2.putBucketLifecycle({
+      yield* r2.replaceBucketLifecycle({
         ...scope,
         rules: [
           {
@@ -1012,11 +1013,11 @@ test.provider(
           },
         ],
       });
-      yield* r2.putBucketCors({
+      yield* r2.replaceBucketCors({
         ...scope,
         rules: [{ id: "browser", allowed: { methods: ["GET"], origins: ["https://example.com"] } }],
       });
-      yield* r2.putBucketLock({
+      yield* r2.replaceBucketLock({
         ...scope,
         rules: [
           {
@@ -1027,8 +1028,8 @@ test.provider(
           },
         ],
       });
-      yield* r2.putBucketLocalUploads({ ...scope, enabled: true });
-      const managed = yield* r2.putBucketDomainManaged({ ...scope, enabled: true });
+      yield* r2Unstable.replaceBucketLocalUpload({ ...scope, enabled: true });
+      const managed = yield* r2.replaceBucketDomainManaged({ ...scope, enabled: true });
 
       expect((yield* detect).resources.ConfigBucket).toMatchObject({
         action: "drifted",
@@ -1040,14 +1041,14 @@ test.provider(
           publicDomain: managed.domain,
         },
       });
-      expect((yield* r2.listBucketDomainManageds(scope)).enabled).toBe(true);
+      expect((yield* r2.getBucketDomainManaged(scope)).enabled).toBe(true);
       const repaired = yield* Drift.repair(target).pipe(Effect.provide(stack.state));
       expect(repaired.resources.ConfigBucket?.action).toBe("repaired");
       expect((yield* r2.getBucket(scope)).creationDate).toEqual(before.creationDate);
       expect((yield* r2.getBucketLifecycle(scope)).rules ?? []).toEqual([]);
       expect((yield* r2.getBucketLock(scope)).rules ?? []).toEqual([]);
-      expect((yield* r2.getBucketLocalUploads(scope)).enabled).toBe(false);
-      expect((yield* r2.listBucketDomainManageds(scope)).enabled).toBe(false);
+      expect((yield* r2Unstable.getBucketLocalUpload(scope)).enabled).toBe(false);
+      expect((yield* r2.getBucketDomainManaged(scope)).enabled).toBe(false);
       const cors = yield* r2
         .getBucketCors(scope)
         .pipe(Effect.catchTag("NoCorsConfiguration", () => Effect.succeed({ rules: [] })));
@@ -1079,7 +1080,7 @@ test.provider(
         }),
       );
 
-      yield* r2.patchBucket({ accountId, bucketName, storageClass: "InfrequentAccess" });
+      yield* r2.editBucket({ accountId, bucketName, storageClass: "InfrequentAccess" });
 
       const detected = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
         Effect.provide(stack.state),
@@ -1239,7 +1240,7 @@ test.provider(
       );
       expect(enabled.bucketName).toEqual(initial.bucketName);
       expect(enabled.localUploads).toEqual(true);
-      const observedEnabled = yield* r2.getBucketLocalUploads({
+      const observedEnabled = yield* r2Unstable.getBucketLocalUpload({
         accountId,
         bucketName: initial.bucketName,
       });
@@ -1255,7 +1256,7 @@ test.provider(
       );
       expect(disabled.bucketName).toEqual(initial.bucketName);
       expect(disabled.localUploads).toEqual(false);
-      const observedDisabled = yield* r2.getBucketLocalUploads({
+      const observedDisabled = yield* r2Unstable.getBucketLocalUpload({
         accountId,
         bucketName: initial.bucketName,
       });
@@ -1276,7 +1277,7 @@ test.provider(
         }),
       );
       expect(removed.bucketName).toEqual(initial.bucketName);
-      const observedRemoved = yield* r2.getBucketLocalUploads({
+      const observedRemoved = yield* r2Unstable.getBucketLocalUpload({
         accountId,
         bucketName: initial.bucketName,
       });
@@ -1388,7 +1389,7 @@ test.provider(
       expect(initial.publicDomain).toBeDefined();
       expect(initial.publicDomain).toMatch(/\.r2\.dev$/);
 
-      const enabled = yield* r2.listBucketDomainManageds({
+      const enabled = yield* r2.getBucketDomainManaged({
         accountId,
         bucketName: initial.bucketName,
       });
@@ -1407,7 +1408,7 @@ test.provider(
       expect(disabled.bucketName).toEqual(initial.bucketName);
       expect(disabled.publicDomain).toBeUndefined();
 
-      const observed = yield* r2.listBucketDomainManageds({
+      const observed = yield* r2.getBucketDomainManaged({
         accountId,
         bucketName: initial.bucketName,
       });
@@ -1449,7 +1450,7 @@ test.provider(
       expect(initial.publicDomain).toBeUndefined();
 
       // Drift: enable the managed domain out of band.
-      yield* r2.putBucketDomainManaged({ accountId, bucketName, enabled: true });
+      yield* r2.replaceBucketDomainManaged({ accountId, bucketName, enabled: true });
 
       // Re-deploy with publicAccess still false. The storage-class change
       // is what makes Plan run reconcile (unchanged props skip it); the
@@ -1469,12 +1470,12 @@ test.provider(
       expect(repaired.storageClass).toEqual("InfrequentAccess");
       expect(repaired.publicDomain).toBeUndefined();
 
-      const afterRepair = yield* r2.listBucketDomainManageds({ accountId, bucketName });
+      const afterRepair = yield* r2.getBucketDomainManaged({ accountId, bucketName });
       expect(afterRepair.enabled).toEqual(false);
 
       // Adoption: re-enable out of band, wipe local state, then adopt
       // with publicAccess: true (output defined, olds undefined).
-      yield* r2.putBucketDomainManaged({ accountId, bucketName, enabled: true });
+      yield* r2.replaceBucketDomainManaged({ accountId, bucketName, enabled: true });
       yield* Effect.gen(function* () {
         const state = yield* yield* State;
         yield* state.delete({ stack: stack.name, stage: stack.stage, fqn: "DriftPublicBucket" });
@@ -1492,7 +1493,7 @@ test.provider(
       expect(adopted.bucketName).toEqual(bucketName);
       expect(adopted.publicDomain).toMatch(/\.r2\.dev$/);
 
-      const converged = yield* r2.listBucketDomainManageds({ accountId, bucketName });
+      const converged = yield* r2.getBucketDomainManaged({ accountId, bucketName });
       expect(converged.enabled).toEqual(true);
       expect(converged.domain).toEqual(adopted.publicDomain);
 
@@ -1535,7 +1536,7 @@ test.provider(
       expect(replaced.bucketName).toEqual(newName);
       expect(replaced.publicDomain).toMatch(/\.r2\.dev$/);
 
-      const replacedDomain = yield* r2.listBucketDomainManageds({ accountId, bucketName: newName });
+      const replacedDomain = yield* r2.getBucketDomainManaged({ accountId, bucketName: newName });
       expect(replacedDomain.enabled).toEqual(true);
       expect(replacedDomain.domain).toEqual(replaced.publicDomain);
 
@@ -1648,7 +1649,7 @@ const forceDeleteBucket = Effect.fn(function* (accountId: string, bucketName: st
     Stream.filter((o): o is typeof o & { key: string } => typeof o.key === "string"),
     Stream.map((o) => o.key),
     Stream.runForEachArray((chunk) =>
-      r2.deleteObjects({ accountId, bucketName, body: [...chunk] }),
+      r2.bulkDeleteObjects({ accountId, bucketName, body: [...chunk] }),
     ),
     Effect.catchTag("NoSuchBucket", () => Effect.void),
   );

@@ -429,11 +429,7 @@ const identityMatches = (
 
 const passwordOf = (config: GrafanaConfigurations | undefined) => {
   const password = config?.smtp?.password;
-  return password === undefined
-    ? undefined
-    : Redacted.isRedacted(password)
-      ? Redacted.value(password)
-      : (password as string);
+  return password === undefined ? undefined : Redacted.value(password);
 };
 
 /**

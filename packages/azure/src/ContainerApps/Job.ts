@@ -819,7 +819,7 @@ const toEnv = (vars: Record<string, unknown>) => {
     const packed = Redacted.isRedacted(value) ? packEnvValue(value) : envString(value);
     if (REDACTED_MARKER.test(packed)) {
       const secretRef = envSecretName(key);
-      secrets.push({ name: secretRef, value: packed });
+      secrets.push({ name: secretRef, value: Redacted.make(packed) });
       env.push({ name: key, secretRef });
     } else {
       env.push({ name: key, value: packed });

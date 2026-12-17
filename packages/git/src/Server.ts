@@ -50,13 +50,12 @@ import {
   HASHER_BINDING,
   InternalSecret,
 } from "./Hasher/Hasher.ts";
-import { decodeDeltaBatch, encodeDeltaResults } from "./Hasher/Protocol.ts";
 import * as ReceivePackHttp from "./Http/ReceivePack.ts";
 import { bundleCovers, type BundleInfo } from "./Jobs/Bundle.ts";
 import { Operations } from "./Operations.ts";
 import { concatBytes, makeSha1, utf8Decode } from "./Protocol/ObjectCodec.ts";
 import { packHeader } from "./Protocol/PackWriter.ts";
-import { hashBounds, resolveDeltas, scanPart } from "./Protocol/PartialScan.ts";
+import { hashBounds, scanPart } from "./Protocol/PartialScan.ts";
 import { decodePktLines, flushPkt, pktText } from "./Protocol/Pkt.ts";
 import { progressMessage, pumpPackBody, wrapSideband } from "./Protocol/Sideband.ts";
 import {
@@ -702,21 +701,6 @@ const makeCore = Effect.gen(function* () {
     const t0 = yield* Clock.currentTimeMillis;
     const body = new Uint8Array(yield* request.arrayBuffer);
     const tBody = yield* Clock.currentTimeMillis;
-    if (query.get("mode") === "deltas") {
-      const { bases, jobs } = decodeDeltaBatch(body);
-      const resolved = yield* resolveDeltas(bases, jobs, {
-        maxObjectSize,
-      }).pipe(Effect.result);
-      if (Result.isFailure(resolved)) {
-        return HttpServerResponse.text(
-          `${resolved.failure._tag}: ${"reason" in resolved.failure ? resolved.failure.reason : ""}`,
-          { status: 422 },
-        );
-      }
-      return HttpServerResponse.uint8Array(frame(encodeDeltaResults(resolved.success)), {
-        contentType: "application/octet-stream",
-      });
-    }
     // A requested spill part uploads concurrently with the scan (DESIGN
     // §22.10): this isolate is the writer of the part it verifies.
     const key = query.get("key");

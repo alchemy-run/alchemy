@@ -1,4 +1,4 @@
-import * as clientCertificates from "@distilled.cloud/cloudflare/client-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -204,7 +204,7 @@ export const ClientCertificateProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          clientCertificates.listClientCertificates.pages({ zoneId: zone.id, status: "all" }).pipe(
+          ssl.listClientCertificates.pages({ zoneId: zone.id, status: "all" }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -295,7 +295,7 @@ export const ClientCertificateProvider = () =>
       //    same CSR multiple times (each issuance is a distinct
       //    certificate), so there is no AlreadyExists race to tolerate.
       if (!observed) {
-        observed = yield* clientCertificates.createClientCertificate({
+        observed = yield* ssl.createClientCertificate({
           zoneId,
           csr: news.csr,
           validityDays: news.validityDays,
@@ -315,7 +315,7 @@ export const ClientCertificateProvider = () =>
       if (!observed || isGone(observed.status)) {
         return;
       }
-      yield* clientCertificates
+      yield* ssl
         .deleteClientCertificate({
           zoneId: output.zoneId,
           clientCertificateId: output.clientCertificateId,
@@ -335,7 +335,7 @@ export const ClientCertificateProvider = () =>
 // API helpers
 // ---------------------------------------------------------------------------
 
-type ObservedCertificate = clientCertificates.GetClientCertificateResponse;
+type ObservedCertificate = ssl.GetClientCertificateResponse;
 
 /**
  * Read a certificate by id, mapping "gone" (`ClientCertificateNotFound`,
@@ -343,7 +343,7 @@ type ObservedCertificate = clientCertificates.GetClientCertificateResponse;
  * `undefined`.
  */
 const getCertificate = (zoneId: string, clientCertificateId: string) =>
-  clientCertificates.getClientCertificate({ zoneId, clientCertificateId }).pipe(
+  ssl.getClientCertificate({ zoneId, clientCertificateId }).pipe(
     Effect.map((cert): ObservedCertificate | undefined => cert),
     Effect.catchTag("ClientCertificateNotFound", () => Effect.undefined),
   );
@@ -357,7 +357,7 @@ const getCertificate = (zoneId: string, clientCertificateId: string) =>
  * outgoing certificate for the desired one.
  */
 const findByCsr = (zoneId: string, csr: string, validityDays: number) =>
-  clientCertificates.listClientCertificates.items({ zoneId, status: "all" }).pipe(
+  ssl.listClientCertificates.items({ zoneId, status: "all" }).pipe(
     Stream.filter(
       (cert) =>
         !isGone(cert.status) &&

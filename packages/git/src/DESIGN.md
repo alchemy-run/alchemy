@@ -2042,7 +2042,9 @@ waits for the next round. The receiver only assembles bytes it already
 holds. Every layer implements it (the loaded worker and the self route
 answer `mode=deltas`; the Lambda keeps it inline until its payload budget
 is worth spending). 515 deltas: 0.26–0.37 s of round trips instead of
-receiver CPU.
+receiver CPU. (Superseded by §22.20: the depth-first resolution runs on
+the receiver and reads no batch back, so `resolveDeltas` and `mode=deltas`
+were removed.)
 
 **The resolved pack.** While a body spills, delta-resolved blobs are held
 back from staging; after the rounds their zlib is written as one object,

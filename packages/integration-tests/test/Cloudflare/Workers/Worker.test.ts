@@ -231,7 +231,7 @@ describe.concurrent(
           // Verify the workers.dev subdomain is enabled on Cloudflare
           // (rather than just trusting the resource's output attributes).
           expect(worker.url).toBeDefined();
-          const initialSubdomain = yield* workers.getScriptSubdomain({
+          const initialSubdomain = yield* workers.getLegacyScriptSubdomain({
             accountId,
             scriptName: worker.workerName,
           });
@@ -250,7 +250,7 @@ describe.concurrent(
 
           const actualUpdatedWorker = yield* findWorker(updatedWorker.workerName, accountId);
           expect(actualUpdatedWorker?.scriptName).toEqual(updatedWorker.workerName);
-          const actualUpdatedSubdomain = yield* workers.getScriptSubdomain({
+          const actualUpdatedSubdomain = yield* workers.getLegacyScriptSubdomain({
             accountId,
             scriptName: updatedWorker.workerName,
           });
@@ -281,7 +281,7 @@ describe.concurrent(
           // Establish a compatible live deployment before uploading the
           // candidate; a greenfield gradual rollout takes 100% of traffic.
           const stable = yield* stack.deploy(program("stable"));
-          const beforeUpload = yield* workers.listScriptDeployments({
+          const beforeUpload = yield* workers.listDeployments({
             accountId,
             scriptName: stable.workerName,
           });
@@ -291,7 +291,7 @@ describe.concurrent(
           expect(candidate.workerName).toEqual(stable.workerName);
           expect(candidate.versionId).toBeDefined();
           expect(candidate.deploymentId).toBeUndefined();
-          const uploaded = yield* workers.getScriptVersion({
+          const uploaded = yield* workers.getLegacyScriptVersion({
             accountId,
             scriptName: candidate.workerName,
             versionId: candidate.versionId!,
@@ -303,7 +303,7 @@ describe.concurrent(
           expect(unchanged.resources.ReceiptWorker?.action).toBe("unchanged");
           expect(unchanged.resources.ReceiptWorker?.attr.versionId).toEqual(candidate.versionId);
 
-          const afterRead = yield* workers.listScriptDeployments({
+          const afterRead = yield* workers.listDeployments({
             accountId,
             scriptName: candidate.workerName,
           });
@@ -316,7 +316,7 @@ describe.concurrent(
 
           // Change real script settings outside Alchemy. Keeping the upload
           // receipt must not mask genuine drift in the live configuration.
-          yield* workers.createScriptSubdomain({
+          yield* workers.createLegacyScriptSubdomain({
             accountId,
             scriptName: candidate.workerName,
             enabled: true,
@@ -347,7 +347,7 @@ describe.concurrent(
               workersDev: false,
             }),
           );
-          const { deployments } = yield* workers.listScriptDeployments({
+          const { deployments } = yield* workers.listDeployments({
             accountId,
             scriptName: worker.workerName,
           });
@@ -427,7 +427,7 @@ describe.concurrent(
             yield* fs.remove(checkoutA, { recursive: true });
             yield* Effect.sync(() => process.chdir(checkoutB));
 
-            yield* workers.createScriptSubdomain({
+            yield* workers.createLegacyScriptSubdomain({
               accountId,
               scriptName: worker.workerName,
               enabled: false,
@@ -437,7 +437,7 @@ describe.concurrent(
               Effect.provide(stack.state),
             );
             expect(repaired.resources.MovedCheckoutWorker).toMatchObject({ action: "repaired" });
-            const subdomain = yield* workers.getScriptSubdomain({
+            const subdomain = yield* workers.getLegacyScriptSubdomain({
               accountId,
               scriptName: worker.workerName,
             });
@@ -490,7 +490,7 @@ describe.concurrent(
           // Verify the workers.dev subdomain is enabled on Cloudflare
           // (rather than just trusting the resource's output attributes).
           expect(worker.url).toBeDefined();
-          const assetsWorkerSubdomain = yield* workers.getScriptSubdomain({
+          const assetsWorkerSubdomain = yield* workers.getLegacyScriptSubdomain({
             accountId,
             scriptName: worker.workerName,
           });
@@ -818,11 +818,11 @@ describe.concurrent(
           const snapshot = Effect.all(
             [initial.owner, initial.replacement].map((worker) =>
               Effect.all({
-                settings: workers.getScriptScriptAndVersionSetting({
+                settings: workers.getLegacyScriptAndVersionSettings({
                   accountId,
                   scriptName: worker.workerName,
                 }),
-                deployments: workers.listScriptDeployments({
+                deployments: workers.listDeployments({
                   accountId,
                   scriptName: worker.workerName,
                 }),
@@ -1121,8 +1121,8 @@ describe.concurrent(
               Cloudflare.Worker("CyclicOriginal", { main, workersDev: false }),
             );
             const request = { accountId, scriptName: original.workerName };
-            const settings = yield* workers.getScriptScriptAndVersionSetting(request);
-            const deployment = yield* workers.listScriptDeployments(request);
+            const settings = yield* workers.getLegacyScriptAndVersionSettings(request);
+            const deployment = yield* workers.listDeployments(request);
             yield* Effect.gen(function* () {
               const state = yield* yield* State;
               yield* state.delete({ stack: stack.name, stage: stack.stage, fqn: "CyclicOriginal" });
@@ -1166,10 +1166,10 @@ describe.concurrent(
             expect(checkpoint?.status).toBe("creating");
             if (isResourceState(checkpoint)) expect(checkpoint.attr).toBeUndefined();
             // Verify both configuration and active code remain unchanged, not just tags.
-            expect(yield* workers.getScriptScriptAndVersionSetting(request)).toEqual(settings);
-            expect(yield* workers.listScriptDeployments(request)).toEqual(deployment);
+            expect(yield* workers.getLegacyScriptAndVersionSettings(request)).toEqual(settings);
+            expect(yield* workers.listDeployments(request)).toEqual(deployment);
             yield* stack.destroy();
-            expect(yield* workers.listScriptDeployments(request)).toEqual(deployment);
+            expect(yield* workers.listDeployments(request)).toEqual(deployment);
 
             // Restore only the original logical owner so normal stack cleanup removes it.
             yield* stack.deploy(
@@ -1224,7 +1224,7 @@ describe.concurrent(
           const tags = yield* getWorkerTags(adopted.workerName, accountId);
           expect(tags).toContain("alchemy:id:CyclicAdoptDifferent");
           expect(tags).not.toContain("alchemy:id:CyclicAdoptOriginal");
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: adopted.workerName,
           });
@@ -1282,7 +1282,7 @@ export default { fetch() { return new Response("adopted"); } };
           const adopted = yield* stack.deploy(program);
           expect(adopted.workerName).toBe(original.workerName);
           expect(adopted.durableObjectNamespaces.Counter).toBeTruthy();
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: adopted.workerName,
           });
@@ -1357,7 +1357,7 @@ export default { fetch() { return new Response("adopted"); } };
           // An account-level script tagged for `Api`, unknown to state.
           yield* stack.deploy(Cloudflare.Worker("Api", { main, name, workersDev: false }));
           const restore = yield* forget(stack, "Api");
-          const deployments = () => workers.listScriptDeployments({ accountId, scriptName: name });
+          const deployments = () => workers.listDeployments({ accountId, scriptName: name });
           const before = yield* deployments();
 
           // `Api` waits on a Worker whose upload fails, so its create stops
@@ -1525,7 +1525,7 @@ export default { fetch() { return new Response("${version}"); } };
 
           // The premise: Cloudflare's reads give back no service-binding props.
           const at = { accountId, dispatchNamespace: namespaceName, scriptName: name };
-          const settings = yield* wfp.getDispatchNamespaceScriptSetting(at);
+          const settings = yield* wfp.getDispatchNamespaceScriptSettings(at);
           const bindings = yield* wfp.getDispatchNamespaceScriptBinding(at);
           for (const read of [settings.bindings ?? [], bindings.result]) {
             const target = read.find((binding) => binding.name === "TARGET");
@@ -1640,8 +1640,7 @@ export default { fetch() { return new Response("${version}"); } };
           yield* stack.deploy(Cloudflare.Worker("Api", { main, name, workersDev: false }));
           const restore = yield* forget(stack, "Api");
           yield* Effect.gen(function* () {
-            const deployments = () =>
-              workers.listScriptDeployments({ accountId, scriptName: name });
+            const deployments = () => workers.listDeployments({ accountId, scriptName: name });
             const before = yield* deployments();
             // The namespace derives from a new output and doesn't exist, so
             // the dispatch upload fails after precreate wrote its stub.
@@ -1960,13 +1959,13 @@ export default { fetch() { return new Response("${version}"); } };
 
           // Simulate external drift: leave `enabled: true` but turn
           // `previewsEnabled` off out-of-band.
-          yield* workers.createScriptSubdomain({
+          yield* workers.createLegacyScriptSubdomain({
             accountId,
             scriptName: v1.workerName,
             enabled: true,
             previewsEnabled: false,
           });
-          const drifted = yield* workers.getScriptSubdomain({
+          const drifted = yield* workers.getLegacyScriptSubdomain({
             accountId,
             scriptName: v1.workerName,
           });
@@ -2071,7 +2070,7 @@ export default { fetch() { return new Response("${version}"); } };
           // ... and the deploy must apply it to the live script settings.
           const v2 = yield* stack.deploy(program({ flags: ["nodejs_als"], observability: false }));
           expect(v2.workerName).toEqual(v1.workerName);
-          const flagSettings = yield* workers.getScriptScriptAndVersionSetting({
+          const flagSettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: v2.workerName,
           });
@@ -2082,7 +2081,7 @@ export default { fetch() { return new Response("${version}"); } };
           // not from an incidental rebuild.
           const v3 = yield* stack.deploy(program({ flags: ["nodejs_als"], observability: true }));
           expect(v3.hash?.bundle).toEqual(v2.hash?.bundle);
-          const observabilitySettings = yield* workers.getScriptScriptAndVersionSetting({
+          const observabilitySettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: v3.workerName,
           });
@@ -2114,7 +2113,7 @@ export default { fetch() { return new Response("${version}"); } };
           const program = (env: Record<string, Redacted.Redacted<string>>) =>
             Cloudflare.Worker("RemovedSecretWorker", { main, env });
           const secretBindings = (scriptName: string) =>
-            workers.getScriptScriptAndVersionSetting({ accountId, scriptName }).pipe(
+            workers.getLegacyScriptAndVersionSettings({ accountId, scriptName }).pipe(
               Effect.map((settings) =>
                 (settings.bindings ?? [])
                   .filter((binding) => binding.type === "secret_text")
@@ -2127,11 +2126,11 @@ export default { fetch() { return new Response("${version}"); } };
             program({ DROPPED: Redacted.make("dropped"), KEPT: Redacted.make("kept") }),
           );
           expect(yield* secretBindings(v1.workerName)).toEqual(["DROPPED", "KEPT"]);
-          yield* workers.putScriptSecret({
+          yield* workers.updateSecret({
             accountId,
             scriptName: v1.workerName,
             name: "OUTSIDE",
-            text: "set-outside-alchemy",
+            text: Redacted.make("set-outside-alchemy"),
             type: "secret_text",
           });
 
@@ -2177,7 +2176,7 @@ export default { fetch() { return new Response("${version}"); } };
             logs: { enabled: true, invocationLogs: true, headSamplingRate: 0, persist: false },
             traces: { enabled: false, headSamplingRate: 0.1, persist: false },
           };
-          let original: workers.GetScriptScriptAndVersionSettingResponse | undefined;
+          let original: workers.GetLegacyScriptAndVersionSettingsResponse | undefined;
           let scriptName = "";
           let tailName = "";
           for (const [issues, version] of [
@@ -2214,7 +2213,7 @@ export default { fetch() { return new Response("${version}"); } };
             if (scriptName) expect(worker.workerName).toBe(scriptName);
             scriptName = worker.workerName;
 
-            const settings = yield* workers.getScriptScriptAndVersionSetting({
+            const settings = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName,
             });
@@ -2244,7 +2243,7 @@ export default { fetch() { return new Response("${version}"); } };
           }
           // Exercise PATCH explicitly: a successful upload can make the fallback unnecessary.
           for (const enabled of [true, false]) {
-            yield* workers.patchScriptSetting({
+            yield* workers.editLegacyScriptSettings({
               accountId,
               scriptName,
               observability: {
@@ -2253,7 +2252,7 @@ export default { fetch() { return new Response("${version}"); } };
                 issues: { enabled },
               },
             });
-            const patched = yield* workers.getScriptScriptAndVersionSetting({
+            const patched = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName,
             });
@@ -2327,7 +2326,7 @@ export default { fetch() { return new Response("${version}"); } };
           const deployed = yield* stack.deploy(program());
 
           // The env tag must have landed as a live service binding.
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: deployed.caller.workerName,
           });
@@ -2394,7 +2393,7 @@ export default { fetch() { return new Response("${version}"); } };
 
           const deployedA = yield* stack.deploy(program("A"));
           const bindingTarget = Effect.fn(function* (callerName: string) {
-            const settings = yield* workers.getScriptScriptAndVersionSetting({
+            const settings = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName: callerName,
             });
@@ -2499,7 +2498,7 @@ export default { fetch() { return new Response("${version}"); } };
             [deployed.a, "B_URL", deployed.b.url],
             [deployed.b, "A_URL", deployed.a.url],
           ] as const) {
-            const settings = yield* workers.getScriptScriptAndVersionSetting({
+            const settings = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName: worker.workerName,
             });
@@ -2566,7 +2565,7 @@ export default { fetch() { return new Response("${version}"); } };
             [deployed.a, deployed.b],
             [deployed.b, deployed.a],
           ] as const) {
-            const settings = yield* workers.getScriptScriptAndVersionSetting({
+            const settings = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName: self.workerName,
             });
@@ -2620,7 +2619,7 @@ export default { fetch() { return new Response("${version}"); } };
           const deployed = yield* stack.deploy(program());
 
           // The resolved text must have landed in the live binding.
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: deployed.host.workerName,
           });
@@ -2677,7 +2676,7 @@ export default { fetch() { return new Response("${version}"); } };
           const deployed = yield* stack.deploy(program("v1"));
 
           // The evaluated value lands as a plain_text binding.
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: deployed.workerName,
           });
@@ -2693,7 +2692,7 @@ export default { fetch() { return new Response("${version}"); } };
 
           // The changed value must actually deploy — and then converge.
           const redeployed = yield* stack.deploy(program("v2"));
-          const updatedSettings = yield* workers.getScriptScriptAndVersionSetting({
+          const updatedSettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: redeployed.workerName,
           });
@@ -3463,7 +3462,7 @@ export default {
 
           // Both the local and the cross-script binding carry the physical
           // class.
-          const hostSettings = yield* workers.getScriptScriptAndVersionSetting({
+          const hostSettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: host.workerName,
           });
@@ -3474,7 +3473,7 @@ export default {
               className: "LensServer",
             }),
           );
-          const readerSettings = yield* workers.getScriptScriptAndVersionSetting({
+          const readerSettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: reader.workerName,
           });

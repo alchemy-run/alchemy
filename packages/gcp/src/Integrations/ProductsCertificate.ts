@@ -271,7 +271,11 @@ export const ProductsCertificateProvider = () =>
             displayName,
             description,
             requestorId: news.requestorId,
-            rawCertificate: news.rawCertificate,
+            rawCertificate: news.rawCertificate && {
+              ...news.rawCertificate,
+              encryptedPrivateKey: news.rawCertificate.encryptedPrivateKey,
+              passphrase: news.rawCertificate.passphrase,
+            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(parent, id)));
         current = created ?? (yield* findOwned(parent, id));

@@ -59,7 +59,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(TargetStack));
 const readWorkflowBinding = (scriptName: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const settings = yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+    const settings = yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
     return (settings.bindings ?? []).filter((binding) => binding.type === "workflow");
   });
 
@@ -144,7 +144,7 @@ test.provider(
       yield* stack.destroy();
       const { accountId } = yield* yield* CloudflareEnvironment;
       const survivor = yield* workers
-        .getScriptScriptAndVersionSetting({ accountId, scriptName: workerName })
+        .getLegacyScriptAndVersionSettings({ accountId, scriptName: workerName })
         .pipe(Effect.map((s) => (s.bindings ?? []).some((b) => b.type === "workflow")));
       expect(survivor).toBe(true);
     }),

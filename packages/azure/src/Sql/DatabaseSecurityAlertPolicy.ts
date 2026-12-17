@@ -207,10 +207,7 @@ export const DatabaseSecurityAlertPolicyProvider = () =>
           securityAlertPolicyName: SETTING_NAME,
           properties: {
             ...desired,
-            storageAccountAccessKey:
-              news.storageAccountAccessKey === undefined
-                ? undefined
-                : Redacted.value(news.storageAccountAccessKey),
+            storageAccountAccessKey: news.storageAccountAccessKey,
           },
         }),
         force:

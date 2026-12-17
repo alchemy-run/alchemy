@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -21,7 +22,7 @@ export interface ExperimentProps {
   /**
    * A human-readable description of the experiment.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * What the experiment's runs are tested against: the service name and
    * environment the target reports telemetry as, and its definition (a
@@ -128,7 +129,7 @@ export interface ExperimentLookup {
  * });
  *
  * const experiment = yield* CloudWatchOmni.Experiment("SupportAgent", {
- *   description: "Regression suite for the support agent",
+ *   description: Redacted.make("Regression suite for the support agent"),
  *   target: {
  *     serviceName: "support-agent",
  *     environment: "production",
@@ -198,9 +199,6 @@ export interface ExperimentLookup {
  * @resource
  */
 export const Experiment = Resource<Experiment>("AWS.CloudWatchOmni.Experiment");
-
-const text = (value: string | Redacted.Redacted<string> | undefined): string =>
-  value === undefined ? "" : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** Whether every field `desired` sets has the same value in `observed`. */
 const sameConfig = (
@@ -339,14 +337,16 @@ export const ExperimentProvider = () =>
           // 3. SYNC — name, description and configuration, each against
           //    observed state. UpdateExperiment changes only what it is given.
           const nameChanged = live.name !== experimentName;
-          const descriptionChanged = text(live.description) !== (news.description ?? "");
+          const descriptionChanged = !sameValue(live.description, news.description);
           const configChanged = !sameConfig(news.dataset, live.experimentConfig.dataset);
           if (nameChanged || descriptionChanged || configChanged) {
             live = yield* omni
               .updateExperiment({
                 experimentId: live.experimentId,
                 name: nameChanged ? experimentName : undefined,
-                description: descriptionChanged ? (news.description ?? "") : undefined,
+                description: descriptionChanged
+                  ? (news.description ?? Redacted.make(""))
+                  : undefined,
                 experimentConfig: configChanged ? { dataset: news.dataset } : undefined,
               })
               .pipe(

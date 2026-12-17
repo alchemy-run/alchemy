@@ -9,11 +9,11 @@ import * as Alchemy from "alchemy";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { runExpensive, withManagedEnvironment } from "../gates.ts";
-import { reveal } from "../secret.ts";
 import EffectJob from "./fixtures/effect-job.ts";
 import { QueueJob, SCHEDULE, ScheduleJob, ServiceBusJob } from "./fixtures/event-jobs.ts";
 import { AsyncJob, JOB_LOCATION, JobData, JobEnv, JobResults } from "./fixtures/job-resources.ts";
@@ -264,7 +264,7 @@ const readResult = (key: string) =>
     });
     const read = blob
       .DownloadBlob({
-        url: `https://${out.account}.blob.core.windows.net?${reveal(sas.serviceSasToken)}`,
+        url: `https://${out.account}.blob.core.windows.net?${sas.serviceSasToken?.pipe(Redacted.value)}`,
         containerName: out.container,
         blob: key,
       })

@@ -141,10 +141,6 @@ export interface ObservedProject {
   readonly workspace: { readonly id: string };
 }
 
-/** Read a required possibly-redacted secret as a plain string. */
-export const requiredSecretValue = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 /** Read a possibly-redacted secret as a plain string. */
 export const secretValue = (
   value: string | Redacted.Redacted<string> | undefined | null,

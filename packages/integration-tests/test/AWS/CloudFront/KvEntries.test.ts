@@ -8,6 +8,7 @@ import * as kvs from "@distilled.cloud/aws/cloudfront-keyvaluestore";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { driftActions, repairDrift, waitForDrift } from "../drift.ts";
 
@@ -247,9 +248,9 @@ test.provider(
         );
       yield* write(
         [
-          { Key: "routes:/", Value: "/out-of-band.html" },
-          { Key: "routes:/stray", Value: "/stray.html" },
-          { Key: "app:routes", Value: "[]" },
+          { Key: "routes:/", Value: Redacted.make("/out-of-band.html") },
+          { Key: "routes:/stray", Value: Redacted.make("/stray.html") },
+          { Key: "app:routes", Value: Redacted.make("[]") },
         ],
         [{ Key: "routes:/about" }],
       );
