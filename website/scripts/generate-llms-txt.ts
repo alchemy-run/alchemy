@@ -782,6 +782,7 @@ const SECTIONS: Section[] = [
         "ai/tools",
         "ai/delegation",
         "ai/coding-tools",
+        "ai/thread-state",
         "ai/mcp-servers",
         "ai/code-mode",
         "ai/harnesses",
