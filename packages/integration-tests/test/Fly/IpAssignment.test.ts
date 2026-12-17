@@ -54,7 +54,10 @@ const assignedAddresses = (appName: string) =>
 // address anyway), or without sending it (nothing was allocated).
 const failFirstAllocation = (allocated: boolean) => {
   let failed = false;
-  const fetch: typeof globalThis.fetch = (input, init) => {
+  const fetch = (
+    input: Parameters<typeof globalThis.fetch>[0],
+    init?: Parameters<typeof globalThis.fetch>[1],
+  ): Promise<Response> => {
     const isAllocation =
       init?.method === "POST" &&
       /\/v1\/apps\/[^/]+\/ip_assignments$/.test(new URL(String(input)).pathname);
@@ -69,7 +72,10 @@ const failFirstAllocation = (allocated: boolean) => {
       ? globalThis.fetch(input, init).then(internalError)
       : Promise.resolve(internalError());
   };
-  return Effect.provideService(FetchHttpClient.Fetch, fetch);
+  return Effect.provideService(
+    FetchHttpClient.Fetch,
+    Object.assign(fetch, { preconnect: globalThis.fetch.preconnect }),
+  );
 };
 
 // Every case deploys its own stack, so they run concurrently; the flyApi limit
