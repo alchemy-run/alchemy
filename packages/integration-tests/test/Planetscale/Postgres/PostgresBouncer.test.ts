@@ -2,6 +2,7 @@ import * as Planetscale from "@alchemy.run/planetscale";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ps from "@distilled.cloud/planetscale";
+import * as Drift from "alchemy/Drift";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -133,10 +134,20 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
             }),
           );
 
-          const drifted = yield* stack.plan(
-            program({ size: "PGB_10", parameters: { default_pool_size: "30" }, routeRole: true }),
+          // `alchemy drift` sees the change and resets it, keeping the
+          // declared setting.
+          const target = { name: stack.name, stage: stack.stage };
+          const detect = Drift.detect(target).pipe(Effect.provide(stack.state));
+          expect((yield* detect).resources.Pool?.action).toEqual("drifted");
+          const repaired = yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+          expect(repaired.resources.Pool?.action).toEqual("repaired");
+          const afterRepair = yield* ps.getBouncer(ref);
+          const maxClientConn = setting(afterRepair, "max_client_conn");
+          expect(maxClientConn?.value ?? maxClientConn?.default_value).toEqual(
+            maxClientConn?.default_value,
           );
-          expect(drifted.resources.Pool?.action).toEqual("update");
+          expect(setting(afterRepair, "default_pool_size")?.value).toEqual("30");
+          expect((yield* detect).resources.Pool?.action).toEqual("unchanged");
 
           // Leave out `size` and `parameters`: the bouncer converges to the
           // default size and every setting goes back to its default,
