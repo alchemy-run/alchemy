@@ -495,13 +495,12 @@ export const AppProvider = () =>
       if (output === undefined) return undefined;
       const desiredName = news.name !== undefined ? sanitizeFlyAppName(news.name) : output.appName;
       const nameChanged = desiredName !== output.appName;
-      // Fly's GET omits `network` and may report the org under another slug, so compare props.
+      // Fly reports the org by its real slug, so `orgSlug: "personal"` never
+      // matches the observed one. Compare it against the previous props instead.
       const orgChanged =
         news.orgSlug !== undefined &&
         news.orgSlug !== (olds !== undefined ? olds.orgSlug : output.orgSlug);
-      const networkChanged =
-        news.network !== undefined &&
-        news.network !== (olds !== undefined ? olds.network : output.network);
+      const networkChanged = news.network !== undefined && news.network !== output.network;
       if (nameChanged || orgChanged || networkChanged) {
         return {
           action: "replace" as const,

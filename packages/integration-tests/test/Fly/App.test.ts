@@ -130,14 +130,13 @@ describe.concurrent("App", () => {
       Effect.gen(function* () {
         yield* stack.destroy();
 
-        // The slug the token names, which Fly's GET may report differently.
-        const token = yield* machines.getCurrentToken({});
-        const orgSlug = token.tokens?.[0]?.org_slug;
-        expect(orgSlug).toEqual(expect.any(String));
         const network = `alchemy-app-${stack.stage}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-        const app = Fly.App("NetworkSite", { orgSlug, network });
+        // Fly reports the "personal" org under its real slug.
+        const app = Fly.App("NetworkSite", { orgSlug: "personal", network });
 
         const created = yield* stack.deploy(app);
+        expect(created.orgSlug).not.toEqual("personal");
+        expect(created.network).toEqual(network);
 
         // An unchanged redeploy plans no replacement.
         const plan = yield* stack.plan(app);
