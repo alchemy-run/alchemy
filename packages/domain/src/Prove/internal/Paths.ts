@@ -125,7 +125,18 @@ export const keyOf = (interpreter: Interpreter, definition: Definition, command:
         `${definition.name} has no keyOf, so the instance a command is for is not known`,
       );
     const read = yield* interpreter.evaluate(node, interpreter.moduleEnv(definition.module));
-    return yield* strict(interpreter.call(read, [command], site), site, "keyOf");
+    // A `keyOf` written as an `Effect.fn` reads the command's request context.
+    return yield* strict(
+      interpreter.call(read, [command], site).pipe(
+        Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made))),
+        // A `keyOf` that dies sends nothing: a command without the context it reads.
+        Effect.catchTag("Rejected", (stop): Eval<V> =>
+          Effect.fail(stop.defect ? new Value.Infeasible() : stop),
+        ),
+      ),
+      site,
+      "keyOf",
+    );
   });
 
 /** What one command does to a state. */
@@ -399,8 +410,11 @@ export const decided = (
         site,
         `the decision for ${command.tag} is not written with keyOf and decide`,
       );
+    // A `keyOf` written as an `Effect.fn` reads the command's request context.
     const keys = yield* strict(
-      interpreter.call(yield* interpreter.evaluate(keyNode, env), [commandValue], site),
+      interpreter
+        .call(yield* interpreter.evaluate(keyNode, env), [commandValue], site)
+        .pipe(Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made)))),
       site,
       "keyOf",
     );
