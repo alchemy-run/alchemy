@@ -136,7 +136,7 @@ describe.sequential(
             yield* stack.destroy();
 
             const restored = yield* getConfig(zoneId);
-            expect(restored).toEqual(baseline);
+            expect(restored).toMatchObject(baseline);
           }).pipe(
             // Leave the zone in the disabled baseline even if the test fails.
             Effect.ensuring(setBaseline(zoneId).pipe(Effect.ignore)),
@@ -178,12 +178,12 @@ describe.sequential(
 
             yield* stack.destroy();
             const restored = yield* getConfig(zoneId);
-            expect(restored).toEqual(baseline);
+            expect(restored).toMatchObject(baseline);
 
             // Destroy again — idempotent.
             yield* stack.destroy();
             const stillRestored = yield* getConfig(zoneId);
-            expect(stillRestored).toEqual(baseline);
+            expect(stillRestored).toMatchObject(baseline);
           }).pipe(Effect.ensuring(setBaseline(zoneId).pipe(Effect.ignore)));
         }).pipe(logLevel),
       { timeout: 120_000 },

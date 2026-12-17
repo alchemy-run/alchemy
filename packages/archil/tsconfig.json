@@ -30,6 +30,9 @@
     },
     {
       "path": "../docker/tsconfig.json"
+    },
+    {
+      "path": "../sql/tsconfig.json"
     }
   ]
 }

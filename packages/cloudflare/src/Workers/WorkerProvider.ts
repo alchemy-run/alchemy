@@ -877,8 +877,26 @@ const bindingTargetNotFoundRetrySchedule = () =>
 const isScriptPutTransportError = (e: { _tag?: string }): boolean =>
   isHttpClientError(e) && e.reason._tag === "TransportError";
 
-const retryableScriptPut = (e: Parameters<typeof isBindingTargetNotFound>[0]): boolean =>
-  isBindingTargetNotFound(e) || isScriptPutTransportError(e);
+type ScriptUploadError =
+  | workers.UpdateLegacyScriptError
+  | wfp.UpdateDispatchNamespaceScriptError
+  | workers.CreateLegacyScriptVersionError;
+
+/** Cloudflare's startup CPU reading varies between uploads of one bundle, so a Worker near the limit passes on another upload. */
+const isScriptStartupCpuLimit = (e: ScriptUploadError): boolean =>
+  e._tag === "ScriptStartupCpuLimitExceeded";
+
+const retryableScriptPut = (e: ScriptUploadError): boolean =>
+  isBindingTargetNotFound(e) || isScriptPutTransportError(e) || isScriptStartupCpuLimit(e);
+
+/** A version upload runs the same startup check as a script upload, so it retries the same startup CPU reading. */
+const retryableScriptVersion = (e: workers.CreateLegacyScriptVersionError): boolean =>
+  isBindingTargetNotFound(e) || isScriptStartupCpuLimit(e);
+
+const warnScriptStartupCpuLimit = (scriptName: string) => (e: ScriptUploadError) =>
+  isScriptStartupCpuLimit(e)
+    ? Effect.logWarning(`Cloudflare Worker put: ${scriptName} exceeded the startup CPU limit`)
+    : Effect.void;
 
 /**
  * Upsert a Worker script, routing to the dispatch-namespace endpoint when
@@ -993,6 +1011,7 @@ export const putWorkerScript = (params: {
           files: params.files,
         })
         .pipe(
+          Effect.tapError(warnScriptStartupCpuLimit(params.scriptName)),
           Effect.retry({
             while: retryableScriptPut,
             schedule: bindingTargetNotFoundRetrySchedule(),
@@ -1007,6 +1026,7 @@ export const putWorkerScript = (params: {
         files: params.files,
       })
       .pipe(
+        Effect.tapError(warnScriptStartupCpuLimit(params.scriptName)),
         Effect.retry({ while: retryableScriptPut, schedule: bindingTargetNotFoundRetrySchedule() }),
       );
   });
@@ -3027,8 +3047,9 @@ export const LiveWorkerProvider = () =>
             files: bundle.files,
           })
           .pipe(
+            Effect.tapError(warnScriptStartupCpuLimit(parentName)),
             Effect.retry({
-              while: isBindingTargetNotFound,
+              while: retryableScriptVersion,
               schedule: bindingTargetNotFoundRetrySchedule(),
             }),
             Effect.catchTag("WorkerNotFound", () =>
@@ -4214,8 +4235,9 @@ export const LiveWorkerProvider = () =>
               files: bundle.files,
             })
             .pipe(
+              Effect.tapError(warnScriptStartupCpuLimit(name)),
               Effect.retry({
-                while: isBindingTargetNotFound,
+                while: retryableScriptVersion,
                 schedule: bindingTargetNotFoundRetrySchedule(),
               }),
             );

@@ -250,7 +250,7 @@ test.provider(
       expect(found).toBeDefined();
       expect(found?.liveInputId).toEqual(deployed.input.liveInputId);
       expect(found?.accountId).toEqual(accountId);
-      expect(found?.url).toEqual("rtmps://a.rtmps.youtube.com/live2");
+      expect(found && Redacted.value(found.url)).toEqual("rtmps://a.rtmps.youtube.com/live2");
       expect(found?.enabled).toBe(true);
 
       yield* stack.destroy();

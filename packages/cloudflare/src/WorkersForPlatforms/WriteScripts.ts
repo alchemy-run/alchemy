@@ -93,6 +93,10 @@ export interface WriteScriptsClient {
   /**
    * Upload a script, or replace the one under that name. Its tags are
    * `metadata.tags`.
+   *
+   * A script that runs over Cloudflare's startup CPU limit fails with
+   * `ScriptStartupCpuLimitExceeded`. Cloudflare's CPU reading varies between
+   * uploads of the same script, so a script near the limit can pass on a retry.
    */
   putScript(
     namespace: string,

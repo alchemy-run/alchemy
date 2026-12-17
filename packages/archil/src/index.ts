@@ -29,6 +29,10 @@ export {
 } from "./Clients.ts";
 export * from "./ConnectSandbox.ts";
 export * from "./CreateDisk.ts";
+export * from "./CreatePostgresDatabase.ts";
+export * from "./DeletePostgresDatabase.ts";
+export * from "./GetPostgresDatabase.ts";
+export * from "./ListPostgresDatabases.ts";
 export * from "./CreateImage.ts";
 export * from "./CreateSandbox.ts";
 export {
@@ -51,6 +55,7 @@ export * from "./ExecDisks.ts";
 export * from "./Image.ts";
 export { ArchilFailed, ArchilNotReady } from "./internal/archil.ts";
 export * from "./MountDisk.ts";
+export * from "./PostgresDatabase.ts";
 export * from "./Providers.ts";
 export * from "./ReadDisk.ts";
 export * from "./ReadWriteDisk.ts";

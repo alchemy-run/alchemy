@@ -18,6 +18,7 @@ import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
 import { reveal } from "alchemy/Util/Redaction";
+import { sha256Object } from "alchemy/Util/sha256";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -45,7 +46,7 @@ import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { assertHostDisk, type MountSpec } from "./MountVolume.ts";
 import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
-import { Service } from "./Service.ts";
+import { Service, type ServiceProps } from "./Service.ts";
 import {
   readServiceBuilder,
   syncServiceBuilder,
@@ -135,6 +136,8 @@ export {
 export class ServiceNotCreated extends Data.TaggedError("Railway.ServiceNotCreated")<{
   resourceName: string;
   projectId: string;
+  /** Railway's rejection of `serviceCreate`, when there was one. */
+  cause?: unknown;
 }> {}
 
 export class ServiceProjectRequired extends Data.TaggedError("Railway.ServiceProjectRequired")<{
@@ -905,6 +908,7 @@ const toAttrs = (input: {
   ipv6Egress: boolean | undefined;
   imageUpdates?: ObservedImageUpdates | undefined;
   waitForChecks?: boolean | undefined;
+  registryCredentialsHash?: string | undefined;
 }): Service["Attributes"] => ({
   serviceId: input.service.id,
   name: input.service.name,
@@ -934,6 +938,33 @@ const toAttrs = (input: {
   domainId: input.domain?.id,
   deploymentId: input.instance?.latestDeployment?.id,
   code: { hash: input.codeHash },
+  ...(input.registryCredentialsHash === undefined
+    ? {}
+    : { registryCredentialsHash: input.registryCredentialsHash }),
+});
+
+/**
+ * The registry credentials a reconcile writes, and their fingerprint. Railway
+ * never returns stored credentials, so the fingerprint recorded in the
+ * attributes stands in for the observed value: the credentials are written
+ * when none were recorded (create, adoption) or when they changed, and left
+ * alone otherwise, so an unchanged service is neither rewritten nor
+ * redeployed.
+ */
+const registryCredentialsWrite = Effect.fn(function* (
+  credentials: ServiceProps["registryCredentials"],
+  recordedHash: string | undefined,
+) {
+  if (credentials === undefined) return { hash: undefined, write: undefined };
+  const password = plainEnvValue(credentials.password) ?? "";
+  const hash = yield* sha256Object({ username: credentials.username, password });
+  return {
+    hash,
+    write:
+      hash === recordedHash
+        ? undefined
+        : { username: credentials.username, password: Redacted.make(password) },
+  };
 });
 
 export const ServiceProvider = () =>
@@ -1093,6 +1124,10 @@ export const ServiceProvider = () =>
             ipv6Egress,
             imageUpdates,
             waitForChecks,
+            // The fingerprint describes the service it was written to, not a
+            // same-named one found in its place.
+            registryCredentialsHash:
+              found.id === output?.serviceId ? output.registryCredentialsHash : undefined,
           });
           if (output !== undefined) {
             // Keep the recorded ownership id even if the live list lags.
@@ -1294,21 +1329,47 @@ export const ServiceProvider = () =>
               ? { repo: sourceRepo }
               : { image: sourceImage ?? "hashicorp/http-echo" };
           const existed = current !== undefined;
+          // The recorded fingerprint only describes the service it was written
+          // to: a recreated or newly adopted service gets the credentials again.
+          const registry = yield* registryCredentialsWrite(
+            props.registryCredentials,
+            current !== undefined && current.id === output?.serviceId
+              ? output.registryCredentialsHash
+              : undefined,
+          );
+          let registryWrite = registry.write;
+          let createRejected: unknown;
           if (current === undefined) {
             const created = yield* serviceCreate({
               projectId,
               environmentId,
               name,
               source: initialSource,
+              ...(registry.write !== undefined ? { registryCredentials: registry.write } : {}),
               ...(sourceRepo !== undefined && props.branch !== undefined
                 ? { branch: props.branch }
                 : {}),
-            }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
+            }).pipe(
+              // A concurrent create of the same name; findByName picks it up.
+              Effect.catchTag("RailwayValidationError", (error) =>
+                Effect.sync(() => {
+                  createRejected = error;
+                  return undefined;
+                }),
+              ),
+            );
             current = created ?? (yield* findByName(projectId, name));
+            // serviceCreate already stored them; writing them again would
+            // redeploy the new service.
+            if (created !== undefined) registryWrite = undefined;
           }
 
           if (current === undefined || isGoneService(current)) {
-            return yield* new ServiceNotCreated({ resourceName: name, projectId });
+            return yield* new ServiceNotCreated({
+              resourceName: name,
+              projectId,
+              cause: createRejected,
+            });
           }
 
           if (current.name !== name) {
@@ -1402,7 +1463,7 @@ export const ServiceProvider = () =>
             instance,
             sourceImage,
             sourceRepo,
-            registryCredentials: undefined,
+            registryCredentials: registryWrite,
             props: {
               ...props,
               dockerfilePath,
@@ -1641,6 +1702,7 @@ export const ServiceProvider = () =>
             ipv6Egress,
             imageUpdates,
             waitForChecks,
+            registryCredentialsHash: registry.hash,
           });
         }),
 
