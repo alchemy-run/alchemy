@@ -164,7 +164,9 @@ export const ServiceAccountPublicKeyProvider = () =>
       ) {
         return { action: "replace" } as const;
       }
-      return undefined;
+      // The same certificate re-encoded or re-wrapped: the key Google holds
+      // is already the desired one, and there is nothing to update.
+      return { action: "noop" } as const;
     }),
 
     // A key carries no labels, so without state it is found by its
