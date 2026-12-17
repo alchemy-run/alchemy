@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { observedServiceHost } from "../internal/ServiceHost.ts";
 import type { Providers } from "../Providers.ts";
 
 export type VpcServiceProps = {
@@ -344,30 +345,31 @@ export const formatVpcService = (
   },
   accountId: string,
 ): Attributes => {
+  const h = observedServiceHost(service.host);
   let host: VpcService.Host;
-  if ("hostname" in service.host) {
+  if ("hostname" in h) {
     host = {
-      hostname: service.host.hostname,
+      hostname: h.hostname,
       resolverNetwork: {
-        tunnelId: service.host.resolverNetwork.tunnelId,
-        resolverIps: service.host.resolverNetwork.resolverIps ?? undefined,
+        tunnelId: h.resolverNetwork.tunnelId,
+        resolverIps: h.resolverNetwork.resolverIps ?? undefined,
       },
     };
-  } else if ("ipv4" in service.host && "ipv6" in service.host) {
+  } else if ("ipv4" in h && "ipv6" in h) {
     host = {
-      ipv4: service.host.ipv4,
-      ipv6: service.host.ipv6,
-      network: { tunnelId: service.host.network.tunnelId },
+      ipv4: h.ipv4,
+      ipv6: h.ipv6,
+      network: { tunnelId: h.network.tunnelId },
     };
-  } else if ("ipv4" in service.host) {
+  } else if ("ipv4" in h) {
     host = {
-      ipv4: service.host.ipv4,
-      network: { tunnelId: service.host.network.tunnelId },
+      ipv4: h.ipv4,
+      network: { tunnelId: h.network.tunnelId },
     };
   } else {
     host = {
-      ipv6: service.host.ipv6,
-      network: { tunnelId: service.host.network.tunnelId },
+      ipv6: h.ipv6,
+      network: { tunnelId: h.network.tunnelId },
     };
   }
   return {
