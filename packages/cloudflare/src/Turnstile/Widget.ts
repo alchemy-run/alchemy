@@ -77,14 +77,27 @@ export type WidgetProps = {
    */
   offlabel?: boolean;
   /**
-   * A version number identifying the current secret. Changing it triggers a
-   * rotation — Cloudflare issues a new secret for the same sitekey and the
-   * previous secret remains valid for two hours. Cloudflare refuses another
-   * rotation during those two hours.
+   * A version number identifying the current secret. Raising it rotates the
+   * secret: Cloudflare issues a new secret for the same sitekey, updated in
+   * place. Lowering it does nothing, and the widget keeps the highest version
+   * it has been rotated to.
+   *
+   * While a previous secret is still valid (two hours after a rotation
+   * without `invalidatePreviousSecret`), Cloudflare refuses another rotation
+   * and the deploy fails.
    *
    * @default 1
    */
   secretVersion?: number;
+  /**
+   * Whether a rotation invalidates the previous secret immediately. By
+   * default the previous secret keeps working for two hours, so verifiers
+   * can roll over to the new one. Set it when the old secret leaked. It
+   * applies only to a rotation; changing it alone rotates nothing.
+   *
+   * @default false
+   */
+  invalidatePreviousSecret?: boolean;
 };
 
 export type WidgetAttributes = {
@@ -142,7 +155,8 @@ export type WidgetAttributes = {
    */
   modifiedOn: string;
   /**
-   * The secret version this widget was last reconciled to.
+   * The highest secret version this widget has been rotated to. A widget
+   * Alchemy didn't create or rotate reports `1`.
    */
   secretVersion: number;
 };
@@ -210,17 +224,29 @@ export type WidgetLookup =
  * const secret = widget.secret; // Redacted<string>
  * ```
  *
- * ### Rotating the Secret
- * The sitekey stays the same and the previous secret keeps working for two
- * hours, so verifiers that read `widget.secret` can roll over without
- * rejecting tokens.
+ * ### Rotating the secret
+ * Raising `secretVersion` issues a new `secret` for the same sitekey. The
+ * previous secret keeps working for two hours, so verifiers that read
+ * `widget.secret` roll over without rejecting tokens. Cloudflare refuses
+ * another rotation until those two hours pass, unless the previous rotation
+ * set `invalidatePreviousSecret`.
  *
- * **Example:** Increment secretVersion to rotate
+ * **Example:** Raise secretVersion to rotate
  * ```typescript
  * const widget = yield* Cloudflare.Turnstile.Widget("signup-form", {
  *   domains: ["example.com"],
  *   mode: "managed",
- *   secretVersion: 2, // was 1 — bumping rotates the secret
+ *   secretVersion: 2, // was 1
+ * });
+ * ```
+ *
+ * **Example:** Rotate a leaked secret and reject the old one now
+ * ```typescript
+ * const widget = yield* Cloudflare.Turnstile.Widget("signup-form", {
+ *   domains: ["example.com"],
+ *   mode: "managed",
+ *   secretVersion: 3,
+ *   invalidatePreviousSecret: true,
  * });
  * ```
  *
@@ -267,7 +293,7 @@ export const WidgetProvider = () =>
       if ((news.region ?? "world") !== oldRegion) {
         return { action: "replace" } as const;
       }
-      // Everything else converges in place; secretVersion changes rotate.
+      // Everything else converges in place; raising secretVersion rotates.
       return undefined;
     }),
     lookup: Effect.fn(function* (props) {
@@ -356,19 +382,20 @@ export const WidgetProvider = () =>
           })
         : observed;
 
-      // Rotate — when the declared secret version differs from the version
-      // we last reconciled, mint a new secret for the same sitekey. The
-      // previous secret stays valid for two hours.
+      // Rotate — when the declared secret version moved past the version we
+      // last rotated to, mint a new secret for the same sitekey. Unless
+      // `invalidatePreviousSecret` is set, the previous secret stays valid
+      // for two hours.
       const priorVersion = output?.secretVersion ?? olds?.secretVersion ?? 1;
       const rotated =
-        desiredVersion !== priorVersion
+        desiredVersion > priorVersion
           ? yield* turnstile.rotateSecretWidget({
               accountId: observed.accountId,
               sitekey: observed.sitekey,
-              invalidateImmediately: false,
+              invalidateImmediately: news.invalidatePreviousSecret ?? false,
             })
           : synced;
-      return toAttributes(rotated, observed.accountId, desiredVersion);
+      return toAttributes(rotated, observed.accountId, Math.max(desiredVersion, priorVersion));
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* turnstile
