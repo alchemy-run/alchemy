@@ -40,3 +40,4 @@ export * from "./ResourcePolicy.ts";
 export * from "./SamplingRule.ts";
 export * from "./StartTraceRetrieval.ts";
 export * from "./StartTraceRetrievalHttp.ts";
+export * from "./TransactionSearch.ts";

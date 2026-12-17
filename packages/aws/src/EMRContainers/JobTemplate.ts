@@ -1,6 +1,6 @@
 import * as emrc from "@distilled.cloud/aws/emr-containers";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -8,6 +8,7 @@ import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -17,26 +18,26 @@ export interface JobTemplateSparkSubmitJobDriver {
    * The entry point of the Spark application — an S3 URI to a jar or Python
    * script (e.g. `s3://my-bucket/scripts/etl.py`).
    */
-  entryPoint: string;
+  entryPoint: Redacted.Redacted<string>;
   /**
    * Arguments passed to the entry point.
    */
-  entryPointArguments?: string[];
+  entryPointArguments?: Redacted.Redacted<string>[];
   /**
    * `spark-submit` parameters (e.g. `--conf spark.executor.instances=2`).
    */
-  sparkSubmitParameters?: string;
+  sparkSubmitParameters?: Redacted.Redacted<string>;
 }
 
 export interface JobTemplateSparkSqlJobDriver {
   /**
    * The S3 URI of the SQL file to execute.
    */
-  entryPoint?: string;
+  entryPoint?: Redacted.Redacted<string>;
   /**
    * Spark SQL parameters.
    */
-  sparkSqlParameters?: string;
+  sparkSqlParameters?: Redacted.Redacted<string>;
 }
 
 export interface JobTemplateJobDriver {
@@ -228,8 +229,8 @@ export class JobTemplateConsistencyError extends Data.TaggedError("JobTemplateCo
  *     releaseLabel: "emr-7.5.0-latest",
  *     jobDriver: {
  *       sparkSubmitJobDriver: {
- *         entryPoint: "s3://my-bucket/scripts/etl.py",
- *         sparkSubmitParameters: "--conf spark.executor.instances=2",
+ *         entryPoint: Redacted.make("s3://my-bucket/scripts/etl.py"),
+ *         sparkSubmitParameters: Redacted.make("--conf spark.executor.instances=2"),
  *       },
  *     },
  *   },
@@ -243,7 +244,7 @@ export class JobTemplateConsistencyError extends Data.TaggedError("JobTemplateCo
  *     executionRoleArn: jobRole.roleArn,
  *     releaseLabel: "emr-7.5.0-latest",
  *     jobDriver: {
- *       sparkSubmitJobDriver: { entryPoint: "${EntryPoint}" },
+ *       sparkSubmitJobDriver: { entryPoint: Redacted.make("${EntryPoint}") },
  *     },
  *     parameterConfiguration: {
  *       EntryPoint: { type: "STRING" },
@@ -267,12 +268,24 @@ export class JobTemplateConsistencyError extends Data.TaggedError("JobTemplateCo
  */
 export const JobTemplate = Resource<JobTemplate>("AWS.EMRContainers.JobTemplate");
 
+const toWireJobDriver = (driver: JobTemplateJobDriver): emrc.JobDriver => ({
+  sparkSubmitJobDriver: driver.sparkSubmitJobDriver && {
+    entryPoint: driver.sparkSubmitJobDriver.entryPoint,
+    entryPointArguments: driver.sparkSubmitJobDriver.entryPointArguments,
+    sparkSubmitParameters: driver.sparkSubmitJobDriver.sparkSubmitParameters,
+  },
+  sparkSqlJobDriver: driver.sparkSqlJobDriver && {
+    entryPoint: driver.sparkSqlJobDriver.entryPoint,
+    sparkSqlParameters: driver.sparkSqlJobDriver.sparkSqlParameters,
+  },
+});
+
 /** Convert declared props to the distilled wire shape. */
 const toJobTemplateData = (data: JobTemplateDataProps): emrc.JobTemplateData => ({
   executionRoleArn: data.executionRoleArn,
   releaseLabel: data.releaseLabel,
   configurationOverrides: data.configurationOverrides,
-  jobDriver: data.jobDriver,
+  jobDriver: toWireJobDriver(data.jobDriver),
   parameterConfiguration: data.parameterConfiguration,
   jobTags: data.jobTags,
 });
@@ -377,8 +390,11 @@ export const JobTemplateProvider = () =>
           const { upsert, removed } = diffTags(olds.tags ?? {}, news.tags ?? {});
           if (
             oldName !== newName ||
-            JSON.stringify(toJobTemplateData(olds.jobTemplateData)) !==
-              JSON.stringify(toJobTemplateData(news.jobTemplateData)) ||
+            // deepEqual compares the sensitive driver fields by value.
+            !deepEqual(
+              toJobTemplateData(olds.jobTemplateData),
+              toJobTemplateData(news.jobTemplateData),
+            ) ||
             olds.kmsKeyArn !== news.kmsKeyArn ||
             upsert.length > 0 ||
             removed.length > 0

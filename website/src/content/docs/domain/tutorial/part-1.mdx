@@ -435,6 +435,7 @@ The stories pass, and this test fails:
     ✗ DepositMoney: violated
         state    { _tag: "Open", owner: "", balance: 0 }
         command  DepositMoney { accountId: "", amount: -1 }
+        now      1970-01-01T00:00:00.000Z
         events   MoneyDeposited { amount: -1, balanceAfter: -1 }
         after    { _tag: "Open", owner: "", balance: -1 }
 ```
@@ -478,7 +479,7 @@ export class WithdrawMoney extends Domain.Command("WithdrawMoney", {
   events: [MoneyWithdrawn],
 ```
 
-Run `bun vitest run` again and the rule is proved:
+Run `bun vitest run` again and the test passes: the rule is proved. A passing run prints nothing. `Verify.aggregate` returns its report, and `Verify.render(report)` reads:
 
 ```text
 Account: 1 rules, 3 commands

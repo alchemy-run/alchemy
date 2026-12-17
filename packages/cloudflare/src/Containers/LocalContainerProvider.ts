@@ -4,6 +4,7 @@ import * as Artifacts from "alchemy/Artifacts";
 import { isResolved } from "alchemy/Diff";
 import * as RpcProvider from "alchemy/Local/RpcProvider";
 import type { ResourceBinding } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import { normalizeNulls } from "alchemy/Util/stable";
 import * as DateTime from "effect/DateTime";
@@ -28,6 +29,7 @@ import {
   durableObjectPlaceholder,
   hasImageSource,
   isDurableObjectContainer,
+  schedulingPolicyOf,
   validateContainerConfiguration,
 } from "./ContainerConfiguration.ts";
 import { resolveContainerBuildPaths } from "./ContainerImagePreparation.ts";
@@ -160,7 +162,7 @@ export const LocalContainerProvider = () =>
           handler: news.handler,
           isExternal: news.isExternal,
           external: news.external,
-          // Secrets attach later (see `withBuildSecrets`) and stay out of the hash.
+          // Secrets and registry credentials attach later (see `withCredentials`) and stay out of the hash.
           build: news.build === undefined ? undefined : { ...news.build, secrets: undefined },
           autoInstallExternals: news.autoInstallExternals,
         };
@@ -178,14 +180,17 @@ export const LocalContainerProvider = () =>
       };
 
       // Attached outside `prepareImage` for the same reason env is: secrets
-      // may be binding Outputs that have not resolved when its cache warms.
-      const withBuildSecrets = (
+      // and registry passwords may be Outputs that have not resolved when its
+      // cache warms, and they stay out of the image hash.
+      const withCredentials = (
         dev: DevContainerImage,
         news: AnyContainerApplicationProps,
       ): DevContainerImage =>
         "dockerfile" in dev && news.build?.secrets !== undefined
           ? { ...dev, buildSecrets: news.build.secrets }
-          : dev;
+          : "imageUri" in dev && news.registry !== undefined
+            ? { ...dev, registry: news.registry }
+            : dev;
 
       const placeholderConfiguration = (
         props: AnyContainerApplicationProps,
@@ -203,7 +208,7 @@ export const LocalContainerProvider = () =>
           disk: props.disk,
           environmentVariables: Object.entries(env).map(([name, value]) => ({
             name,
-            value: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+            value: reveal(value),
           })),
           labels: props.labels,
           network: props.network,
@@ -228,13 +233,17 @@ export const LocalContainerProvider = () =>
         yield* validateContainerConfiguration(news, output?.schedulingPolicy);
         const accountId = yield* localAccountId;
         if (isDurableObjectContainer(news)) {
-          const attributes = durableObjectPlaceholder({
-            applicationId: output?.applicationId ?? generateLocalId(),
-            applicationName: yield* createContainerApplicationName(id, undefined),
-            accountId,
-            createdAt: output?.createdAt ?? DateTime.formatIso(yield* DateTime.now),
-            observability: news.observability,
-          });
+          const attributes = {
+            ...durableObjectPlaceholder({
+              applicationId: output?.applicationId ?? generateLocalId(),
+              applicationName: yield* createContainerApplicationName(id, undefined),
+              accountId,
+              createdAt: output?.createdAt ?? DateTime.formatIso(yield* DateTime.now),
+              observability: news.observability,
+            }),
+            // The Durable Object's handle passes this to start(), as on Cloudflare.
+            runtimeEnv: makeContainerEnv(news, accountId, bindings),
+          };
           if (!hasImageSource(news)) return attributes;
           const { dev, hash } = yield* prepareImage(id, news);
           return {
@@ -242,7 +251,7 @@ export const LocalContainerProvider = () =>
             // workerd resolves each image by its key in the class's image
             // map, so locally the image reference is the Container's id.
             image: id,
-            dev: withBuildSecrets(dev, news),
+            dev: withCredentials(dev, news),
             hash: { image: hash },
           } satisfies ContainerApplication["Attributes"];
         }
@@ -252,7 +261,7 @@ export const LocalContainerProvider = () =>
           applicationId: output?.applicationId ?? generateLocalId(),
           applicationName: yield* createContainerApplicationName(id, news.name),
           accountId: output?.accountId ?? accountId,
-          schedulingPolicy: news.schedulingPolicy ?? "default",
+          schedulingPolicy: schedulingPolicyOf(news),
           instances: news.instances ?? 1,
           maxInstances: news.maxInstances ?? 1,
           constraints: news.constraints,
@@ -261,7 +270,7 @@ export const LocalContainerProvider = () =>
           durableObjects: undefined,
           createdAt: DateTime.formatIso(yield* DateTime.now),
           version: 1,
-          dev: { ...withBuildSecrets(dev, news), env },
+          dev: { ...withCredentials(dev, news), env },
           hash: { image: hash },
         } satisfies ContainerApplication["Attributes"];
       });
@@ -273,6 +282,10 @@ export const LocalContainerProvider = () =>
             yield* validateContainerConfiguration(news, output?.schedulingPolicy);
           }
           if (!output) return { action: "update" };
+          // State written before the handle passed env to start() has none.
+          if (output.schedulingPolicy === "durable_object" && output.runtimeEnv === undefined) {
+            return { action: "update" };
+          }
           // A content-only edit (an imported module of `main`, a Dockerfile,
           // a context file) changes no prop, so the engine's structural
           // fallback would call it a noop and the image would never rebuild.

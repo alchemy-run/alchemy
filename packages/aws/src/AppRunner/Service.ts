@@ -8,20 +8,18 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, getStableContextDir, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
 import { toSeconds } from "alchemy/Util/Duration";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -35,6 +33,7 @@ import type { Credentials } from "../Credentials.ts";
 import { buildAndPushEcrImage } from "../ECR/Image.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { managedPolicyArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { readAppRunnerTags, syncAppRunnerTags, toWireTags } from "./internal.ts";
 
@@ -82,17 +81,17 @@ export interface ServiceImageRepository {
    * Command App Runner runs to start the container. Overrides the image's
    * default start command.
    */
-  startCommand?: string;
+  startCommand?: Redacted.Redacted<string>;
   /**
    * Environment variables available to the running service.
    */
-  runtimeEnvironmentVariables?: Record<string, string>;
+  runtimeEnvironmentVariables?: Record<string, Redacted.Redacted<string>>;
   /**
    * Secrets exposed as environment variables. Values are Secrets Manager
    * secret ARNs or SSM parameter ARNs (the instance role must be able to
    * read them).
    */
-  runtimeEnvironmentSecrets?: Record<string, string>;
+  runtimeEnvironmentSecrets?: Record<string, Redacted.Redacted<string>>;
 }
 
 /**
@@ -452,7 +451,7 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  *     imageIdentifier: `${repository.repositoryUri}:latest`,
  *     imageRepositoryType: "ECR",
  *     port: "8080",
- *     runtimeEnvironmentVariables: { NODE_ENV: "production" },
+ *     runtimeEnvironmentVariables: { NODE_ENV: Redacted.make("production") },
  *   },
  *   accessRoleArn: accessRole.roleArn,
  *   autoDeploymentsEnabled: true,
@@ -578,24 +577,15 @@ const normalizeMemory = (memory: string): string =>
     "12 GB": "12288",
   })[memory] ?? memory;
 
-/** Unwrap distilled's sensitive-string decoding to a plain value. */
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
-const plainRecord = (
-  record: { [key: string]: string | Redacted.Redacted<string> | undefined } | undefined,
-): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(record ?? {}).flatMap(([key, value]) => {
-      const v = plain(value);
-      return v === undefined ? [] : [[key, v]];
-    }),
-  );
-
-const sameRecord = (a: Record<string, string>, b: Record<string, string>): boolean => {
+const sameRecord = (
+  a: { readonly [key: string]: Redacted.Redacted<string> | undefined },
+  b: { readonly [key: string]: Redacted.Redacted<string> | undefined },
+): boolean => {
   const aKeys = Object.keys(a).sort();
   const bKeys = Object.keys(b).sort();
-  return aKeys.length === bKeys.length && aKeys.every((k, i) => k === bKeys[i] && a[k] === b[k]);
+  return (
+    aKeys.length === bKeys.length && aKeys.every((k, i) => k === bKeys[i] && sameValue(a[k], b[k]))
+  );
 };
 
 /** Props with the source resolved (either given or built from `main`). */
@@ -692,17 +682,15 @@ const sourceDrifted = (
     image?.ImageIdentifier !== desired.imageIdentifier ||
     image?.ImageRepositoryType !== desired.imageRepositoryType ||
     (desired.port !== undefined && config?.Port !== desired.port) ||
-    (desired.startCommand !== undefined && plain(config?.StartCommand) !== desired.startCommand) ||
+    (desired.startCommand !== undefined &&
+      !sameValue(config?.StartCommand, desired.startCommand)) ||
     (desired.runtimeEnvironmentVariables !== undefined &&
       !sameRecord(
-        plainRecord(config?.RuntimeEnvironmentVariables),
+        config?.RuntimeEnvironmentVariables ?? {},
         desired.runtimeEnvironmentVariables,
       )) ||
     (desired.runtimeEnvironmentSecrets !== undefined &&
-      !sameRecord(
-        plainRecord(config?.RuntimeEnvironmentSecrets),
-        desired.runtimeEnvironmentSecrets,
-      )) ||
+      !sameRecord(config?.RuntimeEnvironmentSecrets ?? {}, desired.runtimeEnvironmentSecrets)) ||
     (news.autoDeploymentsEnabled !== undefined &&
       observed?.AutoDeploymentsEnabled !== news.autoDeploymentsEnabled) ||
     (news.accessRoleArn !== undefined &&
@@ -1267,7 +1255,8 @@ await bootstrap(entrypoint);
           "accessRoleName",
         ],
 
-        diff: Effect.fn(function* ({ id, olds, news }) {
+        diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
           if ((yield* toName(id, olds ?? {})) !== (yield* toName(id, news ?? {}))) {
             return { action: "replace" } as const;
@@ -1275,6 +1264,12 @@ await bootstrap(entrypoint);
           // The encryption key is create-only.
           if ((news?.kmsKeyArn ?? undefined) !== (olds?.kmsKeyArn ?? undefined)) {
             return { action: "replace" } as const;
+          }
+          // A change to the program alone leaves the props untouched; the
+          // bundle hash (the image tag) stands for it.
+          if (output?.codeHash !== undefined && news.main !== undefined) {
+            const { hash } = yield* bundleProgram(news);
+            if (hash !== output.codeHash) return { action: "update" } as const;
           }
         }),
 
@@ -1298,6 +1293,7 @@ await bootstrap(entrypoint);
         }),
 
         reconcile: Effect.fn(function* ({ id, news, bindings, output, session }) {
+          const { partition } = yield* AWSEnvironment.current;
           const name = output?.serviceName ?? (yield* toName(id, news));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...internalTags, ...news.tags };
@@ -1342,7 +1338,7 @@ await bootstrap(entrypoint);
                 roleName: accessRoleName,
                 principal: "build.apprunner.amazonaws.com",
                 managedPolicyArns: [
-                  "arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess",
+                  managedPolicyArn(partition, "service-role/AWSAppRunnerServicePolicyForECRAccess"),
                 ],
               }));
 
@@ -1371,11 +1367,16 @@ await bootstrap(entrypoint);
               port,
             });
 
-            const runtimeEnvironmentVariables = envStrings({
-              ...bindingEnv,
-              ...alchemyEnv,
-              ...news.env,
-            });
+            // App Runner takes every environment value as a sensitive member.
+            const runtimeEnvironmentVariables = Object.fromEntries(
+              Object.entries(
+                envStrings({
+                  ...bindingEnv,
+                  ...alchemyEnv,
+                  ...news.env,
+                }),
+              ).map(([key, value]) => [key, Redacted.make(value)]),
+            );
 
             effective = {
               ...news,

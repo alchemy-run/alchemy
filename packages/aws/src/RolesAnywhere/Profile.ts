@@ -9,7 +9,9 @@ import { toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import { readRolesAnywhereTags, syncRolesAnywhereTags, toWireTags } from "./internal.ts";
 
@@ -105,7 +107,7 @@ export interface ProfileProps {
   /**
    * User-defined tags for the profile.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface Profile extends Resource<
@@ -288,7 +290,7 @@ export const ProfileProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const name = output?.profileName ?? (yield* createName(id, news));
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
           const desiredEnabled = news.enabled ?? true;
           const desiredDurationSeconds = toWireSeconds(news.duration);
 

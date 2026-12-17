@@ -1,6 +1,6 @@
 # Hosting on Cloudflare with alchemy
 
-The server package hosts the model in a Cloudflare Worker. `DomainCloudflare.layerDurableObjects()` declares one Durable Object class per aggregate, view, policy, projection and stream while the Worker builds. It also runs sagas on `Cloudflare.Workflows.layerDurableObjectEngine()`. Each aggregate instance is one Durable Object: one writer, which commits its events, state, idempotency receipt and outbox in a single transaction.
+The server package hosts the model in a Cloudflare Worker. `DomainCloudflare.layerDurableObjects()` hosts every aggregate, view, policy, projection, stream and saga run of a model in one Durable Object class named after the model, `Bank.Domain`, declared while the Worker builds. It runs sagas on the same engine as `Cloudflare.Workflows.layerDurableObjectEngine()`, in that class too. Each aggregate instance is one Durable Object: one writer, which commits its events, state, idempotency receipt and outbox in a single transaction.
 
 ```ts
 // packages/server/src/BankWorker.ts
@@ -47,29 +47,24 @@ export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
 - Swap `DomainCloudflare.layerDurableObjects()` for `Domain.InMemory` and nothing else changes. That's how the Api tests host the model.
 - Resources the adapters need, like a D1 database, are declared in the server package and bound through alchemy bindings (`Cloudflare.D1.QueryDatabase(db)` inside the adapter's Layer).
 - Webhooks and event sources, like a Stripe webhook, are yielded in the Worker's init and send commands into the model.
-- `alchemy dev` runs everything locally in workerd: Durable Objects, sagas and the foldkit app.
+- `alchemy dev` runs everything locally in workerd: Durable Objects, sagas and the web app.
 
 ## Hosting on Rivet or Effect Cluster
 
-Every platform is one Layer provided to the model: `DomainCloudflare.layerDurableObjects()`, `DomainRivet.layerDurableObjects(options)`, `DomainCluster.layerEntities(options)`. On Rivet and Effect Cluster, the Layer declares one class (or entity) that holds the whole model: each object is an instance named `<Model>.<Class>/<key>`, like `Bank.AccountAggregate/a-1`. In a caller the Layer deploys that class and reaches it through the gateway; the pool's nodes load the default export of `main` and host the model.
+Every platform is one Layer provided to the model: `DomainCloudflare.layerDurableObjects()`, `DomainRivet.layerDurableObjects()`, `DomainCluster.layerEntities()`. On Rivet and Effect Cluster, that Layer runs on the platform's object host (`Rivet.layerObjectHost`, `Cluster.layerObjectHost`), which declares one class (or entity) that holds the whole model: each object is an instance named `<Model>.<Class>/<key>`, like `Bank.AccountAggregate/a-1`. In a caller the host deploys that class and reaches it through the gateway; the pool's nodes load the default export of `main` and host the model.
 
 ```ts
 // packages/server/src/BankLive.ts — provide BankLive wherever the Api is served
 export default Bank.layer(BankHandlers).pipe(
-  Layer.provide(
-    DomainRivet.layerDurableObjects({
-      name: "Bank",
-      main: import.meta.url,
-      pool: Default,
-    }),
-    // on Effect Cluster: DomainCluster.layerEntities, with the same options
-  ),
+  Layer.provide(DomainRivet.layerDurableObjects()),
+  Layer.provide(Rivet.layerObjectHost("Bank", { main: import.meta.url, pool: Default })),
+  // on Effect Cluster: DomainCluster.layerEntities() and Cluster.layerObjectHost
 );
 ```
 
-- Make the model's Layer the default export of `main`; set `handler` only when another export holds it.
+- Make the model's Layer the default export of `main`: that is what the pool's nodes load.
 - Callers build the same model Layer, so they need the handlers' services too.
-- Neither platform holds WebSockets: serve Apis with `Domain.protocolHttp`.
+- Both platforms push live reads over `Domain.protocolWebSocket`: the runtime that serves the Api holds the caller's socket, and the owner of the key pushes each commit. Over `Domain.protocolHttp`, live reads poll instead.
 - A deploy that adds a view or projection doesn't wait for its backfill; the first call starts it.
 
 More: [Rivet](https://alchemy.run/domain/rivet), [Effect Cluster](https://alchemy.run/domain/effect-cluster).
@@ -139,7 +134,7 @@ More: [Api: Call it in process](https://alchemy.run/domain/api#call-it-in-proces
 
 ## Deploying
 
-The root `alchemy.run.ts` yields the server Worker and the foldkit website (see [layout.md](layout.md)). Deploy with `alchemy deploy`, develop with `alchemy dev`, and tear down with `alchemy destroy`.
+The root `alchemy.run.ts` yields the server Worker and the web app's website (see [layout.md](layout.md)). Deploy with `alchemy deploy`, develop with `alchemy dev`, and tear down with `alchemy destroy`.
 
 More: [Cloudflare: Deploy it](https://alchemy.run/domain/cloudflare#deploy-it), [Cloudflare: Deploy without dropping requests](https://alchemy.run/domain/cloudflare#deploy-without-dropping-requests).
 
@@ -163,9 +158,9 @@ More: [Observability](https://alchemy.run/domain/observability).
 - Durable Object calls right after a fresh deploy can briefly hit alchemy's placeholder script. The Domain platform retries its own calls, so make test readiness probes retry the first real request.
 - Never keep per-request objects (sockets, promises) across events in a Durable Object or Worker. Resolve services at init, and do I/O per request.
 - Handlers may require `RuntimeContext` (for bindings); every platform provides it when it runs them.
-- Models never share data. Two models that list the same aggregate each get their own instances: on Cloudflare, Durable Object classes named after the model (`Billing.AccountAggregate`). Two models with the same name on one platform fail.
+- Models never share data. Two models that list the same aggregate each get their own instances: on Cloudflare, objects named after the model (`Billing.AccountAggregate/a-1`) in one class per model (`Billing.Domain`). Two models with the same name on one platform fail.
 - A Stack that deploys a model on Cloudflare registers `DomainCloudflare.providers()` next to `Cloudflare.providers()`; without it the deploy fails with no provider for `Cloudflare.Domain.Backfill`.
-- Deploys keep data from before Domain version 0 by renaming each class with `renamedFrom`. Upgrading models that shared a class fails with `DurableObjectRenameConflict` until all but one set `legacyData: false` on their `layer`.
+- Deploys keep data across Domain layout changes: a Worker from before one class per model keeps its old classes while the deploy moves their objects in, and deletes each once it is empty. Before that one upgrade, schedule no command on a new aggregate for ten minutes: one with no events yet isn't found, and is deleted with its class. Classes from before Domain version 0 keep their names while their objects move; upgrading models that shared one fails with `AmbiguousDomainLegacyData` until all but one set `legacyData: false` on their `layer`.
 
 More: [Cloudflare: Know what runs where](https://alchemy.run/domain/cloudflare#know-what-runs-where), [Cloudflare: Host several models in one Worker](https://alchemy.run/domain/cloudflare#host-several-models-in-one-worker), [Cloudflare: Upgrade without losing data](https://alchemy.run/domain/cloudflare#upgrade-without-losing-data).
 

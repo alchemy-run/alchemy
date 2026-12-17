@@ -1,6 +1,6 @@
 ---
 title: Postgres
-description: PlanetScale Postgres as Stack resources — databases, branches, roles with least-privilege inherited roles, and direct vs pooled connection origins.
+description: PlanetScale Postgres as Stack resources — databases, branches, roles with least-privilege inherited roles, direct vs pooled connection origins, and dedicated PgBouncers.
 ---
 import Tree from "../../../../components/diagrams/Tree.astro";
 
@@ -169,6 +169,38 @@ If you need a URL instead of components, `connectionUrl` and
 `connectionUrlPooled` carry the same direct/pooled endpoints as
 `Redacted` connection strings (`sslmode=verify-full`).
 
+## Dedicated PgBouncers
+
+`pooledOrigin` reaches the PgBouncer that runs on each Postgres
+instance. A dedicated bouncer runs on its own instances in every
+availability zone, so pooled connections survive a failover and replica
+reads get pooled too:
+
+```typescript
+const bouncer = yield* Planetscale.PostgresBouncer("Pool", {
+  database: db,
+  size: "PGB_20",
+  replicasPerCell: 1, // PgBouncers per availability zone
+});
+```
+
+Clients pick a dedicated bouncer by appending `|<bouncer name>` to the
+role's username. Pass the bouncer to the role and its `pooledOrigin` and
+`connectionUrlPooled` do that for you, with the same password:
+
+```typescript
+const role = yield* Planetscale.PostgresRole("App", {
+  database: db,
+  inheritedRoles: ["postgres"],
+  bouncer,
+});
+```
+
+`size`, `target` (`primary`, `replica` or `replica_az_affinity`),
+`replicasPerCell` and PgBouncer `parameters` such as
+`default_pool_size` update the running bouncer in place. Changing its
+name replaces it.
+
 ## Connect privately with AWS PrivateLink
 
 Postgres roles expose the branch's provider-neutral private connection
@@ -208,4 +240,5 @@ Reference:
 - [PostgresDatabase](/providers/planetscale/postgres/postgresdatabase) ·
   [PostgresBranch](/providers/planetscale/postgres/postgresbranch) ·
   [PostgresRole](/providers/planetscale/postgres/postgresrole) ·
-  [PostgresDefaultRole](/providers/planetscale/postgres/postgresdefaultrole)
+  [PostgresDefaultRole](/providers/planetscale/postgres/postgresdefaultrole) ·
+  [PostgresBouncer](/providers/planetscale/postgres/postgresbouncer)

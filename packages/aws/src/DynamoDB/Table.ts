@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 
@@ -27,7 +28,7 @@ export class TableUnexpectedResponse extends Data.TaggedError("TableUnexpectedRe
 
 export type TableName = string;
 
-export type TableArn = `arn:aws:dynamodb:${RegionID}:${AccountID}:table/${TableName}`;
+export type TableArn = `arn:${Partition}:dynamodb:${RegionID}:${AccountID}:table/${TableName}`;
 
 export type TableRecord<Data> = Omit<lambda.DynamoDBRecord, "dynamodb"> & {
   dynamodb: Omit<lambda.StreamRecord, "NewImage" | "OldImage"> & {
@@ -434,10 +435,9 @@ export interface TableLookup {
  *
  * **Example:** Read and write items from a Cloudflare Worker
  *
- * The `*Http` layers also run on a Cloudflare Worker. Alchemy creates an
- * IAM user, access key, and least-privilege role for the Worker, binds the
- * key onto it, and signs each request with the assumed role in the table's
- * region. The Stack needs both provider sets:
+ * The `*Http` layers also run on a Cloudflare Worker. Alchemy creates a
+ * least-privilege role that trusts the Worker's OIDC tokens, and the Worker
+ * signs each request with the assumed role in the table's region. The Stack needs both provider sets:
  * `Layer.mergeAll(Cloudflare.providers(), AWS.providers())`.
  * ```typescript
  * export default class Api extends Cloudflare.Worker<Api>()(

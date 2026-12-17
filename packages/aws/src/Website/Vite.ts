@@ -109,7 +109,7 @@ export const viteFrameworkOptions = (
  * (plugins included) drives the build; input files are content-hashed so
  * unchanged projects skip the build and deploy entirely.
  *
- * During `alchemy dev` the site is Vite's own dev server (native HMR) and
+ * By default, `alchemy dev` runs Vite's own dev server (native HMR) and
  * no cloud resources are created — the site's `url` is the dev server's
  * local address. `Alchemy.remote()` opts back into the full deployment.
  *
@@ -117,6 +117,14 @@ export const viteFrameworkOptions = (
  * ({@link Astro | AWS.Website.Astro}, {@link SvelteKit | AWS.Website.SvelteKit},
  * {@link Octane | AWS.Website.Octane}, ...) — this composite never creates
  * a server function.
+ *
+ * ### Previewing the Production Build
+ * **Example:** Serve the built site in floci without HMR
+ * ```typescript
+ * const site = yield* AWS.Website.Vite("Web", {
+ *   dev: { mode: "preview" },
+ * });
+ * ```
  *
  * ### Creating Vite Sites
  * **Example:** Basic Vite SPA

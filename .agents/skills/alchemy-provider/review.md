@@ -97,6 +97,7 @@ reason the platform forces. References:
 | Ready before return | read each `reconcile` | returns after the API reports ready, not after the create call |
 | SQL migrations | for each resource hosting a SQL schema, `rg -n 'runMigrations' src/<P>` | a `migrations` prop driven by `@alchemy.run/sql/Migrations` (see **SQL database migrations** in `AGENTS.md`), with a live test that adds a file and redeploys |
 | Identity change replaces | for each user-chosen name/id prop, read `diff` | `replace`; a rename test proves the old one is deleted |
+| Destructive updates named | for each update path that deletes inside the resource, read `diff` and `rg -n 'deletes:' src/<P>` | `diff` returns `deletes` from the same rule `reconcile` uses, with no API calls; a live test asserts `stack.plan` names the deletion |
 | Ownership markers | `rg -n 'alchemy' src/<P> \| rg -v 'label\|tag\|import'` | markers only in labels/tags, never in user-visible fields |
 | Copied helpers | `rg -c 'const (isNotFound\|isMissing\|ignoreMissing\|jsonEqual)' src/<P>` | one shared copy each |
 | `output === undefined` branches | `rg -n 'output === undefined' src/<P>` | none inside `reconcile` |
@@ -124,6 +125,7 @@ reason the platform forces. References:
 | Runtime coloring | read each runtime callable | requires `RuntimeContext`; no `WorkerEnvironment`-style leaks |
 | Event sources | compare with AWS `SQS.QueueEventSource` / Cloudflare cron | contract in the source service, per-host implementation layers |
 | User-facing config | read setup docs and examples | region/account from profile or a `<P>.Region("...")` layer, matching `AWS.Region`; no new env vars |
+| Container scope is ambient | type-check `<P>.<Service>.<Resource>("id")` for a resource whose only required prop is its container (resource group, project) | compiles; the resource lands in the stack's `<stack>-<stage>` container, and a layer overrides it |
 
 ## 6. Websites
 

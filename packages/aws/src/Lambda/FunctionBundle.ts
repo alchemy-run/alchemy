@@ -173,7 +173,9 @@ export const makeFunctionBundler = Effect.gen(function* () {
 
     // Explicit install roots are excluded from the bundle and installed
     // into the deployment artifact. build.external stays a pure Rolldown
-    // escape hatch and is not installed by Alchemy.
+    // escape hatch and is not installed by Alchemy. The AWS SDK is bundled
+    // like any other dependency: a Web Function's runtime has no copy of it
+    // (#3753), and AWS recommends bundling it on Function runtimes too.
     const requested = yield* normalizeInstallTargets(install);
     const installRoots = new Set(Object.keys(requested));
     const configuredExternal = inputOptions.external;
@@ -182,7 +184,6 @@ export const makeFunctionBundler = Effect.gen(function* () {
       parentId: string | undefined,
       isResolved: boolean,
     ): boolean => {
-      if (moduleId.startsWith("@aws-sdk/")) return true;
       for (const root of installRoots) {
         if (matchesPackageRoot(moduleId, root)) return true;
       }
@@ -208,7 +209,7 @@ export default await bootstrap(entrypoint);
         cwd,
         external: externalOption,
         platform: "node",
-        // The zip runtime is Node (`nodejs22.x` | `nodejs24.x`): resolve with
+        // The zip runtime is Node (`nodejs22.x` | `nodejs24.x` | `nodejs26.x`): resolve with
         // the node conditions and let rolldown supply the import kind. A
         // `bun` condition here would hand a Node function any package's
         // bun-specific entry. (Container-image functions are built by the

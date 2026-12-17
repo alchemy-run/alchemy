@@ -308,10 +308,10 @@ test.provider(
   { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"], timeout: 120_000 },
 );
 
-// Without `enable_request_signal`, Cloudflare cancels the request when the
+// With `disable_request_signal`, Cloudflare cancels the request when the
 // client disconnects and the handler's finalizers never run.
 test.provider(
-  "without enable_request_signal a client disconnect skips the handler's release",
+  "with disable_request_signal a client disconnect skips the handler's release",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();

@@ -1,6 +1,7 @@
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -119,9 +120,6 @@ export type Migrate = Resource<
  */
 export const Migrate = Resource<Migrate>("Prisma.Migrate");
 
-const urlValue = (url: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(url) ? Redacted.value(url) : url;
-
 export const MigrateProvider = () =>
   Provider.effect(
     Migrate,
@@ -156,15 +154,7 @@ export const MigrateProvider = () =>
           // at the on-disk graph head; otherwise the first pending package's
           // `from` IS the marker ("empty" = database was never initialized).
           const show = yield* runPrismaCli<MigrateShowResult>(
-            [
-              "db",
-              "migrate",
-              "--show",
-              "--db",
-              urlValue(olds.url),
-              "--config",
-              resolveConfig(olds),
-            ],
+            ["db", "migrate", "--show", "--db", reveal(olds.url), "--config", resolveConfig(olds)],
             { cwd: configDir(olds) },
           ).pipe(
             // An unreachable database is not evidence the resource is gone —
@@ -193,7 +183,7 @@ export const MigrateProvider = () =>
               "db",
               "migrate",
               "--db",
-              urlValue(news.url),
+              reveal(news.url),
               "--config",
               resolveConfig(news),
               ...(news.to ? ["--to", news.to] : []),

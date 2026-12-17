@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -13,6 +14,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { compileProgram, SfnCompileError } from "./Asl/compile.ts";
 import type { SfnEffect } from "./Asl/Program.ts";
@@ -392,10 +394,6 @@ export const StateMachine: typeof StateMachineResource & {
   fromProgram: typeof fromProgram;
 } = Object.assign(StateMachineResource, { fromProgram });
 
-/** Normalize a plain or redacted string to its plain value. */
-const plain = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 /** Convert a tag record to the SFN wire shape (lowercase key/value). */
 const toSfnTags = (tags: Record<string, string>): sfn.Tag[] =>
   Object.entries(tags).map(([key, value]) => ({ key, value }));
@@ -558,7 +556,7 @@ export const StateMachineProvider = () =>
       const createPolicyName = (id: string) => createPhysicalName({ id, maxLength: 128 });
 
       const stateMachineArnOf = (region: string, accountId: string, name: string) =>
-        `arn:aws:states:${region}:${accountId}:stateMachine:${name}`;
+        `arn:${partitionOf(region)}:states:${region}:${accountId}:stateMachine:${name}`;
 
       const describeOrUndefined = Effect.fn(function* (stateMachineArn: string) {
         return yield* sfn
@@ -579,7 +577,7 @@ export const StateMachineProvider = () =>
       ) {
         const report = yield* sfn
           .validateStateMachineDefinition({
-            definition,
+            definition: Redacted.make(definition),
             type,
             severity: "ERROR",
           })
@@ -588,9 +586,9 @@ export const StateMachineProvider = () =>
           return yield* new InvalidStateMachineDefinition({
             diagnostics: report.diagnostics.map((diagnostic) => ({
               severity: diagnostic.severity,
-              code: plain(diagnostic.code),
-              message: plain(diagnostic.message),
-              location: diagnostic.location === undefined ? undefined : plain(diagnostic.location),
+              code: Redacted.value(diagnostic.code),
+              message: Redacted.value(diagnostic.message),
+              location: reveal(diagnostic.location),
             })),
           });
         }
@@ -738,7 +736,7 @@ export const StateMachineProvider = () =>
           { concurrency: "unbounded" },
         );
         return {
-          definition: normalizeDefinition(plain(machine.definition)),
+          definition: machine.definition.pipe(Redacted.value, normalizeDefinition),
           logging:
             level === "OFF"
               ? { level }
@@ -889,7 +887,7 @@ export const StateMachineProvider = () =>
             yield* sfn
               .createStateMachine({
                 name,
-                definition,
+                definition: Redacted.make(definition),
                 roleArn,
                 type,
                 loggingConfiguration: desiredLogging,
@@ -905,7 +903,8 @@ export const StateMachineProvider = () =>
             // 3. SYNC — diff OBSERVED cloud state against desired and issue
             //    a single update only when something actually drifted.
             const drifted =
-              normalizeDefinition(plain(observed.definition)) !== normalizeDefinition(definition) ||
+              observed.definition.pipe(Redacted.value, normalizeDefinition) !==
+                normalizeDefinition(definition) ||
               observed.roleArn !== roleArn ||
               loggingDrifted(observed.loggingConfiguration, desiredLogging) ||
               (observed.tracingConfiguration?.enabled ?? false) !== desiredTracing.enabled;
@@ -913,7 +912,7 @@ export const StateMachineProvider = () =>
               yield* retryWhileRolePropagates(
                 sfn.updateStateMachine({
                   stateMachineArn,
-                  definition,
+                  definition: Redacted.make(definition),
                   roleArn,
                   loggingConfiguration: desiredLogging ?? { level: "OFF" },
                   tracingConfiguration: desiredTracing,
@@ -927,7 +926,7 @@ export const StateMachineProvider = () =>
                   schedule: Schedule.fixed("1 second"),
                   until: (machine) =>
                     machine === undefined ||
-                    normalizeDefinition(plain(machine.definition)) ===
+                    machine.definition.pipe(Redacted.value, normalizeDefinition) ===
                       normalizeDefinition(definition),
                   times: 20,
                 }),

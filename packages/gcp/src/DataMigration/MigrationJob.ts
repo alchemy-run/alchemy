@@ -294,7 +294,7 @@ export interface MigrationJobLookup {
  *     host: "10.0.0.8",
  *     port: 3306,
  *     username: "dms",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  * });
  * const dest = yield* GCP.DataMigration.ConnectionProfile("MysqlDest", {
@@ -303,7 +303,7 @@ export interface MigrationJobLookup {
  *       sourceId: source.name,
  *       databaseVersion: "MYSQL_8_0",
  *       tier: "db-n1-standard-1",
- *       rootPassword: process.env.MYSQL_ROOT_PASSWORD,
+ *       rootPassword: yield* Config.redacted("MYSQL_ROOT_PASSWORD"),
  *     },
  *   },
  * });
@@ -558,9 +558,9 @@ export const MigrationJobProvider = () =>
       if (current === undefined) {
         const created = yield* dm
           .createProjectsLocationsMigrationJobs({
+            ...body,
             parent: locationParent(env.project, location),
             migrationJobId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -633,12 +633,9 @@ export const MigrationJobProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* dm.patchProjectsLocationsMigrationJobs({
+          ...body,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            ...body,
-            name: current.name ?? name,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

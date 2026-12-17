@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as connectivity from "@distilled.cloud/cloudflare/connectivity";
+import * as workersVpc from "@distilled.cloud/cloudflare/unstable/workers_vpc";
 import * as Provider from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -44,7 +44,7 @@ test.provider(
         resolverNetwork: { tunnelId: tunnel.tunnelId },
       });
 
-      const fetched = yield* connectivity.getDirectoryService({
+      const fetched = yield* workersVpc.getService({
         accountId,
         serviceId: service.serviceId,
       });
@@ -70,7 +70,7 @@ test.provider(
       expect(updated.httpPort).toEqual(3000);
       expect(updated.httpsPort).toEqual(3001);
 
-      const fetchedUpdated = yield* connectivity.getDirectoryService({
+      const fetchedUpdated = yield* workersVpc.getService({
         accountId,
         serviceId: service.serviceId,
       });
@@ -117,7 +117,7 @@ test.provider(
       expect(service.host).toMatchObject({ ipv4: "192.168.1.100" });
       expect("ipv6" in service.host).toBe(false);
 
-      const fetched = yield* connectivity.getDirectoryService({
+      const fetched = yield* workersVpc.getService({
         accountId,
         serviceId: service.serviceId,
       });
@@ -224,7 +224,7 @@ test.provider(
 );
 
 const waitForServiceToBeDeleted = Effect.fn(function* (serviceId: string, accountId: string) {
-  yield* connectivity.getDirectoryService({ accountId, serviceId }).pipe(
+  yield* workersVpc.getService({ accountId, serviceId }).pipe(
     Effect.flatMap(() => Effect.fail(new VpcServiceStillExists())),
     Effect.retry({
       while: (e): e is VpcServiceStillExists => e instanceof VpcServiceStillExists,

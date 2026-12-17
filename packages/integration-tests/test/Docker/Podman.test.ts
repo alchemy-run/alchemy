@@ -22,9 +22,11 @@ const { test } = Test.make({
   state: inMemoryState(),
 });
 
-// The registry runs on the host's Docker: its published port is reachable
-// from the test and from Podman alike.
-const hostRegistry = () => authenticatedRegistry().pipe(Effect.provide(Docker.DockerLive));
+// The registry runs on Podman itself: a port published on the host's Docker
+// is unreachable from a Podman machine's VM, while Podman forwards its own
+// published ports to the host, so the test and Podman both reach this one.
+const hostRegistry = () =>
+  authenticatedRegistry().pipe(Effect.provide(Docker.dockerLive({ bin: podman ?? "podman" })));
 
 /** The digest the registry serves for `repository:tag`. */
 const registryDigest = (host: string, repository: string, tag: string) =>
@@ -66,6 +68,24 @@ describe.skipIf(!podman)(
         expect(image.imageId.length).toBeGreaterThan(0);
         yield* stack.destroy();
       }),
+    );
+
+    // Podman takes the volume name only as a positional argument; it
+    // rejects Docker's legacy `--name` flag.
+    test.provider("creates, reads and removes a volume", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        const volume = yield* stack.deploy(
+          Docker.Volume("podman-volume", { labels: { "com.alchemy.test": "podman" } }),
+        );
+        const observed = yield* docker.volume.inspect(volume.name);
+        expect(observed.Name).toBe(volume.name);
+        expect(observed.Labels?.["com.alchemy.test"]).toBe("podman");
+        yield* stack.destroy();
+        const gone = yield* docker.volume.inspect(volume.name).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+      }).pipe(Effect.provide(Docker.dockerLive({ bin: podman ?? "podman" }))),
     );
 
     // `podman push` prints no `digest:` line, so the digest comes from the

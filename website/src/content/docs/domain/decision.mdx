@@ -126,7 +126,7 @@ export class Transfer extends Domain.Decision(TransferMoney, {
 
 `reads` names the aggregates, each under a key. It is a plain value, so the model knows which aggregates a decision touches before any command arrives.
 
-`keyOf` gives the id of the instance behind each key. It depends only on the command, so the same command always involves the same instances.
+`keyOf` gives the id of the instance behind each key. It depends only on the command and [who sent it](#read-the-callers-own-instance), so the same command always involves the same instances.
 
 `decide` receives each instance under its key, with its `id`, its `state` and its `version`. It returns one of the command's rejections, or the events to record.
 
@@ -153,9 +153,9 @@ export class Bank extends Domain.Model("Bank", {
 }) {}
 ```
 
-Every command has one implementation: an aggregate or a decision. A second one is a type error on its entry in the model, and `Domain.verify` reports it as `ImplementedTwice`.
+Every command has one implementation: an aggregate or a decision. A second one is a type error on its entry in the model, and building the model's Layer fails with `ImplementedTwice`.
 
-A decision that reads an aggregate the model leaves out is a type error on its entry too, and `Domain.verify` reports it as `UnknownRead`.
+A decision that reads an aggregate the model leaves out is a type error on its entry too, and building the Layer fails with `UnknownRead`.
 
 ## Send it
 
@@ -338,6 +338,52 @@ export class Transfer extends Domain.Decision(TransferMoney, {
 
 It may read only what the middleware provides, as an aggregate's `decide` may. A decision that needs an external system belongs in a [saga](/domain/saga).
 
+## Read the caller's own instance
+
+Some transfers are always out of the caller's own account. Such a command names only the account that is paid.
+
+```typescript title="src/Account/SendMoney.command.ts"
+import * as Domain from "@alchemy.run/domain";
+import * as Schema from "effect/Schema";
+import { Session } from "../Session.middleware.ts";
+import { AccountId } from "./Account.id.ts";
+import { InsufficientFunds, TransferReceived, TransferSent } from "./TransferMoney.command.ts";
+
+export class SendMoney extends Domain.Command("SendMoney", {
+  middleware: [Session],
+  input: { to: AccountId, amount: Schema.Int },
+  events: [TransferSent, TransferReceived],
+  rejects: [InsufficientFunds],
+}) {}
+```
+
+`keyOf` can be an `Effect.fn` too. It reads the caller's account from what the session provides.
+
+```typescript title="src/Account/Sending.decision.ts"
+import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
+import { CurrentOwner } from "../CurrentOwner.context.ts";
+import { Account } from "./Account.aggregate.ts";
+import { SendMoney } from "./SendMoney.command.ts";
+import { InsufficientFunds, TransferReceived, TransferSent } from "./TransferMoney.command.ts";
+
+export class Sending extends Domain.Decision(SendMoney, {
+  reads: { from: Account, to: Account },
+  keyOf: Effect.fn(function* (cmd) {
+    return { from: (yield* CurrentOwner).account, to: cmd.to };
+  }),
+  decide: ({ from, to }, cmd) =>
+    cmd.amount > from.state.balance
+      ? new InsufficientFunds({ balance: from.state.balance })
+      : [
+          from.record(new TransferSent({ to: to.id, amount: cmd.amount })),
+          to.record(new TransferReceived({ from: from.id, amount: cmd.amount })),
+        ],
+}) {}
+```
+
+The client, the CLI and the MCP tools all take `{ to, amount }`, so a caller can't name another's account to pay from. A sender with no session, such as a policy, provides the context, as it does for `decide`.
+
 ## Serve it through an Api
 
 An [Api](/domain/api) lists the command by name, like any other.
@@ -428,7 +474,7 @@ An instance that many decisions read becomes the place they queue. Two transfers
 
 ## Read as many instances as the command names
 
-A key can stand for several instances of its aggregate. Return an array of ids for it, and `decide` receives an array.
+A key can stand for several instances of its aggregate. An aggregate class is also the Schema of its id, so `Schema.Array(Account)` in `reads` reads several accounts. `keyOf` returns an array of ids for it, and `decide` receives an array.
 
 ```typescript title="src/Account/PayOut.command.ts"
 import * as Domain from "@alchemy.run/domain";
@@ -447,12 +493,13 @@ export class PayOut extends Domain.Command("PayOut", {
 
 ```typescript title="src/Account/Payout.decision.ts"
 import * as Domain from "@alchemy.run/domain";
+import * as Schema from "effect/Schema";
 import { Account } from "./Account.aggregate.ts";
 import { PayOut } from "./PayOut.command.ts";
 import { InsufficientFunds, TransferReceived, TransferSent } from "./TransferMoney.command.ts";
 
 export class Payout extends Domain.Decision(PayOut, {
-  reads: { from: Account, to: Account },
+  reads: { from: Account, to: Schema.Array(Account) },
   keyOf: (cmd) => ({ from: cmd.from, to: cmd.to }),
   decide: ({ from, to }, cmd) =>
     cmd.amount * to.length > from.state.balance

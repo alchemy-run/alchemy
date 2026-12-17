@@ -9,11 +9,21 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import type { BindingHooks, Module } from "../core/index.ts";
 import { DEFAULT_COMPATIBILITY_DATE } from "../core/internal/constants.ts";
+import { optionalEnv } from "../core/internal/Env.ts";
 import * as Runtime from "../core/Runtime.ts";
 import * as RuntimeServices from "../core/RuntimeServices.ts";
 import { PlatformServices } from "../Platform.ts";
 import type { CloudflareVitePluginOptions } from "./plugin.ts";
 import { workerSocketPath } from "./worker-request.ts";
+
+/**
+ * Cloudflare credentials, resolved on first use. Only remote bindings read
+ * them, so a local-only dev server starts without any.
+ */
+const lazyCredentials = Layer.succeed(
+  Credentials.Credentials,
+  Credentials.resolveFromEnv.pipe(Effect.orDie),
+);
 
 /**
  * The freshly built worker a preview server hosts: which directory holds the
@@ -134,9 +144,13 @@ const makeHandleSweep = (): (() => void) => {
 };
 
 const makePreviewContext = () =>
-  RuntimeServices.layerRuntime({ api: { accountId: process.env.CLOUDFLARE_ACCOUNT_ID! } }).pipe(
+  Layer.unwrap(
+    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
+    ),
+  ).pipe(
     Layer.provideMerge(PlatformServices),
-    Layer.provide(Layer.merge(Credentials.fromEnv(), FetchHttpClient.layer)),
+    Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
   );
 
 const closeScope = async (scope: Scope.Closeable) => {

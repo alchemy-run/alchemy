@@ -1,4 +1,4 @@
-import type * as k2 from "@distilled.cloud/cloudflare/k2";
+import type * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -84,7 +84,9 @@ export const encodeWithSchema =
     );
 
 /** The `produce` request body shape for encoded records. */
-export const toProduceRecords = (records: ReadonlyArray<EncodedRecord>): Array<k2.ProduceRecord> =>
+export const toProduceRecords = (
+  records: ReadonlyArray<EncodedRecord>,
+): Array<k2.K2ProduceRecord> =>
   records.map((record) => ({
     content: toBase64(record.content),
     ...(record.headers ? { headers: record.headers } : {}),
@@ -92,7 +94,7 @@ export const toProduceRecords = (records: ReadonlyArray<EncodedRecord>): Array<k
 
 /** Decode the `consume` response records into bytes + headers + timestamp. */
 export const fromConsumedRecords = (
-  records: ReadonlyArray<k2.ConsumedRecord>,
+  records: ReadonlyArray<k2.K2ConsumedRecord>,
 ): ReadonlyArray<ConsumedRecord> =>
   records.map((record) => ({
     content: fromBase64(record.content),

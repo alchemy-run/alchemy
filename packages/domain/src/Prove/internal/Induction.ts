@@ -22,6 +22,8 @@ export interface Row {
    * another only when every command keeps it.
    */
   readonly fits: Verdict;
+  /** Inputs on which the command's handler dies, where one does. */
+  readonly dies: Check.Death | undefined;
   /**
    * Whether some state the invariants allow lets the command record an event:
    * `false` when none does, so the proofs say nothing about it, and
@@ -33,7 +35,20 @@ export interface Row {
    * the prover does not read: the new value is not proved to pass it.
    */
   readonly unkept: ReadonlyArray<string>;
+  /**
+   * The paths on which inputs were picked and run on the real `decide` and
+   * `evolve`, and each one where the real code did not do what the prover read.
+   */
+  readonly compared: number;
+  /** The paths inputs take that could not be run: a value the prover cannot build, or one a schema it does not read refuses. */
+  readonly uncompared: number;
+  /** How many of those take the items of a hash set or map in an order the real one did not give. */
+  readonly unordered: number;
+  readonly differs: ReadonlyArray<string>;
 }
+
+/** The most paths of one command that are run on the real code. */
+export const MAX_COMPARED = 256;
 
 /** The checks of the state's schema no proof covers, as lines of a report. */
 export const unkept = (rows: ReadonlyArray<Row>): ReadonlyArray<string> =>
@@ -53,7 +68,8 @@ const RANK = {
   Unknown: 2,
   NotTranslated: 3,
   Unconfirmed: 4,
-  Violated: 5,
+  Misread: 5,
+  Violated: 6,
 } as const;
 
 /**
@@ -100,9 +116,14 @@ export const rows = Effect.fn(function* (
       for (const name of names) verdicts.set(name, worse(verdicts.get(name)!, verdict));
     };
     let fits: Verdict = { _tag: "Proved" };
+    let dies: Check.Death | undefined;
     const unkept = new Set<string>();
     let accepted: boolean | undefined = false;
     let paths = 0;
+    let compared = 0;
+    let uncompared = 0;
+    let unordered = 0;
+    const differs: Array<string> = [];
     let prefix: ReadonlyArray<number> | undefined = [];
     while (prefix) {
       if (++paths > MAX_PATHS) {
@@ -127,10 +148,47 @@ export const rows = Effect.fn(function* (
         accepted ||= undefined;
       }
       if (outcome._tag === "Stopped") {
+        // A path no input takes says nothing of the code: what stopped the prover on it is never met.
+        const reached = yield* Check.solve(solver, taken.run, "false");
+        if (reached._tag === "Unsat") continue;
         const unread = notRead(outcome.error);
         all(unread);
         fits = worse(fits, unread);
         accepted ||= undefined;
+      }
+      // The same inputs on the real code: a proof is about what the prover read.
+      if (
+        taken.inputs &&
+        (outcome._tag === "Changed" || outcome._tag === "Unchanged") &&
+        compared < MAX_COMPARED
+      ) {
+        const agreement = yield* Check.agree(
+          solver,
+          aggregate,
+          taken.run,
+          taken.inputs,
+          outcome._tag === "Changed"
+            ? outcome
+            : outcome.defect
+              ? { _tag: "Died" }
+              : outcome.rejection
+                ? { _tag: "Rejected", rejection: outcome.rejection }
+                : { _tag: "Unchanged" },
+        );
+        // A handler that dies keeps every rule and leaves the state as it was: the report says it dies.
+        if (agreement._tag === "Dies")
+          dies ??= { counterexample: agreement.counterexample, defect: agreement.defect };
+        if (agreement._tag !== "Skipped") compared++;
+        else if (agreement.taken) {
+          uncompared++;
+          if (agreement.order) unordered++;
+        }
+        if (agreement._tag === "Differs") {
+          differs.push(agreement.reason);
+          const misread: Verdict = { _tag: "Misread", reason: agreement.reason };
+          all(misread);
+          fits = worse(fits, misread);
+        }
       }
       if (outcome._tag !== "Changed" || !taken.inputs) continue;
       for (const check of outcome.checks) {
@@ -166,7 +224,19 @@ export const rows = Effect.fn(function* (
         accepted = taking._tag === "Sat" ? true : taking._tag === "Unknown" ? undefined : accepted;
       }
     }
-    made.push({ command: command.tag, paths, verdicts, fits, accepted, unkept: [...unkept] });
+    made.push({
+      command: command.tag,
+      paths,
+      verdicts,
+      fits,
+      dies,
+      accepted,
+      unkept: [...unkept],
+      compared,
+      uncompared,
+      unordered,
+      differs,
+    });
   }
   return made;
 });
@@ -212,7 +282,7 @@ export const reader = (interpreter: Interpreter, impl: DecisionImpl, run: Value.
       if (text === other) return { index, slot: existing.slot };
       if (id._tag === "Str" && existing.slot.id._tag === "Str") continue;
       // Two names of one aggregate: the same instance, or two.
-      if (run.branch(`(= ${text} ${other})`)) return { index, slot: existing.slot };
+      if (yield* interpreter.branch(`(= ${text} ${other})`)) return { index, slot: existing.slot };
     }
     const at = read.length + 1;
     // Assume: the state the decision reads satisfies every invariant of its aggregate.
@@ -261,6 +331,11 @@ export const decisionRow = Effect.fn(function* (
   let fits: Verdict = { _tag: "Proved" };
   const unkept = new Set<string>();
   let accepted: boolean | undefined = false;
+  let dies: Check.Death | undefined;
+  let compared = 0;
+  let uncompared = 0;
+  let unordered = 0;
+  const differs: Array<string> = [];
   let paths = 0;
   let prefix: ReadonlyArray<number> | undefined = [];
   while (prefix) {
@@ -345,8 +420,27 @@ export const decisionRow = Effect.fn(function* (
       fits = worse(fits, unread);
       accepted ||= undefined;
     }
-    if (taken._tag !== "Ran" || taken.step.applied._tag !== "Changed") continue;
+    if (taken._tag !== "Ran") continue;
     const sorted = taken.step.slots.map((slot) => read.find((one) => one.slot === slot)!.cls);
+    // The same inputs on the real code: a proof is about what the prover read.
+    if (compared < MAX_COMPARED) {
+      const agreement = yield* Check.agreeDecision(solver, impl.cls, sorted, run, taken.step);
+      // A decision that dies keeps every rule and leaves each state as it was: the report says it dies.
+      if (agreement._tag === "Dies")
+        dies ??= { counterexample: agreement.counterexample, defect: agreement.defect };
+      if (agreement._tag !== "Skipped") compared++;
+      else if (agreement.taken) {
+        uncompared++;
+        if (agreement.order) unordered++;
+      }
+      if (agreement._tag === "Differs") {
+        differs.push(agreement.reason);
+        const misread: Verdict = { _tag: "Misread", reason: agreement.reason };
+        all(misread);
+        fits = worse(fits, misread);
+      }
+    }
+    if (taken.step.applied._tag !== "Changed") continue;
     for (const check of taken.checks) {
       const verdict: Verdict = Result.isFailure(check.condition)
         ? notRead(check.condition.failure)
@@ -383,8 +477,13 @@ export const decisionRow = Effect.fn(function* (
     paths,
     verdicts,
     fits,
+    dies,
     accepted,
     unkept: [...unkept],
+    compared,
+    uncompared,
+    unordered,
+    differs,
     own,
   };
   return row;

@@ -1,3 +1,5 @@
+import { framed } from "alchemy/CapabilityGraph";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { makeRun, StorageName } from "alchemy/Workflows";
 import * as EffectCause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -10,8 +12,10 @@ import type * as Scope from "effect/Scope";
 import { type DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { targetId } from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
+import * as Implemented from "./Implemented.ts";
 import type * as Rejection from "./Rejection.ts";
 import * as Telemetry from "./Telemetry.ts";
+import { memo, type Thunk } from "./Thunk.ts";
 
 /** The hidden payload field that carries a run's cause. */
 const CAUSE = "__cause";
@@ -274,21 +278,11 @@ export const make = <
   const Rejects extends ReadonlyArray<Rejection.Any> = readonly [],
 >(
   name: Name,
-  definition: Definition<K, I, R, Rejects>,
+  definition: Thunk<Definition<K, I, R, Rejects>>,
   annotations: Annotations = {},
 ): SagaClass<Name, K, I, R, Rejects> => {
-  const rejects = definition.rejects ?? [];
-  const workflow = Workflow.make(name, {
-    // The run's cause rides along, so every replay links back to it and keeps its flow.
-    payload: {
-      key: definition.key,
-      ...definition.input,
-      [CAUSE]: Schema.optional(RunCause),
-    } as unknown as PayloadFields<K, I>,
-    idempotencyKey: (payload) => (payload as { readonly key: string }).key,
-    success: (definition.result ? Schema.Struct(definition.result) : Schema.Void) as Schema.Top,
-    error: (rejects.length > 0 ? Schema.Union(rejects) : Schema.Never) as Schema.Top,
-  });
+  const given = memo(definition);
+  const workflowOf = memo(() => makeWorkflow(name, given()));
   const Tag = Context.Service<SagaKey<Name>, Client<unknown, unknown, unknown, unknown>>()(
     `alchemy/Domain/Saga/${name}`,
   );
@@ -299,13 +293,21 @@ export const make = <
     static readonly kind = "Saga" as const;
     static readonly annotations: Annotations = annotations;
     static readonly sagaName: Name = name;
-    static readonly definition = definition;
-    static readonly workflow = workflow;
+    static get definition() {
+      return given();
+    }
+    static get workflow() {
+      return workflowOf();
+    }
     static readonly Implementation = Implementation;
-    static readonly withCompensation = workflow.withCompensation;
+    static get withCompensation() {
+      return workflowOf().withCompensation;
+    }
     static toLayer<E, Req>(build: Effect.Effect<Handler<any, any, any, any>, E, Req>) {
+      const workflow = workflowOf();
       const register = Layer.unwrap(
-        Effect.map(build, (handle) =>
+        // Built as a term of its own: what the saga binds is recorded under it.
+        Effect.map(build.pipe(framed("Saga", name, { hosted: false })), (handle) =>
           workflow.toLayer((payload, executionId) => {
             const { [CAUSE]: cause, ...rest } = payload as Record<string, unknown> & {
               readonly [CAUSE]?: typeof RunCause.Type;
@@ -318,16 +320,49 @@ export const make = <
           }),
         ),
       );
-      return Layer.merge(register, Layer.succeed(Implementation, true as const));
+      return Implemented.at(
+        "Saga",
+        name,
+        Layer.merge(register, Layer.succeed(Implementation, true as const)),
+      );
     }
   } as unknown as SagaClass<Name, K, I, R, Rejects>;
+};
+
+/** The workflow a saga runs as, made from its definition. */
+const makeWorkflow = <
+  const Name extends string,
+  K extends KeySchema,
+  const I extends Fields,
+  const R extends Fields | undefined,
+  const Rejects extends ReadonlyArray<Rejection.Any>,
+>(
+  name: Name,
+  definition: Definition<K, I, R, Rejects>,
+) => {
+  const rejects = definition.rejects ?? [];
+  return Workflow.make(name, {
+    // The run's cause rides along, so every replay links back to it and keeps its flow.
+    payload: {
+      key: definition.key,
+      ...definition.input,
+      [CAUSE]: Schema.optional(RunCause),
+    } as unknown as PayloadFields<K, I>,
+    idempotencyKey: (payload) => (payload as { readonly key: string }).key,
+    success: (definition.result ? Schema.Struct(definition.result) : Schema.Void) as Schema.Top,
+    error: (rejects.length > 0 ? Schema.Union(rejects) : Schema.Never) as Schema.Top,
+  });
 };
 
 /** What a saga's implementation runs for each run: its key and input. */
 export type Handler<Payload, A, E, Req> = (payload: Payload) => Effect.Effect<A, E, Req>;
 
-/** The services Effect workflows provide to a run, which a handler may use freely. */
+/**
+ * The services a run has, which a handler may use freely: what Effect
+ * workflows provide, and the context of the runtime the run happens in.
+ */
 type RunServices =
+  | RuntimeContext
   | WorkflowEngine.WorkflowEngine
   | WorkflowEngine.WorkflowInstance
   | Workflow.Execution<string>

@@ -324,6 +324,8 @@ export interface ProviderService<
     // Note: we do not resolve (Res["Props"]) here because diff runs during plan
     // -> we need a way for the diff handlers to work with Outputs
     news: Input<Props<Res>>;
+    /** True when this plan forces an update even if the resource is unchanged. */
+    force?: boolean;
     oldBindings: BindingData<Res>;
     newBindings: Input<BindingData<Res>>;
     output: Res["Attributes"] | undefined;
@@ -416,6 +418,12 @@ export interface ProviderService<
     output: Res["Attributes"] | undefined;
     session: ScopedPlanStatusSession;
     bindings: BindingData<Res>;
+    /**
+     * Whether the resource is declared with `RemovalPolicy.protect()`. A
+     * provider can refuse an update that would destroy data the resource
+     * holds (e.g. a Worker deleting a Durable Object class).
+     */
+    protected?: boolean;
   }): Effect.Effect<Res["Attributes"], ProviderError, ReconcileReq>;
   /** Idempotent; fail with {@link DeleteInProgress} when the cloud cannot finish the delete yet. */
   delete(input: {

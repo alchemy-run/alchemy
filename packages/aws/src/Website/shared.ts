@@ -19,7 +19,7 @@ export interface WebsiteRouterBindTargets {
    * The Router's CloudFront distribution — bound hostnames become
    * distribution aliases.
    */
-  distribution?: Distribution;
+  distribution?: Distribution | undefined;
   /**
    * The Router's managed ACM certificate — bound hostnames become
    * certificate SANs (a SAN change replaces the certificate, create-first).
@@ -27,7 +27,7 @@ export interface WebsiteRouterBindTargets {
    * then already cover attached-site hostnames (e.g. a wildcard
    * certificate).
    */
-  certificate?: Certificate;
+  certificate?: Certificate | undefined;
   /**
    * The Router's alias record set (`AWS.Route53.Records` by default, or
    * the record set of the Router domain's DNS adapter, e.g.
@@ -36,7 +36,7 @@ export interface WebsiteRouterBindTargets {
    * Without an explicit zone, the set infers it from the first bound
    * hostname.
    */
-  records?: DnsAliasSet;
+  records?: DnsAliasSet | undefined;
 }
 
 /**
@@ -75,11 +75,11 @@ export interface WebsiteStandaloneDomainProps {
    * Hosted zone used for Route 53 automation. Optional — when omitted,
    * the most specific PUBLIC hosted zone in the account containing each
    * hostname is inferred by walking its parent domains; the deploy fails
-   * actionably when no zone matches. Pass an explicit id to pin the zone
-   * (e.g. when several zones could match). Ignored when {@link dns} names
-   * another DNS host.
+   * when no zone matches. Pass a zone ID string or `zone.hostedZoneId` from an
+   * `AWS.Route53.HostedZone` in this stack to pin the zone. Ignored when
+   * {@link dns} names another DNS host.
    */
-  hostedZoneId?: string;
+  hostedZoneId?: Input<string>;
   /**
    * Additional hostnames that serve the site (e.g. `"example.com"`,
    * `"docs.example.com"`). Each is attached as its own distribution alias,
