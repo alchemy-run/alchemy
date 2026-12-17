@@ -48,7 +48,7 @@ export async function recoverCalls(
       },
     },
     dispatch: async (request, signal, timing) => {
-      if (!prior.size) return dispatch(request, signal, timing);
+      if (!prior.size || request.provider === null) return dispatch(request, signal, timing);
       const body: Body = await new Response(
         request.body instanceof Uint8Array ? request.body.slice() : request.body,
       ).json();

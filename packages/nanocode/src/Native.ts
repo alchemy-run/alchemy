@@ -66,7 +66,7 @@ function authenticated(
   return async (request, signal) => {
     const url = new URL(request.endpoint);
     const modelRequest = request.provider !== null;
-    if (request.method !== "POST" || (modelRequest ? url.origin !== origin : !mcp.has(url.href)))
+    if (modelRequest ? request.method !== "POST" || url.origin !== origin : !mcp.has(url.href))
       throw new Error("Unexpected Nanocode destination");
     const headers = new Headers(request.headers);
     if (modelRequest) {
@@ -106,7 +106,7 @@ function authenticated(
       signal,
       redirect: "error" as const,
       duplex: "half",
-      body,
+      body: request.method === "GET" || request.method === "HEAD" ? undefined : body,
     };
     return send(new Request(url, init));
   };

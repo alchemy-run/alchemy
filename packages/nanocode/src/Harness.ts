@@ -44,11 +44,14 @@ interface Identity {
   native?: { provider: Contracts.ModelProvider; model: string };
   active?: string;
   size?: number;
+  cwd?: string;
 }
 const accepted = Effect.succeed({ text: "" });
 const idle: SessionState = { status: "idle", queued: [] };
 
 export interface HarnessOptions {
+  /** Native cell fetch policy. By default cells cannot make HTTP requests through the host. */
+  readonly fetch?: Contracts.RuntimeOptions["fetch"];
   /** Prices per million tokens, by Alchemy model tag. Omit to report counts without cost. */
   readonly pricing?: Readonly<
     Record<string, { readonly input: number; readonly cached?: number; readonly output: number }>
@@ -88,9 +91,13 @@ export const harness = (options: HarnessOptions = {}) =>
     }),
   ).pipe(Layer.merge(Layer.succeed(CodeModeConvention, { kind: "native", engine: "nanocode" })));
 
+async function denyCellFetch(): Promise<Response> {
+  throw new Error("Cell fetch disabled");
+}
+
 function makeEngine(
   { models, grants, resume: restore }: EngineOptions,
-  { recover, onMetric, pricing }: HarnessOptions,
+  { recover, onMetric, pricing, fetch = denyCellFetch }: HarnessOptions,
   pool: { idle?: Session; closed: boolean },
 ) {
   return Effect.gen(function* () {
@@ -260,6 +267,7 @@ function makeEngine(
             sandboxes,
             grants,
             native?.config.workspace,
+            entry.cwd,
             (tool) => {
               timing?.tool(tool);
               const others = state.live?.tools.filter((t) => t.callId !== tool.callId) ?? [];
@@ -267,7 +275,9 @@ function makeEngine(
             },
           ).pipe(Effect.provideService(ToolSession, { name, id: entry.id, acting })),
         );
+        if (workspace && !native?.config.workspace) entry.cwd = workspace.root;
         const dispatch: Contracts.RuntimeOptions["dispatch"] = async (request, signal, timing) => {
+          if (native && request.provider === null) return native.dispatch(request, signal, timing);
           if (native)
             return run(
               Effect.tryPromise({
@@ -306,16 +316,13 @@ function makeEngine(
           config.code_mode ??= false;
         const orchestration =
           config.provider === "codex" ? config.codex_orchestration : config.claude_orchestration;
-        if (
-          codeMode &&
-          (config.code_mode === false || (orchestration && orchestration !== "code_mode"))
-        )
+        if (codeMode && (config.code_mode === false || orchestration === "direct"))
           throw new Error("AI.CodeMode requires Nanocode Code Mode orchestration");
         if (codeMode) config.code_mode = true;
         const cells =
           config.code_mode !== false &&
           (config.provider === "claude" || config.provider === "codex") &&
-          (orchestration === undefined || orchestration === "code_mode");
+          orchestration !== "direct";
         const uncertain = new Set<string>();
         const lookupReceipt: typeof tools.recover = recover
           ? async (name, signal, context) => {
@@ -354,6 +361,7 @@ function makeEngine(
         try {
           await runtime.open(config, {
             instructions: options.instructions,
+            fetch,
             workspace: workspace?.host,
             ...bridge,
           });

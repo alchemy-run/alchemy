@@ -40,9 +40,11 @@ Nanocode chooses the model-facing tools and runs them. Alchemy supplies Effect h
 const ViewerLive = Viewer.toLayer({ description: "Inspect drawings." })`Use ${AI.CodeMode(Drawings)}.`;
 ```
 
-Nanocode exposes `exec` and `wait` to the model. All the session's tools are available inside its JavaScript cells, including any tools mentioned outside the group. The harness supplies `AI.CodeModeConvention`. Nanocode runs the cells in WebAssembly, assigns nested call IDs and records progress for recovery.
+Nanocode exposes `exec` and `wait` to the model. All the session's tools are available inside its JavaScript cells, including any tools mentioned outside the group. The harness supplies `AI.CodeModeConvention`. Nanocode runs the cells in WebAssembly, assigns nested call IDs and records progress for recovery. A cell can read fields directly on the result of an Effect tool, for example `(await tools.lookup({})).id`.
 
-For workspace access, mention `AI.CodingTools` and provide `Nanocode.CodingTools` with an `AI.Sandboxes` layer. Each session gets its own sandbox. Nanocode selects the workspace tools for the backend. For example, Claude supplies `Bash`, `Write`, `Read` and `Edit`. Use the complete group because the SDK grants access to the workspace as a unit. To expose only a single operation, supply an individual Effect tool with that permission.
+The harness denies HTTP requests from a cell's `fetch` by default. To allow requests, pass the SDK's `fetch` hook to `Nanocode.harness`. Restrict the destinations and methods your application needs and handle redirects explicitly. The hook receives the request URL, request options with a cancellation signal, and the subagent. Model dispatch, MCP connections and sandbox networking have separate policies.
+
+For workspace access, mention `AI.CodingTools` and provide `Nanocode.CodingTools` with an `AI.Sandboxes` layer. Each session gets its own sandbox. Use a Linux image with Bash, standard shell utilities and a writable `/tmp` for staged input. Nanocode selects the workspace tools for the backend. For example, Claude supplies `Bash`, `Write`, `Read` and `Edit`. Use the complete group because the SDK grants access to the workspace as a unit. To expose only a single operation, supply an individual Effect tool with that permission.
 
 ## Keep a session across requests
 
@@ -83,7 +85,7 @@ A native session keeps the Alchemy model tag, backend and model ID it started wi
 
 Native models use the SDK's orchestration settings. For direct Claude tools, set `code_mode: false` and `claude_orchestration: "direct"`. For direct Codex tools, use `codex_orchestration: "direct"` with `code_mode: false`. Use `mcp_servers` for MCP connections managed by Nanocode. Use `AI.McpServer` when you need Effect services such as a Worker binding or a per-session credential.
 
-Bun, Node and `DurableObjectStorage()` use the full module with all four backends and local Code Mode. On Cloudflare, check the compressed Worker size against your plan. For a smaller direct-only deployment, pass `claude` or `codex` from `@alchemy.run/nanocode/Cloudflare/Modules` to `DurableObjectStorage`. Those builds require a separate cell host for Code Mode.
+Bun, Node and `DurableObjectStorage()` use the full module with all four backends and local Code Mode. On Cloudflare, check the compressed Worker size against your plan. For a smaller direct-only deployment, pass `claude` or `codex` from `@alchemy.run/nanocode/Cloudflare/Modules` to `DurableObjectStorage`. Use the full module for Code Mode with `AI.Process`. The smaller builds support Code Mode only when you supply a separate cell host through the SDK’s `RuntimeOptions.cells`, for example with `Nanocode.open`.
 
 ## Give each session its own MCP credentials
 

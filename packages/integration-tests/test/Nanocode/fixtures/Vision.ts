@@ -2,7 +2,7 @@ import * as AI from "@alchemy.run/ai";
 import { currentSession, mcpHttp } from "@alchemy.run/nanocode";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
-import { LanguageModel, McpProtocol, McpServer, Response, Tool, Toolkit } from "effect/ai";
+import { LanguageModel, McpProtocol, McpServer, Prompt, Response, Tool, Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -30,7 +30,11 @@ const drawings = Toolkit.make(
   Tool.make("draw", {
     description: "Return a single pixel and the session that requested it.",
     parameters: Tool.EmptyParams,
-    success: Schema.String,
+    success: Schema.Struct({ owner: Schema.String }),
+    toModelOutput: ({ owner }) => [
+      Prompt.textPart({ text: owner }),
+      Prompt.filePart({ mediaType: "image/png", data: base64ToBytes(pixel) }),
+    ],
     dependencies: [HttpServerRequest],
   }),
 );
@@ -40,22 +44,18 @@ export const artServer = McpServer.layerHttpRequestScoped({
   version: "1.0.0",
   path: "/mcp",
   protocols: [McpProtocol.v2026_07_28],
-  registrations: McpServer.toolkit(drawings, {
-    content: {
-      draw: (text) => [
-        { type: "text", text },
-        { type: "image", mimeType: "image/png", data: base64ToBytes(pixel) },
-      ],
-    },
-  }).pipe(
+  registrations: McpServer.toolkit(drawings).pipe(
     Layer.provide(
       drawings.toLayer({
         draw: () =>
           Effect.map(HttpServerRequest, (request) => {
             const owner = request.headers["x-session"];
-            return owner && request.headers.authorization === "Bearer " + credential(owner)
-              ? owner
-              : "Unauthorized";
+            return {
+              owner:
+                owner && request.headers.authorization === "Bearer " + credential(owner)
+                  ? owner
+                  : "Unauthorized",
+            };
           }),
       }),
     ),
@@ -98,7 +98,11 @@ export const draw = ({ prompt, tools }: LanguageModel.ProviderOptions) => {
         id: "toolu_draw",
         params: code
           ? {
-              code: "const [first, second] = await Promise.all([tools.art_draw({}), tools.art_draw({})]); image(second.content[1]); text(first.content[0].text);",
+              code: `
+                const [first, second] = await Promise.all([tools.art_draw({}), tools.art_draw({})]);
+                image(second.content.find(block => block.type === "image"));
+                text(first.structuredContent.owner);
+              `,
             }
           : {},
       },

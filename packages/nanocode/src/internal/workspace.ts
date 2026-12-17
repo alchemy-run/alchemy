@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
 
+const outputLimit = 1_000_000;
+
 export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], root?: string) {
   const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
   if (!root) {
@@ -12,6 +14,20 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
       return yield* failure(cwd.stderr || "Sandbox has no absolute working directory");
     root = cwd.stdout.trimEnd();
   }
+  const checked = async (args: string[]) => {
+    const result = await run(sandbox.exec(args));
+    if (result.exitCode !== 0) throw new Error(result.stderr || args[0] + " failed");
+    return result.stdout;
+  };
+  const withInput = async <A>(data: Uint8Array | string, use: (file: string) => Promise<A>) => {
+    const file = (await checked(["mktemp", "/tmp/nanocode.XXXXXXXXXX"])).trimEnd();
+    try {
+      await run(sandbox.writeFile(file, data));
+      return await use(file);
+    } finally {
+      await checked(["rm", "-f", "--", file]);
+    }
+  };
   const host: Contracts.WorkspaceHost = {
     async read(path) {
       const exists = await run(sandbox.exec(["test", "-e", path]));
@@ -21,20 +37,37 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
     },
     readBytes: (path) => run(sandbox.readFile(path)),
     write: (path, contents) => run(sandbox.writeFile(path, contents)),
+    async writeBytes(path, data, append) {
+      if (!append) return run(sandbox.writeFile(path, data));
+      await withInput(data, (file) =>
+        checked([
+          "sh",
+          "-c",
+          'mkdir -p -- "$(dirname -- "$1")" && cat "$2" >> "$1"',
+          "sh",
+          path,
+          file,
+        ]),
+      );
+    },
     async remove(path) {
-      const result = await run(sandbox.exec(["rm", "-f", "--", path]));
-      if (result.exitCode !== 0) throw new Error(result.stderr);
+      await checked(["rm", "-f", "--", path]);
     },
     async run({ command, cwd, timeout_ms, stdin }, signal) {
-      const args =
+      const exec = (args: string[]) =>
+        run(sandbox.exec(args, { cwd, timeout: timeout_ms ?? 600_000 }), { signal });
+      const { stdout, stderr, exitCode } =
         stdin === undefined
-          ? ["sh", "-c", command]
-          : ["sh", "-c", 'printf %s "$1" | sh -c "$2"', "sh", stdin, command];
-      const { stdout, stderr, exitCode } = await run(
-        sandbox.exec(args, { cwd, timeout: timeout_ms ?? undefined }),
-        { signal },
-      );
-      return { stdout, stderr, exit_code: exitCode, truncated: false };
+          ? await exec(["bash", "-c", command])
+          : await withInput(stdin, (file) =>
+              exec(["sh", "-c", 'exec bash -c "$1" < "$2"', "sh", command, file]),
+            );
+      return {
+        stdout: stdout.slice(0, outputLimit),
+        stderr: stderr.slice(0, outputLimit),
+        exit_code: exitCode,
+        truncated: stdout.length > outputLimit || stderr.length > outputLimit,
+      };
     },
   };
   return { root, host };

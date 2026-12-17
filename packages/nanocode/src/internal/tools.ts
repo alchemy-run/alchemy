@@ -36,7 +36,7 @@ type Content =
 interface ToolOutput {
   text: string;
   content?: Content[];
-  structured_result?: unknown;
+  structured?: unknown;
 }
 
 interface Tool {
@@ -90,7 +90,7 @@ const resolve = Effect.fn(function* (
               "";
             if (result.isError) return yield* failure(text);
             if (!content.length && text) content.push({ type: "input_text", text });
-            return { text, content, structured_result: structured };
+            return { text, content, structured };
           }).pipe(
             Effect.provide(client),
             Effect.provideService(ToolCall, { conversationId: session, callId }),
@@ -146,6 +146,7 @@ export const toolset = Effect.fn(function* (
   sandboxes: Sandboxes["Service"] | undefined,
   grants: readonly SessionGrants[],
   root: string | undefined,
+  cwd: string | undefined,
   progress: (tool: LiveTool) => void,
 ) {
   const context = yield* Effect.context<RuntimeContext>();
@@ -192,11 +193,12 @@ export const toolset = Effect.fn(function* (
       const event = { callId, name, input };
       progress({ ...event, status: "in_progress" });
       try {
-        const { text, content, structured_result } = await run(handler.call(input, callId), {
+        const { text, content, structured } = await run(handler.call(input, callId), {
           signal,
         });
         progress({ ...event, status: "completed", output: text.slice(-4096) });
-        return content ? { content, structured_result } : text;
+        if (content) return { content, structured_result: structured };
+        return structured === undefined ? text : structured;
       } catch (error) {
         progress({ ...event, status: "failed", output: String(error).slice(-4096) });
         throw error;
@@ -207,6 +209,6 @@ export const toolset = Effect.fn(function* (
     specs: direct.map(({ spec }) => spec),
     tools,
     codeMode,
-    workspace: workspace.size || root ? yield* workspaceHost(sandbox, root) : undefined,
+    workspace: workspace.size || root ? yield* workspaceHost(sandbox, root ?? cwd) : undefined,
   };
 });

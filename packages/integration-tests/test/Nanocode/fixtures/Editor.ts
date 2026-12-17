@@ -23,35 +23,40 @@ const steps = (value: string) => [
   { name: "Bash", params: { command: "cat notes/status.txt" } },
 ];
 
-export const model = Scripted.layer(
-  Layer.effect(
-    LanguageModel.LanguageModel,
-    LanguageModel.make({
-      generateText: () => Effect.die("Expected a streamed turn"),
-      streamText: ({ prompt }) => {
-        const lastUser = prompt.content.findLastIndex((message) => message.role === "user");
-        const turn = prompt.content.slice(lastUser);
-        const results = turn.flatMap((message) =>
-          message.role === "tool"
-            ? message.content.filter((part) => part.type === "tool-result")
-            : [],
-        );
-        const userText = JSON.stringify(turn[0]?.content);
-        const plan = steps(userText.includes("second status") ? "second" : "ready");
-        const verify = userText.includes("verify isolation");
-        const step = (verify ? plan.slice(-1) : plan)[results.length];
-        return step
-          ? Stream.make<Array<Response.StreamPartEncoded>>(
-              { type: "tool-call", id: "toolu_" + lastUser + "_" + step.name, ...step },
-              { type: "finish", reason: "tool-calls", usage },
-            )
-          : Stream.make<Array<Response.StreamPartEncoded>>(
-              { type: "text-start", id: "reply" },
-              { type: "text-delta", id: "reply", delta: String(results.at(-1)?.result) },
-              { type: "text-end", id: "reply" },
-              { type: "finish", reason: "stop", usage },
-            );
-      },
-    }),
-  ),
-);
+export const scripted = (code?: string) =>
+  Scripted.layer(
+    Layer.effect(
+      LanguageModel.LanguageModel,
+      LanguageModel.make({
+        generateText: () => Effect.die("Expected a streamed turn"),
+        streamText: ({ prompt }) => {
+          const lastUser = prompt.content.findLastIndex((message) => message.role === "user");
+          const turn = prompt.content.slice(lastUser);
+          const results = turn.flatMap((message) =>
+            message.role === "tool"
+              ? message.content.filter((part) => part.type === "tool-result")
+              : [],
+          );
+          const userText = JSON.stringify(turn[0]?.content);
+          const plan = steps(userText.includes("second status") ? "second" : "ready");
+          const verify = userText.includes("verify isolation");
+          const step = (
+            code ? [{ name: "exec", params: { code } }] : verify ? plan.slice(-1) : plan
+          )[results.length];
+          return step
+            ? Stream.make<Array<Response.StreamPartEncoded>>(
+                { type: "tool-call", id: "toolu_" + lastUser + "_" + step.name, ...step },
+                { type: "finish", reason: "tool-calls", usage },
+              )
+            : Stream.make<Array<Response.StreamPartEncoded>>(
+                { type: "text-start", id: "reply" },
+                { type: "text-delta", id: "reply", delta: String(results.at(-1)?.result) },
+                { type: "text-end", id: "reply" },
+                { type: "finish", reason: "stop", usage },
+              );
+        },
+      }),
+    ),
+  );
+
+export const model = scripted();

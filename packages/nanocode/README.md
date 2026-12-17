@@ -34,7 +34,9 @@ For a separate API Worker that uses the same Alchemy sessions, bind
 `AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.
 The private host keeps the process, model credentials and WebAssembly.
 
-Nanocode runs `AI.CodeMode` groups in native cells. Use `image(block)` to send
+Nanocode runs `AI.CodeMode` groups in native cells. The harness denies cell
+HTTP requests by default. Supply `harness({ fetch })` to enforce your own
+outbound request policy. Use `image(block)` to send
 an MCP image to the model. Provide `CodingTools` with `AI.Sandboxes` to let
 Nanocode use its own workspace tools. `open` returns the SDK's AgentRuntime
 and releases it when the Effect scope closes.

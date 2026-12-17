@@ -1,5 +1,5 @@
 import * as AI from "@alchemy.run/ai";
-import { CodingTools, HarnessLive } from "@alchemy.run/nanocode";
+import { CodingTools, HarnessLive, harness } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -8,9 +8,87 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { Editor, EditorLive, model, Scripted, file } from "./fixtures/Editor.ts";
+import * as Schema from "effect/Schema";
+import { Editor, EditorLive, model, scripted, Scripted, file } from "./fixtures/Editor.ts";
 
 describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect(
+    "native cells use structured tool results and the configured fetch policy",
+    () =>
+      Effect.gen(function* () {
+        const Lookup = AI.Tool(
+          "lookup",
+          {
+            description: "Look up a resource.",
+            parameters: Schema.Struct({}),
+            success: Schema.Struct({ id: Schema.String }),
+          },
+          () => Effect.succeed({ id: "ticket-123" }),
+        );
+        const lookup = Editor.toLayer({
+          description: "Look up a resource.",
+        })`Use ${AI.CodeMode(Lookup)}.`;
+        const script = scripted(`
+        const { id } = await tools.lookup({});
+        try { text(await (await fetch("https://example.invalid/" + id)).text()) }
+        catch (error) { text(String(error)) }
+      `);
+        const ask = (handler: typeof HarnessLive) =>
+          Effect.gen(function* () {
+            return (yield* (yield* Editor).get("reader").prompt("Look up the ticket.")).text;
+          }).pipe(
+            Effect.provide(
+              lookup.pipe(
+                Layer.provideMerge(
+                  Layer.mergeAll(handler, AI.DefaultModel(Scripted), RuntimeContext.phantom).pipe(
+                    Layer.provideMerge(Layer.mergeAll(script, SqliteStorage(":memory:"))),
+                  ),
+                ),
+              ),
+            ),
+          );
+        expect(yield* ask(HarnessLive)).toContain("Cell fetch disabled");
+        expect(yield* ask(harness({ fetch: async (url) => new Response(url) }))).toContain(
+          "https://example.invalid/ticket-123",
+        );
+      }),
+    { timeout: 10000 },
+  );
+  test.effect(
+    "cell writes, appends and stdin exceed the shell argument limit",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const code = Editor.toLayer({
+          description: "Write files.",
+        })`Use ${AI.CodeMode(AI.CodingTools)}.`;
+        const script = scripted(`
+        await bash.writeFile("bits/data", new Uint8Array(102400).fill(212));
+        await bash.appendFile("bits/data", new Uint8Array(102400).fill(0));
+        text((await bash("set -o pipefail; [[ -n $BASH_VERSION ]] && wc -c", {stdin: "s".repeat(150000)})).stdout);
+      `);
+        const live = Layer.mergeAll(
+          HarnessLive,
+          CodingTools,
+          AI.DefaultModel(Scripted),
+          RuntimeContext.phantom,
+        ).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(script, localSandboxes(root, fs, path), SqliteStorage(":memory:")),
+          ),
+        );
+        const reply = yield* Effect.gen(function* () {
+          return yield* (yield* Editor).get("writer").prompt("Write binary data.");
+        }).pipe(Effect.provide(code.pipe(Layer.provideMerge(live))));
+        expect(reply.text).toContain("150000");
+        const [key] = yield* fs.readDirectory(root);
+        const data = yield* fs.readFile(path.join(root, key!, "bits", "data"));
+        expect(data).toEqual(new Uint8Array(204800).fill(212, 0, 102400));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 15000 },
+  );
   test.effect(
     "coding tools share a workspace until its session is deleted",
     () =>
@@ -18,33 +96,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "nanocode-sandboxes-" });
-        const sandboxes = Layer.succeed(AI.Sandboxes, {
-          open: (key) =>
-            Effect.gen(function* () {
-              const cwd = path.join(root, key);
-              yield* fs.makeDirectory(cwd, { recursive: true });
-              return {
-                exec: (command) =>
-                  Effect.sync(() => {
-                    const child = Bun.spawnSync(
-                      typeof command === "string" ? ["sh", "-c", command] : [...command],
-                      {
-                        cwd,
-                        env: { HOME: cwd, PATH: process.env.PATH },
-                      },
-                    );
-                    return {
-                      exitCode: child.exitCode,
-                      stdout: child.stdout.toString(),
-                      stderr: child.stderr.toString(),
-                    };
-                  }),
-                start: () => Effect.die("Unexpected background command"),
-              } satisfies AI.SandboxHandle;
-            }),
-          suspend: () => Effect.void,
-          remove: (key) => fs.remove(path.join(root, key), { recursive: true, force: true }),
-        });
+        const sandboxes = localSandboxes(root, fs, path);
         const live = Layer.mergeAll(
           HarnessLive,
           CodingTools,
@@ -80,3 +132,33 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 15000 },
   );
 });
+
+function localSandboxes(root: string, fs: FileSystem.FileSystem, path: Path.Path) {
+  return Layer.succeed(AI.Sandboxes, {
+    open: (key) =>
+      Effect.gen(function* () {
+        const cwd = path.join(root, key);
+        yield* fs.makeDirectory(cwd, { recursive: true });
+        return {
+          exec: (command) =>
+            Effect.sync(() => {
+              const child = Bun.spawnSync(
+                typeof command === "string" ? ["sh", "-c", command] : [...command],
+                {
+                  cwd,
+                  env: { HOME: cwd, PATH: process.env.PATH },
+                },
+              );
+              return {
+                exitCode: child.exitCode,
+                stdout: child.stdout.toString(),
+                stderr: child.stderr.toString(),
+              };
+            }),
+          start: () => Effect.die("Unexpected background command"),
+        } satisfies AI.SandboxHandle;
+      }),
+    suspend: () => Effect.void,
+    remove: (key) => fs.remove(path.join(root, key), { recursive: true, force: true }),
+  });
+}
