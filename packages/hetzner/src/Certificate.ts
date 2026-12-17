@@ -10,6 +10,7 @@ import { arrayEqualsUnordered } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { waitForAction } from "./actions.ts";
@@ -60,7 +61,7 @@ export type UploadedCertificateProps = {
    * and not stored in resource attributes. Changing it replaces the
    * Certificate.
    */
-  privateKey: string;
+  privateKey: Redacted.Redacted<string>;
   /**
    * User-defined labels (`key/value` pairs). Alchemy ownership labels
    * are merged in automatically.
@@ -404,7 +405,10 @@ export const CertificateProvider = () =>
       const prevKey = olds !== undefined && olds.type !== "managed" ? olds.privateKey : undefined;
       if (
         (prevCert !== undefined && normalizePem(news.certificate) !== normalizePem(prevCert)) ||
-        (prevKey !== undefined && normalizePem(news.privateKey) !== normalizePem(prevKey))
+        (prevKey !== undefined &&
+          // PEM text compares after normalizing line endings.
+          news.privateKey.pipe(Redacted.value, normalizePem) !==
+            prevKey.pipe(Redacted.value, normalizePem))
       ) {
         return { action: "replace" as const, deleteFirst };
       }

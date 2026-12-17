@@ -154,9 +154,9 @@ const makeTestLayer = (config: Record<string, unknown> = {}) =>
   );
 
 /**
- * Point `ALCHEMY_HOME` at a scoped temp directory so the store never
- * touches the developer's real `~/.alchemy`. Tests using this must be
- * `exclusive` — the env var is process-global.
+ * Point `ALCHEMY_HOME` at a scoped temp directory, through the
+ * ConfigProvider beneath the store, so the store never touches the
+ * developer's real `~/.alchemy`.
  */
 const withTempHome = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -170,18 +170,8 @@ const withTempHome = <A, E, R>(
     const dir = yield* fs.makeTempDirectoryScoped({
       prefix: "alchemy-demand-",
     });
-    const previous = process.env.ALCHEMY_HOME;
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        process.env.ALCHEMY_HOME = dir;
-      }),
-      () =>
-        Effect.sync(() => {
-          if (previous === undefined) delete process.env.ALCHEMY_HOME;
-          else process.env.ALCHEMY_HOME = previous;
-        }),
-    );
-    return yield* effect.pipe(Effect.provide(makeTestLayer(config)));
+    // The store reads `ALCHEMY_HOME` through the ConfigProvider this provides.
+    return yield* effect.pipe(Effect.provide(makeTestLayer({ ALCHEMY_HOME: dir, ...config })));
   }).pipe(
     Effect.scoped,
     Effect.provide(NodeServices.layer),

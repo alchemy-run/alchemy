@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -113,7 +114,7 @@ export type VpnTunnelProps = {
    * the API never returns it. Immutable — changing it replaces the
    * tunnel.
    */
-  sharedSecret: string;
+  sharedSecret: Redacted.Redacted<string>;
   /**
    * IKE protocol version (`1` or `2`).
    * @default 2

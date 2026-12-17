@@ -1,3 +1,12 @@
+import * as Equal from "effect/Equal";
+
+/**
+ * `Equal.equals` for two values of one type. A plain value never equals a
+ * `Redacted` one, so the shared type parameter makes the compiler reject
+ * such a comparison, which would report a change on every deploy.
+ */
+export const sameValue = <A>(a: A, b: A): boolean => Equal.equals(a, b);
+
 /**
  * Shallow, order-sensitive array equality. `undefined`-tolerant: two
  * `undefined`s are equal, an `undefined` and an array are not.

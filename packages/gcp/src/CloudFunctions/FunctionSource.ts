@@ -1,5 +1,11 @@
 import * as cloudfunctions from "@distilled.cloud/gcp/cloudfunctions_v2";
 import * as Bundle from "alchemy/Bundle/Bundle";
+import {
+  externalizeInstalled,
+  normalizeInstallTargets,
+  resolvePackageInstallIdentity,
+  type PackageInstall,
+} from "alchemy/Bundle/InstalledPackages";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
 import { sha256Object } from "alchemy/Util/sha256";
 import { zipFiles } from "alchemy/Util/zip";
@@ -15,7 +21,10 @@ import { serviceAccountHostBundle } from "../GCPBindings.ts";
  *
  * The archive holds the bundled `index.mjs` (the generated entry around
  * `main`) and a `package.json` declaring the Functions Framework, which
- * the Node.js buildpack runs with `--target=handler`.
+ * the Node.js buildpack runs with `--target=handler`. `build.install`
+ * packages stay out of the bundle and go into that `package.json` at the
+ * versions the project's lockfile resolves, with the lockfile's transitive
+ * pins as npm `overrides`, so the buildpack's `npm install` reproduces them.
  *
  * NOT exported from `index.ts`.
  */
@@ -45,16 +54,41 @@ const { ${handler}: entrypoint } = await import(${JSON.stringify(importPath)});
 export const ${FUNCTION_ENTRY_POINT} = makeHandler(entrypoint);
 `;
 
-const packageJson = `${JSON.stringify(
-  {
-    private: true,
-    type: "module",
-    main: "index.mjs",
-    dependencies: { "@google-cloud/functions-framework": "^3.4.0" },
-  },
-  null,
-  2,
-)}\n`;
+const FUNCTIONS_FRAMEWORK = { "@google-cloud/functions-framework": "^3.4.0" };
+
+const makePackageJson = (
+  installed: Readonly<Record<string, string>>,
+  overrides: Readonly<Record<string, unknown>>,
+) =>
+  `${JSON.stringify(
+    {
+      private: true,
+      type: "module",
+      main: "index.mjs",
+      dependencies: { ...FUNCTIONS_FRAMEWORK, ...installed },
+      ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
+    },
+    null,
+    2,
+  )}\n`;
+
+/** Bundler configuration for an Effect-native Cloud Function's `main`. */
+export type FunctionBuildConfig = Bundle.BundleConfig & {
+  /**
+   * Packages to leave out of the bundle and install at deploy instead, for
+   * packages that break when bundled (e.g. `firebase-admin`, whose gRPC
+   * layer loads `.proto` files from disk). They go into the source
+   * archive's `package.json`, and the Cloud Functions Node.js buildpack
+   * installs them; nothing is installed locally. An array takes each
+   * package's version from the project's lockfile; a record pins a range.
+   *
+   * @example
+   * ```typescript
+   * build: { install: ["firebase-admin"] }
+   * ```
+   */
+  install?: PackageInstall;
+};
 
 export const makeFunctionSource = Effect.gen(function* () {
   const virtualEntryPlugin = yield* Bundle.virtualEntryPlugin;
@@ -63,11 +97,12 @@ export const makeFunctionSource = Effect.gen(function* () {
   const bundle = Effect.fn(function* (options: {
     main: string;
     handler?: string;
-    build?: Bundle.BundleConfig;
+    build?: FunctionBuildConfig;
     isExternal?: boolean;
   }) {
     const realMain = yield* resolveMainPath(options.main);
     const cwd = yield* findCwdForBundle(realMain);
+    const requested = yield* normalizeInstallTargets(options.build?.install);
     const bootstrap = makeFunctionBootstrap(options.handler ?? "default");
     const output = yield* Bundle.build(
       // Cloud Functions run as a service account.
@@ -76,6 +111,7 @@ export const makeFunctionSource = Effect.gen(function* () {
         input: realMain,
         cwd,
         platform: "node",
+        external: externalizeInstalled(requested, options.build?.input?.external),
         resolve: {
           conditionNames: ["node", "import", "module", "default"],
           ...options.build?.input?.resolve,
@@ -94,6 +130,13 @@ export const makeFunctionSource = Effect.gen(function* () {
       },
       options.build,
     );
+    // Resolved without running npm, so the plan-time diff hashes the same
+    // `package.json` the deploy uploads.
+    const identity =
+      Object.keys(requested).length > 0
+        ? yield* resolvePackageInstallIdentity({ cwd, requested })
+        : undefined;
+    const packageJson = makePackageJson(identity?.resolved ?? {}, identity?.overrides ?? {});
     const files = [
       ...output.files.map((file) => ({
         path: file.path,
@@ -104,6 +147,8 @@ export const makeFunctionSource = Effect.gen(function* () {
     ];
     const codeHash = (yield* sha256Object({
       bundle: output.hash,
+      // Carries the resolved versions and overrides, so a lockfile change
+      // that moves them redeploys and an unrelated one doesn't.
       packageJson,
     })).slice(0, 16);
     return { files, codeHash };

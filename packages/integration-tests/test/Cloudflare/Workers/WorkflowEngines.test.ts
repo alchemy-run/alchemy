@@ -106,7 +106,7 @@ describe.concurrent.each([
         Effect.gen(function* () {
           const { workerName } = yield* stack;
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: workerName,
           });

@@ -136,7 +136,7 @@ export const CustomTrustStoreProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          acm.listCustomTrustStores.pages({ zoneId: zone.id }).pipe(
+          acm.listCustomTrustStore.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -253,7 +253,7 @@ export const CustomTrustStoreProvider = () =>
 type ObservedTrustStore =
   | acm.GetCustomTrustStoreResponse
   | acm.CreateCustomTrustStoreResponse
-  | acm.ListCustomTrustStoresResponse["result"][number];
+  | acm.CustomTrustStore;
 
 /**
  * Deletion is asynchronous — a certificate lingers in `pending_deletion`
@@ -282,7 +282,7 @@ const getTrustStore = (zoneId: string, id: string) =>
  * differences (trailing newline, CRLF) don't defeat the match.
  */
 const findByCertificate = (zoneId: string, certificate: string) =>
-  acm.listCustomTrustStores.items({ zoneId }).pipe(
+  acm.listCustomTrustStore.items({ zoneId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk).find(

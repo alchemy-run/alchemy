@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -20,7 +21,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -118,7 +118,7 @@ export interface CertificateOrder extends Resource<
      * Token to publish (as a TXT record or web page) to prove ownership of
      * the domain before the certificate is issued.
      */
-    domainVerificationToken: string | undefined;
+    domainVerificationToken: Redacted.Redacted<string> | undefined;
     /** Current order status, e.g. `Pendingissuance` or `Issued`. */
     status: string | undefined;
     /** Provisioning state of the order. */
@@ -228,7 +228,7 @@ const toAttrs = (
   keySize: order.properties?.keySize,
   validityInYears: order.properties?.validityInYears,
   autoRenew: order.properties?.autoRenew,
-  domainVerificationToken: reveal(order.properties?.domainVerificationToken),
+  domainVerificationToken: order.properties?.domainVerificationToken,
   status: order.properties?.status,
   provisioningState: order.properties?.provisioningState,
   serialNumber: order.properties?.serialNumber,

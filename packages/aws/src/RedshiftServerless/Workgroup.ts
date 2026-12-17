@@ -140,7 +140,7 @@ export interface WorkgroupLookup {
  * **Example:** Minimal (Cheapest) Workgroup
  * ```typescript
  * const namespace = yield* RedshiftServerless.Namespace("Analytics", {
- *   adminUsername: "admin",
+ *   adminUsername: Redacted.make("admin"),
  *   manageAdminPassword: true,
  * });
  * const workgroup = yield* RedshiftServerless.Workgroup("AnalyticsWg", {

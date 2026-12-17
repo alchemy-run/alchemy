@@ -149,6 +149,8 @@ export interface MemoryBlobStore extends BlobStoreShape {
   readonly objects: Map<string, Uint8Array>;
   /** Every `get`, with its range — for asserting window fetch counts. */
   readonly gets: Array<{ key: string; offset?: number; length?: number }>;
+  /** Every `get` and whole-object `put`, in order, as `"get <key>"` / `"put <key>"`. */
+  readonly ops: Array<string>;
 }
 
 export const makeMemoryBlobStore = (now: () => number = Date.now): MemoryBlobStore => {
@@ -166,6 +168,7 @@ export const makeMemoryBlobStore = (now: () => number = Date.now): MemoryBlobSto
     });
 
   const gets: MemoryBlobStore["gets"] = [];
+  const ops: Array<string> = [];
   const body = (bytes: Uint8Array): BlobBody => ({
     size: bytes.length,
     bytes: Effect.succeed(bytes),
@@ -174,9 +177,11 @@ export const makeMemoryBlobStore = (now: () => number = Date.now): MemoryBlobSto
   return {
     objects,
     gets,
+    ops,
     get: (key, range) =>
       Effect.sync(() => {
         gets.push({ key, offset: range?.offset, length: range?.length });
+        ops.push(`get ${key}`);
         const whole = objects.get(key);
         if (whole === undefined) return null;
         if (range === undefined) return body(whole);
@@ -187,6 +192,7 @@ export const makeMemoryBlobStore = (now: () => number = Date.now): MemoryBlobSto
     put: (key, data, options) =>
       Effect.gen(function* () {
         uploaded.set(key, now());
+        ops.push(`put ${key}`);
         if (data instanceof Uint8Array) {
           objects.set(key, Uint8Array.from(data));
           return;

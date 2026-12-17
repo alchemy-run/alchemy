@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * An ontology in ClickHouse: every statement is a row of one table, and the
  * tables and class views are views ClickHouse answers over it.
@@ -65,7 +66,7 @@ export const Engine = <E = never, R = never>(options: {
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
       const given = Effect.isEffect(options.password) ? yield* options.password : options.password;
-      const password = Redacted.isRedacted(given) ? Redacted.value(given) : given;
+      const password = reveal(given);
       return {
         dialect: "clickhouse" as const,
         query: Effect.fn(function* (sql: string) {

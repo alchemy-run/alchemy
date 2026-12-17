@@ -151,7 +151,7 @@ export const DeviceDexTestProvider = () =>
     // (dex.api.entitlements.missing), so treat that as "nothing to enumerate".
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* zeroTrust.listDeviceDexTests.pages({ accountId }).pipe(
+      return yield* zeroTrust.listDexTests.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -193,7 +193,7 @@ export const DeviceDexTestProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const created = yield* zeroTrust.createDeviceDexTest({
+        const created = yield* zeroTrust.createDexTest({
           accountId,
           name,
           enabled: news.enabled ?? true,
@@ -217,7 +217,7 @@ export const DeviceDexTestProvider = () =>
       if (!dirty) {
         return toAttributes(observed, accountId);
       }
-      const updated = yield* zeroTrust.updateDeviceDexTest({
+      const updated = yield* zeroTrust.updateDexTest({
         accountId,
         dexTestId: observed.testId!,
         name,
@@ -233,7 +233,7 @@ export const DeviceDexTestProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* zeroTrust
-        .deleteDeviceDexTest({
+        .deleteDexTest({
           accountId: output.accountId,
           dexTestId: output.testId,
         })
@@ -262,7 +262,7 @@ type ObservedDexTest = {
  */
 const observeTest = (accountId: string, dexTestId: string) =>
   zeroTrust
-    .getDeviceDexTest({ accountId, dexTestId })
+    .getDexTest({ accountId, dexTestId })
     .pipe(Effect.catchTag("DexTestNotFound", () => Effect.undefined));
 
 /**
@@ -270,7 +270,7 @@ const observeTest = (accountId: string, dexTestId: string) =>
  */
 const findByName = (accountId: string, name: string) =>
   zeroTrust
-    .listDeviceDexTests({ accountId })
+    .listDexTests({ accountId })
     .pipe(
       Effect.map((list) => (list.result ?? []).find((t) => t.name === name && t.testId != null)),
     );

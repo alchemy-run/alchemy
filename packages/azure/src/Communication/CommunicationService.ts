@@ -209,9 +209,6 @@ const NO_KEYS: Keys = {
   secondaryConnectionString: undefined,
 };
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const getService = (
   subscriptionId: string,
   resourceGroupName: string,
@@ -238,10 +235,12 @@ const readKeys = Effect.fn(function* (
     communicationServiceName,
   });
   return {
-    primaryKey: redact(keys.primaryKey),
-    secondaryKey: redact(keys.secondaryKey),
-    primaryConnectionString: redact(keys.primaryConnectionString),
-    secondaryConnectionString: redact(keys.secondaryConnectionString),
+    // The API returns this secret as a plain string.
+    primaryKey: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
+    // The API returns this secret as a plain string.
+    secondaryKey: keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+    primaryConnectionString: keys.primaryConnectionString,
+    secondaryConnectionString: keys.secondaryConnectionString,
   } satisfies Keys;
 });
 

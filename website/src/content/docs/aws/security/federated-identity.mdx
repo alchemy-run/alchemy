@@ -170,14 +170,15 @@ before it expires.
 ## Which runtimes federate
 
 Lambda functions, ECS tasks and services, EC2 instances and launch
-templates, App Runner services, Batch jobs, EKS pods, and Fly Services
-reach GCP this way.
-Cloud Run services, jobs, and worker pools, Cloud Functions, and Fly
-Services reach AWS this way.
+templates, App Runner services, Batch jobs, EKS pods, Fly Services, and
+Cloudflare Workers reach GCP this way.
+Cloud Run services, jobs, and worker pools, Cloud Functions, Fly
+Services, and Cloudflare Workers reach AWS this way. A Worker sends a
+Workers OIDC token whose subject is its immutable Worker ID.
 
 Runtimes without an identity the other cloud can trust still get a key:
-a Cloudflare Worker, a Railway service, a Fly Sprite, and a GKE pod
-calling AWS. The key belongs to an identity that may do only what that
+a Railway service, a Fly Sprite, a GKE pod calling AWS, and a Worker
+running locally under `alchemy dev`. The key belongs to an identity that may do only what that
 one host needs. The binding code is the same either way.
 
 ## New grants take a few minutes

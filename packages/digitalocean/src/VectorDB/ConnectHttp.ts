@@ -1,4 +1,5 @@
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -40,9 +41,7 @@ export const ConnectHttp = Layer.succeed(
     const key = yield* read("key");
     const missing = new VectorDatabaseNotBound({ database: db.LogicalId });
     const text = (value: string | Redacted.Redacted<string> | undefined) =>
-      value === undefined || value === ""
-        ? Effect.fail(missing)
-        : Effect.succeed(typeof value === "string" ? value : Redacted.value(value));
+      value === undefined || value === "" ? Effect.fail(missing) : Effect.succeed(reveal(value));
     return {
       httpEndpoint: text(http),
       grpcEndpoint: text(grpc),

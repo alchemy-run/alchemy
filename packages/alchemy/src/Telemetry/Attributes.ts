@@ -6,9 +6,10 @@ import * as nodePath from "node:path";
 import * as Effect from "effect/Effect";
 import packageJson from "../../package.json" with { type: "json" };
 import { rootDir } from "../Auth/Paths.ts";
+import { envFlag, optionalEnv } from "../Util/Env.ts";
 
-const idPath = () => nodePath.join(rootDir(), "id");
-const disabledPath = () => nodePath.join(rootDir(), "telemetry-disabled");
+const idPath = Effect.map(rootDir, (root) => nodePath.join(root, "id"));
+const disabledPath = Effect.map(rootDir, (root) => nodePath.join(root, "telemetry-disabled"));
 
 /**
  * OTel resource attributes describing the user, project, runtime, and
@@ -56,14 +57,16 @@ const execCapture = (cmd: string): Effect.Effect<string | null> =>
   });
 
 const getOrCreateUserId: Effect.Effect<string> = Effect.gen(function* () {
-  const existing = yield* tryRead(idPath());
+  const root = yield* rootDir;
+  const path = yield* idPath;
+  const existing = yield* tryRead(path);
   if (existing) return existing;
 
   const id = crypto.randomUUID();
   yield* Effect.tryPromise({
     try: async () => {
-      await fs.mkdir(rootDir(), { recursive: true });
-      await fs.writeFile(idPath(), id);
+      await fs.mkdir(root, { recursive: true });
+      await fs.writeFile(path, id);
     },
     catch: () => null as never,
   }).pipe(Effect.ignore);
@@ -110,17 +113,21 @@ const CI_PROVIDERS = [
   { env: "VERCEL", provider: "Vercel", isCI: false },
 ] as const;
 
-const getCIEnvironment = (): { provider: string; isCI: boolean } => {
-  for (const p of CI_PROVIDERS) {
-    if (process.env[p.env]) {
-      return { provider: p.provider, isCI: p.isCI };
+const getCIEnvironment: Effect.Effect<{ provider: string; isCI: boolean }> = Effect.gen(
+  function* () {
+    for (const p of CI_PROVIDERS) {
+      if (yield* envFlag(p.env)) {
+        return { provider: p.provider, isCI: p.isCI };
+      }
     }
-  }
-  return { provider: "", isCI: !!process.env.CI };
-};
+    return { provider: "", isCI: yield* envFlag("CI") };
+  },
+);
 
-const TELEMETRY_DISABLED_ENV = (): boolean =>
-  !!process.env.ALCHEMY_TELEMETRY_DISABLED || !!process.env.DO_NOT_TRACK || !!process.env.NO_TRACK;
+const TELEMETRY_DISABLED_ENV: Effect.Effect<boolean> = Effect.map(
+  Effect.all([envFlag("ALCHEMY_TELEMETRY_DISABLED"), envFlag("DO_NOT_TRACK"), envFlag("NO_TRACK")]),
+  (flags) => flags.some(Boolean),
+);
 
 /**
  * `true` if telemetry is disabled via environment variable
@@ -128,8 +135,8 @@ const TELEMETRY_DISABLED_ENV = (): boolean =>
  * persisted opt-out file at `~/.alchemy/telemetry-disabled`.
  */
 export const isTelemetryDisabled: Effect.Effect<boolean> = Effect.gen(function* () {
-  if (TELEMETRY_DISABLED_ENV()) return true;
-  const persisted = yield* tryRead(disabledPath());
+  if (yield* TELEMETRY_DISABLED_ENV) return true;
+  const persisted = yield* tryRead(yield* disabledPath);
   return persisted === "true";
 });
 
@@ -137,14 +144,18 @@ export const isTelemetryDisabled: Effect.Effect<boolean> = Effect.gen(function* 
  * Persists an opt-out so future invocations skip telemetry without needing
  * an env var.
  */
-export const setTelemetryDisabled: Effect.Effect<void> = Effect.tryPromise(async () => {
-  await fs.mkdir(rootDir(), { recursive: true });
-  await fs.writeFile(disabledPath(), "true");
-}).pipe(Effect.ignore);
+export const setTelemetryDisabled: Effect.Effect<void> = Effect.gen(function* () {
+  const root = yield* rootDir;
+  const path = yield* disabledPath;
+  yield* Effect.tryPromise(async () => {
+    await fs.mkdir(root, { recursive: true });
+    await fs.writeFile(path, "true");
+  }).pipe(Effect.ignore);
+});
 
-export const setTelemetryEnabled: Effect.Effect<void> = Effect.tryPromise(() =>
-  fs.rm(disabledPath(), { force: true }),
-).pipe(Effect.ignore);
+export const setTelemetryEnabled: Effect.Effect<void> = Effect.flatMap(disabledPath, (path) =>
+  Effect.tryPromise(() => fs.rm(path, { force: true })).pipe(Effect.ignore),
+);
 
 const collectAttributesUncached: Effect.Effect<TelemetryAttributes> = Effect.gen(function* () {
   const [userId, rootCommit, originUrl, branch] = yield* Effect.all(
@@ -153,12 +164,12 @@ const collectAttributesUncached: Effect.Effect<TelemetryAttributes> = Effect.gen
   );
 
   const runtime = getRuntime();
-  const ci = getCIEnvironment();
+  const ci = yield* getCIEnvironment;
+  const sessionId = yield* optionalEnv("ALCHEMY_TELEMETRY_SESSION_ID");
 
   return {
     "alchemy.user.id": userId,
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- telemetry reads the real process env, like TELEMETRY_DISABLED_ENV; collectAttributes is typed infallible
-    "alchemy.session.id": process.env.ALCHEMY_TELEMETRY_SESSION_ID ?? crypto.randomUUID(),
+    "alchemy.session.id": sessionId ?? crypto.randomUUID(),
     "alchemy.version": packageJson.version,
     "alchemy.git.root_commit": rootCommit ?? "",
     "alchemy.git.origin_hash": hashStringOrEmpty(originUrl),

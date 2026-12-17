@@ -519,9 +519,6 @@ const sameSecret = (
   b: Redacted.Redacted<string> | undefined,
 ) => a !== undefined && b !== undefined && Redacted.value(a) === Redacted.value(b);
 
-const asRedacted = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 /**
  * Credentials only exist once the cluster has finished installing; a
  * cluster that is still creating or failed has none.
@@ -545,8 +542,8 @@ const getCredentials = (
     const admin = yield* orUndefinedIfNotFound(aro.ListOpenShiftClusterAdminCredentials(where));
     return {
       username: creds?.kubeadminUsername,
-      password: asRedacted(creds?.kubeadminPassword),
-      kubeconfig: asRedacted(admin?.kubeconfig),
+      password: creds?.kubeadminPassword,
+      kubeconfig: admin?.kubeconfig,
     };
   });
 
@@ -711,7 +708,7 @@ export const ClusterProvider = () =>
       const servicePrincipalProfile = news.servicePrincipal
         ? {
             clientId: news.servicePrincipal.clientId,
-            clientSecret: Redacted.value(news.servicePrincipal.clientSecret),
+            clientSecret: news.servicePrincipal.clientSecret,
           }
         : undefined;
       const platformWorkloadIdentityProfile =
@@ -758,8 +755,7 @@ export const ClusterProvider = () =>
             clusterProfile: {
               domain,
               version: news.version,
-              pullSecret:
-                news.pullSecret === undefined ? undefined : Redacted.value(news.pullSecret),
+              pullSecret: news.pullSecret,
               resourceGroupId: managedResourceGroupId,
               fipsValidatedModules: enabled(news.fipsValidatedModules),
             },

@@ -40,12 +40,18 @@ import { sliceRandomAccess } from "./Store/PackSource.ts";
 
 const path = (repo: RepoMetaData) => ({ owner: repo.owner, repo: repo.name });
 
-const asStoreError = (error: { readonly _tag: string; readonly reason?: string }) =>
-  Schema.is(StoreError)(error)
-    ? error
-    : StoreError.make({
-        reason: `${error._tag}${error.reason === undefined ? "" : `: ${error.reason}`}`,
-      });
+const asStoreError = (error: {
+  readonly _tag: string;
+  readonly reason?: string;
+  readonly message?: string;
+}) => {
+  if (Schema.is(StoreError)(error)) return error;
+  // An RPC failure carries no `reason`: its message names the method and the cause.
+  const detail = error.reason ?? (error.message === "" ? undefined : error.message);
+  return StoreError.make({
+    reason: `${error._tag}${detail === undefined ? "" : `: ${detail}`}`,
+  });
+};
 
 const scopedMutation = <A, E, R>(
   updates: ReadonlyArray<RefUpdate>,
@@ -84,9 +90,12 @@ const make = Effect.gen(function* () {
       };
       const entry = yield* operations.resolveCached(name.owner, name.repo);
       if (entry === undefined || entry.deletedAt !== null) return yield* RepoNotFound.make(name);
-      return yield* repos.getByName(entry.repoId).getRepoMeta();
+      // The cheap read: no objects aggregate on the push path (RepoObject `readMeta`).
+      return yield* repos.getByName(entry.repoId).readMeta();
     });
 
+  /** Staging RPCs in flight per push: each holds an encoded batch. */
+  const STAGE_IN_FLIGHT = 1;
   const preparePush = (repo: RepoMetaData, input: PushInput) =>
     Effect.gen(function* () {
       const source = incomingStates.get(input);
@@ -139,6 +148,9 @@ const make = Effect.gen(function* () {
       const store: IngestStore = {
         insertStagedBatch: (id, objects) =>
           Effect.gen(function* () {
+            // Bound the batches in flight: each holds its encoded rows, and
+            // a large push stages faster than the DO commits (DESIGN §22.16).
+            while (staging.length >= STAGE_IN_FLIGHT) yield* Fiber.join(staging.shift()!);
             const encoded = encodeStagedBatch(objects);
             const fiber = yield* stub
               .stagePush(id, encoded)

@@ -1,3 +1,4 @@
+import * as TimingSafeEqualNode from "@distilled.cloud/core/timing-safe-equal-node";
 import { Webhooks } from "@distilled.cloud/stripe";
 import { GetCoreEvent } from "@distilled.cloud/stripe/stripe";
 import { AlchemyContext } from "alchemy/AlchemyContext";
@@ -197,8 +198,10 @@ const handleDelivery = <Req>(
     const parsed = yield* Webhooks.constructEvent({
       payload,
       signature,
-      secret: Redacted.value(resolved),
+      secret: resolved,
     }).pipe(
+      // node:crypto's constant-time compare; Workers have it under nodejs_compat.
+      Effect.provide(TimingSafeEqualNode.layer),
       Effect.catchTag(
         ["StripeWebhookSignatureError", "StripeWebhookPayloadParseError"],
         () => Effect.undefined,

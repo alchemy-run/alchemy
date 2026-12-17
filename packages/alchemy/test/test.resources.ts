@@ -24,6 +24,7 @@ import { type ServerHost } from "@/Runtime/ServerHost.ts";
 import { unpackEnvValue } from "@/RuntimeContext.ts";
 import { Stack } from "@/Stack";
 import * as State from "@/State/index";
+import { reveal } from "@/Util/Redaction.ts";
 import { isUnknown } from "@/Util/unknown";
 
 // Bucket
@@ -1441,7 +1442,7 @@ export const capturedConfigHostProvider = () =>
     diff: () => Effect.succeed({ action: "noop" as const }),
     reconcile: Effect.fn(function* ({ news }) {
       const mode = unpackEnvValue(news.env?.CAPTURED_MODE as string);
-      return { mode: Redacted.isRedacted(mode) ? Redacted.value(mode) : mode };
+      return { mode: reveal(mode) };
     }),
     delete: Effect.fn(function* () {}),
   });

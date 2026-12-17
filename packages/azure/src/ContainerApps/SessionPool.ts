@@ -28,7 +28,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   toIdentity,
   type ContainerAppsIdentity,
@@ -39,7 +38,7 @@ export interface SessionPoolSecret {
   /** Secret name. */
   name: string;
   /** Secret value. */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
 }
 
 export interface SessionPoolProps {
@@ -203,9 +202,9 @@ const toProperties = (props: SessionPoolProps): app.SessionPoolPropertiesInput =
   scaleConfiguration: props.scaleConfiguration,
   dynamicPoolConfiguration: props.dynamicPoolConfiguration,
   customContainerTemplate: props.customContainerTemplate,
-  secrets: props.secrets?.map((secret) => ({
-    name: secret.name,
-    value: reveal(secret.value),
+  secrets: props.secrets?.map((entry) => ({
+    name: entry.name,
+    value: entry.value,
   })),
   sessionNetworkConfiguration:
     props.sessionNetworkStatus === undefined ? undefined : { status: props.sessionNetworkStatus },
