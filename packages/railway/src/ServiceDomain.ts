@@ -79,19 +79,6 @@ export class ServiceDomainNotCreated extends Data.TaggedError("Railway.ServiceDo
   environmentId: string;
 }> {}
 
-/** The generated domain named in `publicDomain: { adopt }` was not found on the service. */
-export class AdoptedServiceDomainNotFound extends Data.TaggedError(
-  "Railway.AdoptedServiceDomainNotFound",
-)<{
-  readonly serviceId: string;
-  readonly environmentId: string;
-  readonly domain: string;
-}> {
-  override get message() {
-    return `Railway service ${this.serviceId} has no generated domain '${this.domain}' to adopt.`;
-  }
-}
-
 type CloudDomain = DomainsResponseServiceDomainsItem;
 
 const isGone = (domain: CloudDomain | undefined) =>

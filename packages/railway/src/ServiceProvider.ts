@@ -44,10 +44,9 @@ import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { assertHostDisk, type MountSpec } from "./MountVolume.ts";
 import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
-import { Service, type ServicePublicDomain } from "./Service.ts";
+import { Service } from "./Service.ts";
 import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
 import {
-  AdoptedServiceDomainNotFound,
   deleteOwnedServiceDomain,
   ensureServiceDomain,
   findServiceDomainById,
@@ -164,18 +163,6 @@ class ServiceDeployPending extends Data.TaggedError("Railway.ServiceDeployPendin
     return `deployment still ${this.status}`;
   }
 }
-
-const adoptDomainName = (publicDomain: ServicePublicDomain | undefined): string | undefined =>
-  typeof publicDomain === "object" && publicDomain !== null ? publicDomain.adopt : undefined;
-
-/** The live generated domain named by hostname, compared case-insensitively. */
-const matchDomainHostname = <T extends { readonly domain: string }>(
-  rows: ReadonlyArray<T>,
-  hostname: string,
-): T | undefined => {
-  const normalized = hostname.trim().toLowerCase();
-  return rows.find((row) => row.domain.toLowerCase() === normalized);
-};
 
 const projectIdOf = (value: unknown): string | undefined => {
   if (value === null || typeof value !== "object") return undefined;
@@ -1017,35 +1004,18 @@ export const ServiceProvider = () =>
           const instance =
             resolvedEnvId.length > 0 ? yield* getInstance(resolvedEnvId, found.id) : undefined;
           // A recorded domain id is the ownership boundary. Refresh an owned
-          // domain, or look up the hostname explicitly named in
-          // `publicDomain: { adopt }`, but never claim an arbitrary generated
-          // domain found during adoption.
-          const adoptDomain = adoptDomainName(olds?.publicDomain);
-          let domain: ServiceDomainRecord | undefined;
-          if (resolvedProjectId.length > 0 && resolvedEnvId.length > 0) {
-            if (output?.domainId !== undefined) {
-              domain = yield* findServiceDomainById({
-                projectId: resolvedProjectId,
-                environmentId: resolvedEnvId,
-                serviceId: found.id,
-                domainId: output.domainId,
-              });
-            } else if (adoptDomain !== undefined) {
-              const named = matchDomainHostname(
-                yield* listServiceDomains(resolvedProjectId, resolvedEnvId, found.id),
-                adoptDomain,
-              );
-              domain =
-                named === undefined
-                  ? undefined
-                  : yield* findServiceDomainById({
-                      projectId: resolvedProjectId,
-                      environmentId: resolvedEnvId,
-                      serviceId: found.id,
-                      domainId: named.id,
-                    });
-            }
-          }
+          // domain, but do not claim a generated domain found during adoption.
+          const domain =
+            output?.domainId !== undefined &&
+            resolvedProjectId.length > 0 &&
+            resolvedEnvId.length > 0
+              ? yield* findServiceDomainById({
+                  projectId: resolvedProjectId,
+                  environmentId: resolvedEnvId,
+                  serviceId: found.id,
+                  domainId: output.domainId,
+                })
+              : undefined;
           const placement =
             resolvedEnvId.length > 0
               ? yield* readServicePlacement({
@@ -1323,24 +1293,17 @@ export const ServiceProvider = () =>
             : yield* waitForInstance(environmentId, current.id);
 
           const publicDomain = props.publicDomain !== false;
-          // `publicDomain: { adopt }` names the domain to take over only while
-          // this resource tracks none: once a tracked domain is live it is
-          // owned, and handled exactly as `publicDomain: true` handles it.
+          // Adopting a service takes its generated domain with it, the way
+          // adopting a Worker takes its workers.dev URL: reuse it instead of
+          // minting a second hostname. Prefer the one `subdomain` names.
           let domainId = output?.domainId;
-          const adoptDomain = adoptDomainName(props.publicDomain);
-          if (adoptDomain !== undefined) {
+          if (publicDomain && domainId === undefined && olds === undefined && existed) {
             const live = yield* listServiceDomains(projectId, environmentId, current.id);
-            if (!live.some((row) => row.id === domainId)) {
-              const named = matchDomainHostname(live, adoptDomain);
-              if (named === undefined) {
-                return yield* new AdoptedServiceDomainNotFound({
-                  serviceId: current.id,
-                  environmentId,
-                  domain: adoptDomain,
-                });
-              }
-              domainId = named.id;
-            }
+            const named =
+              props.subdomain === undefined
+                ? undefined
+                : live.find((row) => row.domain.startsWith(`${props.subdomain}.`));
+            domainId = (named ?? live[0])?.id;
           }
           let domain: ServiceDomainRecord | undefined;
           if (publicDomain) {

@@ -42,22 +42,6 @@ export type ServiceEnvironment = {
   readonly environmentId: string;
 };
 
-/**
- * Configuration for a Service's generated `*.up.railway.app` domain.
- *
- * - `true` (default): create and manage a generated domain without taking over
- *   existing unowned domains.
- * - `false`: do not create a generated domain; remove only one this resource
- *   owns.
- * - `{ adopt }`: explicitly take over an existing generated domain on the
- *   service by hostname instead of creating a second one. Fails with
- *   `Railway.AdoptedServiceDomainNotFound` if that hostname is not on the
- *   service. The hostname is only read while this resource tracks no live
- *   domain: once taken over, the domain is owned like one it created, so
- *   `publicDomain: false` or destroying the Service deletes it.
- */
-export type ServicePublicDomain = boolean | { readonly adopt: string };
-
 export interface ServiceProps extends PlatformProps {
   /**
    * Parent Railway Project. Accepts a `Railway.Project` or an Effect
@@ -122,12 +106,13 @@ export interface ServiceProps extends PlatformProps {
   port?: number;
   /**
    * Whether to create and manage a generated `*.up.railway.app` domain.
-   * Existing unowned generated or custom domains are not removed. Pass
-   * `{ adopt: "api-production.up.railway.app" }` to take over an existing
-   * generated domain on an adopted service instead of creating a second one.
+   * Adopting a service takes its existing generated domain with it, the
+   * way adopting a Worker takes its `workers.dev` URL, so no second
+   * hostname is minted. Other unowned generated or custom domains are not
+   * removed.
    * @default true
    */
-  publicDomain?: ServicePublicDomain;
+  publicDomain?: boolean;
   /**
    * DNS label to claim for the generated domain, so its URL is
    * `https://{subdomain}.up.railway.app` and known before the service
@@ -508,17 +493,20 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  * );
  * ```
  *
- * **Example:** Keep an adopted service's existing domain
+ * ### Adopt an existing service
+ * Adopting a service keeps the generated domain it already has, so
+ * anything pointing at that hostname keeps working. A service with no
+ * generated domain gets one.
+ *
+ * **Example:** Adopt a dashboard-created service and its domain
  * ```typescript
- * // The service already exists on Railway with this generated domain.
- * // Take it over instead of minting a second `*.up.railway.app` hostname.
  * const api = yield* Railway.Service("Api", {
  *   project: site,
  *   name: "api",
  *   image: "hashicorp/http-echo",
  *   port: 5678,
- *   publicDomain: { adopt: "api-production.up.railway.app" },
  * }).pipe(Alchemy.adopt(true));
+ * // api.url is the service's existing https://api-production.up.railway.app
  * ```
  *
  * ### Private service

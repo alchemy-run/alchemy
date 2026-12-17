@@ -1399,7 +1399,7 @@ test.provider(
 );
 
 test.provider(
-  "adopts an existing generated domain on Service with publicDomain: { adopt }",
+  "adopting a Service takes its existing generated domain",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -1441,29 +1441,7 @@ test.provider(
           ),
         );
 
-      // Naming a generated domain that does not exist fails instead of minting a second one.
-      const missing = yield* Effect.result(
-        stack.deploy(
-          Effect.gen(function* () {
-            const { project, environment } = yield* suitePartition;
-            return yield* Railway.Service("AdoptedDomain", {
-              project,
-              environment,
-              name,
-              image: "hashicorp/http-echo",
-              port: 5678,
-              publicDomain: { adopt: "missing-domain.up.railway.app" },
-            }).pipe(adopt(true));
-          }),
-        ),
-      );
-      expect(Result.isFailure(missing)).toEqual(true);
-      if (Result.isFailure(missing)) {
-        expect(missing.failure._tag).toEqual("Railway.AdoptedServiceDomainNotFound");
-      }
-      expect((yield* liveDomains()).map((row) => row.id)).toEqual([foreignDomain.id]);
-
-      const adoptedProgram = (publicDomain: Railway.ServicePublicDomain) =>
+      const adoptedProgram = (publicDomain: boolean) =>
         Effect.gen(function* () {
           const { project, environment } = yield* suitePartition;
           return yield* Railway.Service("AdoptedDomain", {
@@ -1476,8 +1454,8 @@ test.provider(
           }).pipe(adopt(true));
         });
 
-      const withAdopt = adoptedProgram({ adopt: foreignDomain.domain });
-      const adopted = yield* stack.deploy(withAdopt);
+      // Adopting the service keeps its domain instead of minting a second one.
+      const adopted = yield* stack.deploy(adoptedProgram(true));
       expect(adopted.serviceId).toEqual(foreign.id);
       expect(adopted.domainId).toEqual(foreignDomain.id);
       expect(adopted.domain).toEqual(foreignDomain.domain);
@@ -1488,13 +1466,9 @@ test.provider(
       expect(afterAdopt[0]?.targetPort).toEqual(5678);
 
       // Redeploying with the same props is a no-op.
-      expect((yield* stack.plan(withAdopt)).resources.AdoptedDomain?.action).toEqual("noop");
-
-      // Switching to `publicDomain: true` keeps the adopted domain without creating a second one.
-      const kept = yield* stack.deploy(adoptedProgram(true));
-      expect(kept.serviceId).toEqual(foreign.id);
-      expect(kept.domainId).toEqual(foreignDomain.id);
-      expect((yield* liveDomains()).map((row) => row.id)).toEqual([foreignDomain.id]);
+      expect((yield* stack.plan(adoptedProgram(true))).resources.AdoptedDomain?.action).toEqual(
+        "noop",
+      );
 
       // The adopted domain is now owned, so `publicDomain: false` deletes it.
       const removed = yield* stack.deploy(adoptedProgram(false));
