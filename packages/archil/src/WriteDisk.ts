@@ -11,9 +11,9 @@ export type { WriteDiskClient } from "./Clients.ts";
  * append, copy, delete, and multipart uploads of any size. The host gets
  * its own read-write S3 user on this disk, so it can't reach any other
  * disk and never holds an API key. A write that conflicts with a mounted
- * client's write delegation fails with `UnknownAwsError` (`status` 409);
- * `ExecDisk`'s `delegations` and `revokeDelegation` reclaim paths a
- * crashed client still holds.
+ * client's write delegation fails with `ObjectConflict`; `ExecDisk`'s
+ * `delegations` and `revokeDelegation` reclaim paths a crashed client
+ * still holds.
  *
  * ### Writing Files
  * **Example:** Append events to a log on a disk

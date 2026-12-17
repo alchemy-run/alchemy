@@ -78,7 +78,7 @@ yield* files.put("notes/today.md", "# Today");
 const url = yield* files.share("notes/today.md", 3600);
 ```
 
-A write that conflicts with a mounted client's lock fails with `UnknownAwsError` (`status` 409).
+A write that conflicts with a mounted client's lock fails with `ObjectConflict`.
 
 ## Branch it, or keep it in your bucket
 

@@ -154,7 +154,7 @@ export type ShareError =
  * Write the disk's files as objects, over its S3-compatible API. A call
  * fails with the errors of the `@distilled.cloud/s3` operation it sends.
  * A write that conflicts with a mounted client's write delegation fails
- * with `UnknownAwsError` (`status` 409, `code` `"Conflict"`).
+ * with `ObjectConflict`.
  */
 export interface WriteDiskClient {
   /** Write a file (≤ 5 GiB). */
@@ -162,14 +162,24 @@ export interface WriteDiskClient {
     key: string,
     body: Uint8Array | string,
     options?: { readonly contentType?: string } & Objects.PosixAttributes,
-  ): Effect.Effect<{ etag: string | undefined }, S3.PutObjectError | ObjectsAccessError, R>;
+  ): Effect.Effect<
+    { etag: string | undefined },
+    S3.PutObjectError | Objects.ObjectConflict | ObjectsAccessError,
+    R
+  >;
   /** Append to a file, creating it when missing (≤ 1 MiB per call). */
   append(
     key: string,
     body: Uint8Array | string,
-  ): Effect.Effect<{ etag: string | undefined }, S3.PutObjectError | ObjectsAccessError, R>;
+  ): Effect.Effect<
+    { etag: string | undefined },
+    S3.PutObjectError | Objects.ObjectConflict | ObjectsAccessError,
+    R
+  >;
   /** Delete a file. Deleting a missing file succeeds. */
-  delete(key: string): Effect.Effect<void, S3.DeleteObjectError | ObjectsAccessError, R>;
+  delete(
+    key: string,
+  ): Effect.Effect<void, S3.DeleteObjectError | Objects.ObjectConflict | ObjectsAccessError, R>;
   /** Delete many files; per-file failures are returned. */
   deleteMany(keys: ReadonlyArray<string>): Effect.Effect<
     {
@@ -183,7 +193,11 @@ export interface WriteDiskClient {
   copy(
     sourceKey: string,
     key: string,
-  ): Effect.Effect<{ etag: string | undefined }, S3.CopyObjectError | ObjectsAccessError, R>;
+  ): Effect.Effect<
+    { etag: string | undefined },
+    S3.CopyObjectError | Objects.ObjectConflict | ObjectsAccessError,
+    R
+  >;
   /**
    * Write a file of any size from a stream, in 8 MiB parts (a body of one
    * part is a single write). A failed upload is aborted, so no parts are
@@ -194,7 +208,11 @@ export interface WriteDiskClient {
     key: string,
     body: Stream.Stream<Uint8Array, E>,
     options?: { readonly contentType?: string } & Objects.PosixAttributes,
-  ): Effect.Effect<{ etag: string | undefined }, Upload.UploadError | ObjectsAccessError, R>;
+  ): Effect.Effect<
+    { etag: string | undefined },
+    Upload.UploadError | Objects.ObjectConflict | ObjectsAccessError,
+    R
+  >;
 }
 
 /** Write delegations on a disk: the paths a mounted client holds for writing. */
@@ -640,7 +658,7 @@ export const makeWriteDiskClient = (
       ).pipe(Effect.map((object) => ({ etag: object.ETag }))),
     ),
   delete: (key) =>
-    run(Effect.flatMap(ref, (r) => S3.deleteObject({ Bucket: bucketOf(r), Key: key }))).pipe(
+    run(Effect.flatMap(ref, (r) => Objects.deleteObject({ Bucket: bucketOf(r), Key: key }))).pipe(
       Effect.asVoid,
     ),
   deleteMany: (keys) =>
@@ -675,7 +693,7 @@ export const makeWriteDiskClient = (
         const Bucket = bucketOf(yield* ref);
         // S3 takes the source as a URL-encoded `<bucket>/<key>`.
         const source = yield* encodeLabel("sourceKey", sourceKey, true);
-        const result = yield* S3.copyObject({
+        const result = yield* Objects.copyObject({
           Bucket,
           Key: key,
           CopySource: `${Bucket}/${source}`,
