@@ -132,7 +132,7 @@ export const ReserveProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          cache.getCacheReserve({ zoneId }).pipe(
+          cache.getSettingsReserve({ zoneId }).pipe(
             Effect.map((observed) => toAttributes(zoneId, observed, observed.value)),
             // Plan-gated zones (no Cache Reserve subscription) and
             // partial/deleted zones reject the route; skip them.
@@ -160,7 +160,7 @@ export const ReserveProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* cache.getCacheReserve({ zoneId }).pipe(
+      const observed = yield* cache.getSettingsReserve({ zoneId }).pipe(
         // Zone deleted out-of-band — the setting is gone with it.
         Effect.catchTag("InvalidRoute", () => Effect.undefined),
       );
@@ -180,7 +180,7 @@ export const ReserveProvider = () =>
       // 1. Observe — the setting always exists (on entitled zones); read
       //    its live value. Entitlement-gated zones fail here with the
       //    typed `SettingUnavailableForPlan` error.
-      const observed = yield* cache.getCacheReserve({ zoneId });
+      const observed = yield* cache.getSettingsReserve({ zoneId });
 
       // 2. Capture — the pre-management value, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -193,7 +193,7 @@ export const ReserveProvider = () =>
       if (observed.value === desired) {
         return toAttributes(zoneId, observed, initialValue);
       }
-      const patched = yield* cache.patchCacheReserve({
+      const patched = yield* cache.editSettingsReserve({
         zoneId,
         value: desired,
       });
@@ -204,7 +204,7 @@ export const ReserveProvider = () =>
       const { zoneId, initialValue } = output;
       // Observe — if the zone itself is gone (or the entitlement was
       // dropped so the setting no longer exists), nothing to restore.
-      const observed = yield* cache.getCacheReserve({ zoneId }).pipe(
+      const observed = yield* cache.getSettingsReserve({ zoneId }).pipe(
         Effect.catchTags({
           InvalidRoute: () => Effect.undefined,
           SettingUnavailableForPlan: () => Effect.undefined,
@@ -215,14 +215,14 @@ export const ReserveProvider = () =>
       // matches (idempotent re-delete after a crashed run).
       if (observed.value !== initialValue) {
         yield* cache
-          .patchCacheReserve({ zoneId, value: initialValue })
+          .editSettingsReserve({ zoneId, value: initialValue })
           .pipe(Effect.catchTag("InvalidRoute", () => Effect.void));
       }
       // Optionally clear data already stored in reserve — an async
       // operation that we kick off and poll to completion (bounded).
       if (olds?.clearOnDelete === true) {
-        yield* cache.clearCacheReserve({ zoneId });
-        yield* cache.statusCacheReserve({ zoneId }).pipe(
+        yield* cache.clearSettingsReserve({ zoneId });
+        yield* cache.getSettingsReserveStatus({ zoneId }).pipe(
           Effect.repeat({
             schedule: Schedule.spaced("5 seconds"),
             until: (status) => status.state === "Completed",
@@ -235,7 +235,7 @@ export const ReserveProvider = () =>
 
 const toAttributes = (
   zoneId: string,
-  setting: cache.GetCacheReserveResponse | cache.PatchCacheReserveResponse,
+  setting: cache.GetSettingsReserveResponse | cache.EditSettingsReserveResponse,
   initialValue: string,
 ): ReserveAttributes => ({
   zoneId,

@@ -23,6 +23,7 @@ import {
   latencyProjections,
   latencyStreams,
   latencyViews,
+  LagMeterLive,
   LoggedWriterLive,
 } from "./latency-model.ts";
 
@@ -617,7 +618,15 @@ export class ConformanceApi extends Domain.Api("ConformanceApi", {
 /** What the latency benchmark sends and reads: see `latency-model.ts`. */
 export class LatencyApi extends Domain.Api("LatencyApi", {
   model: Conformance,
-  commands: ["Increment", "TickBare", "TickOne", "TickFour", "TickChain", "TickShared"],
+  commands: [
+    "Increment",
+    "TickBare",
+    "TickOne",
+    "TickFour",
+    "TickChain",
+    "TickShared",
+    "TickLagged",
+  ],
   views: ["CounterTotal", "OneView", "ChainSecond", "SharedByGroup"],
 }) {}
 
@@ -632,6 +641,7 @@ const handlers = Layer.mergeAll(
   BacklogWriterLive,
   MemoForwardLive,
   LoggedWriterLive,
+  LagMeterLive,
 );
 
 /**

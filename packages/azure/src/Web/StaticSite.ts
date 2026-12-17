@@ -23,7 +23,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { changedKeys, lower, reveal, sameLocation } from "./common.ts";
+import { changedKeys, lower, sameLocation } from "./common.ts";
 
 /** Static Web Apps pricing plan. */
 export type StaticSiteSku = "Free" | "Standard" | "Dedicated";
@@ -68,7 +68,7 @@ export interface StaticSiteProps {
    * GitHub personal access token Azure uses to set up the repository
    * (a workflow and a deployment secret).
    */
-  repositoryToken?: string | Redacted.Redacted<string>;
+  repositoryToken?: Redacted.Redacted<string>;
   /**
    * Build settings used when Azure builds `repositoryUrl`: `appLocation`,
    * `apiLocation`, `outputLocation`, and custom build commands.
@@ -436,7 +436,7 @@ export const StaticSiteProvider = () =>
         sku: { name: skuName, tier: skuName },
         properties: {
           ...properties,
-          repositoryToken: reveal(news.repositoryToken),
+          repositoryToken: news.repositoryToken,
         },
       });
 

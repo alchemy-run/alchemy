@@ -80,7 +80,7 @@ const readNamespaceValue = Effect.fn(function* (options: {
   namespaceId: string;
   keyName: string;
 }) {
-  const res = yield* kv.getNamespaceValue(options).pipe(
+  const res = yield* kv.getKey(options).pipe(
     Effect.retry({
       while: (e): boolean => e._tag === "KeyNotFound",
       schedule: Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("3 seconds")]),

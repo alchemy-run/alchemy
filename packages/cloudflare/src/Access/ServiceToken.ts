@@ -10,7 +10,6 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 export class ServiceTokenUnexpectedResponse extends Data.TaggedError(
@@ -329,7 +328,7 @@ export const ServiceTokenProvider = () =>
           clientId: created.clientId,
           clientSecret:
             "clientSecret" in created && created.clientSecret
-              ? toRedacted(created.clientSecret)
+              ? created.clientSecret
               : output?.clientSecret,
           name: created.name ?? name,
           duration: created.duration ?? news.duration,
@@ -372,7 +371,7 @@ export const ServiceTokenProvider = () =>
           previousClientSecretExpiresAt: news.previousClientSecretExpiresAt,
         });
         if (rotated.clientSecret) {
-          clientSecret = toRedacted(rotated.clientSecret);
+          clientSecret = rotated.clientSecret;
         }
         synced = {
           ...synced,
@@ -430,7 +429,7 @@ const differs = (desired: string | undefined, observed: string | null | undefine
 type ObservedToken = {
   id?: string;
   clientId?: string | null;
-  clientSecret?: string | null;
+  clientSecret?: Redacted.Redacted<string> | null;
   name?: string | null;
   duration?: string | null;
   expiresAt?: string | null;

@@ -251,7 +251,7 @@ export const SendingSubdomainProvider = () =>
       //    adds the records — that is not a deploy failure).
       const ensured =
         news.previewEnabled !== undefined && observed.previewEnabled !== news.previewEnabled
-          ? yield* emailSending.editSubdomain({
+          ? yield* emailSending.updateSubdomain({
               zoneId,
               subdomainId: observed.tag,
               previewEnabled: news.previewEnabled,
