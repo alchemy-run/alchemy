@@ -197,9 +197,9 @@ export const toolset = Effect.fn(function* (
       try {
         const { text, images, structured } = await run(handler(input, callId, signal), { signal });
         progress({ ...event, status: "completed", output: text.slice(-4096) });
-        if (images?.length) {
+        if (images?.length || structured !== undefined) {
           return {
-            content: [...(text ? [{ type: "input_text", text }] : []), ...images],
+            content: [...(text ? [{ type: "input_text", text }] : []), ...(images ?? [])],
             structured_result: structured,
           };
         }
@@ -228,6 +228,18 @@ const codeMode = Effect.fn(function* (grouped: readonly Tool[]) {
       namespaces.set(namespace, entries);
     }
   }
+  if (tools.some((tool) => tool.name === "attachImage"))
+    return yield* failure("Code Mode tool name attachImage is reserved");
+  tools.push({
+    name: "attachImage",
+    description: "Attach an image from a completed tool call to the model. Use the tool's transport name and zero-based call and image indexes.",
+    parameters: {
+      type: "object",
+      properties: { tool: { type: "string" }, call: { type: "integer" }, image: { type: "integer" } },
+      required: ["tool", "call", "image"],
+    },
+    success: { type: "boolean" },
+  });
   const program = convention.program({
     tools,
     namespaces: [...namespaces].map(([name, tools]) => ({ name, tools })),
@@ -252,19 +264,35 @@ const codeMode = Effect.fn(function* (grouped: readonly Tool[]) {
           return yield* failure("Expected code");
         const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
         let count = 0;
+        const available = new Map<string, Image[][]>();
+        const attached: Image[] = [];
         const calls = Object.fromEntries(
           grouped.map((t) => [
             t.spec.name,
             async (args: unknown) => {
               signal.throwIfAborted();
+              const results = available.get(t.spec.name) ?? [];
+              available.set(t.spec.name, results);
+              const index = results.length;
+              results.push([]);
               const result = await run(t.call(args ?? {}, id + "-" + count++, signal), { signal });
+              results[index] = result.images ?? [];
               return result.structured ?? result.text;
             },
           ]),
         );
+        calls.attachImage = async (args: unknown) => {
+          signal.throwIfAborted();
+          if (!args || typeof args !== "object" || !("tool" in args) || !("call" in args) || !("image" in args) || typeof args.tool !== "string" || typeof args.call !== "number" || typeof args.image !== "number")
+            throw new Error("Expected tool, call and image indexes");
+          const image = available.get(args.tool)?.[args.call]?.[args.image];
+          if (!image) throw new Error("Image not found");
+          attached.push(image);
+          return true;
+        };
         const result = renderEvaluation(yield* mode.evaluator.run(program.wrap(input.code), calls));
         if (result.isError) return yield* failure(result.text);
-        return result;
+        return { ...result, images: attached };
       }),
   };
   return execute;
