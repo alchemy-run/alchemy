@@ -66,8 +66,12 @@ export interface SecretProps {
    */
   resourcePolicy?: PolicyDocument | string;
   /**
-   * Refuse a policy that grants broad access to the secret
-   * (`PutResourcePolicy`'s `BlockPublicPolicy`).
+   * Fail the deploy with `PublicPolicyException` when `resourcePolicy` grants
+   * broad access to the secret, such as a wildcard principal
+   * (`PutResourcePolicy`'s `BlockPublicPolicy`). AWS checks the policy on each
+   * deploy while this is on, including a policy attached before it was
+   * turned on.
+   * @default false
    */
   blockPublicPolicy?: boolean;
   /**
@@ -192,6 +196,16 @@ export type SecretLookup =
  *       },
  *     ],
  *   },
+ * });
+ * ```
+ *
+ * **Example:** Block Public Policies
+ * ```typescript
+ * // the deploy fails with PublicPolicyException if the policy grants broad access
+ * const secret = yield* Secret("SharedSecret", {
+ *   secretString: Redacted.make("shared-value"),
+ *   resourcePolicy,
+ *   blockPublicPolicy: true,
  * });
  * ```
  *
@@ -558,7 +572,11 @@ export const SecretProvider = () =>
             );
 
           if (desiredPolicy !== undefined) {
+            // AWS checks `BlockPublicPolicy` only on the call that carries it
+            // and never stores it, so re-put the policy whenever the check is
+            // on: enabling it must catch a public policy already attached.
             if (
+              news.blockPublicPolicy === true ||
               observedPolicy === undefined ||
               normalizePolicyDocument(observedPolicy) !== normalizePolicyDocument(desiredPolicy)
             ) {
