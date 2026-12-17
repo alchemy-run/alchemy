@@ -11,7 +11,11 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { resolveOrgSlug } from "./Environment.ts";
 import * as AddOns from "./internal/AddOns.ts";
-import { createFlyAppName, matchesAlchemyPhysicalName, sanitizeFlyAppName } from "./Metadata.ts";
+import {
+  createFlyResourceName,
+  matchesAlchemyPhysicalName,
+  sanitizeFlyAppName,
+} from "./Metadata.ts";
 import type { Providers } from "./Providers.ts";
 
 export const DEFAULT_REDIS_REGION = "iad";
@@ -339,7 +343,7 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
     if (name !== undefined) return sanitizeFlyAppName(name);
     if (existing !== undefined) return existing;
-    return yield* createFlyAppName(id);
+    return yield* createFlyResourceName(id);
   });
 
 const urlOf = (

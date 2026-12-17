@@ -8,6 +8,7 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { expectGeneratedAppName, longAppName } from "./names.ts";
 
 const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
@@ -44,9 +45,7 @@ describe.concurrent("App", () => {
 
         expect(created.appId).toEqual(expect.any(String));
         expect(created.appName).toEqual(expect.any(String));
-        expect(created.appName.length).toBeGreaterThan(0);
-        expect(created.appName.length).toBeLessThanOrEqual(30);
-        expect(created.appName).toMatch(/^[a-z][a-z0-9-]*$/);
+        expectGeneratedAppName(stack, "Site", created.appName);
         expect(created.url).toEqual(`https://${created.appName}.fly.dev`);
         expect(created.orgSlug).toEqual(expect.any(String));
 
@@ -130,12 +129,7 @@ describe.concurrent("App", () => {
       Effect.gen(function* () {
         yield* stack.destroy();
 
-        // An App name is a DNS label, so Fly accepts up to 63 characters.
-        const name =
-          `fly-long-name-${stack.stage.toLowerCase().replace(/[^a-z0-9-]+/g, "-")}-explicit-app`
-            .slice(0, 63)
-            .replace(/-+$/, "");
-        expect(name.length).toBeGreaterThan(30);
+        const name = longAppName(stack.stage, "fly-long-name");
 
         const created = yield* stack.deploy(
           Effect.gen(function* () {
