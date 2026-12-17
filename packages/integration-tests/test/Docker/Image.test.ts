@@ -593,28 +593,26 @@ describe(
               }),
             );
             expect(image.repoDigest).toContain(`${registry.host}/builder-app@sha256:`);
-          }),
+          }).pipe(
+            // The test's own scope closes later; without this the scratch
+            // `DOCKER_CONFIG` would leak into the tests that follow.
+            Effect.scoped,
+          ),
         // Mutates `process.env.DOCKER_CONFIG` / `DOCKER_HOST`.
         { exclusive: true, timeout: 180_000 },
       );
     }
-  },
-);
 
-// The resolver ECS, Kubernetes, Cloud Run and the other container platforms
-// build and publish their images with.
-describe(
-  "container image source",
-  { tags: ["provider:docker", "provider:docker:image", "local"], concurrent: false },
-  () => {
-    // A builder outside the engine keeps what it builds out of the local
-    // image store, so nothing is there for a separate `docker push`.
+    // The resolver ECS, Kubernetes, Cloud Run and the other container
+    // platforms build and publish their images with. A builder outside the
+    // engine keeps what it builds out of the local image store, so nothing
+    // is there for a separate `docker push`.
     for (const [login, authenticated] of [
       ["the registry's credentials", true],
       ["the machine's own Docker login", false],
     ] as const) {
       test.provider(
-        `publishes an image built by a docker-container builder with ${login}`,
+        `the container image source publishes a docker-container build with ${login}`,
         (stack) =>
           Effect.gen(function* () {
             const docker = yield* Docker.Docker;
