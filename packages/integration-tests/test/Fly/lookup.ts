@@ -52,8 +52,15 @@ export const expectFound = Effect.fn(function* (
       ),
       Effect.retry({ times: 6, schedule: Schedule.spaced("5 seconds") }),
     );
-  const node = plan.resources["lookup-probe"] as { props: { value: string } };
-  const found = JSON.parse(node.props.value) as Record<string, unknown>;
+  const node = plan.resources["lookup-probe"] as {
+    props: { value: string | Redacted.Redacted<string> };
+  };
+  // The plan keeps a secret's value Redacted.
+  const value = node.props.value;
+  const found = JSON.parse(Redacted.isRedacted(value) ? Redacted.value(value) : value) as Record<
+    string,
+    unknown
+  >;
   const want = plain(expected) as Record<string, unknown>;
   const mismatches: Record<string, { lookup: unknown; deploy: unknown }> = {};
   for (const [key, value] of Object.entries(want)) {
