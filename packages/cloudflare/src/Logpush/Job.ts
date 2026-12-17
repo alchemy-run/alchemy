@@ -415,9 +415,7 @@ export const JobProvider = () =>
       //    unique, so there is no AlreadyExists race to tolerate; create
       //    failures are real (e.g. invalid destination).
       if (!observed) {
-        observed = yield* createJob(scope, news.dataset, body).pipe(
-          retryWhileDestinationUnauthorized,
-        );
+        observed = yield* createJob(scope, news.dataset, body);
         justCreated = true;
       }
 
@@ -433,7 +431,7 @@ export const JobProvider = () =>
       //    and `filter` are compared against `olds`; Cloudflare omits
       //    `filter` entirely in get/list responses.
       if (!justCreated && needsUpdate(body, news, olds, observed)) {
-        observed = yield* retryWhileDestinationUnauthorized(updateJob(scope, jobId, body));
+        observed = yield* updateJob(scope, jobId, body);
       }
 
       const attrs = toAttributes({ ...observed, id: jobId }, scope);
@@ -535,24 +533,10 @@ const buildMutableBody = (
   ownershipChallenge: news.ownershipChallenge,
 });
 
-// A freshly-minted R2 token can take seconds to reach R2, which answers the
-// destination check's test write with 401 until then. Retry only that lag,
-// with a bounded budget.
-const retryWhileDestinationUnauthorized = <A, E extends { readonly _tag: string }, R>(
-  effect: Effect.Effect<A, E, R>,
-) =>
-  effect.pipe(
-    Effect.retry({
-      while: (e) =>
-        e._tag === "BadRequest" &&
-        "message" in e &&
-        typeof e.message === "string" &&
-        e.message.includes("error validating destination") &&
-        e.message.includes("status=401"),
-      schedule: Schedule.exponential("1 second"),
-      times: 6,
-    }),
-  );
+// Cloudflare validates the destination with a test write. R2 answers it with
+// 401 for a few seconds after an API token is minted, so a token created in
+// the same deploy fails the check until it propagates. Retry only that lag.
+const destinationUnauthorizedSchedule = Schedule.exponential("1 second");
 
 const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
   (scope.zoneId !== undefined
@@ -562,7 +546,14 @@ const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
         dataset,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobForAccountResponse => job));
+  ).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "DestinationUnauthorized",
+      schedule: destinationUnauthorizedSchedule,
+      times: 5,
+    }),
+    Effect.map((job): logpush.GetJobForAccountResponse => job),
+  );
 
 const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
   (scope.zoneId !== undefined
@@ -572,7 +563,14 @@ const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
         jobId,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobForAccountResponse => job));
+  ).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "DestinationUnauthorized",
+      schedule: destinationUnauthorizedSchedule,
+      times: 5,
+    }),
+    Effect.map((job): logpush.GetJobForAccountResponse => job),
+  );
 
 const asNumber = (v: "0" | number | null | undefined): number | undefined =>
   v == null ? undefined : typeof v === "string" ? Number(v) : v;
