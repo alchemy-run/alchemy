@@ -370,7 +370,7 @@ describe.concurrent(
     // Cloudflare measures a Worker's startup CPU on every upload, and the
     // reading varies between uploads of the same bundle. Each of these
     // Workers spins forever at startup on half of its uploads, so without a
-    // retry all five deploy only 1 time in 32.
+    // retry all ten deploy only 1 time in 1024.
     test.provider(
       "retries an upload that exceeds the startup CPU limit",
       (stack) =>
@@ -379,26 +379,46 @@ describe.concurrent(
 
           yield* stack.destroy();
 
+          const namespaceName = scriptName(stack, "cpu-ns");
+          const script = [
+            "if (Math.random() < 0.5) for (;;) {}",
+            `export default { fetch() { return new Response("ok"); } };`,
+          ].join("\n");
           const ids = ["A", "B", "C", "D", "E"] as const;
-          const deployed = yield* stack.deploy(
-            Effect.all(
-              ids.map((id) =>
-                Cloudflare.Worker(`StartupCpuWorker${id}`, {
-                  script: [
-                    "if (Math.random() < 0.5) for (;;) {}",
-                    `export default { fetch() { return new Response("ok"); } };`,
-                  ].join("\n"),
-                  workersDev: false,
-                }),
-              ),
-            ),
+          const { account, dispatched } = yield* stack.deploy(
+            Effect.gen(function* () {
+              const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace(
+                "StartupCpuNamespace",
+                { name: namespaceName },
+              );
+              return yield* Effect.all({
+                account: Effect.all(
+                  ids.map((id) =>
+                    Cloudflare.Worker(`StartupCpuWorker${id}`, { script, workersDev: false }),
+                  ),
+                ),
+                dispatched: Effect.all(
+                  ids.map((id) =>
+                    Cloudflare.Worker(`StartupCpuTenant${id}`, { script, namespace }),
+                  ),
+                ),
+              });
+            }),
           );
-          for (const worker of deployed) {
+          for (const worker of account) {
             yield* expectWorkerExists(worker.workerName, accountId);
+          }
+          for (const worker of dispatched) {
+            const { script: uploaded } = yield* wfp.getDispatchNamespaceScript({
+              accountId,
+              dispatchNamespace: namespaceName,
+              scriptName: worker.workerName,
+            });
+            expect(uploaded?.id).toEqual(worker.workerName);
           }
 
           yield* stack.destroy();
-          for (const worker of deployed) {
+          for (const worker of account) {
             yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
           }
         }).pipe(logLevel),

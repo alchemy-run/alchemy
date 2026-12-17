@@ -876,19 +876,19 @@ const bindingTargetNotFoundRetrySchedule = () =>
 const isScriptPutTransportError = (e: { _tag?: string }): boolean =>
   isHttpClientError(e) && e.reason._tag === "TransportError";
 
-/** Cloudflare's startup CPU reading varies between uploads of one bundle, so a Worker near the limit passes on another upload. */
-const isScriptStartupCpuLimit = (e: { _tag?: string; message?: string }): boolean =>
-  e._tag === "ScriptStartupError" &&
-  e.message?.includes("Script startup exceeded CPU time limit") === true;
+type ScriptPutError = workers.UpdateLegacyScriptError | wfp.UpdateDispatchNamespaceScriptError;
 
-const retryableScriptPut = (e: Parameters<typeof isBindingTargetNotFound>[0]): boolean =>
+/** Cloudflare's startup CPU reading varies between uploads of one bundle, so a Worker near the limit passes on another upload. */
+const isScriptStartupCpuLimit = (e: ScriptPutError): boolean =>
+  e._tag === "ScriptStartupCpuLimitExceeded";
+
+const retryableScriptPut = (e: ScriptPutError): boolean =>
   isBindingTargetNotFound(e) || isScriptPutTransportError(e) || isScriptStartupCpuLimit(e);
 
-const warnScriptStartupCpuLimit =
-  (scriptName: string) => (e: { _tag?: string; message?: string }) =>
-    isScriptStartupCpuLimit(e)
-      ? Effect.logWarning(`Cloudflare Worker put: ${scriptName} exceeded the startup CPU limit`)
-      : Effect.void;
+const warnScriptStartupCpuLimit = (scriptName: string) => (e: ScriptPutError) =>
+  isScriptStartupCpuLimit(e)
+    ? Effect.logWarning(`Cloudflare Worker put: ${scriptName} exceeded the startup CPU limit`)
+    : Effect.void;
 
 /**
  * Upsert a Worker script, routing to the dispatch-namespace endpoint when
