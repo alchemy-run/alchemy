@@ -107,6 +107,13 @@ const getKey = (name: string) =>
     .getProjectsServiceAccountsKeys({ name })
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
+/** Whether the account that owns the key `keyName` still exists. */
+const accountExists = (keyName: string) =>
+  iam.getProjectsServiceAccounts({ name: keyName.replace(/\/keys\/[^/]+$/, "") }).pipe(
+    Effect.as(true),
+    Effect.catchTag("NotFound", () => Effect.succeed(false)),
+  );
+
 /** The attributes of an uploaded key, from the key Google returns. */
 const attrsOf = (key: iam.ServiceAccountKey, serviceAccount: string) => {
   const name = key.name ?? "";
@@ -205,15 +212,15 @@ export const ServiceAccountPublicKeyProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* iam.deleteProjectsServiceAccountsKeys({ name: output.name }).pipe(
-        Effect.catchTag("NotFound", () => Effect.void),
-        // Deleting an account deletes its keys, but deleting one of them
-        // afterwards is a 403, not a 404. It is gone only if its account is.
-        Effect.catchTag("Forbidden", (error) =>
-          iam.getProjectsServiceAccounts({ name: output.name.replace(/\/keys\/[^/]+$/, "") }).pipe(
-            Effect.flatMap(() => Effect.fail(error)),
-            Effect.catchTag("NotFound", () => Effect.void),
-          ),
-        ),
+        Effect.catchTags({
+          NotFound: () => Effect.void,
+          // Deleting an account deletes its keys, but deleting one of them
+          // afterwards is a 403, not a 404. It is gone only if its account is.
+          Forbidden: (error) =>
+            accountExists(output.name).pipe(
+              Effect.flatMap((exists) => (exists ? Effect.fail(error) : Effect.void)),
+            ),
+        }),
       );
     }),
   });
