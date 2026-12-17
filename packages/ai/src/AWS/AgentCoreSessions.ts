@@ -12,7 +12,7 @@ import { ObjectSessions } from "../Host.ts";
  * Host a process on an AgentCore Runtime: each session in a microVM of its
  * own, a session of the runtime `name`. `main` is this file, which every
  * microVM loads, and the rest is the runtime's props (its image, its
- * session storage). Give it the process's Layer with everything a session
+ * lifecycle). Give it the process's Layer with everything a session
  * needs (its harness, model and tools). It gives back the same process:
  * `get(key)` is a handle on the session that runs in that microVM.
  *
@@ -23,7 +23,11 @@ import { ObjectSessions } from "../Host.ts";
  * holds none of it.
  *
  * With `AI.LocalSandboxes`, a harness's coding tools run in the session's
- * own microVM, beside the process: Claude Code is a process of it.
+ * own microVM, beside the process: Claude Code is a process of it. Where
+ * its files live is an `AI.Workspaces`: `AIAWS.AgentCoreWorkspaces` is a
+ * disk of each session's own that a deploy resets, and
+ * `AIAWS.EfsWorkspaces` keeps them across deploys. Either mounts itself on
+ * the runtime.
  *
  * It is `AI.ObjectSessions` on `AgentCore.layerObjectHost`.
  *
@@ -44,13 +48,14 @@ import { ObjectSessions } from "../Host.ts";
  * ).pipe(
  *   Layer.provideMerge(
  *     Layer.mergeAll(
- *       AI.LocalSandboxes({ directory: "/mnt/workspace" }),
+ *       // Claude Code runs in the microVM, on a disk of the session's own.
+ *       AI.LocalSandboxes().pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
  *       AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
  *     ),
  *   ),
  * );
  *
- * export default AIAWS.RuntimeSessions(
+ * export default AIAWS.AgentCoreSessions(
  *   "Sessions",
  *   {
  *     main: import.meta.url,
@@ -58,8 +63,6 @@ import { ObjectSessions } from "../Host.ts";
  *       base: "node:22-bookworm",
  *       setup: ["npm install -g bun @anthropic-ai/claude-code && npm cache clean --force"],
  *     },
- *     platformVersion: "V2",
- *     filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
  *   },
  *   CoderLive.pipe(Layer.provide(Harness)),
  * );
@@ -97,7 +100,7 @@ import { ObjectSessions } from "../Host.ts";
  * @layer
  * @peer @alchemy.run/aws
  */
-export const RuntimeSessions = <A, E, R>(
+export const AgentCoreSessions = <A, E, R>(
   /** The runtime that holds the sessions. */
   name: string,
   props: AgentCore.ObjectHostOptions,

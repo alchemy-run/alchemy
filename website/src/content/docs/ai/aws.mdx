@@ -222,7 +222,7 @@ export const Live = EngineerLive.pipe(
     Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          AI.LocalSandboxes({ directory: "/mnt/workspace" }),
+          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
           AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
         ),
       ),
@@ -233,9 +233,11 @@ export const Live = EngineerLive.pipe(
 
 `AIAWS.Model` grants the model to the role of the host that provides it. Here that is the runtime's role, which Claude Code calls Bedrock with, so no key enters the microVM.
 
+`AIAWS.AgentCoreWorkspaces` mounts session storage on the runtime and gives each session a directory on it, where Claude Code works and keeps its transcript.
+
 ## Host the processes on the runtime
 
-Give the runtime a `main`, install Claude Code in its image, and mount session storage where the sandboxes are:
+Give the runtime a `main` and install Claude Code in its image:
 
 ```typescript title="src/Agent.ts"
 import * as AWS from "@alchemy.run/aws";
@@ -254,8 +256,6 @@ export default Agent.make(
       base: "node:22-bookworm",
       setup: ["npm install -g bun @anthropic-ai/claude-code && npm cache clean --force"],
     },
-    platformVersion: "V2",
-    filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
   },
   Effect.gen(function* () {
     const engineer = yield* Engineer;
@@ -271,6 +271,37 @@ export default Agent.make(
 ```
 
 Each `runtimeSessionId` a caller invokes with is a microVM of its own, running this program and Claude Code. A session's transcript is Claude Code's own session file in its working directory, which session storage keeps across the session's microVMs.
+
+## Keep a session's files across deploys
+
+Session storage is reset on every new runtime version, so a deploy that changes your program starts every session empty. Put the workspaces on EFS instead, and a session finds its checkout and its conversation again:
+
+```diff lang="typescript" title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
++const Root = Effect.gen(function* () {
++  const fileSystem = yield* AWS.EFS.FileSystem("Workspaces", {});
++  return yield* AWS.EFS.AccessPoint("Root", {
++    fileSystemId: fileSystem.fileSystemId,
++    posixUser: { uid: 0, gid: 0 },
++    rootDirectory: {
++      path: "/workspaces",
++      creationInfo: { ownerUid: 0, ownerGid: 0, permissions: "755" },
++    },
++  });
++});
+
+-          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
++          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root))),
+```
+
+The runtime mounts the access point through EFS's regional endpoint, so it needs no VPC; that network mode is in Preview. Every session's microVM mounts the same file system and works in a directory of its own, so keep one tenant's sessions on one file system. The access point's user owns every file, so give it the uid the program runs as.
+
+`AIAWS.S3FilesWorkspaces` does the same on Amazon S3 Files, whose files are also objects in a bucket. `AIAWS.BucketWorkspaces` mounts a folder of an S3 bucket in each session, which only that session sees, but a bucket can't rename a file or edit one in place, so git and package managers fail on it: use it for what a session produces.
 
 ## Give Claude Code your tools
 

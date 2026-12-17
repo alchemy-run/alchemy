@@ -11,13 +11,14 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import { SandboxError, Sandboxes, type SandboxHandle } from "./Sandbox.ts";
+import { Workspaces } from "./Workspaces.ts";
 
 /** Options of {@link LocalSandboxes}. */
 export interface LocalSandboxesOptions {
   /**
    * The directory that holds each sandbox's working directory, one per
-   * key. Put it where the machine keeps files (a mounted volume, an
-   * AgentCore runtime's session storage) and a sandbox's files outlive the
+   * key. An `AI.Workspaces` provided to this Layer takes its place: give
+   * it one (`AIAWS.EfsWorkspaces`) and a sandbox's files outlive the
    * machine.
    *
    * @default the program's working directory
@@ -52,14 +53,37 @@ const failed = (operation: string) => (cause: { readonly message: string }) =>
  * The program must run where processes can be started: a server or a
  * container, not a Cloudflare Worker.
  *
- * **Example:** Claude Code beside the program, on session storage
+ * **Example:** Claude Code beside the program
  * ```typescript
  * import * as AI from "@alchemy.run/ai";
  * import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
  * import * as Layer from "effect/Layer";
  *
  * export const Harness = ClaudeCode.Harness().pipe(
- *   Layer.provide(AI.LocalSandboxes({ directory: "/mnt/workspace" })),
+ *   Layer.provide(AI.LocalSandboxes({ directory: "/tmp/sandboxes" })),
+ * );
+ * ```
+ *
+ * **Example:** Workspaces on a file system that outlives the machine
+ * ```typescript
+ * import * as AI from "@alchemy.run/ai";
+ * import * as AIAWS from "@alchemy.run/ai/AWS";
+ * import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
+ * import * as AWS from "@alchemy.run/aws";
+ * import * as Effect from "effect/Effect";
+ * import * as Layer from "effect/Layer";
+ *
+ * const Root = Effect.gen(function* () {
+ *   const fileSystem = yield* AWS.EFS.FileSystem("Workspaces", {});
+ *   return yield* AWS.EFS.AccessPoint("Root", {
+ *     fileSystemId: fileSystem.fileSystemId,
+ *     posixUser: { uid: 0, gid: 0 },
+ *     rootDirectory: { path: "/workspaces", creationInfo: { ownerUid: 0, ownerGid: 0, permissions: "755" } },
+ *   });
+ * });
+ *
+ * export const Harness = ClaudeCode.Harness().pipe(
+ *   Layer.provide(AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)))),
  * );
  * ```
  *
@@ -71,8 +95,10 @@ export const LocalSandboxes = (options: LocalSandboxesOptions = {}) =>
     Sandboxes,
     Effect.gen(function* () {
       const spawner = Option.getOrUndefined(yield* Effect.serviceOption(ChildProcessSpawner));
+      const workspaces = Option.getOrUndefined(yield* Effect.serviceOption(Workspaces));
       const root = options.directory ?? (yield* Effect.sync(() => process.cwd()));
-      const directoryOf = (key: string) => `${root.replace(/\/+$/, "")}/${key}`;
+      const directoryOf =
+        workspaces?.directory ?? ((key: string) => `${root.replace(/\/+$/, "")}/${key}`);
 
       const spawn = (command: ChildProcess.Command) =>
         spawner === undefined

@@ -148,7 +148,9 @@ export interface RuntimeProps extends PlatformProps {
    * files across its containers, `{ s3BucketMount }` mounts a bucket (with
    * `{runtimeSessionId}` in its prefix, a folder per session), and
    * `{ s3FilesAccessPoint }` or an EFS access point shares files between
-   * sessions. Mounts need platform version `"V2"`.
+   * sessions. Mounts need platform version `"V2"`, which a runtime with
+   * mounts (its own or its bindings') uses unless `platformVersion` says
+   * otherwise.
    */
   filesystemConfigurations?: control.FilesystemConfiguration[];
   /**
@@ -231,10 +233,48 @@ export interface Runtime extends Resource<
   {
     env?: Record<string, any>;
     policyStatements?: PolicyStatement[];
+    /**
+     * File systems a binding mounts in each session (`AWS.EFS.Mount`,
+     * `AWS.S3.MountBucket`), after the runtime's own
+     * `filesystemConfigurations`. A path given twice keeps the first.
+     */
+    filesystemConfigurations?: control.FilesystemConfiguration[];
   },
   Providers,
   RuntimeLookup
 > {}
+
+/**
+ * The runtime's own mounts, then those its bindings add, one per mount path
+ * (the first wins). Unset when there are none, so an existing runtime keeps
+ * what it has.
+ */
+const mountsOf = (
+  declared: control.FilesystemConfiguration[] | undefined,
+  bindings: ReadonlyArray<ResourceBinding<Runtime["Binding"]>>,
+): control.FilesystemConfiguration[] | undefined => {
+  const bound = bindings
+    .filter(
+      (binding: ResourceBinding<Runtime["Binding"]> & { action?: string }) =>
+        binding.action !== "delete",
+    )
+    .flatMap((binding) => binding.data?.filesystemConfigurations ?? []);
+  if (bound.length === 0) return declared;
+  const byPath = new Map<string, control.FilesystemConfiguration>();
+  for (const mount of [...(declared ?? []), ...bound]) {
+    const path = mountPathOf(mount);
+    if (!byPath.has(path)) byPath.set(path, mount);
+  }
+  return [...byPath.values()];
+};
+
+const mountPathOf = (mount: control.FilesystemConfiguration): string =>
+  mount.sessionStorage?.mountPath ??
+  mount.efsAccessPoint?.mountPath ??
+  mount.s3FilesAccessPoint?.mountPath ??
+  mount.s3BucketMount?.mountPath ??
+  mount.capacityProviderVolume?.mountPath ??
+  JSON.stringify(mount);
 
 export type RuntimeServices = Credentials | Region | ServerHost | AWSEnvironment;
 
@@ -764,6 +804,16 @@ await bootstrap(entrypoint);
               message: `agent runtime '${name}' was given bindings but runs an image of its own. Bindings grant the role Alchemy creates for a hosted program: give the runtime a \`main\`, or grant your own \`roleArn\`.`,
             });
           }
+          // Mounts the program's bindings add (a workspace's file system)
+          // follow the runtime's own, and mounts need the second platform.
+          const mounts = mountsOf(declared.filesystemConfigurations, bindings);
+          props = {
+            ...props,
+            filesystemConfigurations: mounts,
+            platformVersion:
+              props.platformVersion ??
+              (mounts !== undefined && mounts.length > 0 ? "V2" : undefined),
+          };
           if (props.agentRuntimeArtifact === undefined || props.roleArn === undefined) {
             return yield* new AgentCoreProvisioningFailed({
               message: `agent runtime '${name}' needs \`agentRuntimeArtifact\` and \`roleArn\`, or a program (\`main\`)`,

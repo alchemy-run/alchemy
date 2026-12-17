@@ -6,13 +6,28 @@
 import * as AI from "@alchemy.run/ai";
 import * as AIAWS from "@alchemy.run/ai/AWS";
 import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
+import * as AWS from "@alchemy.run/aws";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { GitterLive, PusherLive, PushLive, pushing } from "../pushing.ts";
 
-/** Where the runtime keeps a session's files across its microVMs. */
-const WORKSPACE = "/mnt/workspace";
+/**
+ * Where each session's files live: a directory of its own on EFS, which
+ * outlives every microVM and every deploy. The runtime mounts it through
+ * EFS's regional endpoint, so it needs no VPC. The program runs as root.
+ */
+const Root = Effect.gen(function* () {
+  const fileSystem = yield* AWS.EFS.FileSystem("ClaudeRuntimeWorkspaces", {});
+  return yield* AWS.EFS.AccessPoint("ClaudeRuntimeRoot", {
+    fileSystemId: fileSystem.fileSystemId,
+    posixUser: { uid: 0, gid: 0 },
+    rootDirectory: {
+      path: "/workspaces",
+      creationInfo: { ownerUid: 0, ownerGid: 0, permissions: "755" },
+    },
+  });
+});
 
 // The cheapest Claude the testing account is subscribed to.
 class Fast extends AI.Model<Fast>()("fast") {}
@@ -67,8 +82,9 @@ const Live = Layer.mergeAll(CoderLive, PusherLive, GitterLive).pipe(
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          // Claude Code is a process of the microVM the program runs in.
-          AI.LocalSandboxes({ directory: WORKSPACE }),
+          // Claude Code is a process of the microVM the program runs in,
+          // and works in the session's directory on EFS.
+          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root))),
           // Granted to the runtime's role, which Claude Code calls Bedrock with.
           AIAWS.Model(Fast, { model: "us.anthropic.claude-haiku-5-5" }),
         ),
@@ -82,7 +98,7 @@ const Live = Layer.mergeAll(CoderLive, PusherLive, GitterLive).pipe(
  * Every session of every process here in a microVM of its own: a session
  * of the runtime `ClaudeRuntime`, which loads this file.
  */
-export default AIAWS.RuntimeSessions(
+export default AIAWS.AgentCoreSessions(
   "ClaudeRuntime",
   {
     main: import.meta.filename,
@@ -90,9 +106,6 @@ export default AIAWS.RuntimeSessions(
       base: "node:22-bookworm",
       setup: ["npm install -g bun @anthropic-ai/claude-code && npm cache clean --force"],
     },
-    // Mounts need the second platform version.
-    platformVersion: "V2",
-    filesystemConfigurations: [{ sessionStorage: { mountPath: WORKSPACE } }],
   },
   Live,
 );
