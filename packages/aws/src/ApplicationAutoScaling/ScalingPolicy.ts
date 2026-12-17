@@ -58,6 +58,9 @@ export interface ScalingPolicyProps {
    * Predictive scaling configuration — forecast load from metric history and
    * scale out ahead of it. Never scales in.
    *
+   * Only ECS services support it. Switching a policy between
+   * `predictiveScaling` and another configuration replaces the policy.
+   *
    * Exactly one of `targetTracking`, `stepScaling` or `predictiveScaling` must be provided.
    */
   predictiveScaling?: aas.PredictiveScalingPolicyConfiguration;
@@ -120,8 +123,8 @@ export interface ScalingPolicy extends Resource<
  * An Application Auto Scaling scaling policy attached to a scalable target.
  *
  * Supports `TargetTrackingScaling` (Application Auto Scaling creates and
- * manages the CloudWatch alarms) and `StepScaling` (you attach the policy to
- * your own alarm). The policy applies to the scalable target identified by
+ * manages the CloudWatch alarms), `StepScaling` (you attach the policy to
+ * your own alarm) and `PredictiveScaling` (capacity follows a forecast). The policy applies to the scalable target identified by
  * the (`serviceNamespace`, `resourceId`, `scalableDimension`) triple, which
  * must be registered (see {@link ScalableTarget}) before the policy is
  * created — pass the target's outputs so deployment orders correctly.
@@ -183,6 +186,31 @@ export interface ScalingPolicy extends Resource<
  *     StepAdjustments: [
  *       { MetricIntervalLowerBound: 0, ScalingAdjustment: 1 },
  *     ],
+ *   },
+ * });
+ * ```
+ *
+ * ### Predictive Scaling
+ * Predictive scaling forecasts load from the metric's history and raises
+ * capacity ahead of it. It never scales in, and only ECS services support it.
+ *
+ * **Example:** Forecast ECS Service CPU
+ * ```typescript
+ * yield* ScalingPolicy("ApiForecastPolicy", {
+ *   serviceNamespace: target.serviceNamespace,
+ *   resourceId: target.resourceId,
+ *   scalableDimension: target.scalableDimension,
+ *   predictiveScaling: {
+ *     MetricSpecifications: [
+ *       {
+ *         TargetValue: 60,
+ *         PredefinedMetricPairSpecification: {
+ *           PredefinedMetricType: "ECSServiceCPUUtilization",
+ *         },
+ *       },
+ *     ],
+ *     // "ForecastOnly" (the default) only records the forecast.
+ *     Mode: "ForecastAndScale",
  *   },
  * });
  * ```
@@ -289,7 +317,7 @@ export const ScalingPolicyProvider = () =>
             { concurrency: 4 },
           ).pipe(Effect.map((groups) => groups.flat())),
 
-        diff: Effect.fn(function* ({ id, news, olds }) {
+        diff: Effect.fn(function* ({ id, news, olds, output }) {
           if (!isResolved(news)) return undefined;
           const oldName = yield* toName(id, olds ?? {});
           const newName = yield* toName(id, news);
@@ -304,6 +332,19 @@ export const ScalingPolicyProvider = () =>
             if (oldValue !== undefined && isResolved(oldValue) && oldValue !== news[key]) {
               return { action: "replace" } as const;
             }
+          }
+          // PutScalingPolicy refuses to turn a predictive scaling policy into
+          // another type, or another type into one ("You cannot change a
+          // PredictiveScaling policy to a non PredictiveScaling policy, or
+          // vice versa"). An explicit name is reused, so the old policy has
+          // to go first.
+          const wasPredictive =
+            output?.policyType !== undefined
+              ? output.policyType === "PredictiveScaling"
+              : olds?.predictiveScaling !== undefined;
+          const hadPolicy = output !== undefined || olds !== undefined;
+          if (hadPolicy && wasPredictive !== (news.predictiveScaling !== undefined)) {
+            return { action: "replace", deleteFirst: news.policyName !== undefined } as const;
           }
         }),
 
