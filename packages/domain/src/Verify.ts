@@ -108,25 +108,40 @@ export interface ReplayOptions extends Prove.Reading {
 
 /** The rules a pass has to do more than check. */
 export interface Require {
-  /** The rules that have to be proved, each as the report names it: `Account.NeverOverdrawn`. */
-  readonly proved?: ReadonlyArray<string>;
+  /**
+   * The rules that have to be proved, each as the report names it:
+   * `Account.NeverOverdrawn`. `"all"` is every rule the model and its
+   * aggregates declare: a pass then says each holds of every state and every
+   * input, and one that is only checked fails. What the model says can happen
+   * (`sometimes`) is reached and not proved, and is not counted.
+   */
+  readonly proved?: ReadonlyArray<string> | "all";
 }
 
 /** Each rule that is required to be proved and is not, as a part of the check left undone. */
 const required = (
-  rules: ReadonlyArray<{ readonly name: string; readonly standing: string }>,
+  rules: ReadonlyArray<{
+    readonly name: string;
+    readonly standing: string;
+    readonly kind?: string;
+  }>,
   require: Require | undefined,
-): ReadonlyArray<string> =>
-  (require?.proved ?? []).flatMap((name) => {
+): ReadonlyArray<string> => {
+  const unproved = (rule: { readonly name: string; readonly standing: string }) =>
+    rule.standing === "proved" || rule.standing === "broken"
+      ? []
+      : [
+          `${rule.name} is required to be proved, and is ${rule.standing === "checked" ? "only checked" : "not looked at"}`,
+        ];
+  if (require?.proved === "all")
+    return rules.filter((rule) => rule.kind !== "sometimes").flatMap(unproved);
+  return (require?.proved ?? []).flatMap((name) => {
     const rule = rules.find((rule) => rule.name === name);
     return !rule
       ? [`${name} is required to be proved, and the model has no rule of that name`]
-      : rule.standing === "proved" || rule.standing === "broken"
-        ? []
-        : [
-            `${name} is required to be proved, and is ${rule.standing === "checked" ? "only checked" : "not looked at"}`,
-          ];
+      : unproved(rule);
   });
+};
 
 /** What a lock file holds: each rule of each model or aggregate, as it was written. */
 const LockFile = Schema.fromJsonString(
@@ -1000,7 +1015,11 @@ export const report = (
       ],
       relocked: unlocked.relocked,
       assumptions: [
-        "a number is exact: nothing is rounded, and none is too big to hold",
+        // A whole number is shown to be exact, or nothing is proved of it: only told to
+        // take it so is it taken so.
+        options.exact === true
+          ? "a number is exact: nothing is rounded, and none is too big to hold"
+          : "what is added up across instances is exact: no total is too big to hold",
         // Where a proof leans on that for a whole number, and what would take one past it.
         ...(assumed ?? []),
         "an external system answers what its schema allows, and nothing else",

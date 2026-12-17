@@ -296,17 +296,16 @@ Bank: 16 rules
   ✓ Registration.TheNameGoesToWhoRegistered: proved, of every state and every input
   ✓ Registration.OnlyAFreeNameIsClaimed: proved, of every state and every input
 
-Searched for the rest: every order of any number of commands and what reacts to them, 233,374 models, in 1.5s
-
-It did not run
-  - EraseCustomer is not started: nothing in the model starts it, and what an operator runs is left out
+Searched for the rest: every order of any number of commands and what reacts to them, 233,374 models, in 3.0s
 
 Assumed
-  - a number is exact: nothing is rounded, and none is too big to hold
+  - what is added up across instances is exact: no total is too big to hold
+  - no instance of Account records 1,048,576 events: no step takes a whole number it holds more than 4294967296 past the largest it held, so until then each is one JavaScript holds exactly
   - an external system answers what its schema allows, and nothing else
   - middleware lets every caller in: who sends a command is anyone its request context allows
   - what a projection writes, and what a stream or a query gives, is not checked: only what a projection is given
   - no operator runs a rewrite or a compaction by itself
+  - EraseCustomer is not started: nothing in the model starts it, and what an operator runs is left out
 ```
 
 **Proved** is the strong answer. No state the rules allow and no input a command accepts lead to a state that breaks the rule, so it holds after any number of commands, on any number of instances.
@@ -394,6 +393,51 @@ Verify.model(Bank, {
 Not done
   ✗ Account.NeverOverdrawn is required to be proved, and is only checked
 ```
+
+`"all"` requires every rule the model and its aggregates declare. A `sometimes` rule is reached, not proved, so it isn't counted.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  require: { proved: "all" },
+});
+```
+
+## Keep whole numbers exact
+
+JavaScript holds a whole number exactly up to `Number.MAX_SAFE_INTEGER`, 9007199254740991. Past it `n + 1 === n`, so a rule about a balance that can get there isn't proved.
+
+```typescript title="packages/domain/src/Money.ts"
+export const Amount = Schema.Int.check(Schema.isGreaterThan(0));
+```
+
+A deposit of any `Amount` can take a balance past the limit in two commands. Every rule that reads the balance drops to **Checked**, and says which command and what to do:
+
+```text
+  ✓ Account.NeverOverdrawn: checked: it held in every model the search reached
+      DepositMoney is not shown to keep it
+      the whole numbers Account holds are taken to be any at all: DepositMoney can take one more than 4294967296 past the largest the instance held, and nothing stops it short of 9007199254740991, past which JavaScript rounds
+      to have them exact, say the most DepositMoney is given (`Schema.isLessThanOrEqualTo`, at most 4294967296), or refuse in `decide` what would take one past a limit
+```
+
+Say the most a command moves, and the rules are proved again:
+
+```diff lang="typescript" title="packages/domain/src/Money.ts"
+ export const Cents = Schema.Int;
+-export const Amount = Cents.check(Schema.isGreaterThan(0));
++export const Amount = Cents.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(1_000_000_000));
+```
+
+A balance now grows by at most a billion a command, so it stays exact for more commands than an account records. The report says how many under **Assumed**:
+
+```text
+Assumed
+  - no instance of Account records 1,048,576 events: no step takes a whole number it holds more than 4294967296 past the largest it held, so until then each is one JavaScript holds exactly
+```
+
+A step that moves a number by at most 1,048,576 is good for 4,294,967,296 events. A `decide` that refuses what would take a number past a limit of its own needs no assumption at all.
+
+A rule that doesn't read the number is still proved. A total added up across instances is still assumed to fit: the report says so under **Assumed**. `exact: true` takes whole numbers as exact without showing it, and lists what that leans on under **Assumed**.
 
 ## Keep a rule from saying less
 

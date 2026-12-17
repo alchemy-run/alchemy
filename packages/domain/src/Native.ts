@@ -724,15 +724,16 @@ const packaged = (): string | undefined => {
 export const binary = (): string | undefined => {
   const named = process.env.FORMAL_EFFECT_BINARY;
   if (named !== undefined && named !== "") return named;
+  const program = process.platform === "win32" ? "formal-effect.exe" : "formal-effect";
   const local = fileURLToPath(
-    new URL("../../../crates/target/release/formal-effect", import.meta.url),
+    new URL(`../../../crates/target/release/${program}`, import.meta.url),
   );
   if (existsSync(local)) return local;
   const home = packaged();
   const shipped =
     home === undefined
       ? undefined
-      : join(home, "bin", `${process.platform}-${process.arch}`, "formal-effect");
+      : join(home, "bin", `${process.platform}-${process.arch}`, program);
   return shipped !== undefined && existsSync(shipped) ? shipped : undefined;
 };
 

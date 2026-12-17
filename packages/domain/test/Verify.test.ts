@@ -231,3 +231,30 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
+
+it.effect(
+  "every rule can be required to be proved, and one that is only checked then fails",
+  () =>
+    Effect.gen(function* () {
+      const garage = yield* Effect.promise(() => import("./fixtures/Odometer.model.ts"));
+      const options = {
+        source: new URL("./fixtures/Odometer.model.ts", import.meta.url),
+        apis: [garage.GarageApi],
+        require: { proved: "all" },
+      } as const;
+      // A drive is of any whole number of miles, so the odometer's rule is not proved.
+      const report = yield* Verify.report(garage.Garage, options);
+      expect(report.undone).toEqual([
+        "Odometer.ADriveMoves is required to be proved, and is only checked",
+      ]);
+      const failed = yield* Effect.flip(Verify.model(garage.Garage, options));
+      expect(failed.message).toContain(
+        "Odometer.ADriveMoves is required to be proved, and is only checked",
+      );
+      // Its numbers taken as exact, every rule is proved, and nothing is left undone.
+      const exact = yield* Verify.report(garage.Garage, { ...options, exact: true });
+      expect(exact.undone).toEqual([]);
+      yield* Verify.model(garage.Garage, { ...options, exact: true });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);

@@ -51,3 +51,23 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
+
+it.effect(
+  "a model is verified by the engine the package ships, with the solver it ships",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Verify.report(Bank, {
+        source: new URL("../src/Bank.model.ts", import.meta.url),
+        apis: [CustomerApi, SupportApi],
+        depth: 1,
+      });
+      // The engine ran every line of the model, and a solver answered: installed, the
+      // engine is the program for this platform, and the solver is the one built for
+      // WebAssembly wherever no z3 is.
+      expect(report.unread).toEqual([]);
+      const standing = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      expect(standing["Account.NeverOverdrawn"]).toBe("proved");
+      expect(standing["Bank.NoTransferLeftPending"]).toBe("proved");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  600_000,
+);
