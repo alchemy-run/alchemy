@@ -940,6 +940,29 @@ describe.concurrent("Machine", () => {
           )
           .pipe(Effect.flip);
         expect(failed).toMatchObject({ _tag: "Fly.InvalidDeployment" });
+        // Fly accepts Machine-level files beside containers and writes them
+        // into none of them.
+        const withFiles = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("InvalidContainerSite");
+              return yield* Fly.Machine("Group", {
+                app,
+                region: "iad",
+                guest: { cpus: 1, memoryMb: 256 },
+                containers: [{ name: "web", image }],
+                // The types reject files beside containers; an untyped caller still reaches the check.
+                ...({
+                  files: [{ guestPath: "/etc/app/config.json", rawValue: btoa("{}") }],
+                } as {}),
+              });
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(withFiles).toMatchObject({
+          _tag: "Fly.InvalidMachineContainers",
+          message: expect.stringContaining("files is only supported with image"),
+        });
         const live = yield* machines.listMachines({ app_name: app.appName });
         expect(live.filter((machine) => machine.state !== "destroyed")).toEqual([]);
         yield* stack.destroy();

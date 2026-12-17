@@ -329,11 +329,6 @@ export interface MachinePropsBase {
    * when an out-of-band rotation requires reconciliation.
    */
   minSecretsVersion?: number;
-  /**
-   * Files Fly writes into the Machine's filesystem before its process
-   * starts. Changing one updates the Machine in place and restarts it.
-   */
-  files?: MachineFile[];
 }
 
 export type MachineProps =
@@ -343,12 +338,19 @@ export type MachineProps =
       containers?: never;
       /** Process init overrides for a single-image Machine. */
       init?: MachineInit;
+      /**
+       * Files Fly writes into a single-image Machine's filesystem before its
+       * process starts. Changing one updates the Machine in place and
+       * restarts it.
+       */
+      files?: MachineFile[];
     })
   | (MachinePropsBase & {
       /** Named containers run together in every Machine replica. */
       containers: MachineContainer[];
       image?: never;
       init?: never;
+      files?: never;
     });
 
 export type MachineImageRef = {
@@ -762,7 +764,8 @@ export interface MachineLookup {
  * `files` are written into the Machine before its process starts, so
  * configuration can ship with the Machine instead of the image.
  * `rawValue` is the file's contents, base64-encoded. Changing a file
- * updates the Machine in place and restarts it.
+ * updates the Machine in place and restarts it. Fly doesn't write them
+ * into named `containers`, so `files` needs `image`.
  *
  * **Example:** A config file
  * ```typescript
@@ -1144,9 +1147,14 @@ export const MachineProvider = () =>
     diff: Effect.fn(function* ({ news, output }) {
       if (news === undefined) return;
       if ("app" in news) {
-        const imageMode = { image: news.image, containers: news.containers, init: news.init };
+        const imageMode = {
+          image: news.image,
+          containers: news.containers,
+          init: news.init,
+          files: news.files,
+        };
         const imageModeResolved =
-          isResolved<Pick<MachineProps, "image" | "containers" | "init">>(imageMode);
+          isResolved<Pick<MachineProps, "image" | "containers" | "init" | "files">>(imageMode);
         if (imageModeResolved) yield* validateMachineContainers(imageMode);
         const settings: Input<
           Pick<
