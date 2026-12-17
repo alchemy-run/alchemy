@@ -22,6 +22,9 @@ export class Access extends Context.Service<
   }
 >()("alchemy/Cloudflare/Access") {}
 
+/** How long the probe waits for a host to answer before treating it as not behind Access. */
+const PROBE_TIMEOUT = "10 seconds";
+
 export const AccessLive = Layer.effect(
   Access,
   Effect.gen(function* () {
@@ -29,8 +32,9 @@ export const AccessLive = Layer.effect(
     // An application with a login redirects to the team's
     // `cloudflareaccess.com` page; one that admits only service tokens has no
     // login and answers 403. Both name the application in `cf-access-aud`.
-    const domainUsesAccess = yield* cachedFunction((domain: string) =>
-      // `tryPromise`: a host that doesn't resolve is "no Access", not a defect.
+    // Only an answer is cached: a probe that fails or times out is asked again
+    // on the next call.
+    const probe = yield* cachedFunction((domain: string) =>
       Effect.tryPromise((signal) =>
         // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- probe needs redirect: "manual"; the ambient Http1FetchHttpClient overrides RequestInit, so HttpClient would follow the 302
         fetch(`https://${domain}`, { redirect: "manual", signal }),
@@ -41,10 +45,13 @@ export const AccessLive = Layer.effect(
             (response.status === 302 &&
               (response.headers.get("location")?.includes("cloudflareaccess.com") ?? false)),
         ),
-        Effect.timeout(1000),
-        Effect.orElseSucceed(() => false),
+        // A slow network can take seconds to reach the edge.
+        Effect.timeout(PROBE_TIMEOUT),
       ),
     );
+    // A host that doesn't answer is "no Access" for this call, not a defect.
+    const domainUsesAccess = (domain: string) =>
+      probe(domain).pipe(Effect.orElseSucceed(() => false));
     const login = (domain: string) =>
       ChildProcess.make("cloudflared", ["access", "login", domain]).pipe(
         (command) => spawner.spawn(command),
