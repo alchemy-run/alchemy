@@ -19,17 +19,18 @@
  */
 import {
   Credentials,
-  CredentialsFromEnv,
   DEFAULT_ANTHROPIC_VERSION,
   DEFAULT_API_BASE_URL,
+  type Config,
 } from "@distilled.cloud/anthropic/Credentials";
+import * as EffectConfig from "@distilled.cloud/core/config";
 import { orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
-import type * as Config from "effect/Config";
+import type * as ConfigValue from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -37,6 +38,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { AdminCredentials } from "./Credentials.ts";
 
 /** A plain value as an Output with no requirements (`asOutput` leaves them `any`). */
 const output = <A>(value: A) => Output.asOutput(value) as Output.Output<A, never>;
@@ -55,24 +57,32 @@ export interface AnthropicAuth {
   ) => Stream.Stream<A, E, RuntimeContext>;
 }
 
-/** The deploying stack's credentials: the ambient profile-backed ones, else the env. */
-const deployCredentials = Effect.gen(function* () {
-  const ambient = yield* Effect.serviceOption(Credentials);
+/** Which of the stack's keys a binding sends, and where each comes from. */
+interface BoundKey {
+  /** The ambient credentials the providers layer resolved from the profile. */
+  readonly ambient: Effect.Effect<Option.Option<Effect.Effect<Config>>>;
+  /** The environment variable read when the providers layer is not there. */
+  readonly variable: string;
+  /** The name the key is bound into the host under. */
+  readonly binding: string;
+}
+
+/** The deploying stack's key: the ambient profile-backed one, else the env. */
+const deployCredentials = Effect.fn(function* (key: BoundKey) {
+  const ambient = yield* key.ambient;
   if (Option.isSome(ambient)) return yield* ambient.value;
-  const fromEnv = yield* Credentials.pipe(Effect.provide(CredentialsFromEnv));
-  return yield* fromEnv;
+  const apiKey = yield* EffectConfig.Redacted(key.variable);
+  const apiBaseUrl = yield* EffectConfig.String("ANTHROPIC_BASE_URL").pipe(
+    EffectConfig.withDefault(DEFAULT_API_BASE_URL),
+  );
+  return { apiKey, apiBaseUrl, version: DEFAULT_ANTHROPIC_VERSION } satisfies Config;
 });
 
-/**
- * Binds the stack's API key and base URL onto the current host, and returns
- * a runner that provides them to distilled calls. Call it in a binding's
- * construction; every binding on a host shares the one key.
- */
-export const bindAnthropic = Effect.gen(function* () {
+const bindKey = Effect.fn(function* (key: BoundKey) {
   let apiKey: Output.Output<Redacted.Redacted<string>, never> = output(Redacted.make(""));
   let apiBaseUrl = DEFAULT_API_BASE_URL;
   if (!globalThis.__ALCHEMY_RUNTIME__) {
-    const config = yield* deployCredentials.pipe(orDieCredentialsUnavailable("Anthropic"));
+    const config = yield* deployCredentials(key).pipe(orDieCredentialsUnavailable("Anthropic"));
     apiBaseUrl = config.apiBaseUrl;
     const host = yield* Binding.Host;
     // Without a host (a script, a plan-time read) the key stays where it is.
@@ -88,12 +98,12 @@ export const bindAnthropic = Effect.gen(function* () {
       } satisfies AnthropicAuth;
     }
   }
-  const key = yield* Output.named(apiKey, "ALCHEMY_ANTHROPIC_API_KEY").asEffect();
+  const bound = yield* Output.named(apiKey, key.binding).asEffect();
   const baseUrl = yield* Output.named(output(apiBaseUrl), "ALCHEMY_ANTHROPIC_BASE_URL").asEffect();
 
   const credentials = Effect.gen(function* () {
     return {
-      apiKey: yield* key,
+      apiKey: yield* bound,
       apiBaseUrl: (yield* baseUrl) || DEFAULT_API_BASE_URL,
       version: DEFAULT_ANTHROPIC_VERSION,
     };
@@ -104,6 +114,29 @@ export const bindAnthropic = Effect.gen(function* () {
     authorize: (effect) => effect.pipe(Effect.provide(services)),
     authorizeStream: (stream) => stream.pipe(Stream.provide(services)),
   } satisfies AnthropicAuth;
+});
+
+/**
+ * Binds the stack's API key and base URL onto the current host, and returns
+ * a runner that provides them to distilled calls. Call it in a binding's
+ * construction; every binding on a host shares the one key.
+ */
+export const bindAnthropic = bindKey({
+  ambient: Effect.serviceOption(Credentials),
+  variable: "ANTHROPIC_API_KEY",
+  binding: "ALCHEMY_ANTHROPIC_API_KEY",
+});
+
+/**
+ * Binds the organization's Admin API key onto the current host, for the
+ * bindings that call the Admin API. An admin key can manage every workspace
+ * and member of the organization, and the API has no narrower one: bind it
+ * only into a host you trust with that.
+ */
+export const bindAnthropicAdmin = bindKey({
+  ambient: Effect.serviceOption(AdminCredentials),
+  variable: "ANTHROPIC_ADMIN_API_KEY",
+  binding: "ALCHEMY_ANTHROPIC_ADMIN_API_KEY",
 });
 
 const parseOwnerTags = (json: string): OwnerTags => {
@@ -147,7 +180,7 @@ export const bindOwnerTags = Effect.gen(function* () {
  */
 export const bindAuthToken = Effect.fn(function* (
   name: string,
-  token: Redacted.Redacted<string> | Config.Config<Redacted.Redacted<string>> | undefined,
+  token: Redacted.Redacted<string> | ConfigValue.Config<Redacted.Redacted<string>> | undefined,
 ) {
   let value: Output.Output<Redacted.Redacted<string>, never> = output(Redacted.make(""));
   if (!globalThis.__ALCHEMY_RUNTIME__ && token !== undefined) {
