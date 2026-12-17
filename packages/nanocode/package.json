@@ -70,11 +70,13 @@
       },
       "./package.json": "./package.json"
     },
-    "access": "public"
+    "access": "public",
+    "directory": "dist/package"
   },
   "scripts": {
     "build": "pnpm -r --filter \"{.}...\" run build:package",
-    "build:package": "node scripts/build.ts"
+    "build:package": "node scripts/build.ts",
+    "prepack": "node scripts/pack.ts"
   },
   "dependencies": {
     "@alchemy.run/ai": "workspace:*",

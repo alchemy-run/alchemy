@@ -1,5 +1,5 @@
 import * as AI from "@alchemy.run/ai";
-import { HarnessLive, open, Contracts } from "@alchemy.run/nanocode";
+import { HarnessLive, open, Contracts, Storage } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -116,7 +116,21 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           ]);
           const two = notes.get("two");
           yield* two.prompt("another");
+          const { sql } = yield* Storage;
+          const db = Effect.isEffect(sql) ? yield* sql : sql;
+          const tables = Effect.promise(async () => {
+            const [rows] = await db.transaction("store", "inspect", [
+              ["SELECT name FROM sqlite_master WHERE type='table' AND name <> 'alchemy_nanocode'"],
+            ]);
+            return rows!.map(([name]) => name as string);
+          });
+          const before = yield* tables;
+          expect(before.every((name) => /^nc_[a-f0-9]{32}_/.test(name))).toBe(true);
           yield* notes.delete("one");
+          const remaining = yield* tables;
+          expect(remaining.length).toBeGreaterThan(0);
+          expect(remaining.length * 2).toBe(before.length);
+          expect(new Set(remaining.map((name) => name.slice(0, 35))).size).toBe(1);
           expect((yield* notes.get("one").history()).items).toHaveLength(0);
           expect((yield* two.history()).items).toHaveLength(2);
         }).pipe(Effect.provide(layer(path)));

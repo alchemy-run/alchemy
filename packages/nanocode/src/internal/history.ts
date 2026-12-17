@@ -47,7 +47,6 @@ export async function transcript(
 ) {
   const items: SessionEntry[] = [];
   const steers = new Set<string>();
-  // GateLog rewrites event offsets when a turn is compacted on reopen.
   let ordinal = 0,
     cursor = 0;
   while (items.length < limit) {

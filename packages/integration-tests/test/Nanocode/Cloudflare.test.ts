@@ -37,3 +37,32 @@ test(
   }),
   { timeout: 90000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
+
+test(
+  "an alarm resumes an evicted send without a second request to the session",
+  Effect.gen(function* () {
+    const { url } = yield* deployed;
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+    yield* client
+      .get(new URL("/send", url).href)
+      .pipe(Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }));
+    const attempts = yield* client.get(new URL("/attempts", url).href).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }),
+      Effect.repeat({
+        while: (n) => Number(n) < 2,
+        times: 9,
+        schedule: Schedule.spaced("2 seconds"),
+      }),
+    );
+    expect(attempts).toBe(2);
+    const history = yield* client
+      .get(new URL("/result", url).href)
+      .pipe(Effect.flatMap((response) => response.json));
+    expect(history).toMatchObject([
+      { item: { type: "user", text: "resume this" } },
+      { item: { type: "assistant", text: "resumed" } },
+    ]);
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);

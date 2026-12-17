@@ -1,0 +1,121 @@
+import * as AI from "@alchemy.run/ai";
+import { currentSession } from "@alchemy.run/nanocode";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { base64ToBytes } from "alchemy/Util/base64";
+import {
+  LanguageModel,
+  McpClient,
+  McpProtocol,
+  McpServer,
+  Response,
+  Tool,
+  Toolkit,
+} from "effect/ai";
+import * as Effect from "effect/Effect";
+import type * as HttpClient from "effect/http/HttpClient";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+export class Vision extends AI.Model<Vision>()("vision") {}
+export class Art extends AI.McpServer<Art>()("art") {}
+export class Viewer extends AI.Process<Viewer>()("Viewer", {}) {}
+
+export const ViewerLive = Viewer.toLayer({ description: "Inspect drawings." })`
+  Identify the pixel in ${Art}.
+`;
+
+export const pixel =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+const drawings = Toolkit.make(
+  Tool.make("draw", {
+    description: "Return a single pixel and the session that requested it.",
+    parameters: Tool.EmptyParams,
+    success: Schema.String,
+    dependencies: [HttpServerRequest],
+  }),
+);
+
+export const artServer = McpServer.layerHttpRequestScoped({
+  name: "art",
+  version: "1.0.0",
+  path: "/mcp",
+  protocols: [McpProtocol.v2026_07_28],
+  registrations: McpServer.toolkit(drawings, {
+    content: {
+      draw: (text) => [
+        { type: "text", text },
+        { type: "image", mimeType: "image/png", data: base64ToBytes(pixel) },
+      ],
+    },
+  }).pipe(
+    Layer.provide(
+      drawings.toLayer({
+        draw: () =>
+          Effect.map(HttpServerRequest, (request) => request.headers["x-session"] ?? "missing"),
+      }),
+    ),
+  ),
+});
+
+export const artClient = (http: Layer.Layer<HttpClient.HttpClient, never, RuntimeContext>) =>
+  Art.layer(
+    Layer.unwrap(
+      Effect.map(currentSession, ({ name }) =>
+        McpClient.layerHttp({
+          name: "viewer",
+          version: "1.0.0",
+          protocol: McpProtocol.v2026_07_28,
+          url: "https://art/mcp",
+          headers: { "x-session": name },
+        }).pipe(Layer.provide(http)),
+      ),
+    ),
+  );
+
+const usage = Response.Usage.make({
+  inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 1, text: 1, reasoning: undefined },
+});
+
+export const draw = ({ prompt }: LanguageModel.ProviderOptions) => {
+  const result = prompt.content
+    .flatMap((message) => (message.role === "tool" ? message.content : []))
+    .find((part) => part.type === "tool-result");
+  if (!result) {
+    return Stream.make<Array<Response.StreamPartEncoded>>(
+      { type: "reasoning-start", id: "thought" },
+      { type: "reasoning-delta", id: "thought", delta: "Inspect it." },
+      { type: "reasoning-end", id: "thought" },
+      { type: "tool-call", name: "art_draw", id: "toolu_draw", params: {} },
+      { type: "finish", reason: "tool-calls", usage },
+    );
+  }
+  const image = prompt.content.some(
+    (message) =>
+      message.role === "user" &&
+      message.content.some(
+        (part) => part.type === "file" && part.mediaType === "image/png" && part.data === pixel,
+      ),
+  );
+  return Stream.make<Array<Response.StreamPartEncoded>>(
+    { type: "text-start", id: "reply" },
+    { type: "text-delta", id: "reply", delta: image ? String(result.result) : "Image missing" },
+    { type: "text-end", id: "reply" },
+    { type: "finish", reason: "stop", usage },
+  );
+};
+
+export const vision = (streamText: typeof draw) =>
+  Vision.layer(
+    Layer.effect(
+      LanguageModel.LanguageModel,
+      LanguageModel.make({
+        generateText: () => Effect.die("Expected a streamed turn"),
+        streamText,
+      }),
+    ),
+    { images: true },
+  );

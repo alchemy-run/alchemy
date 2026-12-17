@@ -22,40 +22,35 @@ class Lookup extends AI.Tool<Lookup>()("lookup", {
 }) {}
 const LookupLive = Lookup.make(({ order }) => (order === "42" ? "DELTA-6732" : "unknown"));
 
-class Clerk extends (AI.Process<Clerk>()("Clerk", { description: "Look up shipments." })`
+class Clerk extends AI.Process<Clerk>()("Clerk", {}) {}
+const ClerkLive = Clerk.toLayer({ description: "Look up shipments." })`
  Call ${Lookup} with the order number and reply with only the tracking code.
-`) {}
+`;
 
-class Desk extends Cloudflare.DurableObject<Desk>()(
-  "Desk",
-  Effect.gen(function* () {
-    const clerk = yield* Clerk;
-    return Effect.succeed({
-      track: Effect.fn(function* () {
-        const reply = yield* clerk
-          .get("shipping")
-          .prompt("Track order 42.", { requestId: "order-42" });
-        return reply.text;
-      }, Effect.orDie),
-    });
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(Nanocode.HarnessLive, AI.DefaultModel(Fast), LookupLive).pipe(
-        Layer.provide(Layer.mergeAll(DurableObjectStorage(), FastLive)),
+const Sessions = AICloudflare.DurableObjectSessions(
+  ClerkLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Nanocode.HarnessLive.pipe(Layer.provide(DurableObjectStorage())),
+        AI.DefaultModel(Fast).pipe(Layer.provideMerge(FastLive)),
+        LookupLive,
       ),
     ),
   ),
-) {}
+);
 
 export default class Api extends Cloudflare.Worker<Api>()(
   "TrackingApi",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const desk = yield* Desk;
+    const clerk = yield* Clerk;
     return {
       fetch: Effect.gen(function* () {
-        return HttpServerResponse.text(yield* desk.getByName("demo").track());
-      }),
+        const reply = yield* clerk
+          .get("shipping")
+          .prompt("Track order 42.", { requestId: "order-42" });
+        return HttpServerResponse.text(reply.text);
+      }).pipe(Effect.orDie),
     };
-  }),
+  }).pipe(Effect.provide(Sessions)),
 ) {}

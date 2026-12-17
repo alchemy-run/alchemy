@@ -1,4 +1,4 @@
-declare module "nanocode-ts/nanocode_wasm_claude.wasm" {
+declare module "nanocode-ts/nanocode_wasm*.wasm" {
   const module: WebAssembly.Module;
   export default module;
 }

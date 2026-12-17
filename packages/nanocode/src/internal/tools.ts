@@ -21,12 +21,25 @@ import {
   callTool,
 } from "@alchemy.run/ai/Tool";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bytesToBase64 } from "alchemy/Util/base64";
 import { McpClient } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
+
+interface Image {
+  type: "input_image";
+  image_url: string;
+  detail: "auto";
+}
+
+interface ToolOutput {
+  text: string;
+  structured?: unknown;
+  images?: Image[];
+}
 
 interface Tool {
   namespace?: string;
@@ -36,7 +49,7 @@ interface Tool {
     input: unknown,
     id: string,
     signal: AbortSignal,
-  ) => Effect.Effect<{ text: string; structured?: unknown }, unknown, RuntimeContext>;
+  ) => Effect.Effect<ToolOutput, unknown, RuntimeContext>;
 }
 
 const resolve = Effect.fn(function* (
@@ -49,14 +62,14 @@ const resolve = Effect.fn(function* (
     const listed = yield* McpClient.McpClient.use((mcp) => mcp.listTools()).pipe(
       Effect.provide(client),
     );
-    return listed.map((t) => {
+    return listed.map((t): Tool => {
       const spec = {
         name: ref.serverName + "_" + t.name,
         parameters: t.inputSchema,
         description: t.description ?? t.name,
       };
       return {
-        spec,
+        spec: { ...spec, effect: "external", content: true },
         namespace: ref.serverName,
         declaration: {
           ...spec,
@@ -70,13 +83,22 @@ const resolve = Effect.fn(function* (
               tool: t,
               arguments: input as Record<string, unknown>,
             });
-            const text = result.content
-              .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
-              .join("\n");
+            const images: Image[] = [];
+            const parts: string[] = [];
+            for (const block of result.content) {
+              if (block.type === "image") {
+                images.push({
+                  type: "input_image",
+                  image_url: "data:" + block.mimeType + ";base64," + bytesToBase64(block.data),
+                  detail: "auto",
+                });
+              } else parts.push(block.type === "text" ? block.text : JSON.stringify(block));
+            }
+            const text = parts.join("\n");
             const structured = result.structuredContent;
             const output = !text && structured !== undefined ? JSON.stringify(structured) : text;
             if (result.isError) return yield* failure(output);
-            return { text: output, structured };
+            return { text: output, structured, images };
           }).pipe(Effect.provide(client)),
       };
     });
@@ -167,13 +189,20 @@ export const toolset = Effect.fn(function* (
   const run = Effect.runPromiseWith(context);
   const tools: NonNullable<Contracts.RuntimeOptions["tools"]> = {
     async call(name, input, signal, { call_id: callId }) {
+      signal.throwIfAborted();
       const handler = handlers.get(name);
       if (!handler) throw new Error("Unknown tool " + name);
       const event = { callId, name, input };
       progress({ ...event, status: "in_progress" });
       try {
-        const { text } = await run(handler(input, callId, signal), { signal });
+        const { text, images, structured } = await run(handler(input, callId, signal), { signal });
         progress({ ...event, status: "completed", output: text.slice(-4096) });
+        if (images?.length) {
+          return {
+            content: [...(text ? [{ type: "input_text", text }] : []), ...images],
+            structured_result: structured,
+          };
+        }
         return text;
       } catch (error) {
         progress({ ...event, status: "failed", output: String(error).slice(-4096) });

@@ -1,0 +1,120 @@
+import type { List, Stored } from "@alchemy.run/ai/Middleware";
+import type { ModelClass, ModelOptions } from "@alchemy.run/ai/Model";
+import { LanguageModel } from "effect/ai";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import { Contracts } from "nanocode-ts";
+import { failure } from "./Runtime.ts";
+
+export interface SessionIdentity {
+  readonly name: string;
+  readonly id: string;
+  readonly acting: Stored | undefined;
+}
+
+export class ToolSession extends Context.Service<ToolSession, SessionIdentity>()(
+  "Nanocode.ToolSession",
+) {}
+
+/** Read the owning session while building an MCP connection or running a tool. */
+export const currentSession = Effect.serviceOption(ToolSession).pipe(
+  Effect.flatMap((session) =>
+    session._tag === "Some"
+      ? Effect.succeed(session.value)
+      : Effect.die(new Error("No active Nanocode session")),
+  ),
+);
+
+type Dispatch = Contracts.RuntimeOptions["dispatch"];
+type Configuration = Omit<
+  Contracts.AgentConfiguration,
+  "session_id" | "scope" | "tools" | "instructions" | "endpoint" | "subscription"
+>;
+
+export type NativeOptions = Configuration & {
+  readonly provider: Contracts.ModelProvider;
+  readonly model: string;
+} & (
+    | {
+        readonly apiKey: Redacted.Redacted<string>;
+        readonly fetch?: (request: Request) => Promise<Response>;
+        readonly dispatch?: never;
+      }
+    | {
+        readonly apiKey?: never;
+        readonly dispatch: Dispatch;
+        readonly endpoint?: string;
+        readonly subscription?: boolean;
+      }
+  );
+
+function authenticated(
+  origin: string,
+  wire: Contracts.WireProvider,
+  key: Redacted.Redacted<string>,
+  send: (request: Request) => Promise<Response> = fetch,
+): Dispatch {
+  return async (request, signal) => {
+    const url = new URL(request.endpoint);
+    if (url.origin !== origin || request.method !== "POST")
+      throw new Error("Unexpected Nanocode model destination");
+    const headers = new Headers(request.headers);
+    if (wire === "claude") headers.set("x-api-key", Redacted.value(key));
+    else if (wire === "codex") headers.set("authorization", "Bearer " + Redacted.value(key));
+    else headers.set("x-goog-api-key", Redacted.value(key));
+    const init = {
+      method: request.method,
+      headers,
+      signal,
+      redirect: "error" as const,
+      duplex: "half",
+      body: request.body instanceof Uint8Array ? request.body.slice() : request.body,
+    };
+    return send(new Request(url, init));
+  };
+}
+
+export class Native implements ModelOptions {
+  readonly config: Omit<Contracts.AgentConfiguration, "scope" | "session_id">;
+  readonly dispatch: Dispatch;
+  readonly images = true;
+  constructor(options: NativeOptions) {
+    const { provider, model } = options;
+    const wire = Contracts.wireProvider(provider, model);
+    const endpoint =
+      wire === "antigravity"
+        ? "https://generativelanguage.googleapis.com"
+        : wire === "codex"
+          ? "https://api.openai.com/v1" + (provider === "claude" ? "/responses" : "")
+          : "https://api.anthropic.com/v1" + (provider === "codex" ? "" : "/messages");
+    const defaults = {
+      endpoint,
+      subscription: false,
+      ...(provider === "antigravity" ? { google: { auth: "api_key" as const } } : {}),
+    };
+    if (options.dispatch) {
+      const { dispatch, ...config } = options;
+      this.config = { ...defaults, ...config };
+      this.dispatch = dispatch;
+    } else {
+      const { apiKey, fetch, ...config } = options;
+      this.config = { ...defaults, ...config };
+      this.dispatch = authenticated(new URL(endpoint).origin, wire, apiKey, fetch);
+    }
+  }
+}
+
+/** Back an AI.Model with Nanocode's native protocol and the model's usual middleware. */
+export const nativeModel = <Self, Name extends string, Ms extends List>(
+  tag: ModelClass<Self, Name, Ms>,
+  options: NativeOptions,
+) =>
+  tag.layer(
+    Layer.effect(
+      LanguageModel.LanguageModel,
+      Effect.fail(failure("A native Nanocode model requires the Nanocode harness")),
+    ),
+    new Native(options),
+  );

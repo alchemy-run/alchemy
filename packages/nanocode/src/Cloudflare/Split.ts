@@ -1,0 +1,54 @@
+import { DurableObject } from "@alchemy.run/cloudflare/Workers/DurableObject";
+import {
+  Worker,
+  type WorkerBindingProps,
+  type WorkerProps,
+} from "@alchemy.run/cloudflare/Workers/Worker";
+import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
+import * as Effect from "effect/Effect";
+
+export interface SplitProps extends Pick<
+  WorkerProps<WorkerBindingProps>,
+  "access" | "compatibility" | "domain" | "env" | "limits" | "observability" | "workersDev"
+> {
+  /** Native Worker module exporting the default fetch handler and SessionRunner. */
+  main: string;
+}
+
+/**
+ * Deploy Nanocode's HTTP and WebSocket API on two Workers. The runner owns
+ * model credentials and WebAssembly. A private Worker hosts the SQLite
+ * Durable Objects and calls the runner over RPC for alarms and socket turns.
+ *
+ * The runner is private by default. Supply a domain or enable workersDev to
+ * accept external requests. Use createRunner in the runner module to configure
+ * authentication and model egress. The SESSIONS binding is reserved.
+ *
+ * @example
+ * ```ts
+ * const { runner } = yield* Split("Agent", {
+ *   main: "./src/runner.ts",
+ *   env: { EGRESS: gateway },
+ * });
+ * ```
+ */
+export const Split = (id: string, props: SplitProps) =>
+  Effect.gen(function* () {
+    const objects = yield* Worker(`${id}Objects`, {
+      main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/SessionObjects"),
+      workersDev: false,
+      env: {
+        AgentSession: DurableObject("AgentSession"),
+        RUNNER: WorkerEntrypoint(yield* Worker.ref(id), "SessionRunner"),
+      },
+    });
+    const runner = yield* Worker(id, {
+      ...props,
+      workersDev: props.workersDev ?? false,
+      env: {
+        ...props.env,
+        SESSIONS: DurableObject("AgentSession", { scriptName: objects.workerName }),
+      },
+    });
+    return { runner, objects };
+  });

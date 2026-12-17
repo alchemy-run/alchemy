@@ -3,6 +3,31 @@ import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
 
+// GateLog 1.0 uses these identifiers in both SQL and sqlite_master lookups.
+// Reject new DDL before it can create shared state in a multi-session database.
+const gateTables = new Set([
+  "nanocode_formats",
+  "mws_root",
+  "mws_gate",
+  "mws_spill",
+  "mws_template",
+]);
+function scopedStatement(
+  prefix: string,
+  [query, ...params]: Contracts.Statement,
+): Contracts.Statement {
+  if (/^\s*(CREATE|DROP|ALTER)\b/i.test(query)) {
+    const table = /^\s*(?:CREATE|ALTER|DROP) TABLE (?:IF (?:NOT )?EXISTS )?(\w+)\b/i.exec(
+      query,
+    )?.[1];
+    if (!table || !gateTables.has(table)) throw new Error("Unsupported Nanocode schema change");
+  }
+  return [
+    query.replace(/\b\w+\b/g, (word) => (gateTables.has(word) ? prefix + word : word)),
+    ...params,
+  ];
+}
+
 export function store(sql: Contracts.SqlHost) {
   const run = async (...statements: Contracts.Statement[]) => {
     if (!sql.sole_writer || sql.dialect === "postgres")
@@ -39,10 +64,7 @@ export function store(sql: Contracts.SqlHost) {
         sql.transaction(
           kind,
           op,
-          statements.map(([query, ...params]) => [
-            query.replace(/\b(nanocode_formats|mws_\w+)\b/g, prefix + "$1"),
-            ...params,
-          ]),
+          statements.map((statement) => scopedStatement(prefix, statement)),
           access,
           reach,
         ),
@@ -50,6 +72,7 @@ export function store(sql: Contracts.SqlHost) {
     return {
       host,
       inbox: inbox(prefix + "inbox"),
+      calls: calls(prefix + "calls"),
       remove: async (key: string) => {
         const [, names] = await run([
           "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB ?",
@@ -64,6 +87,41 @@ export function store(sql: Contracts.SqlHost) {
       },
     };
   };
+  function calls(table: string) {
+    const execute = async (statement: Contracts.Statement) => {
+      const [, rows] = await sql.transaction("store", "calls", [
+        [
+          "CREATE TABLE IF NOT EXISTS " +
+            table +
+            " (id TEXT PRIMARY KEY, turn TEXT, name TEXT, context TEXT, receipt TEXT)",
+        ],
+        statement,
+      ]);
+      return rows!;
+    };
+    return {
+      begin: (turn: string, name: string, context: Contracts.ToolCallContext) =>
+        execute([
+          "INSERT INTO " + table + " VALUES (?,?,?,?,NULL)",
+          context.call_id,
+          turn,
+          name,
+          JSON.stringify(context),
+        ]),
+      receipt: (id: string, result: string) =>
+        execute(["UPDATE " + table + " SET receipt=? WHERE id=?", result, id]),
+      finish: (turn: string) =>
+        execute(["DELETE FROM " + table + " WHERE turn=? AND receipt IS NULL", turn]),
+      list: async () =>
+        (await execute(["SELECT name, context, receipt FROM " + table])).map(
+          ([name, context, receipt]) => ({
+            name: name as string,
+            context: JSON.parse(context as string) as Contracts.ToolCallContext,
+            receipt: typeof receipt === "string" ? receipt : undefined,
+          }),
+        ),
+    };
+  }
   function inbox(table: string) {
     const execute = async (statement: Contracts.Statement) => {
       const [, rows] = await sql.transaction("store", "inbox", [

@@ -1083,13 +1083,6 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       (name) => refer("uses", "Process", name),
       { discard: true },
     );
-    yield* harness.add({
-      models,
-      tools: every,
-      context,
-      ...(grants.length === 0 ? {} : { sandbox: { sessions: `${definition.name}/`, grants } }),
-    });
-
     /** What the model reads for each mentioned binding, read once, before any prose is rendered. */
     let named = granted.size === 0;
     const naming: Effect.Effect<void, never, RuntimeContext> = Effect.suspend(() =>
@@ -1136,6 +1129,14 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           model: defaultModel,
         }),
       );
+    yield* harness.add({
+      sessions: { prefix: definition.name + "/", get: sessionOf },
+      models,
+      tools: every,
+      context,
+      ...(grants.length === 0 ? {} : { sandbox: { sessions: `${definition.name}/`, grants } }),
+    });
+
     /** Whether a session has to be started before it is sent anything: it acts as someone. */
     const needsStart = () => encoders.length > 0;
     const started = (key: string) =>

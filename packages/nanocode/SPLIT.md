@@ -1,0 +1,107 @@
+# Deploy the native Nanocode API on Cloudflare
+
+Use `Split` for clients that speak Nanocode's HTTP and WebSocket protocols.
+Use `HarnessLive` and `DurableObjectStorage()` for an Alchemy `AI.Process`
+that calls an Effect language model.
+
+`Split` creates two Workers. The runner serves requests, executes the
+front and resume WebAssembly modules and streams model responses. The private
+Worker hosts SQLite-backed `AgentSession` Durable Objects. Its bundle contains
+no WebAssembly. A socket turn or recovery alarm calls the runner through
+the `RUNNER` service binding. The runner accesses session state through
+the cross-script `SESSIONS` namespace.
+
+## Declare the Workers
+
+Inside a Cloudflare stack, provide two secrets for a single-account deployment.
+The session Worker receives neither secret. Keep the logical ID stable to
+retain the session namespace across updates.
+
+```ts
+import { Split } from "@alchemy.run/nanocode/Cloudflare";
+import * as Config from "effect/Config";
+
+const { runner } = yield* Split("Agent", {
+  main: "./src/runner.ts",
+  env: {
+    ACCESS_TOKEN: yield* Config.Redacted("ACCESS_TOKEN"),
+    ANTHROPIC_API_KEY: yield* Config.Redacted("ANTHROPIC_API_KEY"),
+  },
+});
+```
+
+By default both Workers are private. Bind `runner` as a service on another
+Worker, or set a custom `domain` or `workersDev: true` on `Split` to expose
+the runner. Reserve the `SESSIONS` binding for the session namespace.
+
+## Configure the runner
+
+Put this in `src/runner.ts`. Import `SessionRunner` only from Worker code.
+The example allows one bearer token and one model endpoint. A caller with
+that token can read and modify all sessions in the account and incur model
+charges. For multiple tenants, verify each identity and return a stable
+account ID per tenant. Use short-lived grants for socket access.
+
+```ts
+import {
+  createRunner,
+  Forward,
+  Remote,
+  type RunnerEnv,
+} from "@alchemy.run/nanocode/Cloudflare/SessionRunner";
+
+type Env = RunnerEnv & { ACCESS_TOKEN: string; ANTHROPIC_API_KEY: string };
+
+const runner = createRunner<Env>({
+  authenticate: (request, env) =>
+    env.ACCESS_TOKEN && Remote.bearerToken(request) === env.ACCESS_TOKEN
+      ? "owner"
+      : null,
+  egress: (env) =>
+    Forward.create({
+      async fetch(request) {
+        const endpoint = "https://api.anthropic.com/v1/messages";
+        if (request.method !== "POST" || request.url !== endpoint) {
+          return new Response(null, { status: 403 });
+        }
+        const headers = new Headers(request.headers);
+        headers.set("x-api-key", env.ANTHROPIC_API_KEY);
+        headers.set("anthropic-version", "2023-06-01");
+        return fetch(endpoint, {
+          method: "POST",
+          headers,
+          body: request.body,
+          signal: request.signal,
+          redirect: "error",
+        });
+      },
+    }),
+  workspace: false,
+  subagents: false,
+});
+
+export const SessionRunner = runner.SessionRunner;
+export default runner;
+```
+
+Use a model enabled for your account. Send `POST /sessions/demo/turns`
+with `Authorization: Bearer <ACCESS_TOKEN>`, `Content-Type: application/json`
+and `Accept: text/event-stream`. For example, send this body after replacing
+the model ID.
+
+```json
+{
+  "provider": "claude",
+  "model": "<MODEL_ID>",
+  "claude_orchestration": "direct",
+  "request_id": "first",
+  "prompt": "Hello"
+}
+```
+
+Read the saved report with `GET /sessions/demo/turns/first` and the same
+authorization header. For a socket turn, connect to `/sessions/demo/socket`
+with the subprotocols `["bearer", token]` and add `"type": "turn"` to the body.
+The deployment uses Nanocode's attached hands mode. Supply custom tools
+through the runner options. The native API uses its own session store and
+does not share history with an existing `AI.Process`.

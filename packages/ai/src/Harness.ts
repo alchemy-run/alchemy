@@ -150,6 +150,11 @@ export interface Engine {
 
 /** What one process needs its harness to know: its models and tools, and the services behind them. */
 export interface Registration {
+  /** Rebuild a session with its process's instructions, tools and model after eviction. */
+  readonly sessions?: {
+    readonly prefix: string;
+    readonly get: (key: string) => Effect.Effect<EngineSession, HarnessError, RuntimeContext>;
+  };
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
   readonly context: Context.Context<never>;
@@ -208,6 +213,8 @@ export class Harness extends Context.Service<
 
 /** What a harness opens with: everything its processes use. */
 export interface EngineOptions {
+  /** Resolve a stored session name against the processes registered on this instance. */
+  readonly resume: (name: string) => Effect.Effect<EngineSession, HarnessError, RuntimeContext>;
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
   /** What each process's sessions give their sandbox. */
@@ -244,6 +251,14 @@ export const makeHarness = <R>(
           .pipe(Context.omit(Scope.Scope));
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the processes' contexts hold what their models and tools need
         const built = yield* make({
+          resume: (name) => {
+            const owner = registrations.find(
+              (r) => r.sessions && name.startsWith(r.sessions.prefix),
+            )?.sessions;
+            return owner
+              ? owner.get(name.slice(owner.prefix.length))
+              : Effect.fail(new HarnessError({ message: "No registered process owns " + name }));
+          },
           models: unique(registrations.flatMap((each) => each.models)),
           tools: unique(registrations.flatMap((each) => each.tools)),
           grants: registrations.flatMap((each) =>

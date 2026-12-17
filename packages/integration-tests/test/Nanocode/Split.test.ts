@@ -1,0 +1,94 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Split } from "@alchemy.run/nanocode/Cloudflare";
+import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import * as Socket from "effect/socket/Socket";
+import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
+
+const providers = Cloudflare.providers();
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
+const token = Redacted.make(crypto.randomUUID());
+const stack = Alchemy.Stack(
+  "NanocodeSplit",
+  { providers, state: Cloudflare.state() },
+  Effect.gen(function* () {
+    const { runner } = yield* Split("Agent", {
+      main: new URL("./fixtures/SplitRunner.ts", import.meta.url).href,
+      env: { TOKEN: token },
+      workersDev: true,
+    });
+    return { url: runner.url.as<string>() };
+  }),
+);
+const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
+afterAll(destroy(stack));
+
+const turn = (session: string) =>
+  Effect.gen(function* () {
+    const socket = yield* Socket.makeWebSocket(`${session.replace(/^http/, "ws")}/socket`, {
+      protocols: ["bearer", Redacted.value(token)],
+    });
+    const read = yield* Socket.readerString(socket);
+    const writer = yield* socket.writer;
+    yield* writer.write(
+      JSON.stringify({
+        type: "turn",
+        request_id: "first",
+        prompt: "Hello",
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        claude_orchestration: "direct",
+      }),
+    );
+    for (;;) {
+      for (const text of yield* read) {
+        const frame = JSON.parse(text);
+        if (frame.type === "turn") return frame;
+      }
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.retry({
+      while: (error) => error.reason._tag === "SocketOpenError",
+      schedule: Schedule.spaced("1 second"),
+      times: 6,
+    }),
+    Effect.timeout("20 seconds"),
+    Effect.provide(Socket.layerWebSocketConstructorGlobal),
+  );
+
+test(
+  "a session socket calls the runner over RPC and persists its turn for HTTP reads",
+  Effect.gen(function* () {
+    const { url } = yield* deployed;
+    const session = new URL("/sessions/split", url).href;
+    const client = yield* HttpClient.HttpClient;
+    const report = HttpClientRequest.get(`${session}/turns/first`);
+    expect((yield* requestWorker(report)).status).toBe(401);
+    const authorized = HttpClientRequest.bearerToken(report, token);
+    yield* waitUntilStable(
+      "Nanocode cross-script session namespace",
+      requestWorker(authorized).pipe(Effect.map((response) => response.status === 404)),
+      { timeout: "20 seconds", consecutive: 2 },
+    );
+    const before = yield* requestWorker(authorized);
+    expect({ status: before.status, body: yield* before.text }).toEqual({
+      status: 404,
+      body: JSON.stringify({ error: "request not found" }),
+    });
+    expect(yield* turn(session)).toMatchObject({ status: 200 });
+    const result = yield* HttpClient.filterStatusOk(client).execute(authorized);
+    expect(yield* result.json).toMatchObject({
+      request_id: "first",
+      status: "completed",
+      ok: { message: "split-ok" },
+    });
+  }),
+  { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);

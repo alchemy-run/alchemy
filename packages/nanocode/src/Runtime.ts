@@ -1,6 +1,8 @@
 import { HarnessError } from "@alchemy.run/ai/Harness";
+import type { Callbacks } from "alchemy/Callback";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type * as Layer from "effect/Layer";
 import { AgentRuntime, type Contracts } from "nanocode-ts";
 
 /** The Nanocode module source and the SQL database that holds its GateLog. */
@@ -9,6 +11,7 @@ export class Storage extends Context.Service<
   {
     readonly module: () => Parameters<typeof AgentRuntime.instantiate>[0];
     readonly sql: Contracts.SqlHost | Effect.Effect<Contracts.SqlHost>;
+    readonly callbacks?: Layer.Layer<Callbacks>;
     readonly waitUntil?: (work: Promise<void>) => void;
   }
 >()("Nanocode.Storage") {}

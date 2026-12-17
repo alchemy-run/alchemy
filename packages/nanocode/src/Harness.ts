@@ -1,6 +1,7 @@
 import {
   makeHarness,
   type Engine,
+  type EngineOptions,
   type HarnessError,
   type Reply,
   type HistoryOptions,
@@ -15,7 +16,9 @@ import { storedAs } from "@alchemy.run/ai/Process";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { LiveTool } from "@alchemy.run/ai/Session";
 import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
+import { makeCallback, type Callback } from "alchemy/Callback";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { SecureRandom } from "effect/crypto";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,8 +29,10 @@ import * as Stream from "effect/Stream";
 import { AgentRuntime, Contracts } from "nanocode-ts";
 import { transcript } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
+import { recoverCalls } from "./internal/recovery.ts";
 import { store } from "./internal/store.ts";
 import { toolset } from "./internal/tools.ts";
+import { Native, ToolSession } from "./Native.ts";
 import { failure, sqlHost, Storage } from "./Runtime.ts";
 
 interface Identity {
@@ -38,20 +43,20 @@ interface Identity {
 const accepted = Effect.succeed({ text: "" });
 const idle: SessionState = { status: "idle", queued: [] };
 
-/**
- * Run AI.Process sessions on Nanocode's Claude backend. The process chooses
- * the Effect language model and tools. Each session has a separate SQLite GateLog.
- *
- * **Example:** Choose the harness for a process
- * ```ts
- * const Live = Nanocode.HarnessLive.pipe(Layer.provide(SqliteStorage("agents.db")))
- * ```
- *
- * @layer
- * @provides AI.Harness
- */
-export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants }) =>
-  Effect.gen(function* () {
+export interface HarnessOptions {
+  /** Reconcile an external call by session_id and call_id after a crash. */
+  readonly recover?: NonNullable<Contracts.RuntimeOptions["tools"]>["recover"];
+}
+
+/** Configure recovery of uncertain writes for an AI.Process harness. */
+export const harness = (options: HarnessOptions = {}) =>
+  makeHarness<Storage>("nanocode", (engine) => makeEngine(engine, options));
+
+function makeEngine(
+  { models, grants, resume: restore }: EngineOptions,
+  { recover }: HarnessOptions,
+) {
+  return Effect.gen(function* () {
     const storage = yield* Storage;
     const { waitUntil } = storage;
     const sql = yield* sqlHost(storage);
@@ -59,6 +64,25 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
     const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
     const sandboxes = Option.getOrUndefined(yield* Effect.serviceOption(Sandboxes));
     const sessions = new Map<string, EngineSession>();
+
+    let alarm: Callback<string> | undefined;
+    const setup = yield* Effect.serviceOption(InstanceSetup);
+    if (storage.callbacks && Option.isSome(setup)) {
+      const callbacks = storage.callbacks;
+      setup.value.add(
+        Effect.gen(function* () {
+          alarm = yield* makeCallback(
+            "nanocode:resume",
+            Effect.fn(function* (name: string) {
+              const session = yield* restore(name);
+              if (session.state && (yield* session.state).status === "working" && alarm) {
+                yield* alarm.schedule(name, { after: "10 seconds", payload: name });
+              }
+            }, Effect.orDie),
+          ).pipe(Effect.provide(callbacks));
+        }),
+      );
+    }
 
     function make(name: string, options: EngineSessionOptions): EngineSession {
       const key = "session:" + name;
@@ -71,6 +95,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
       let opened: Session | undefined;
       let state = idle;
       let driving = false;
+      let wake = Deferred.makeUnsafe<void>();
       let inFlight: Promise<Contracts.Driven> | undefined;
       const waiters = new Map<string, Deferred.Deferred<Reply, HarnessError>>();
       let cursor = 0;
@@ -152,14 +177,36 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         return entry;
       };
       const connect = async (entry: Identity) => {
-        const { host, inbox } = tables(entry.id);
+        const { host, inbox, calls } = tables(entry.id);
+        const model = await run(findModel(entry.model));
+        const native = model.options instanceof Native ? model.options : undefined;
+        const acting = await run(storedAs(values, name));
         const { specs, tools } = await run(
           toolset(options.tools, name, "nc-" + entry.id, sandboxes, grants, (tool) => {
             const others = state.live?.tools.filter((t) => t.callId !== tool.callId) ?? [];
             live(state.live?.text ?? "", [...others, tool]);
-          }),
+          }).pipe(Effect.provideService(ToolSession, { name, id: entry.id, acting })),
         );
-        const runtime = await AgentRuntime.instantiate(storage.module(), host, {});
+        const dispatch: Contracts.RuntimeOptions["dispatch"] = async (request, signal, timing) => {
+          if (native)
+            return run(
+              Effect.tryPromise({
+                try: () => native.dispatch(request, signal, timing),
+                catch: failure,
+              }).pipe(model.round(acting)),
+              { signal },
+            );
+          const body = await new Response(
+            request.body instanceof Uint8Array ? request.body.slice() : request.body,
+          ).json();
+          return run(messagesStream(model, acting, body, specs, live, signal), { signal });
+        };
+        const bridge = recover
+          ? await recoverCalls(calls, recover, tools, specs, () => entry.active, dispatch)
+          : { tools, dispatch };
+        const runtime = await AgentRuntime.instantiate(storage.module(), host, {
+          wake: () => Deferred.doneUnsafe(wake, Effect.void),
+        });
         try {
           await runtime.open(
             {
@@ -170,26 +217,15 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
               subscription: false,
               code_mode: false,
               claude_orchestration: "direct",
+              codex_orchestration: "direct",
               subagents: false,
               web_search: false,
+              ...native?.config,
               tools: specs,
             },
             {
               instructions: options.instructions,
-              dispatch: async (request, signal) => {
-                const body = await new Response(
-                  request.body instanceof Uint8Array ? request.body.slice() : request.body,
-                ).json();
-                return run(
-                  Effect.gen(function* () {
-                    const service = yield* findModel(entry.model);
-                    const acting = yield* storedAs(values, name);
-                    return yield* messagesStream(service, acting, body, specs, live);
-                  }),
-                  { signal },
-                );
-              },
-              tools,
+              ...bridge,
             },
           );
           // GateLog can return an accepted prompt before its first persistent checkpoint.
@@ -236,6 +272,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
       };
       const finish = async ({ runtime, entry, inbox }: Session, report: Contracts.TurnReport) => {
         await inbox.clear(report.request_id);
+        if (recover) await tables(entry.id).calls.finish(report.request_id);
         for (const item of await transcript(runtime, name, cursor)) {
           cursor = item.seq;
           emit({ type: "item", ...item });
@@ -268,7 +305,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         while (!deleted) {
           const step = await run(
             task(async () => {
-              const session = await open();
+              let session = await open();
               const { runtime, entry } = session;
               if (entry.active) {
                 const previous = await runtime.turn(name, entry.active);
@@ -280,6 +317,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
               const turns = await runtime.pending(name);
               const next = turns[0];
               if (!next) {
+                if (alarm) await run(alarm.cancel(name));
                 driving = false;
                 rejectAll(new Error("Nanocode turn was withdrawn"));
                 update(stopped);
@@ -287,10 +325,16 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
               }
               entry.active = next.report.request_id;
               const { model } = next.metadata as { model?: string };
+              const switching = model && model !== entry.model;
               if (model) entry.model = model;
               await save(entry);
+              if (switching) {
+                await runtime.dispose();
+                session = await open();
+              }
               update({ status: "working", queued: queued(turns) });
-              inFlight = runtime.drive(entry.active);
+              wake = Deferred.makeUnsafe<void>();
+              inFlight = session.runtime.drive(entry.active);
               return { session, result: inFlight };
             }),
           );
@@ -300,8 +344,9 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
           if (!result.finished) {
             if (++retries > 8)
               throw new Error("Nanocode could not finish this turn after 8 retries");
-            if (result.waiting || result.busy || result.retry)
-              await run(Effect.sleep("500 millis"));
+            if (result.waiting)
+              await run(wake.pipe(Deferred.await, Effect.timeoutOption("500 millis")));
+            else if (result.busy || result.retry) await run(Effect.sleep("500 millis"));
             continue;
           }
           retries = 0;
@@ -349,6 +394,8 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
                 (driving && entry.active && (await runtime.steer(id, text, entry.active))))
             )
               return accepted;
+            if (alarm && !driving)
+              await run(alarm.schedule(name, { after: "5 seconds", payload: name }));
             await inbox.add(id, text, sent.model?.modelName);
             await submit(session, id, text, sent.model?.modelName);
           }
@@ -459,6 +506,7 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
             await closeIdle();
             if (sandboxes) await run(sandboxes.remove("nc-" + row.id));
             await tables(row.id).remove(key);
+            if (alarm) await run(alarm.cancel(name));
             sessions.delete(name);
           } catch (error) {
             deleted = false;
@@ -479,5 +527,19 @@ export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants })
         return session;
       },
     } satisfies Engine;
-  }),
-);
+  });
+}
+
+/**
+ * Run AI.Process sessions on Nanocode. The process chooses
+ * the model and tools. Each session has a separate SQLite GateLog.
+ *
+ * **Example:** Choose the harness for a process
+ * ```ts
+ * const Live = Nanocode.HarnessLive.pipe(Layer.provide(SqliteStorage("agents.db")))
+ * ```
+ *
+ * @layer
+ * @provides AI.Harness
+ */
+export const HarnessLive = harness();

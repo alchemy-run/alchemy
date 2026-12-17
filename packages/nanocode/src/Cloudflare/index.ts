@@ -1,3 +1,4 @@
+import { DurableObjectCallbacks } from "@alchemy.run/cloudflare/Workers/AlarmCallback";
 import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,14 +24,24 @@ export const DurableObjectStorage = (
   Layer.effect(
     Storage,
     Effect.gen(function* () {
-      const { raw } = yield* DurableObjectState;
+      const instance = yield* Effect.serviceOption(DurableObjectState);
+      if (instance._tag === "None")
+        return {
+          module: () => module,
+          sql: Effect.die(new Error("Nanocode storage requires a Durable Object instance")),
+        };
+      const { raw } = instance.value;
       return {
         module: () => module,
         sql: Effect.promise(async () => {
           const { Sql } = await import("nanocode-ts/cloudflare");
           return Sql.create(raw.storage);
         }),
+        callbacks: DurableObjectCallbacks.pipe(
+          Layer.provide(Layer.succeed(DurableObjectState, instance.value)),
+        ),
         waitUntil: (work: Promise<void>) => raw.waitUntil(work),
       };
     }),
   );
+export { Split, type SplitProps } from "./Split.ts";
