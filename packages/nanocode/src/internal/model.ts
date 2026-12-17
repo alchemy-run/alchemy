@@ -89,7 +89,6 @@ export const messagesStream = (
   model: ModelService,
   acting: Stored | undefined,
   request: RequestBody,
-  live: (text: string) => void,
   signal: AbortSignal,
 ) =>
   Effect.gen(function* () {
@@ -106,12 +105,10 @@ export const messagesStream = (
                 "event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n",
               ),
             );
-          const finish = yield* writeMessages(
-            emit,
-            request,
-            model.options.images === true,
-            live,
-          ).pipe(Effect.provide(model.languageModel), model.round(acting));
+          const finish = yield* writeMessages(emit, request, model.options.images === true).pipe(
+            Effect.provide(model.languageModel),
+            model.round(acting),
+          );
           yield* emit("message_delta", finish);
           yield* emit("message_stop");
           yield* Queue.end(queue);
@@ -127,7 +124,6 @@ const writeMessages = (
   emit: (type: string, data: object) => Effect.Effect<boolean>,
   request: RequestBody,
   images: boolean,
-  live: (text: string) => void,
 ) =>
   Effect.gen(function* () {
     const lm = yield* LanguageModel.LanguageModel;
@@ -151,7 +147,6 @@ const writeMessages = (
       },
     });
     let index = 0,
-      partial = "",
       writing: "text" | "thinking" | undefined,
       reason = "end_turn",
       input_tokens = 0,
@@ -188,10 +183,6 @@ const writeMessages = (
                   index,
                   delta: { type: kind + "_delta", [kind]: part.delta },
                 });
-                if (kind === "text") {
-                  partial += part.delta;
-                  live(partial);
-                }
                 break;
               }
               case "text-end":

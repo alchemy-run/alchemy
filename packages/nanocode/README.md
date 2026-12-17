@@ -28,11 +28,17 @@ recovery and native SDK access through `open`, or deploy the
 
 For a native HTTP and WebSocket API, [deploy the split Workers](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md).
 The runner executes WebAssembly and owns model credentials. A private Worker stores
-the sessions in SQLite Durable Objects.
+the sessions in SQLite Durable Objects. Use `SplitSessions` from
+`@alchemy.run/nanocode/Cloudflare/SplitSessions` for an `AI.Process` client
+that shares native prompts, sends, steering and history. Only the runner loads
+WebAssembly.
 
 For a separate API Worker that uses the same Alchemy sessions, bind
 `AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.
-The private host keeps the process, model credentials and WebAssembly.
+The private host keeps the full process API, model credentials and WebAssembly.
+For direct tools on one backend, import both `DurableObjectStorage` and
+`claude` or `codex` from `@alchemy.run/nanocode/Cloudflare/Storage` and pass
+the module to the factory. The Worker then bundles only the selected module.
 
 Nanocode runs `AI.CodeMode` groups in native cells. The harness denies cell
 HTTP requests by default. Supply `harness({ fetch })` to enforce your own

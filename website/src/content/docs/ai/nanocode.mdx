@@ -50,6 +50,8 @@ For workspace access, mention `AI.CodingTools` and provide `Nanocode.CodingTools
 
 Use a stable session key and a distinct `requestId` for each message. A retry with the same ID returns the stored answer. Use `prompt` to wait for the answer, or `send` to queue work. On Cloudflare the harness schedules a Durable Object alarm before submitting work. After eviction the alarm reopens the process and resumes pending work, even if the client disconnected. On Bun and Node, the first message, status check, history read or event subscription after restarting the host resumes the queue.
 
+Completed failures stay in the log. If Nanocode repeatedly reports contention or a retryable failure, the harness backs off and pauses after eight retries. Reading status or history leaves a paused queue alone. Retry the request with its original ID to resume, or interrupt the active turn. Sending a new message also resumes the queue.
+
 ```typescript
 const session = clerk.get("shipping");
 const reply = yield* session.prompt("Track order 42.", { requestId: "order-42" });
@@ -85,7 +87,7 @@ A native session keeps the Alchemy model tag, backend and model ID it started wi
 
 Native models use the SDK's orchestration settings. For direct Claude tools, set `code_mode: false` and `claude_orchestration: "direct"`. For direct Codex tools, use `codex_orchestration: "direct"` with `code_mode: false`. Use `mcp_servers` for MCP connections managed by Nanocode. Use `AI.McpServer` when you need Effect services such as a Worker binding or a per-session credential.
 
-Bun, Node and `DurableObjectStorage()` use the full module with all four backends and local Code Mode. On Cloudflare, check the compressed Worker size against your plan. For a smaller direct-only deployment, pass `claude` or `codex` from `@alchemy.run/nanocode/Cloudflare/Modules` to `DurableObjectStorage`. Use the full module for Code Mode with `AI.Process`. The smaller builds support Code Mode only when you supply a separate cell host through the SDK’s `RuntimeOptions.cells`, for example with `Nanocode.open`.
+Bun, Node and `DurableObjectStorage()` use the full module with all four backends and local Code Mode. On Cloudflare, check the compressed Worker size against your plan. For a smaller direct-only deployment, import both `DurableObjectStorage` and the selected module from `@alchemy.run/nanocode/Cloudflare/Storage`. Call `DurableObjectStorage(claude)` or `DurableObjectStorage(codex)` to bundle only that module. Use the full module for Code Mode with `AI.Process`. The smaller builds support Code Mode only when you supply a separate cell host through the SDK’s `RuntimeOptions.cells`, for example with `Nanocode.open`.
 
 ## Give each session its own MCP credentials
 
@@ -107,7 +109,7 @@ const DrawingsLive = Drawings.layer(
 );
 ```
 
-Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. Direct MCP tools preserve image blocks. Set `{ images: true }` on an Effect model that accepts files. Other Effect models receive an omission notice. In a Nanocode cell, use the tool name in the SDK’s `exec` description. Select an MCP image with the built-in `image` function and send text with `text`.
+Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. The harness opens the MCP client when it connects the runtime, reuses it for discovery and tool calls, then closes it with the runtime. Direct MCP tools preserve image blocks. Set `{ images: true }` on an Effect model that accepts files. Other Effect models receive an omission notice. In a Nanocode cell, use the tool name in the SDK’s `exec` description. Select an MCP image with the built-in `image` function and send text with `text`.
 
 ```typescript
 const drawing = await tools.drawings_crop({ page: 2 });
@@ -133,7 +135,7 @@ const Harness = Nanocode.harness({
 });
 ```
 
-Return the confirmed tool output or `undefined` when the outcome is still unknown. The harness passes the lookup to Nanocode’s `tools.recover` hook. For direct external calls, the pinned GateLog can mark an interruption as unknown without calling that hook. In that case the harness looks up the matching ID and supplies a confirmed receipt to the model on replay. The log retains the interruption. Code Mode relies on Nanocode’s own cell journal. Avoid putting secrets in tool results.
+Return the confirmed tool output or `undefined` when the outcome is still unknown. The harness passes the lookup to Nanocode’s `tools.recover` hook. For direct external calls, the pinned GateLog can mark an interruption as unknown without calling that hook. In that case the harness looks up the matching ID and supplies a confirmed receipt to the model on replay. For Gemini requests without call IDs, the harness requires the full sequence of names and arguments to match GateLog before using the logged IDs. For interrupted nested calls, the harness adds a confirmed receipt to the cell result sent to the model. The log and the cell script still see Nanocode’s original outcome. Avoid putting secrets in tool results.
 
 ## Observe sessions
 
@@ -146,7 +148,7 @@ const Harness = Nanocode.harness({
 });
 ```
 
-The optional `firstTextMs` on a turn measures the interval from starting the drive to the first streamed text in the Effect adapter. Native model events include timing and token counts when the SDK reports them. Treat metrics as diagnostic data. A crash can prevent delivery. On Cloudflare, pass a second argument to `DurableObjectStorage(undefined, observe)` to collect SQLite statement counts, rows read and written, and query duration.
+The optional `firstTextMs` on a turn measures the interval from starting the drive to Nanocode’s first live text delta for both native and Effect models. Session subscribers receive progress as Nanocode publishes it. Native model events include timing and token counts when the SDK reports them. Treat metrics as diagnostic data. A crash can prevent delivery. On Cloudflare, use `DurableObjectStorage({ observe })` with the full module or `DurableObjectStorage(claude, observe)` with the compact factory to collect SQLite statement counts, rows read and written, and query duration.
 
 Completed turns are indexed by sequence number in SQLite. An idle history page can be read without opening WebAssembly or listing MCP tools. The first read of a session created before the index existed builds the index from GateLog. A local harness can keep one idle runtime for a tool-free session without an acting identity or recovery callback. Closing the layer releases it.
 
@@ -169,7 +171,7 @@ Declare both Workers in your stack. The API Worker can authorize requests and us
 
 ## Deploy the native HTTP and WebSocket API
 
-[Split deployment guide](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md) shows how to use `Split` for Nanocode clients. The runner Worker owns the model stream and WebAssembly. A private Worker hosts the SQLite Durable Objects and calls the runner over RPC. The native API uses a separate session store from `AI.Process`.
+[Split deployment guide](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md) shows how to use `Split` for Nanocode clients. The runner Worker owns the model stream and WebAssembly. A private Worker hosts the SQLite Durable Objects and calls the runner over RPC. Use `SplitSessions` from `@alchemy.run/nanocode/Cloudflare/SplitSessions` to share native sessions with an `AI.Process` client. The adapter supports prompts, sends, steering and history. Use the runner’s own socket endpoint for streaming. For the complete Alchemy process API and Effect tools, use `DurableObjectSessions`, which keeps its own session store.
 
 ## Use the native runtime
 

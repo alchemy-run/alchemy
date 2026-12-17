@@ -1,13 +1,35 @@
-import type { SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
+import type { LiveTool, SessionLive, SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
 import type { AgentRuntime, Contracts } from "nanocode-ts";
 
-function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): SessionItem | undefined {
+function agentEvent(event: Contracts.LoggedEvent) {
   const envelope = event.event as {
     source?: string;
     event?: { type: string; payload: Record<string, unknown> };
   };
-  if (envelope?.source !== "agent" || !envelope.event) return;
-  const { type, payload: p } = envelope.event;
+  if (envelope?.source === "agent") return envelope.event;
+}
+
+function toolResult(p: Record<string, unknown>) {
+  type Block = { type: string; text?: string };
+  const result = p.result as {
+    output?: string | Block[];
+    content_blocks?: Block[];
+    text?: string;
+    success?: boolean;
+  } | null;
+  const output = result?.output ?? result?.content_blocks ?? result?.text;
+  return {
+    isError: result?.success === undefined ? p.status !== "completed" : !result.success,
+    output: Array.isArray(output)
+      ? output.map((block) => block.text ?? "[image]").join("\n")
+      : (output ?? (p.structured_result == null ? "" : JSON.stringify(p.structured_result))),
+  };
+}
+
+function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): SessionItem | undefined {
+  const agent = agentEvent(event);
+  if (!agent) return;
+  const { type, payload: p } = agent;
   switch (type) {
     case "input.accepted":
       // Nanocode records a steer both when accepted and when consumed.
@@ -26,20 +48,18 @@ function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): SessionItem 
         toolCalls: [{ id: String(p.call_id), name: String(p.tool), input: p.arguments }],
       };
     case "tool.result": {
-      const result = p.result as { output?: string; success?: boolean } | null;
       return {
         type: "tool",
         callId: String(p.call_id),
         name: String(p.tool),
-        isError: result?.success !== true,
-        output: result?.output ?? "",
+        ...toolResult(p),
       };
     }
   }
 }
 
 export async function transcript(
-  agent: AgentRuntime.AgentRuntime,
+  agent: Pick<AgentRuntime.AgentRuntime, "page">,
   scope: string,
   requestId?: string,
   ordinal = 0,
@@ -60,4 +80,54 @@ export async function transcript(
     cursor = page.next_cursor;
   }
   return items;
+}
+
+export function progress(
+  event: Contracts.LoggedEvent,
+  live: SessionLive = { text: "", tools: [] },
+  timed?: (tool: LiveTool) => void,
+): SessionLive | undefined {
+  const agent = agentEvent(event);
+  if (!agent) return;
+  const { type, payload: p } = agent;
+  switch (type) {
+    case "model.call.started":
+      return { text: "", tools: [] };
+    case "assistant.delta":
+      return { ...live, text: live.text + String(p.text) };
+    case "reasoning.summary.delta":
+      return { ...live, reasoning: (live.reasoning ?? "") + String(p.text) };
+    case "tool.input.delta":
+    case "tool.call":
+    case "tool.notification":
+    case "tool.result": {
+      const callId = String(p.call_id);
+      const previous = live.tools.find((tool) => tool.callId === callId);
+      const tool: LiveTool = {
+        callId,
+        name: typeof p.tool === "string" ? p.tool : (previous?.name ?? ""),
+        parent: typeof p.parent_call_id === "string" ? p.parent_call_id : previous?.parent,
+        input: p.arguments ?? previous?.input,
+        status: "in_progress",
+      };
+      let next = tool;
+      if (type === "tool.input.delta")
+        next = {
+          ...tool,
+          status: "pending",
+          input: (typeof previous?.input === "string" ? previous.input : "") + String(p.text),
+        };
+      if (type === "tool.notification")
+        next = { ...tool, output: ((previous?.output ?? "") + String(p.text)).slice(-4096) };
+      if (type === "tool.result") {
+        const { output, isError } = toolResult(p);
+        next = { ...tool, status: isError ? "failed" : "completed", output: output.slice(-4096) };
+      }
+      if (type === "tool.call" || type === "tool.result") timed?.(next);
+      const tools = previous
+        ? live.tools.map((t) => (t === previous ? next : t))
+        : [...live.tools, next];
+      return { ...live, tools };
+    }
+  }
 }

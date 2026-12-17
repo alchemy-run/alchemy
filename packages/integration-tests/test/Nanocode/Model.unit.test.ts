@@ -6,43 +6,27 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { type Prompt, Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { localArt } from "./fixtures/LocalArt.ts";
 import {
   CodeViewerLive,
   Viewer,
   ViewerLive,
   Vision,
   artClient,
-  artServer,
   draw,
   vision,
   pixel,
 } from "./fixtures/Vision.ts";
 
-const layer = (streamText: typeof draw, called: (key: string) => void, code = false) => {
-  const http = Layer.effect(
-    HttpClient.HttpClient,
-    Effect.gen(function* () {
-      const { handler, dispose } = HttpRouter.toWebHandler(artServer, { disableLogger: true });
-      yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      return HttpClient.make((request) =>
-        Effect.gen(function* () {
-          const web = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie);
-          if (web.headers.get("mcp-method") === "tools/call") {
-            const body = yield* Effect.promise(() => web.clone().json());
-            called(body.params._meta["alchemy.run/idempotencyKey"]);
-          }
-          const response = yield* Effect.promise(() => handler(web));
-          return HttpClientResponse.fromWeb(request, response);
-        }),
-      );
-    }),
-  );
+const layer = (
+  streamText: typeof draw,
+  called: (key: string) => void,
+  code = false,
+  connected?: () => void,
+) => {
+  const http = localArt(called, connected);
   const viewer = code ? CodeViewerLive : ViewerLive;
   return viewer.pipe(
     Layer.provideMerge(
@@ -95,13 +79,20 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
     "Code Mode attaches a selected MCP image and isolates identical call IDs by session",
     () => {
       const keys: string[] = [];
-      const live = layer(draw, (key) => keys.push(key), true);
+      let connections = 0;
+      const live = layer(
+        draw,
+        (key) => keys.push(key),
+        true,
+        () => connections++,
+      );
       return Effect.gen(function* () {
         const viewer = yield* Viewer;
         for (const key of ["a", "b"]) {
           const answer = yield* viewer.get(key).prompt("Which color?");
           expect(answer.text).toContain("Viewer/" + key);
         }
+        expect(connections).toBe(2);
         expect(keys).toHaveLength(4);
         expect(new Set(keys).size).toBe(4);
         for (const key of keys) expect(key).toMatch(/^[a-f0-9-]{36}\/toolu_draw\/code-[12]$/);

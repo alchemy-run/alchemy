@@ -1,6 +1,6 @@
 import { isCodeMode } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
-import { grantsOf, type LiveTool, type SessionGrants } from "@alchemy.run/ai/Harness";
+import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
 import {
   Sandbox,
@@ -25,6 +25,8 @@ import { bytesToBase64 } from "alchemy/Util/base64";
 import { McpClient } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
 import { workspaceHost } from "./workspace.ts";
@@ -49,12 +51,11 @@ const resolve = Effect.fn(function* (
   session: string,
   sandbox: Sandbox["Service"],
   workspace: Set<string>,
-): Effect.fn.Return<readonly Tool[], unknown, RuntimeContext> {
+): Effect.fn.Return<readonly Tool[], unknown, RuntimeContext | Scope.Scope> {
   if (isMcpServer(ref)) {
     const { client } = yield* ref;
-    const listed = yield* McpClient.McpClient.use((mcp) => mcp.listTools()).pipe(
-      Effect.provide(client),
-    );
+    const mcp = Context.get(yield* Layer.build(client), McpClient.McpClient);
+    const listed = yield* mcp.listTools();
     return listed.map((t): Tool => {
       const spec = {
         name: ref.serverName + "_" + t.name,
@@ -65,7 +66,7 @@ const resolve = Effect.fn(function* (
         spec: { ...spec, effect: "external", content: true },
         call: (input, callId) =>
           Effect.gen(function* () {
-            const result = yield* (yield* McpClient.McpClient).callTool({
+            const result = yield* mcp.callTool({
               tool: t,
               arguments: input as Record<string, unknown>,
             });
@@ -91,10 +92,7 @@ const resolve = Effect.fn(function* (
             if (result.isError) return yield* failure(text);
             if (!content.length && text) content.push({ type: "input_text", text });
             return { text, content, structured };
-          }).pipe(
-            Effect.provide(client),
-            Effect.provideService(ToolCall, { conversationId: session, callId }),
-          ),
+          }).pipe(Effect.provideService(ToolCall, { conversationId: session, callId })),
       };
     });
   }
@@ -147,7 +145,6 @@ export const toolset = Effect.fn(function* (
   grants: readonly SessionGrants[],
   root: string | undefined,
   cwd: string | undefined,
-  progress: (tool: LiveTool) => void,
 ) {
   const context = yield* Effect.context<RuntimeContext>();
   const open = yield* Effect.cached(
@@ -190,19 +187,9 @@ export const toolset = Effect.fn(function* (
       signal.throwIfAborted();
       const handler = handlers.get(name);
       if (!handler) throw new Error("Unknown tool " + name);
-      const event = { callId, name, input };
-      progress({ ...event, status: "in_progress" });
-      try {
-        const { text, content, structured } = await run(handler.call(input, callId), {
-          signal,
-        });
-        progress({ ...event, status: "completed", output: text.slice(-4096) });
-        if (content) return { content, structured_result: structured };
-        return structured === undefined ? text : structured;
-      } catch (error) {
-        progress({ ...event, status: "failed", output: String(error).slice(-4096) });
-        throw error;
-      }
+      const { text, content, structured } = await run(handler.call(input, callId), { signal });
+      if (content) return { content, structured_result: structured };
+      return structured === undefined ? text : structured;
     },
   };
   return {

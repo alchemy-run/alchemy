@@ -110,6 +110,9 @@ export function store(sql: Contracts.SqlHost) {
               table +
               " (seq INTEGER PRIMARY KEY, item TEXT NOT NULL)",
           ],
+          ...(entries[0]?.seq === 1 || turn === undefined
+            ? [["DELETE FROM " + table] satisfies Contracts.Statement]
+            : []),
           ...entries.map(({ seq, item }): Contracts.Statement => [
             "INSERT INTO " + table + " VALUES (?,?)",
             seq,

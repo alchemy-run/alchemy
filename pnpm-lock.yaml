@@ -13268,6 +13268,8 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
+    linkDirectory: false
+    publishDirectory: dist/package
 
   packages/neon:
     dependencies:

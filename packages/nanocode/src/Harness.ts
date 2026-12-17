@@ -15,28 +15,31 @@ import {
 import type { AnyModel } from "@alchemy.run/ai/Model";
 import { storedAs } from "@alchemy.run/ai/Process";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
-import type { LiveTool, SessionEntry } from "@alchemy.run/ai/Session";
+import type { SessionLive, SessionEntry } from "@alchemy.run/ai/Session";
 import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
 import { makeCallback, type Callback } from "alchemy/Callback";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { SecureRandom } from "effect/crypto";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { AgentRuntime, Contracts } from "nanocode-ts";
-import { transcript } from "./internal/history.ts";
+import { type AgentRuntime, Contracts } from "nanocode-ts";
+import { progress, transcript } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
 import { store } from "./internal/store.ts";
 import { modelCall, timings, type SessionMetric, type Metric } from "./internal/telemetry.ts";
 import { toolset } from "./internal/tools.ts";
 import { Native, ToolSession } from "./Native.ts";
-import { failure, sqlHost, Storage } from "./Runtime.ts";
+import { failure, open as openRuntime, sqlHost, Storage } from "./Runtime.ts";
 
 interface Identity {
   id: string;
@@ -44,8 +47,14 @@ interface Identity {
   native?: { provider: Contracts.ModelProvider; model: string };
   active?: string;
   size?: number;
+  historyVersion?: number;
+  error?: string;
+  paused?: boolean;
   cwd?: string;
 }
+
+class ModelRejected extends Data.TaggedError("ModelRejected")<{ message: string }> {}
+
 const accepted = Effect.succeed({ text: "" });
 const idle: SessionState = { status: "idle", queued: [] };
 
@@ -68,23 +77,30 @@ export interface HarnessOptions {
 
 interface Session {
   runtime: AgentRuntime.AgentRuntime;
+  dispose: () => Promise<void>;
   entry: Identity;
   inbox: ReturnType<ReturnType<typeof store>["tables"]>["inbox"];
   reusable: boolean;
   receipts: boolean;
 }
 
+interface Pool {
+  scope: Scope.Scope;
+  idle?: Session;
+  closed: boolean;
+}
+
 /** Configure session metrics and recovery of uncertain writes for an AI.Process harness. */
 export const harness = (options: HarnessOptions = {}) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const pool: { idle?: Session; closed: boolean } = { closed: false };
+      const pool: Pool = { scope: yield* Effect.scope, closed: false };
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
           pool.closed = true;
           const idle = pool.idle;
           pool.idle = undefined;
-          await idle?.runtime.dispose();
+          await idle?.dispose();
         }),
       );
       return makeHarness<Storage>("nanocode", (engine) => makeEngine(engine, options, pool));
@@ -98,7 +114,7 @@ async function denyCellFetch(): Promise<Response> {
 function makeEngine(
   { models, grants, resume: restore }: EngineOptions,
   { recover, onMetric, pricing, fetch = denyCellFetch }: HarnessOptions,
-  pool: { idle?: Session; closed: boolean },
+  pool: Pool,
 ) {
   return Effect.gen(function* () {
     const storage = yield* Storage;
@@ -147,6 +163,7 @@ function makeEngine(
       let state = idle;
       let driving = false;
       let wake = Deferred.makeUnsafe<void>();
+      let interrupted = Deferred.makeUnsafe<void>();
       let inFlight: Promise<Contracts.Driven> | undefined;
       const waiters = new Map<string, Deferred.Deferred<Reply, HarnessError>>();
 
@@ -163,11 +180,17 @@ function makeEngine(
         state = next;
         emit(status());
       };
-      const live = (text: string, tools: readonly LiveTool[] = state.live?.tools ?? []) => {
-        if (text) timing?.text();
-        const live = { text, tools };
+      const live = (live: SessionLive) => {
+        if (live.text) timing?.text();
         state = { ...state, live };
         emit({ type: "live", ...live });
+      };
+      const observe = (events: Contracts.LoggedEvent[]) => {
+        for (const event of events) {
+          if (!driving || event.request_id !== current?.active) continue;
+          const next = progress(event, state.live, timing && ((tool) => timing.tool(tool)));
+          if (next) live(next);
+        }
       };
       const lock = Semaphore.makeUnsafe(1);
       const closeIdle = async () => {
@@ -183,8 +206,8 @@ function makeEngine(
         ) {
           const previous = pool.idle;
           pool.idle = session;
-          await previous?.runtime.dispose();
-        } else await session.runtime.dispose();
+          await previous?.dispose();
+        } else await session.dispose();
       };
       const task = <A>(f: () => Promise<A>) =>
         Effect.tryPromise({
@@ -202,13 +225,17 @@ function makeEngine(
       const identity = async () => {
         if (!current) {
           const raw = await run(values.get(key));
-          if (raw) current = JSON.parse(raw) as Identity;
+          if (raw) {
+            current = JSON.parse(raw) as Identity;
+            if (current.historyVersion !== 2) current.size = undefined;
+            if (current.error) state = { ...idle, stopReason: "error", error: current.error };
+          }
         }
         return current;
       };
       const findModel = (name: string) => {
         const model = models.find((m) => m.modelName === name);
-        if (!model) throw new Error("Model is not registered: " + name);
+        if (!model) throw new ModelRejected({ message: "Model is not registered: " + name });
         return model;
       };
       const submit = async (
@@ -236,9 +263,9 @@ function makeEngine(
             entry.native?.provider !== native?.identity.provider ||
             entry.native?.model !== native?.identity.model)
         )
-          throw new Error(
-            "Choose a new session key to change the Nanocode backend or native model",
-          );
+          throw new ModelRejected({
+            message: "Choose a new session key to change the Nanocode backend or native model",
+          });
         return { model, native };
       };
       const ensureIdentity = async (model?: AnyModel) => {
@@ -249,13 +276,57 @@ function makeEngine(
           id: Contracts.sessionUuid(),
           model: selected,
           size: 0,
+          historyVersion: 2,
           native: (await resolveModel(selected)).native?.identity,
         };
         await save(entry);
         current = entry;
         return entry;
       };
-      const connect = async (entry: Identity) => {
+      // Published sequence numbers differ from GateLog page offsets. Use the same
+      // stored order for followers and for replay after a reconnect.
+      let pendingRead = false;
+      let revision = 0;
+      const published = (events: Contracts.LoggedEvent[]) => {
+        observe(events);
+        revision++;
+        notify();
+      };
+      const notify = () => {
+        const session = opened;
+        const id = session?.entry.active;
+        if (!session || !id || pendingRead || !followers.size) return;
+        pendingRead = true;
+        queueMicrotask(() => {
+          void run(
+            task(async () => {
+              pendingRead = false;
+              if (
+                !followers.size ||
+                opened !== session ||
+                session.runtime.closed ||
+                session.entry.active !== id
+              )
+                return;
+              const { size } = session.entry;
+              const entries = await transcript(
+                session.runtime,
+                name,
+                size === undefined ? undefined : id,
+                size,
+              );
+              for (const item of entries) emit({ type: "item", ...item });
+            }),
+          ).catch(() => {
+            pendingRead = false;
+          });
+        });
+      };
+      const connect = async (
+        entry: Identity,
+        scope: Scope.Closeable,
+        dispose: Session["dispose"],
+      ) => {
         const { model, native } = await resolveModel(entry.model, entry);
         const { host, inbox, calls } = tables(entry.id);
         const acting = await run(storedAs(values, name));
@@ -268,12 +339,10 @@ function makeEngine(
             grants,
             native?.config.workspace,
             entry.cwd,
-            (tool) => {
-              timing?.tool(tool);
-              const others = state.live?.tools.filter((t) => t.callId !== tool.callId) ?? [];
-              live(state.live?.text ?? "", [...others, tool]);
-            },
-          ).pipe(Effect.provideService(ToolSession, { name, id: entry.id, acting })),
+          ).pipe(
+            Scope.provide(scope),
+            Effect.provideService(ToolSession, { name, id: entry.id, acting }),
+          ),
         );
         if (workspace && !native?.config.workspace) entry.cwd = workspace.root;
         const dispatch: Contracts.RuntimeOptions["dispatch"] = async (request, signal, timing) => {
@@ -290,9 +359,10 @@ function makeEngine(
             request.body instanceof Uint8Array ? request.body.slice() : request.body,
           ).json();
           const selected = await run(findModel(entry.model));
-          return run(messagesStream(selected, acting, body, live, signal), { signal });
+          return run(messagesStream(selected, acting, body, signal), { signal });
         };
         const config: Contracts.AgentConfiguration = {
+          live_deltas: true,
           scope: name,
           session_id: entry.id,
           ...(native?.config ?? {
@@ -319,10 +389,6 @@ function makeEngine(
         if (codeMode && (config.code_mode === false || orchestration === "direct"))
           throw new Error("AI.CodeMode requires Nanocode Code Mode orchestration");
         if (codeMode) config.code_mode = true;
-        const cells =
-          config.code_mode !== false &&
-          (config.provider === "claude" || config.provider === "codex") &&
-          orchestration !== "direct";
         const uncertain = new Set<string>();
         const lookupReceipt: typeof tools.recover = recover
           ? async (name, signal, context) => {
@@ -342,8 +408,7 @@ function makeEngine(
               }
             }
           : undefined;
-        const receipts =
-          !cells && specs.some((spec) => spec.effect === "external") && lookupReceipt;
+        const receipts = specs.some((spec) => spec.effect === "external") && lookupReceipt;
         const bridge = receipts
           ? await recoverCalls(
               calls,
@@ -353,59 +418,69 @@ function makeEngine(
               () => entry.active,
               uncertain,
               dispatch,
+              () => transcript(runtime, name),
             )
           : { tools: { ...tools, recover: lookupReceipt }, dispatch };
-        const runtime = await AgentRuntime.instantiate(storage.module(), host, {
-          wake: () => Deferred.doneUnsafe(wake, Effect.void),
-        });
-        try {
-          await runtime.open(config, {
-            instructions: options.instructions,
-            fetch,
-            workspace: workspace?.host,
-            ...bridge,
-          });
-          const session = {
-            runtime,
-            inbox,
-            entry,
-            receipts: !!receipts,
-            reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
-          };
-          if (entry.active) {
-            metric({ type: "resume" });
-            if (
-              receipts &&
-              native &&
-              Contracts.wireProvider(native.identity.provider, native.identity.model) === "codex"
-            ) {
-              // Responses API outputs have no error flag. GateLog records the result status.
-              for (const { item } of await transcript(runtime, name, entry.active))
-                if (item.type === "tool" && item.isError) uncertain.add(item.callId);
-            }
+        const runtime: AgentRuntime.AgentRuntime = await run(
+          openRuntime(
+            config,
+            {
+              instructions: options.instructions,
+              fetch,
+              workspace: workspace?.host,
+              ...bridge,
+            },
+            {
+              wake: () => Deferred.doneUnsafe(wake, Effect.void),
+              live: observe,
+              published,
+            },
+          ).pipe(Effect.provideService(Storage, { ...storage, sql: host }), Scope.provide(scope)),
+        );
+        const session = {
+          runtime,
+          dispose,
+          inbox,
+          entry,
+          receipts: !!receipts,
+          reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
+        };
+        if (entry.active) {
+          metric({ type: "resume" });
+          if (
+            receipts &&
+            native &&
+            Contracts.wireProvider(native.identity.provider, native.identity.model) === "codex"
+          ) {
+            // Responses API outputs have no error flag. GateLog records the result status.
+            for (const { item } of await transcript(runtime, name, entry.active))
+              if (item.type === "tool" && item.isError) uncertain.add(item.callId);
           }
-          if (entry.size === undefined && !entry.active) {
-            const entries = await transcript(runtime, name);
-            await tables(entry.id).history.commit(
-              entries,
-              key,
-              JSON.stringify({ ...entry, size: entries.length }),
-            );
-            entry.size = entries.length;
-          }
-          for (const row of await inbox.list()) {
-            const turn = await runtime.turn(name, row.id);
-            if (turn?.last_seq != null && row.id !== entry.active) await inbox.clear(row.id);
-            else if (!turn) await submit(session, row.id, row.text, row.model);
-          }
-          return session;
-        } catch (error) {
-          await runtime.dispose();
-          throw error;
         }
+        if (entry.size === undefined && !entry.active) {
+          const entries = await transcript(runtime, name);
+          await tables(entry.id).history.commit(
+            entries,
+            key,
+            JSON.stringify({ ...entry, size: entries.length, historyVersion: 2 }),
+          );
+          entry.size = entries.length;
+          entry.historyVersion = 2;
+        }
+        for (const row of await inbox.list()) {
+          const turn = await runtime.turn(name, row.id);
+          if (turn?.last_seq != null && row.id !== entry.active) await inbox.clear(row.id);
+          else if (!turn) await submit(session, row.id, row.text, row.model);
+        }
+        return session;
       };
       const open = async (model?: AnyModel) => {
+        if (!waitUntil && pool.closed) throw new Error("Nanocode harness is closed");
         if (opened && !opened.runtime.closed) return opened;
+        if (opened) {
+          await opened.dispose();
+          opened = undefined;
+        }
         const entry = await ensureIdentity(model);
         if (pool.idle?.entry === entry) {
           const idle = pool.idle;
@@ -414,8 +489,17 @@ function makeEngine(
             opened = idle;
             return opened;
           }
+          await idle.dispose();
         }
-        opened = await connect(entry);
+        // A Durable Object outlives its setup layer. Its drain closes the scope under waitUntil.
+        const scope = waitUntil ? Scope.makeUnsafe() : Scope.forkUnsafe(pool.scope);
+        const dispose = () => run(Scope.close(scope, Exit.void));
+        try {
+          opened = await connect(entry, scope, dispose);
+        } catch (error) {
+          await dispose();
+          throw error;
+        }
         return opened;
       };
       const queued = (turns: Contracts.TurnView[]) =>
@@ -463,17 +547,21 @@ function makeEngine(
             : entries;
         const size = (entry.size ?? 0) + entries.length;
         const { history } = tables(entry.id);
+        const error =
+          report.status === "completed" || report.status === "cancelled"
+            ? undefined
+            : JSON.stringify(report.error ?? report.status);
+        const checkpoint = { size, active: undefined, historyVersion: 2, paused: undefined, error };
         await history.commit(
           entries,
           key,
-          JSON.stringify({ ...entry, size, active: undefined }),
+          JSON.stringify({ ...entry, ...checkpoint }),
           report.request_id,
           receipts,
         );
         for (const call of calls) metric(call);
         timing?.finish(report.status, runtime.memoryBytes);
-        entry.size = size;
-        entry.active = undefined;
+        Object.assign(entry, checkpoint);
         for (const item of entries) emit({ type: "item", ...item });
         const waiter = waiters.get(report.request_id);
         if (waiter) {
@@ -484,7 +572,7 @@ function makeEngine(
             Deferred.doneUnsafe(waiter, Effect.fail(failure(error)));
           }
         }
-        live("", []);
+        live({ text: "", tools: [] });
         return report.status === "completed"
           ? { ...idle, stopReason: "end_turn" as const }
           : report.status === "cancelled"
@@ -492,7 +580,7 @@ function makeEngine(
             : {
                 ...idle,
                 stopReason: "error" as const,
-                error: JSON.stringify(report.error ?? report.status),
+                error,
               };
       };
       const drain = async () => {
@@ -520,18 +608,39 @@ function makeEngine(
                 return;
               }
               const { model } = next.metadata as { model?: string };
-              if (model && model !== entry.model) await resolveModel(model, entry);
+              if (model && model !== entry.model) {
+                try {
+                  await resolveModel(model, entry);
+                } catch (error) {
+                  if (!(error instanceof ModelRejected)) throw error;
+                  const id = next.report.request_id;
+                  await runtime.finish(name, id, "failed", {
+                    error: { code: "model_rejected", message: String(error) },
+                  });
+                  const failed = await runtime.turn(name, id);
+                  if (failed?.last_seq == null) throw error;
+                  stopped = await finish(session, failed.report);
+                  return { rejected: true } as const;
+                }
+              }
+              entry.error = undefined;
+              entry.paused = undefined;
               entry.active = next.report.request_id;
               if (model) entry.model = model;
               await save(entry);
-              update({ status: "working", queued: queued(turns) });
+              update({ status: "working", live: state.live, queued: queued(turns) });
               wake = Deferred.makeUnsafe<void>();
+              interrupted = Deferred.makeUnsafe<void>();
               timing?.start();
               inFlight = runtime.drive(entry.active);
               return { session, result: inFlight };
             }),
           );
           if (!step) return;
+          if ("rejected" in step) {
+            retries = 0;
+            continue;
+          }
           const result = await step.result;
           inFlight = undefined;
           if (!result.finished) {
@@ -550,8 +659,11 @@ function makeEngine(
             });
             if (result.retry || result.busy) {
               if (++retries > 8)
-                throw new Error("Nanocode could not finish this turn after 8 retries");
-              await run(Effect.sleep("500 millis"));
+                throw new Error(
+                  "Nanocode paused after 8 retries. Retry the request or interrupt it.",
+                );
+              const delay = Math.min(500 * 2 ** (retries - 1), 8000);
+              await run(interrupted.pipe(Deferred.await, Effect.timeoutOption(delay)));
             } else {
               retries = 0;
               if (result.waiting || result.idle)
@@ -576,7 +688,13 @@ function makeEngine(
                 driving = false;
                 inFlight = undefined;
                 rejectAll(error);
-                update({ ...idle, stopReason: "error", error: String(error) });
+                const message = String(error);
+                update({ ...idle, stopReason: "error", error: message });
+                if (current && (waitUntil || !pool.closed)) {
+                  current.error = message;
+                  current.paused = true;
+                  await save(current);
+                }
                 if (alarm) await run(alarm.cancel(name));
               }),
             );
@@ -585,6 +703,15 @@ function makeEngine(
             if (!deleted) update({ ...idle, stopReason: "error", error: String(error) });
           });
         waitUntil?.(work);
+      };
+      const continueQueue = async (session: Session, stopped: SessionState) => {
+        if ((await session.runtime.pending(name)).length) {
+          if (alarm) await run(alarm.schedule(name, { every: "10 seconds", payload: name }));
+          start();
+        } else {
+          if (alarm) await run(alarm.cancel(name));
+          update(stopped);
+        }
       };
       const send = (text: string, sent: SendOptions = {}, delivery: "prompt" | "queue" | "steer") =>
         task(async () => {
@@ -595,7 +722,8 @@ function makeEngine(
           const { runtime, entry, inbox } = session;
           const existing = await runtime.turn(name, id);
           if (existing?.last_seq != null) {
-            if (entry.active === id && !driving) start();
+            if (entry.active === id && !driving)
+              await continueQueue(session, await finish(session, existing.report));
             return delivery === "prompt"
               ? Effect.succeed(reply(existing.report, await transcript(runtime, name, id)))
               : accepted;
@@ -615,6 +743,11 @@ function makeEngine(
             await inbox.add(id, text, sent.model?.modelName);
             await submit(session, id, text, sent.model?.modelName);
           }
+          if (entry.paused) {
+            entry.paused = undefined;
+            entry.error = undefined;
+            await save(entry);
+          }
           if (driving) update({ ...state, queued: queued(await runtime.pending(name)) });
           start();
           if (delivery !== "prompt") return accepted;
@@ -624,7 +757,7 @@ function makeEngine(
         });
       const resume = async () => {
         const entry = await identity();
-        if (!entry) return;
+        if (!entry || entry.paused) return;
         if (
           !driving &&
           !entry.active &&
@@ -660,18 +793,23 @@ function makeEngine(
         const session = await open();
         const { runtime, inbox } = session;
         const result = await runtime.cancel(name, entry.active, {});
-        if (result.dequeued || result.turn?.report.status === "cancelled") {
+        Deferred.doneUnsafe(wake, Effect.void);
+        Deferred.doneUnsafe(interrupted, Effect.void);
+        if (!driving && !deleted && result.turn?.last_seq != null) {
+          await continueQueue(session, await finish(session, result.turn.report));
+        } else if (result.dequeued) {
           await inbox.clear(entry.active);
           if (!driving && !deleted) {
-            if (result.turn) await finish(session, result.turn.report);
-            else {
-              entry.active = undefined;
-              await save(entry);
-            }
-            if ((await runtime.pending(name)).length) start();
-            else update({ ...idle, stopReason: "cancelled" });
+            entry.active = undefined;
+            entry.paused = undefined;
+            entry.error = undefined;
+            await save(entry);
+            await continueQueue(session, { ...idle, stopReason: "cancelled" });
           }
-        } else if (!driving && !deleted && result.turn?.cancel_requested) start();
+        } else if (!driving && !deleted && result.turn?.cancel_requested) {
+          if (alarm) await run(alarm.schedule(name, { every: "10 seconds", payload: name }));
+          start();
+        }
       };
       return {
         exists: task(async () => !!(await identity())),
@@ -715,6 +853,7 @@ function makeEngine(
           Stream.callback((queue) =>
             Effect.acquireRelease(
               task(async () => {
+                const before = revision;
                 const entries = await read(after);
                 let seen = entries.at(-1)?.seq ?? after;
                 const follow = (event: SessionEvent) => {
@@ -728,6 +867,7 @@ function makeEngine(
                 for (const entry of entries) Queue.offerUnsafe(queue, { type: "item", ...entry });
                 follow({ type: "live", text: "", tools: [], ...state.live });
                 followers.add(follow);
+                if (revision !== before) notify();
                 return follow;
               }),
               (follow) => Effect.sync(() => void followers.delete(follow)),

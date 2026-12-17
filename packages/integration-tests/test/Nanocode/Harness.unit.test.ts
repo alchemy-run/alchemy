@@ -25,6 +25,67 @@ const layer = (path: string, wait: Effect.Effect<void> = Effect.void) =>
   );
 describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
   test.effect(
+    "a checkpoint failure stays paused across readers until an explicit retry",
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        let fail = true;
+        let opens = 0;
+        let dispatches = 0;
+        const live = Layer.mergeAll(
+          HarnessLive,
+          AI.DefaultModel(Canned),
+          RuntimeContext.phantom,
+        ).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              cannedLive(
+                Effect.sync(() => {
+                  dispatches++;
+                }),
+              ),
+              Layer.succeed(Storage, {
+                module: () => {
+                  opens++;
+                  return storage.module();
+                },
+                sql: {
+                  ...host,
+                  transaction: (kind, op, ...args) => {
+                    if (op === "checkpoint" && fail) {
+                      fail = false;
+                      throw new Error("checkpoint unavailable");
+                    }
+                    return host.transaction(kind, op, ...args);
+                  },
+                },
+              }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("fault");
+          const error = yield* Effect.flip(session.prompt("first-marker", { requestId: "one" }));
+          expect(error.message).toContain("checkpoint unavailable");
+        }).pipe(Effect.provide(live));
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("fault");
+          expect(yield* session.status).toMatchObject({ status: "idle", stopReason: "error" });
+          yield* session.history();
+          yield* session.events().pipe(Stream.runHead);
+          expect(opens).toBe(1);
+          expect((yield* session.prompt("first-marker", { requestId: "one" })).text).toBe(
+            "first-marker",
+          );
+          expect((yield* session.prompt("second-marker")).text).toBe("second-marker");
+          expect(dispatches).toBe(2);
+          expect((yield* session.history()).items).toHaveLength(4);
+        }).pipe(Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    { timeout: 15000 },
+  );
+  test.effect(
     "idle pages need no WASM, and only the active model call is metered",
     () =>
       Effect.gen(function* () {

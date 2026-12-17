@@ -1,11 +1,12 @@
 import * as AI from "@alchemy.run/ai";
-import { HarnessLive, nativeModel } from "@alchemy.run/nanocode";
+import { HarnessLive, harness, nativeModel, type SessionMetric } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 
 class Direct extends AI.Model<Direct>()("direct") {}
 class Agent extends (AI.Process<Agent>()("Native", {
@@ -101,7 +102,7 @@ const gemini = [
 
 describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
   for (const [provider, model, origin, header, frames] of [
-    ["claude", "claude-haiku-4-5", "https://api.anthropic.com", "x-api-key", claude],
+    ["claude", "claude-sonnet-4-6", "https://api.anthropic.com", "x-api-key", claude],
     ["pi", "claude-haiku-5-5", "https://api.anthropic.com", "x-api-key", claude],
     ["codex", "gpt-6.1-sol", "https://api.openai.com", "authorization", codex],
     [
@@ -157,7 +158,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           expect(request!.headers.get(header)).toBe(
             header === "authorization" ? "Bearer test-key" : "test-key",
           );
-          expect(request!.redirect).toBe("error");
+          expect(request!.redirect).toBe("manual");
           expect(body).not.toContain("test-key");
         }).pipe(
           Effect.provide(
@@ -175,6 +176,9 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
     () => {
       const url = "https://catalog.example/mcp";
       const methods: string[] = [];
+      const metrics: SessionMetric[] = [];
+      const tool = Promise.withResolvers<void>();
+      const end = Promise.withResolvers<void>();
       const live = nativeModel(Direct, {
         provider: "claude",
         model: "claude-haiku-5-5",
@@ -187,8 +191,9 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           if (request.url === url) {
             expect(request.headers.get("authorization")).toBe("Bearer catalog-key");
             expect(request.headers.has("x-api-key")).toBe(false);
-            expect(request.redirect).toBe("error");
+            expect(request.redirect).toBe("manual");
             methods.push(body.method);
+            if (body.method === "tools/call") await tool.promise;
             const result =
               body.method === "initialize"
                 ? {
@@ -217,22 +222,114 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
             expect(body.tools).toContainEqual(
               expect.objectContaining({ name: "mcp__catalog__lookup" }),
             );
-          return stream(done ? claude : messages("mcp__catalog__lookup"));
+          if (!done) return stream(messages("mcp__catalog__lookup"));
+          return new Response(
+            new ReadableStream({
+              async start(controller) {
+                controller.enqueue(await stream(claude.slice(0, 3)).bytes());
+                await end.promise;
+                controller.enqueue(await stream(claude.slice(3)).bytes());
+                controller.close();
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
         },
       });
       return Effect.gen(function* () {
-        const result = yield* (yield* Agent).get("catalog").prompt("Look up the record.");
-        expect(result.text).toBe("Hello");
+        const session = (yield* Agent).get("catalog");
+        yield* session.send("Look up the record.", { requestId: "lookup" });
+        const started = yield* session.events().pipe(
+          Stream.filter(
+            (e) => e.type === "live" && e.tools.some((t) => t.status === "in_progress"),
+          ),
+          Stream.runHead,
+        );
+        expect(started).toMatchObject({ value: { tools: [{ name: "mcp__catalog__lookup" }] } });
+        tool.resolve();
+        const item = yield* session.events().pipe(
+          Stream.filter((e) => e.type === "item" && e.item.type === "tool"),
+          Stream.runHead,
+        );
+        expect(item).toMatchObject({
+          value: {
+            seq: 3,
+            item: { isError: false, output: expect.stringContaining("found-record") },
+          },
+        });
+        const partial = yield* session.events().pipe(
+          Stream.filter((e) => e.type === "live" && e.text === "Hello"),
+          Stream.runHead,
+        );
+        expect(partial._tag).toBe("Some");
+        end.resolve();
+        const next = yield* session.events({ after: 3 }).pipe(
+          Stream.filter((e) => e.type === "item"),
+          Stream.runHead,
+        );
+        expect(next).toMatchObject({
+          value: { seq: 4, item: { type: "assistant", text: "Hello" } },
+        });
+        expect((yield* session.prompt("Look up the record.", { requestId: "lookup" })).text).toBe(
+          "Hello",
+        );
+        expect(metrics.find((e) => e.type === "turn")?.firstTextMs).toBeDefined();
         expect(methods).toEqual(["initialize", "tools/list", "tools/call"]);
       }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            tool.resolve();
+            end.resolve();
+          }),
+        ),
         Effect.provide(
-          Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom).pipe(
-            Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:"))),
-          ),
+          Layer.mergeAll(
+            harness({ onMetric: (event) => metrics.push(event) }),
+            AI.DefaultModel(Direct),
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:")))),
         ),
       );
     },
     { timeout: 10000 },
+  );
+  test.effect(
+    "a terminal model error never dispatches again on read or on request replay",
+    () => {
+      let calls = 0;
+      const model = nativeModel(Direct, {
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        dispatch: async () =>
+          ++calls === 1
+            ? Response.json(
+                {
+                  type: "error",
+                  error: { type: "invalid_request_error", message: "Invalid input" },
+                },
+                { status: 400 },
+              )
+            : stream(claude),
+      });
+      const live = Layer.mergeAll(
+        HarnessLive,
+        AI.DefaultModel(Direct),
+        RuntimeContext.phantom,
+      ).pipe(Layer.provideMerge(Layer.mergeAll(model, SqliteStorage(":memory:"))));
+      return Effect.gen(function* () {
+        const session = (yield* Agent).get("terminal");
+        const rejected = session.prompt("bad", { requestId: "rejected" });
+        yield* Effect.flip(rejected);
+        expect(yield* session.status).toMatchObject({ status: "idle", stopReason: "error" });
+        yield* session.history();
+        yield* session.events().pipe(Stream.runHead);
+        yield* Effect.flip(rejected);
+        expect(calls).toBe(1);
+        expect((yield* session.prompt("good")).text).toBe("Hello");
+        expect(calls).toBe(2);
+      }).pipe(Effect.provide(live));
+    },
+    { timeout: 15000 },
   );
   test.effect(
     "a rejected backend switch leaves the original queue and transcript usable",

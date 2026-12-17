@@ -71,7 +71,8 @@
       "./package.json": "./package.json"
     },
     "access": "public",
-    "directory": "dist/package"
+    "directory": "dist/package",
+    "linkDirectory": false
   },
   "scripts": {
     "build": "pnpm -r --filter \"{.}...\" run build:package",

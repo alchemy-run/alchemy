@@ -15,7 +15,7 @@ export class Art extends AI.McpServer<Art>()("art") {}
 export class Viewer extends AI.Process<Viewer>()("Viewer", {}) {}
 
 export const ViewerLive = Viewer.toLayer({ description: "Inspect drawings." })`
-  Identify the pixel in ${Art}.
+  Identify the color in ${Art}.
 `;
 
 export const CodeViewerLive = Viewer.toLayer({
@@ -23,12 +23,12 @@ export const CodeViewerLive = Viewer.toLayer({
 })`Use ${AI.CodeMode(Art)}.`;
 
 export const pixel =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+  "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAIAAABMXPacAAAAxElEQVR42u3RMQ0AAAjAsPk3DTLgaDIFa1M6zAIAAAQAgAAAEAAAAgBAAAAIAAABACAAAAQAgAAAEAAAAgBAAAAIAAABACAAAAQAgAAAEAAAAgBAAAAIAAABACAAAAQAgAAAEAAAAgBAAAAIAAABAADAAgAABACAAAAQAAACAEAAAAgAAAEAIAAABACAAAAQAAACAEAAAAgAAAEAIAAABACAAAAQAAACAEAAAAgAAAEAIAAABACAAAAQAAACAEAAAAjAixYgaMOy89oM6gAAAABJRU5ErkJggg==";
 
 const credential = (name: string) => btoa("fixture-" + name);
 const drawings = Toolkit.make(
   Tool.make("draw", {
-    description: "Return a single pixel and the session that requested it.",
+    description: "Return a solid square and the session that requested it.",
     parameters: Tool.EmptyParams,
     success: Schema.Struct({ owner: Schema.String }),
     toModelOutput: ({ owner }) => [

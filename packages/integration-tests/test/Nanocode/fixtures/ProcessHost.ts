@@ -2,7 +2,7 @@ import * as AI from "@alchemy.run/ai";
 import { DurableObjectSessions } from "@alchemy.run/ai/Cloudflare";
 import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import { HarnessLive } from "@alchemy.run/nanocode";
-import { DurableObjectStorage } from "@alchemy.run/nanocode/Cloudflare";
+import { claude, DurableObjectStorage } from "@alchemy.run/nanocode/Cloudflare/Storage";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
@@ -15,7 +15,7 @@ const sessions = DurableObjectSessions(
       Layer.mergeAll(
         HarnessLive.pipe(
           Layer.provide(
-            DurableObjectStorage(undefined, (sample) => {
+            DurableObjectStorage(claude, (sample) => {
               if (sample.operation === "history") throw new Error("Offline metrics sink");
             }),
           ),

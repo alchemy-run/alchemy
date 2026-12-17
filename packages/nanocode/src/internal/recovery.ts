@@ -1,20 +1,51 @@
+import type { SessionEntry } from "@alchemy.run/ai/Session";
+import { stableValue } from "alchemy/Util/stable";
 import type { Contracts } from "nanocode-ts";
 import type { store } from "./store.ts";
 
 type Calls = ReturnType<ReturnType<typeof store>["tables"]>["calls"];
 type Tools = NonNullable<Contracts.RuntimeOptions["tools"]>;
 type Dispatch = Contracts.RuntimeOptions["dispatch"];
+type Text = { type: string; text?: string };
 type Block = { type: string; tool_use_id: string; content: unknown; is_error?: boolean };
 type Output = { type: string; call_id: string; output: unknown };
+type GoogleCall = { id?: string; name: string; args?: unknown };
 type GoogleResult = { id?: string; name: string; response: { error?: string; output?: string } };
 type Body = {
   messages?: Array<{ role: string; content: string | Block[] }>;
   input?: string | Output[];
-  contents?: Array<{ parts?: Array<{ functionResponse?: GoogleResult }> }>;
+  contents?: Array<{
+    parts?: Array<{ functionCall?: GoogleCall; functionResponse?: GoogleResult }>;
+  }>;
 };
 
-// GateLog can settle a crashed call without invoking tool_recover. Reconcile
-// only journaled calls from a previous runtime, using the provider's result ID.
+// A compacted conversation cannot be aligned safely when Gemini omits IDs.
+function googleIds(
+  calls: GoogleCall[],
+  results: GoogleResult[],
+  logged: Array<{ id: string; name: string; input: unknown }>,
+) {
+  const ids = results.map((result) => result.id);
+  if (calls.length !== results.length || logged.length !== calls.length) return ids;
+  for (const [i, log] of logged.entries()) {
+    const call = calls[i]!;
+    const result = results[i]!;
+    if (
+      log.name !== call.name ||
+      log.name !== result.name ||
+      (call.id !== undefined && call.id !== log.id) ||
+      (result.id !== undefined && result.id !== log.id) ||
+      JSON.stringify(stableValue(log.input)) !== JSON.stringify(stableValue(call.args ?? {}))
+    )
+      return ids;
+  }
+  return logged.map((log) => log.id);
+}
+
+// GateLog can settle a crashed call without invoking tool_recover, and settles
+// a crashed write inside a Code Mode cell as unknown without asking the host.
+// Reconcile only journaled calls from a previous runtime: a top-level call by
+// its result's ID, a nested call by the ID of the cell that ran it.
 export async function recoverCalls(
   calls: Calls,
   recover: NonNullable<Tools["recover"]>,
@@ -23,6 +54,7 @@ export async function recoverCalls(
   active: () => string | undefined,
   uncertain: ReadonlySet<string>,
   dispatch: Dispatch,
+  history: () => Promise<SessionEntry[]>,
 ): Promise<Pick<Contracts.RuntimeOptions, "dispatch" | "tools">> {
   const prior = new Map((await calls.list()).map((call) => [call.context.call_id, call]));
   const external = new Set(specs.filter((s) => s.effect === "external").map((s) => s.name));
@@ -67,10 +99,43 @@ export async function recoverCalls(
         call.receipt = receipt;
         return receipt;
       };
+      // A cell's output is its script's, so the host cannot replace a nested
+      // result inside it. Report each confirmed nested write after it instead.
+      let interrupted: Set<string> | undefined;
+      const nested = async (cell: string) => {
+        const notes: string[] = [];
+        for (const call of prior.values()) {
+          const id = call.context.call_id;
+          if (!id.startsWith(cell + "/code-") || call.context.subagent) continue;
+          if (call.receipt === undefined) {
+            interrupted ??= new Set(
+              (await history()).flatMap(({ item }) =>
+                item.type === "tool" && item.isError ? [item.callId] : [],
+              ),
+            );
+            if (!interrupted.has(id)) continue;
+          }
+          const receipt = await resolve(id);
+          if (receipt !== undefined)
+            notes.push(
+              `The host confirmed that nested call ${id} (${call.name}) completed before the interruption. Its result: ${receipt}`,
+            );
+        }
+        return notes.length ? notes.join("\n") : undefined;
+      };
+      const append = (content: unknown, note: string, type: string) =>
+        typeof content === "string"
+          ? content + "\n\n" + note
+          : Array.isArray(content)
+            ? [...(content as Text[]), { type, text: note }]
+            : content;
       for (const message of body.messages ?? []) {
         if (message.role !== "user" || !Array.isArray(message.content)) continue;
         for (const block of message.content) {
-          if (block.type !== "tool_result" || !block.is_error) continue;
+          if (block.type !== "tool_result") continue;
+          const note = await nested(block.tool_use_id);
+          if (note !== undefined) block.content = append(block.content, note, "text");
+          if (!block.is_error) continue;
           const receipt = await resolve(block.tool_use_id);
           if (receipt === undefined) continue;
           block.content = receipt;
@@ -84,14 +149,34 @@ export async function recoverCalls(
           if (saved !== undefined) item.output = saved;
           else if (uncertain.has(item.call_id))
             item.output = (await resolve(item.call_id)) ?? item.output;
+          const note = await nested(item.call_id);
+          if (note !== undefined) item.output = append(item.output, note, "input_text");
         }
-      for (const message of body.contents ?? [])
-        for (const { functionResponse: result } of message.parts ?? []) {
-          if (!result?.id || !result.response.error || prior.get(result.id)?.name !== result.name)
-            continue;
-          const receipt = await resolve(result.id);
+      if (body.contents) {
+        const parts = body.contents.flatMap((content) => content.parts ?? []);
+        const results = parts.flatMap((part) => part.functionResponse ?? []);
+        const names = new Set([...prior.values()].map((call) => call.name));
+        const candidate = (result: GoogleResult) =>
+          result.response.error !== undefined && names.has(result.name);
+        let ids = results.map((result) => result.id);
+        if (
+          request.subagent === null &&
+          results.some((result) => result.id === undefined && candidate(result))
+        )
+          ids = googleIds(
+            parts.flatMap((part) => part.functionCall ?? []),
+            results,
+            (await history()).flatMap(({ item }) =>
+              item.type === "assistant" ? item.toolCalls : [],
+            ),
+          );
+        for (const [i, result] of results.entries()) {
+          const id = ids[i];
+          if (!id || !candidate(result) || prior.get(id)?.name !== result.name) continue;
+          const receipt = await resolve(id);
           if (receipt !== undefined) result.response = { output: receipt };
         }
+      }
       const bytes = new TextEncoder().encode(JSON.stringify(body));
       const headers = request.headers.filter(([name]) => name.toLowerCase() !== "content-length");
       return dispatch({ ...request, headers, body: bytes, length: bytes.length }, signal, timing);

@@ -25,7 +25,7 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
       await run(sandbox.writeFile(file, data));
       return await use(file);
     } finally {
-      await checked(["rm", "-f", "--", file]);
+      await checked(["rm", "-f", "--", file]).catch(() => {});
     }
   };
   const host: Contracts.WorkspaceHost = {

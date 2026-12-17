@@ -1,14 +1,13 @@
-import { DurableObjectCallbacks } from "@alchemy.run/cloudflare/Workers/AlarmCallback";
-import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import type { Sql } from "nanocode-ts/cloudflare";
-import { Storage } from "../Runtime.ts";
 import { full } from "./Modules.ts";
+import * as Storage from "./Storage.ts";
 
 /**
  * Store Nanocode sessions in the SQLite database of the current Durable Object.
  * Import a compiled module so the Worker never has to compile WebAssembly.
+ *
+ * Use the factory in `@alchemy.run/nanocode/Cloudflare/Storage` to select
+ * a compact module for direct Claude or Codex sessions.
  *
  * **Example:** Use the full build with AI.Process
  * ```ts
@@ -16,46 +15,11 @@ import { full } from "./Modules.ts";
  * const StorageLive = DurableObjectStorage();
  * ```
  *
- * Supply an observer as the second argument to measure SQLite statements, rows and duration.
+ * Supply an observer to measure SQLite statements, rows and duration.
  *
  * @layer
  * @provides Nanocode.Storage
  */
-export const DurableObjectStorage = (
-  module: ReturnType<Storage["Service"]["module"]> = full,
-  observe?: (sample: Sql.Observation) => void,
-) =>
-  Layer.effect(
-    Storage,
-    Effect.gen(function* () {
-      const instance = yield* Effect.serviceOption(DurableObjectState);
-      if (instance._tag === "None")
-        return {
-          module: () => module,
-          sql: Effect.die(new Error("Nanocode storage requires a Durable Object instance")),
-        };
-      const { raw } = instance.value;
-      return {
-        module: () => module,
-        sql: Effect.promise(async () => {
-          const { Sql } = await import("nanocode-ts/cloudflare");
-          return Sql.create(raw.storage, {
-            observe:
-              observe &&
-              ((sample) => {
-                try {
-                  observe(sample);
-                } catch {
-                  /* Observers must not fail a committed transaction. */
-                }
-              }),
-          });
-        }),
-        callbacks: DurableObjectCallbacks.pipe(
-          Layer.provide(Layer.succeed(DurableObjectState, instance.value)),
-        ),
-        waitUntil: (work: Promise<void>) => raw.waitUntil(work),
-      };
-    }),
-  );
+export const DurableObjectStorage = (options?: { observe?: (sample: Sql.Observation) => void }) =>
+  Storage.DurableObjectStorage(full, options?.observe);
 export { Split, type SplitProps } from "./Split.ts";

@@ -73,7 +73,7 @@ const runner = Split.create<Env>({
           headers,
           body: request.body,
           signal: request.signal,
-          redirect: "error",
+          redirect: "manual",
         });
       },
     }),
@@ -104,8 +104,41 @@ Read the saved report with `GET /sessions/demo/turns/first` and the same
 authorization header. For a socket turn, connect to `/sessions/demo/socket`
 with the subprotocols `["bearer", token]` and add `"type": "turn"` to the body.
 The deployment uses Nanocode's attached hands mode. Supply custom tools
-through the runner options. The native API uses its own session store and
-does not share history with an existing `AI.Process`.
+through the runner options.
+
+## Use the same native session from an Alchemy process
+
+For a process that uses the runner's models and tools, provide `SplitSessions`
+on the API Worker. Bind `ACCESS_TOKEN` in that Worker's `env` as a secret.
+The API Worker and the session Worker both run without WebAssembly.
+
+```ts
+import * as AI from "@alchemy.run/ai";
+import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
+import * as Config from "effect/Config";
+
+class Notebook extends AI.Process<Notebook>()("Notebook", {}) {}
+
+export const Sessions = SplitSessions(Notebook, {
+  runner: Worker.ref("Agent"),
+  provider: "claude",
+  model: "claude-sonnet-5-5",
+  token: Config.Redacted("ACCESS_TOKEN"),
+  turn: { claude_orchestration: "direct" },
+});
+```
+
+With this layer, `(yield* Notebook).get("demo")` addresses
+`/sessions/Notebook%2Fdemo` on the native API. Authorize the key before
+granting access. The first turn creates the session. Use `prompt`, `send`,
+`steer` and `history` with a fixed model. A prompt timeout stops waiting for
+the reply. Retry with the same request ID to retrieve the turn.
+
+For sockets, use the native endpoint. The adapter returns 501 from `serve`
+and fails unsupported operations such as `events`, `status`, `withdraw`,
+`interrupt` and `delete`. For the complete Alchemy process API, use the
+private process host below. The two deployments have separate stores.
 
 ## Split an Alchemy process across Workers
 

@@ -28,13 +28,6 @@ class Observer extends Cloudflare.DurableObject<Observer>()(
   Effect.gen(function* () {
     const { storage } = yield* Cloudflare.DurableObjectState;
     return Effect.succeed({
-      write: Effect.fn(function* (key: string) {
-        const writes = (yield* storage.get<number>("writes")) ?? 0;
-        yield* storage.put("writes", writes + 1);
-        yield* storage.put(key, "receipt-" + (writes + 1));
-      }),
-      receipt: (key: string) => storage.get<string>(key),
-      writes: () => storage.get<number>("writes"),
       attempts: () => storage.get<number>("attempts").pipe(Effect.map((n) => n ?? 0)),
       record: Effect.fn(function* (instance: string) {
         if ((yield* storage.get<string>("instance")) === instance)
@@ -48,6 +41,9 @@ class Observer extends Cloudflare.DurableObject<Observer>()(
   }),
 ) {}
 
+const Receipts = Cloudflare.D1.Database("Receipts");
+const ledger = Cloudflare.D1.QueryDatabase(Receipts);
+
 class Save extends AI.Tool<Save>()("save", {
   description: "Save a record.",
   parameters: Schema.Struct({}),
@@ -55,15 +51,16 @@ class Save extends AI.Tool<Save>()("save", {
 }) {}
 const SaveLive = Layer.unwrap(
   Effect.gen(function* () {
-    const observers = yield* Observer;
+    const db = yield* ledger;
     const state = yield* Effect.serviceOption(Cloudflare.DurableObjectState);
     return Save.make(
       Effect.fn(function* () {
         const { id } = yield* currentSession;
         const { callId } = yield* AI.ToolCall;
-        yield* observers
-          .getByName("ledger")
-          .write(id + "/" + callId)
+        yield* db
+          .prepare("INSERT INTO receipts (call_id) VALUES (?)")
+          .bind(id + "/" + callId)
+          .run()
           .pipe(Effect.orDie);
         if (state._tag === "None") return yield* Effect.die("Expected a Durable Object");
         yield* state.value.abort("Evict after external write");
@@ -74,11 +71,15 @@ const SaveLive = Layer.unwrap(
 );
 const Recovery = Layer.unwrap(
   Effect.gen(function* () {
-    const observers = yield* Observer;
+    const db = yield* ledger;
 
     return harness({
       recover: (_name, _signal, context) =>
-        observers.getByName("ledger").receipt(context.session_id + "/" + context.call_id),
+        db
+          .prepare("SELECT 'receipt-' || id AS receipt FROM receipts WHERE call_id = ?")
+          .bind(context.session_id + "/" + context.call_id)
+          .first<string>("receipt")
+          .pipe(Effect.map((value) => value ?? undefined)),
     }).pipe(Layer.provide(DurableObjectStorage()));
   }),
 );
@@ -154,17 +155,23 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
   Effect.gen(function* () {
     const adder = yield* Adder;
     const job = yield* Job;
+    const db = yield* ledger;
     const observers = yield* Observer;
     return {
       fetch: Effect.gen(function* () {
         const path = new URL((yield* HttpServerRequest).url, "http://local").pathname;
         if (path === "/write") {
+          yield* db.exec(
+            "CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY, call_id TEXT NOT NULL)",
+          );
           yield* job.get("writer").send("write-once", { requestId: "initial" });
           return HttpServerResponse.text("accepted");
         }
         if (path === "/receipt")
           return yield* HttpServerResponse.json({
-            writes: yield* observers.getByName("ledger").writes(),
+            writes: yield* db
+              .prepare("SELECT count(*) AS writes FROM receipts")
+              .first<number>("writes"),
             items: (yield* job.get("writer").history()).items,
           });
         if (path === "/attempts")
@@ -182,5 +189,8 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
         return yield* HttpServerResponse.json((yield* session.history()).items);
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Layer.mergeAll(Calculator, Jobs))),
+  }).pipe(
+    Effect.provide(Layer.mergeAll(Calculator, Jobs)),
+    Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
+  ),
 ) {}

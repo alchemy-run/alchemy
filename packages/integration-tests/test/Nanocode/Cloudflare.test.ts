@@ -73,7 +73,7 @@ test(
 );
 
 test(
-  "eviction after an external write recovers its receipt without dispatching a second write",
+  "eviction after a D1 insert recovers its receipt without writing twice",
   Effect.gen(function* () {
     const { url } = yield* deployed;
     const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);

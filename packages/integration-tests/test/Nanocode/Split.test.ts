@@ -3,12 +3,14 @@ import { Split } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Alchemy from "alchemy";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
+import SplitProcess from "./fixtures/SplitProcess.ts";
 
 const providers = Cloudflare.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
@@ -22,7 +24,17 @@ const stack = Alchemy.Stack(
       env: { TOKEN: token },
       workersDev: true,
     });
-    return { url: runner.url.as<string>() };
+    const config = yield* ConfigProvider.ConfigProvider;
+    const client = yield* SplitProcess.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.orElse(
+          ConfigProvider.fromUnknown({ SPLIT_PROCESS_TOKEN: Redacted.value(token) }),
+          config,
+        ),
+      ),
+    );
+    return { url: runner.url.as<string>(), client: client.url.as<string>() };
   }),
 );
 const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
@@ -88,6 +100,32 @@ test(
       status: "completed",
       ok: { message: "split-ok" },
     });
+  }),
+  { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "AI.Process uses the native split runner for durable prompt replay and history",
+  Effect.gen(function* () {
+    const { client, url } = yield* deployed;
+    const read = requestWorker(HttpClientRequest.get(client)).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.retry({ times: 4, schedule: Schedule.spaced("1 second") }),
+    );
+    const first = yield* read;
+    expect(first).toMatchObject({
+      text: "split-ok",
+      items: [
+        { seq: 1, item: { type: "user", text: "Hello" } },
+        { seq: 2, item: { type: "assistant", text: "split-ok" } },
+      ],
+    });
+    expect(yield* read).toEqual(first);
+    const report = HttpClientRequest.get(
+      url + "/sessions/SplitNotes%2Fprocess/turns/process-first",
+    );
+    const result = yield* requestWorker(HttpClientRequest.bearerToken(report, token));
+    expect(yield* result.json).toMatchObject({ status: "completed", request_id: "process-first" });
   }),
   { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );

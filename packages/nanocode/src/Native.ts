@@ -104,11 +104,16 @@ function authenticated(
       method: request.method,
       headers,
       signal,
-      redirect: "error" as const,
+      redirect: "manual" as const,
       duplex: "half",
       body: request.method === "GET" || request.method === "HEAD" ? undefined : body,
     };
-    return send(new Request(url, init));
+    const response = await send(new Request(url, init));
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      throw new Error("Unexpected Nanocode redirect");
+    }
+    return response;
   };
 }
 

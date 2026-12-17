@@ -35,7 +35,21 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
       `);
         const ask = (handler: typeof HarnessLive) =>
           Effect.gen(function* () {
-            return (yield* (yield* Editor).get("reader").prompt("Look up the ticket.")).text;
+            const session = (yield* Editor).get("reader");
+            const reply = yield* session.prompt("Look up the ticket.");
+            const results = (yield* session.history()).items
+              .map(({ item }) => item)
+              .filter((item) => item.type === "tool");
+            expect(results).toMatchObject([
+              { name: "lookup", isError: false, output: '{"id":"ticket-123"}' },
+              { name: "fetch", isError: handler === HarnessLive },
+              {
+                name: "exec",
+                isError: false,
+                output: expect.stringContaining(reply.text.trim().split("\n").at(-1)!),
+              },
+            ]);
+            return reply.text;
           }).pipe(
             Effect.provide(
               lookup.pipe(
