@@ -962,11 +962,11 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const backend = yield* makeBackend;
-      const rootDir = yield* scratchApp("review-before-start");
-      yield* startBackend(stack, "review-start", backend);
+      const rootDir = yield* scratchApp("before-start");
+      yield* startBackend(stack, "start", backend);
       const proxy = yield* lossyProxy(backend);
       const program = (MODE: string) =>
-        app("review-start", backend, { rootDir, url: proxy.url, env: { MODE } });
+        app("start", backend, { rootDir, url: proxy.url, env: { MODE } });
       yield* stack.deploy(program("one"));
       proxy.state.changeVariableBeforeStart = true;
       const failed = yield* stack.deploy(program("two")).pipe(Effect.flip);
@@ -996,10 +996,10 @@ for (const change of ["path", "dataRevision", "dataRevision after upgrade"] as c
         yield* stack.destroy();
         const a = yield* makeBackend;
         const b = yield* makeBackend;
-        const rootDir = yield* scratchApp("review-ownership-" + change);
+        const rootDir = yield* scratchApp("ownership-" + change);
         const containers = Effect.gen(function* () {
-          yield* app("review-first-" + change, a);
-          yield* app("review-second-" + change, b);
+          yield* app("first-" + change, a);
+          yield* app("second-" + change, b);
         });
         yield* stack.deploy(containers);
         yield* ready(a);
@@ -1120,11 +1120,11 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const backend = yield* makeBackend;
-      const rootDir = yield* scratchApp("review-env-write");
-      yield* startBackend(stack, "review-write", backend);
+      const rootDir = yield* scratchApp("env-write");
+      yield* startBackend(stack, "env-write", backend);
       const proxy = yield* lossyProxy(backend);
       const program = (MODE: string) =>
-        app("review-write", backend, { rootDir, url: proxy.url, env: { MODE } });
+        app("env-write", backend, { rootDir, url: proxy.url, env: { MODE } });
       yield* stack.deploy(program("one"));
       proxy.state.startBody = undefined;
       proxy.state.loseWriteReply = true;

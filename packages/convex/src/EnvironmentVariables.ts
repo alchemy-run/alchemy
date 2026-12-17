@@ -1,3 +1,4 @@
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { unwrapRedacted } from "alchemy/Util/data";
@@ -57,6 +58,9 @@ export const EnvironmentVariablesProvider = () =>
   Provider.effect(
     EnvironmentVariables,
     Effect.succeed({
+      diff: Effect.fn(function* ({ news }) {
+        if (!isResolved(news)) return undefined;
+      }),
       read: Effect.fn(function* ({ output }) {
         return output;
       }),

@@ -311,8 +311,6 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * - It does not check types.
  * - It does not set up WorkOS AuthKit: `authKit` in `convex.json` gets a
  *   warning, and the variables of AuthKit must be set by other means.
- * - It stops with `InvalidConvexProject` for a key of `convex.json` that it
- *   does not know, where `convex deploy` warns and goes on.
  * - It sends all modules in one plain JSON request.
  *
  * It needs `convex` 1.51.2 or a later stable 1.x version, or it fails with
@@ -634,9 +632,6 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
   Effect.gen(function* () {
     const { functions = [], schema, crons, http, auth, components, node, bundler, ...rest } = props;
     const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
-    if ("modules" in props) {
-      return yield* invalid("modules", "Pass a list of served functions in `functions`.");
-    }
     if (!isArray(functions)) {
       return yield* invalid(
         "functions",
@@ -768,7 +763,6 @@ const fromFolder = (id: string, props: Folder) => {
   const { functions, ...folder } = props;
   const { schema, crons, http, auth, components, node, bundler } = folder;
   if (
-    "modules" in props ||
     (functions !== undefined && !Layer.isLayer(functions)) ||
     [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined)
   ) {
@@ -977,9 +971,7 @@ export const FunctionsProvider = () =>
             name: "environment variable " + name,
             type: "Convex.EnvironmentVariable",
           }));
-          // On retry, olds describes the failed attempt. Use it only for pre-upgrade state.
-          const { componentNames: saved } = savedState;
-          const previous = saved === undefined ? componentNames(olds?.app) : saved;
+          const previous = savedState.componentNames;
           if (Boolean(previous) !== Boolean(app)) {
             deletes.push({
               name: "previous function set (switching between folder and declarations)",
