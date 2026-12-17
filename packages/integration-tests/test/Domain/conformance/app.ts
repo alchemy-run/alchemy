@@ -18,6 +18,8 @@
  * - `/tally/:id?by=n` sends `Increment` to a counter of the rebuild case, waits for the tallies
  *   to catch up, then lists its run's; `/generation` answers `TallyWriter`'s generation
  * - `/replay/:id` reads `CounterReplay`, the view the model's next version adds; 404 before it
+ * - `/order-log/:run` lists `OrderLog`'s entries for an order run, `{ counter, at }` in seq order;
+ *   `/ordered/:run` lists what `OrderWriter`, which the next version adds, handled; 404 before it
  * - `/place/:id`, `/release/:id`, `/hold/:id` place, release and read a hold
  * - `/relay/:chain?hops=n` sends the first hop of a relay; `/hop/:id` reads a hop
  * - `/import/:id?n=&id=commandId&expected=&at=ms&step=&on=echo` imports `n` events adding 1
@@ -108,6 +110,8 @@ import {
   Redact,
   ReleaseHold,
   Drained,
+  Ordered,
+  OrderLog,
   Tallies,
   tallyKey,
   TicketLive,
@@ -137,6 +141,7 @@ export const app = Effect.gen(function* () {
   const recorded = yield* Recorded;
   const tallies = yield* Tallies;
   const drained = yield* Drained;
+  const orderLogs = yield* OrderLog;
   const progress = yield* TotalWriter.Progress;
   const internals = yield* Model.Internals;
   const ones = yield* OneView;
@@ -159,6 +164,7 @@ export const app = Effect.gen(function* () {
   const vault = yield* Domain.Vault;
   // Only the model's next version has it.
   const replays = yield* Effect.serviceOption(CounterReplay);
+  const ordered = yield* Effect.serviceOption(Ordered);
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest;
     const url = new URL(request.url, "http://front");
@@ -525,6 +531,20 @@ export const app = Effect.gen(function* () {
         return yield* HttpServerResponse.json(
           Option.getOrElse(replay, () => ({ total: 0, increments: 0 })),
         );
+      }
+      case "order-log": {
+        const { entries } = yield* orderLogs.list(id).pipe(Effect.orDie);
+        return yield* HttpServerResponse.json(
+          entries.map((entry) => ({
+            counter: entry.event.counter,
+            at: DateTime.toEpochMillis(entry.envelope.at),
+          })),
+        );
+      }
+      case "ordered": {
+        if (Option.isNone(ordered)) return HttpServerResponse.text("Not Found", { status: 404 });
+        const { entries } = yield* ordered.value.list(id);
+        return yield* HttpServerResponse.json(entries.map((entry) => entry.event.counter));
       }
       case "place":
         yield* holds.send(new PlaceHold({ id }));
