@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import {
   Railway,
@@ -19,6 +18,7 @@ import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
 import { reveal } from "alchemy/Util/Redaction";
+import { sha256Object } from "alchemy/Util/sha256";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -951,24 +951,21 @@ const toAttrs = (input: {
  * alone otherwise, so an unchanged service is neither rewritten nor
  * redeployed.
  */
-const registryCredentialsWrite = (
+const registryCredentialsWrite = Effect.fn(function* (
   credentials: ServiceProps["registryCredentials"],
   recordedHash: string | undefined,
-) =>
-  Effect.sync(() => {
-    if (credentials === undefined) return { hash: undefined, write: undefined };
-    const password = plainEnvValue(credentials.password) ?? "";
-    const hash = createHash("sha256")
-      .update(JSON.stringify([credentials.username, password]))
-      .digest("hex");
-    return {
-      hash,
-      write:
-        hash === recordedHash
-          ? undefined
-          : { username: credentials.username, password: Redacted.make(password) },
-    };
-  });
+) {
+  if (credentials === undefined) return { hash: undefined, write: undefined };
+  const password = plainEnvValue(credentials.password) ?? "";
+  const hash = yield* sha256Object({ username: credentials.username, password });
+  return {
+    hash,
+    write:
+      hash === recordedHash
+        ? undefined
+        : { username: credentials.username, password: Redacted.make(password) },
+  };
+});
 
 export const ServiceProvider = () =>
   Provider.effect(
