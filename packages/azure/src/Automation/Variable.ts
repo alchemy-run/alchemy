@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import {
   ensureRegistered,
@@ -14,14 +15,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import {
-  accountOwnedByStage,
-  childNuke,
-  createChildName,
-  reveal,
-  sameName,
-  sameText,
-} from "./Common.ts";
+import { accountOwnedByStage, childNuke, createChildName, sameName, sameText } from "./Common.ts";
 
 export interface VariableProps {
   /** Resource group of the Automation account. Changing it replaces the variable. */

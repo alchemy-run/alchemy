@@ -22,7 +22,7 @@ import {
   envStrings,
   packEnvValueKeepRedacted,
   RuntimeContext,
-  unpackEnvValue,
+  readEnvValue,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
@@ -1703,11 +1703,8 @@ export const Function: Platform<
           return key;
         }),
       get: <T>(key: string) =>
-        // Key is already canonical (see RuntimeContext.sanitizeKey). Read
-        // straight from `process.env` — see `unpackEnvValue` for why this
-        // must never resolve through `Config.String`.
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- must read the raw env, Config would unwrap packed values (see unpackEnvValue)
-        Effect.sync(() => unpackEnvValue<T>(process.env[key])),
+        // Key is already canonical (see RuntimeContext.sanitizeKey).
+        readEnvValue<T>(key),
       serve: (handler: HttpEffect) =>
         ctx.listen(
           // @ts-ignore

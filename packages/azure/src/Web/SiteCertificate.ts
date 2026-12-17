@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -249,7 +250,7 @@ export const SiteCertificateProvider = () =>
           tags,
           properties: {
             // The API takes the PFX as a plain base64 string.
-            pfxBlob: news.pfxBlob === undefined ? undefined : Redacted.value(news.pfxBlob),
+            pfxBlob: reveal(news.pfxBlob),
             password: news.password,
             keyVaultId: news.keyVaultId,
             keyVaultSecretName: news.keyVaultSecretName,

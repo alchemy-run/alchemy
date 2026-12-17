@@ -2,6 +2,8 @@ import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { readEnvString } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   CurrentActivity,
   decodeExit,
@@ -301,13 +303,12 @@ const makeWorkflowRunner = <ROut, E, RIn>(
 > =>
   Effect.gen(function* () {
     const context = yield* Effect.context<LambdaServices>();
-    // Facts about the executing process, read raw: a Config read here would be
-    // bound into the function's env at plan time (reserved Lambda keys).
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads the executing Lambda's identity
-    const functionName = yield* Effect.sync(() => process.env.AWS_LAMBDA_FUNCTION_NAME);
+    // Facts about the executing process, read outside Config: a Config read
+    // here would be bound into the function's env at plan time (reserved
+    // Lambda keys).
+    const functionName = yield* readEnvString("AWS_LAMBDA_FUNCTION_NAME");
     // Child workflows start on the version this function is running.
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads the executing Lambda's identity
-    const version = yield* Effect.sync(() => process.env.AWS_LAMBDA_FUNCTION_VERSION ?? "$LATEST");
+    const version = (yield* readEnvString("AWS_LAMBDA_FUNCTION_VERSION")) ?? "$LATEST";
     const handlers = new Map<string, Registration>();
     const calls = makeCalls(
       (effect) => effect.pipe(Effect.provide(context)),
@@ -531,7 +532,7 @@ const makeCalls = (
           Effect.map((execution) => ({
             status: execution.Status,
             // The workflow engine decodes the result's JSON itself.
-            result: execution.Result === undefined ? undefined : Redacted.value(execution.Result),
+            result: reveal(execution.Result),
           })),
         ),
       ),

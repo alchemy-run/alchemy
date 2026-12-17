@@ -1,5 +1,6 @@
 import * as IVSChat from "@alchemy.run/aws/IVSChat";
 import * as Lambda from "@alchemy.run/aws/Lambda";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -93,12 +94,7 @@ export default IVSChatTestFunction.make(
             sessionDuration: "30 minutes",
           });
           const token = result.token;
-          const raw =
-            token === undefined
-              ? undefined
-              : Redacted.isRedacted(token)
-                ? Redacted.value(token)
-                : token;
+          const raw = reveal(token);
           const roomArn = yield* RoomArn;
           return yield* HttpServerResponse.json({
             token: raw,

@@ -15,12 +15,9 @@ import { CredentialsStore, displayRedacted } from "alchemy/Auth/Credentials";
 import { getEnvRedacted, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
 import { refreshAndSave } from "alchemy/Auth/Refresh";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -734,10 +731,10 @@ export const CloudflareAuth = AuthProviderLayer<
       }
       return validateFieldValues(CLOUDFLARE_AUTH_PROVIDER_NAME, storedFields, input.values).pipe(
         Effect.flatMap((values) => {
-          const accountId = (storedValueText(values.accountId) ?? "").trim().toLowerCase();
+          const accountId = (reveal(values.accountId) ?? "").trim().toLowerCase();
           const apiToken = storedSecret(values.apiToken);
           const apiKey = storedSecret(values.apiKey);
-          const email = storedValueText(values.email);
+          const email = reveal(values.email);
           if (apiToken !== undefined && apiKey === undefined && email === undefined) {
             return persist({
               method: "stored",

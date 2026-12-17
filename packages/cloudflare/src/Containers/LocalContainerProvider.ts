@@ -4,6 +4,7 @@ import * as Artifacts from "alchemy/Artifacts";
 import { isResolved } from "alchemy/Diff";
 import * as RpcProvider from "alchemy/Local/RpcProvider";
 import type { ResourceBinding } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import { normalizeNulls } from "alchemy/Util/stable";
 import * as DateTime from "effect/DateTime";
@@ -207,7 +208,7 @@ export const LocalContainerProvider = () =>
           disk: props.disk,
           environmentVariables: Object.entries(env).map(([name, value]) => ({
             name,
-            value: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+            value: reveal(value),
           })),
           labels: props.labels,
           network: props.network,

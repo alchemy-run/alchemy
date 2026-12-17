@@ -5,9 +5,9 @@
  */
 import { expect } from "@alchemy.run/test";
 import * as State from "alchemy/State";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import { CLASS_SECRET } from "./class-secret.ts";
 
 interface DeployedStack {
@@ -47,7 +47,7 @@ export const deployed = Effect.fn(function* (stack: DeployedStack, type: string,
 export const controlPlaneToken = Effect.fn(function* (stack: DeployedStack) {
   const [pool] = yield* deployed(stack, "Rivet.Pool");
   const token = pool?.props.token;
-  const value = Redacted.isRedacted(token) ? Redacted.value(token) : token;
+  const value = reveal(token);
   expect(typeof value).toBe("string");
   expect((value as string).length).toBeGreaterThan(8);
   return value as string;

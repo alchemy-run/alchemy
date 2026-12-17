@@ -13,6 +13,7 @@ import { createApp } from "astro/app/entrypoint";
 import { setGetEnv } from "astro/env/setup";
 
 // astro:env `getSecret` reads process.env on the Node runtime.
+// oxlint-disable-next-line node/no-process-env -- the framework's server entry, outside Effect: Astro reads env through this getter
 setGetEnv((key) => process.env[key]);
 
 const app = createApp();

@@ -5,6 +5,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
@@ -203,9 +204,7 @@ export const VaultExtendedInfoProvider = () =>
       // Desired state: keep the observed integrity key unless one is given.
       // The API takes the integrity key as a plain string.
       const integrityKey =
-        (news.integrityKey === undefined ? undefined : Redacted.value(news.integrityKey)) ??
-        current?.integrityKey ??
-        (yield* generateKey);
+        reveal(news.integrityKey) ?? current?.integrityKey ?? (yield* generateKey);
       const desired: recoveryservices.VaultExtendedInfo = {
         integrityKey,
         encryptionKey: news.encryptionKey ?? current?.encryptionKey,

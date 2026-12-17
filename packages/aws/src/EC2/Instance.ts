@@ -13,6 +13,7 @@ import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
 import { createAlchemyTagFilters, createInternalTags, diffTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -1127,10 +1128,7 @@ export const InstanceProvider = () =>
             id,
             news: {
               ...news,
-              userData:
-                news.userData === undefined || typeof news.userData === "string"
-                  ? news.userData
-                  : Redacted.value(news.userData),
+              userData: reveal(news.userData),
             },
             bindings,
             output,

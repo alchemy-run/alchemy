@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -165,9 +166,6 @@ const toAttrs = (
   tags: userTags(s.tags),
 });
 
-const tokenOf = (token: Redacted.Redacted<string> | undefined) =>
-  token === undefined ? undefined : Redacted.value(token);
-
 export const ArtifactSourceProvider = () =>
   Provider.succeed(ArtifactSource, {
     stables: ["artifactSourceName", "artifactSourceId", "resourceGroup", "lab"],
@@ -217,7 +215,7 @@ export const ArtifactSourceProvider = () =>
         branchRef: news.branchRef,
         status: news.status ?? "Enabled",
       };
-      const token = tokenOf(news.securityToken);
+      const token = reveal(news.securityToken);
 
       // Observe.
       let observed = yield* getSource(subscriptionId, resourceGroup, lab, name);
@@ -227,7 +225,7 @@ export const ArtifactSourceProvider = () =>
       if (
         observed === undefined ||
         diverges(properties, observed.properties) ||
-        token !== tokenOf(olds?.securityToken) ||
+        token !== reveal(olds?.securityToken) ||
         tagsDiffer(observed.tags, tags)
       ) {
         observed = yield* devtestlabs.ArtifactSourcesCreateOrUpdate({

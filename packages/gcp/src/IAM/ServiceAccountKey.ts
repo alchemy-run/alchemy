@@ -45,6 +45,11 @@ export type ServiceAccountKey = Resource<
  * organizations block key creation with the
  * `iam.disableServiceAccountKeyCreation` policy.
  *
+ * Google generates the key pair and returns the private key once, so it
+ * lives in Alchemy's state. To keep the private key out of Alchemy, upload
+ * the certificate of a key pair you hold with
+ * {@link ServiceAccountPublicKey}.
+ *
  * ### Creating a Key
  * **Example:** Key for a service account
  * ```typescript
