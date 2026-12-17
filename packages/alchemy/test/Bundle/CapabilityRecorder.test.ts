@@ -8,7 +8,7 @@ import * as Bundle from "@/Bundle/Bundle";
 /** What every runtime's entry pulls in: a binding, the platform that boots it, and a named term. */
 const entry = (src: string) => `
 import * as Binding from ${JSON.stringify(`${src}/Binding.ts`)};
-import { framed, hostedBy, own, refer, standsFor } from ${JSON.stringify(`${src}/CapabilityGraph.ts`)};
+import { framed, hostedBy, refer, standsFor } from ${JSON.stringify(`${src}/CapabilityGraph.ts`)};
 import { Platform } from ${JSON.stringify(`${src}/Platform.ts`)};
 import * as Effect from "effect/Effect";
 
@@ -17,7 +17,6 @@ export const platform = Platform;
 export const term = framed("Tool", "lookup")(
   Effect.all([
     refer("uses", "Tool", "other"),
-    own("Model", "Board", "Board.Issue"),
     hostedBy("Process", "Triage", "TriageProcess"),
     standsFor("Process", "Triage", {}),
   ]),
@@ -26,7 +25,7 @@ export const term = framed("Tool", "lookup")(
 
 layer(NodeServices.layer)("the capability recorder in a runtime bundle", (it) => {
   it.effect(
-    "a deployed runtime holds clients to the plan's list, and carries none of what records it",
+    "a deployed runtime holds clients to its recorded list, and carries none of what records it",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -58,7 +57,6 @@ layer(NodeServices.layer)("the capability recorder in a runtime bundle", (it) =>
           "policyOf",
           "graph.frame(",
           "graph.refers(",
-          "graph.owns(",
           "graph.hosts(",
           "graph.stands(",
           "graph.acquires(",

@@ -1,0 +1,53 @@
+---
+title: Setup
+description: Connect Alchemy to a Polar organization with an organization access token, in production or the sandbox.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+## Prerequisites
+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
+- A Polar organization. Start in the [sandbox](https://sandbox.polar.sh): it's a separate copy of Polar with test cards, where no money moves.
+
+## Install
+
+<PackageManagers add="@alchemy.run/polar" />
+
+## Create an organization access token
+
+In the Polar dashboard, open your organization's **Settings → Developers** and create an **organization access token**. Give it the scopes your Stack and runtimes use: `products`, `benefits`, `meters`, `discounts`, `checkout_links`, `custom_fields`, `webhooks` and `organizations` to deploy, plus what your bindings call (`checkouts`, `customers`, `events`, `subscriptions`, …).
+
+Sandbox tokens only work against the sandbox, and production tokens only against production.
+
+## Store it in a profile
+
+<PackageManagers run="alchemy profile edit --add Polar" />
+
+The prompt asks for the token and the environment. Answer `sandbox` for a sandbox token; leave it empty for production. See [Organizations and tokens](/polar/organizations-and-tokens) for one profile per environment.
+
+## Register the provider
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Polar from "@alchemy.run/polar";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Polar.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    yield* Polar.Product("Pro", {
+      recurringInterval: "month",
+      prices: [{ amountType: "fixed", priceAmount: 2000 }],
+    });
+  }),
+);
+```
+
+## In CI
+
+With `CI=true`, Alchemy skips the profile and reads `POLAR_ACCESS_TOKEN`. Set `POLAR_SERVER=sandbox` for a sandbox token. See [CI](/environments/ci).

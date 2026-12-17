@@ -63,7 +63,9 @@ import type { WorkerAssetsConfig, WorkerProps } from "../Workers/Worker.ts";
 import { readAssetsConfigFiles } from "./Assets.ts";
 import { getCompatibility } from "./Compatibility.ts";
 import { isDurableObjectExport } from "./DurableObject.ts";
+import { retiringBindings } from "./DurableObjectRetirement.ts";
 import { LocalEdge } from "./LocalEdge.ts";
+import { prepareLocalWorker, removePrebuilt } from "./LocalWorkerPrebuild.ts";
 import { routePatternHost } from "./RoutePattern.ts";
 import { materializeRuntimeBindings, WorkerValidationError } from "./RuntimeBindings.ts";
 import { resolveSource, SourceProviderError, type DevContext } from "./Source.ts";
@@ -136,6 +138,7 @@ export const LocalWorkerProvider = () =>
       const runtime = yield* Runtime;
       const stack = yield* Stack;
       const storageDirectory = yield* localStorageDirectory;
+      const fs = yield* PlatformFileSystem.FileSystem;
       const path = yield* Path.Path;
       const localRuntimeState = yield* LocalRuntimeState;
       const workerProxy = yield* WorkerProxy.WorkerProxy;
@@ -318,6 +321,32 @@ export const LocalWorkerProvider = () =>
       });
 
       /**
+       * The namespace bindings of the retiring classes this local Worker
+       * hosted, as a deploy binds the retiring classes its script has.
+       * Locally, "hosted" means `workerd` stores objects of the class: a
+       * folder named for its namespace id under the storage directory. A
+       * retiring class with stored objects is bound so its objects move out;
+       * one the Worker never hosted is left out, so nothing moves out of an
+       * empty object of it.
+       */
+      const hostedRetiringBindings = Effect.fn(function* (
+        bindings: LocalProvider.LocalProviderInput<Worker>["bindings"],
+        name: string,
+      ) {
+        const retiring = bindings.flatMap(({ data }) => data.retiringClasses ?? []);
+        if (retiring.length === 0) return [];
+        const stored = new Set(
+          yield* fs.readDirectory(storageDirectory).pipe(Effect.orElseSucceed((): string[] => [])),
+        );
+        return retiringBindings(
+          retiring.filter(({ className }) =>
+            stored.has(encodeURIComponent(`${name}-${className}`)),
+          ),
+          bindings.flatMap(({ data }) => data.bindings ?? []),
+        );
+      });
+
+      /**
        * The restart-relevant, canonically-hashable view of a local Worker's
        * desired state — `LocalProvider`'s `resolveConfig`. Everything here
        * is plain data: binding *descriptors* (not `BindingHook` closures —
@@ -360,7 +389,10 @@ export const LocalWorkerProvider = () =>
         const containerHashes: Record<string, string> = {};
         const containerRows: NonNullable<Worker["Binding"]["containers"]> = [];
         const boundEnv: Record<string, any> = { ...props.env };
-        for (const { data } of bindings) {
+        const retiring = yield* hostedRetiringBindings(bindings, name);
+        const rows: ReadonlyArray<{ readonly data: Worker["Binding"] }> =
+          retiring.length === 0 ? bindings : [...bindings, { data: { bindings: [...retiring] } }];
+        for (const { data } of rows) {
           if (data.env) Object.assign(boundEnv, data.env);
           for (const binding of data.bindings ?? []) {
             if (
@@ -430,7 +462,9 @@ export const LocalWorkerProvider = () =>
                 env: unwrapRedacted(image.env),
                 buildSecrets: unwrapRedacted(image.buildSecrets),
               }
-            : { ...image, env: unwrapRedacted(image.env) };
+            : // `registry` keeps its Redacted password; the runtime unwraps it
+              // only to write the pull's docker config.
+              { ...image, env: unwrapRedacted(image.env) };
         const exportMap = (props.exports ?? {}) as Record<string, unknown>;
         yield* assertBindingContainersOnAsyncClasses(
           containerRows,
@@ -949,6 +983,9 @@ export const LocalWorkerProvider = () =>
                       },
                       compatibilityDate: worker.compatibility.date,
                       compatibilityFlags: worker.compatibility.flags,
+                      // A prebuilt Worker's flags are already exactly what deploy
+                      // uploads; the runtime must not add its defaults again.
+                      bundle: !worker.prebuilt,
                       // `dev.access` populates the Worker's native `ctx.access`.
                       access: worker.dev.access,
                       // Stream preview and Images variant URLs use the stable URL
@@ -1650,6 +1687,12 @@ export const LocalWorkerProvider = () =>
           yield* releaseEdgeDomain(fqn);
           yield* closeWorkerd(fqn);
           yield* stopProxy(fqn);
+          // The calling stack's, where `prepareLocalWorker` wrote it.
+          const callingStack = Option.getOrElse(yield* Effect.serviceOption(Stack), () => stack);
+          yield* removePrebuilt(dotAlchemy, callingStack, fqn).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(PlatformFileSystem.FileSystem, fs),
+          );
         }),
       } satisfies LocalProvider.LocalProviderSpec<
         Worker,
@@ -1661,6 +1704,9 @@ export const LocalWorkerProvider = () =>
         ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
       >;
     }),
+    // Plugins and other functions in `build` never reach this provider as
+    // data; bundle those Workers in the calling process instead (#3362).
+    { prepare: prepareLocalWorker },
   );
 
 const toRuntimeAssets = Effect.fn(function* (assets: WorkerAssetsConfig | undefined) {

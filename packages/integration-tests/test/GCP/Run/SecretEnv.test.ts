@@ -43,7 +43,11 @@ const readVersion = (project: string, secret: string, version: string) =>
     .accessProjectsSecretsVersions({
       name: `${secretName(project, secret)}/versions/${version}`,
     })
-    .pipe(Effect.map((res) => Buffer.from(res.payload?.data ?? "", "base64").toString("utf8")));
+    .pipe(
+      Effect.map((res) =>
+        Buffer.from(res.payload?.data?.pipe(Redacted.value) ?? "", "base64").toString("utf8"),
+      ),
+    );
 
 const versionState = (project: string, secret: string, version: string) =>
   secretmanager

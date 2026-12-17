@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
+import { forgetAlarmTables } from "alchemy/Workers/Workerd/DurableObjectAlarmStorage";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -102,6 +103,14 @@ export class UpgradeObject extends Cloudflare.DurableObject<UpgradeObject>()(
                 "CREATE TABLE idx_alchemy_alarm_callbacks_run_at (value TEXT)",
               );
             }
+            // As an instance started after the tables changed: this one has
+            // already checked them, and trusts what it saw.
+            yield* Effect.sync(() =>
+              forgetAlarmTables(
+                (state.raw as unknown as { storage: Parameters<typeof forgetAlarmTables>[0] })
+                  .storage,
+              ),
+            );
             const before = yield* snapshot(false);
             const exit = yield* Effect.exit(Cloudflare.listEvents);
             let failure: MigrationProbe["failure"] = null;

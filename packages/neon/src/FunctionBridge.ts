@@ -5,6 +5,7 @@ import { makeEntrypointLayer, RuntimeConfigProviderLive } from "alchemy/Runtime"
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { StackContext } from "alchemy/StackContext";
+import { optionalEnv } from "alchemy/Util/Env";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -37,15 +38,21 @@ export const makeFunctionBridge = (entrypoint: unknown) => {
     NodeServices.layer,
     FetchHttpClient.layer,
     SecureRandom.layerWebCrypto,
+    // oxlint-disable-next-line node/no-process-env -- bootstrap: an async handler's env, with no Effect runtime
     Layer.succeed(FunctionEnvironment, process.env),
     RuntimeConfigProviderLive,
-    Layer.succeed(StackContext, {
-      name: process.env.ALCHEMY_STACK_NAME ?? "NeonFunction",
-      stage: process.env.ALCHEMY_STAGE ?? "runtime",
-      bindings: {},
-      resources: {},
-      actions: {},
-    }),
+    Layer.effect(
+      StackContext,
+      Effect.gen(function* () {
+        return {
+          name: (yield* optionalEnv("ALCHEMY_STACK_NAME")) ?? "NeonFunction",
+          stage: (yield* optionalEnv("ALCHEMY_STAGE")) ?? "runtime",
+          bindings: {},
+          resources: {},
+          actions: {},
+        };
+      }),
+    ),
   );
   const build = Layer.buildWithScope(
     makeEntrypointLayer(tag, entrypoint).pipe(Layer.provideMerge(platform)),

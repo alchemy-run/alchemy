@@ -47,6 +47,7 @@ import {
 import * as Query from "./Query.ts";
 import type * as Read from "./Read.ts";
 import { nameOf, readRpcs } from "./ReadRpcs.ts";
+import { ReceiptKey } from "./ReceiptKey.ts";
 import * as RequestContext from "./RequestContext.ts";
 import type * as DomainStream from "./Stream.ts";
 import { isThunk, memo, type Thunk, withLateClass } from "./Thunk.ts";
@@ -135,11 +136,11 @@ export interface ViewClient<V extends View.Any> {
     options?: CallOptions & {
       /**
        * Wait until the view has applied these writes (commands' receipts).
-       * Left out, the read waits for the commands this client sent; `[]`
-       * waits for nothing.
+       * Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -175,11 +176,11 @@ export interface ViewClient<V extends View.Any> {
     options?: CallOptions & {
       /**
        * Wait until the view has applied these writes (commands' receipts).
-       * Left out, the read waits for the commands this client sent; `[]`
-       * waits for nothing.
+       * Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -210,11 +211,11 @@ export interface ViewClient<V extends View.Any> {
     options?: CallOptions & {
       /**
        * Wait until the view has applied these writes (commands' receipts).
-       * Left out, the read waits for the commands this client sent; `[]`
-       * waits for nothing.
+       * Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -234,11 +235,11 @@ export interface StreamClient<S extends DomainStream.Any> {
     options?: CallOptions & {
       /**
        * Wait until the stream's writers have handled these writes (commands'
-       * receipts). Left out, the read waits for the commands this client
-       * sent; `[]` waits for nothing.
+       * receipts). Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -278,11 +279,11 @@ export interface StreamClient<S extends DomainStream.Any> {
     options?: CallOptions & {
       /**
        * Wait until the stream's writers have handled these writes (commands'
-       * receipts). Left out, the read waits for the commands this client
-       * sent; `[]` waits for nothing.
+       * receipts). Left out, or `[]`, the read answers at once.
        * The read waits up to 10 seconds, then fails with
-       * `ConsistencyTimeout`. A caller `validate` refuses waits at most a
-       * second, then gets the refusal. Bound it with `Effect.timeout`:
+       * `ConsistencyTimeout`. A caller `validate` refuses waits only for
+       * writes the Api signed (`Domain.ReceiptKey`), which it made, and is
+       * refused at once without one. Bound it with `Effect.timeout`:
        * interrupting the read also stops the server's wait.
        */
       readonly atLeast?: Query.AtLeastInput;
@@ -305,7 +306,11 @@ export interface Recorded<E, Id> {
 
 /** How a command is sent: its idempotency key and the call's headers. */
 export interface CommandOptions extends CallOptions {
-  /** A resend with the same id returns the first receipt instead of deciding again. */
+  /**
+   * A resend with the same id returns the first receipt instead of deciding
+   * again. A resend with the same id and another input fails with
+   * `CommandIdReused`.
+   */
   readonly commandId?: string;
   /**
    * When the command answers. `"eventual"` answers as soon as the events are
@@ -364,8 +369,7 @@ export interface QueryOptions extends CallOptions {
   /**
    * Wait until the query's projections have handled this write (a
    * command's receipt), or each of these writes, one receipt per command.
-   * Left out, the query waits for the commands this client sent; `[]` waits
-   * for nothing.
+   * Left out, or `[]`, the query answers at once.
    */
   readonly atLeast?: Query.AtLeastInput;
   /** The cursor of the previous page, for a paged query. */
@@ -432,12 +436,16 @@ export interface ApiServer {
 /**
  * The class type returned by {@link make}. The class is itself an Effect:
  * `yield* MyApi` serves it, requiring the hosted Domain and the Layers of every
- * middleware what it serves declares.
+ * middleware what it serves declares. The host scope owns the RPC dispatcher.
  */
 export interface ApiClass<
   Name extends string,
   Serves extends ReadonlyArray<Servable>,
-> extends Effect.Effect<ApiServer, never, Model.Internals | MiddlewareServices<Serves>> {
+> extends Effect.Effect<
+  ApiServer,
+  never,
+  Scope.Scope | Model.Internals | MiddlewareServices<Serves>
+> {
   new (_: never): {};
   readonly kind: "Api";
   readonly annotations: Annotations;
@@ -685,17 +693,29 @@ const withCaughtUp = <A>(
     : rest;
 };
 
-/** How long a read waits for its `atLeast` in all, as a command's own wait does. */
+/**
+ * Where an `events` read starts: `after`, or the key's start when it is
+ * missing, negative or not finite. Every cursor the domain hands out is a
+ * non-negative `seq`, so anything else starts from the beginning, and is
+ * judged like any other read (#4039). Not finite matters on a WebSocket too:
+ * each frame carries the cursor as JSON, where `Infinity` is `null`.
+ */
+const startOf = (after: number | undefined): number =>
+  after !== undefined && Number.isFinite(after) && after > 0 ? after : 0;
+
+/** How long a read waits for its `atLeast`, as a command's own wait does. */
 const WAIT_TIMEOUT = Duration.seconds(10);
 
-/**
- * How long a read waits for its `atLeast` while `validate` refuses the
- * caller, and how long such a caller waits for its refusal.
- */
-const REFUSED_WAIT = Duration.seconds(1);
+/** A read's wait for some of its `atLeast`, failing with `ConsistencyTimeout` after `timeout`. */
+type WaitFn = (timeout: Duration.Duration) => Effect.Effect<void, unknown>;
 
-/** A read's wait for its `atLeast`, failing with `ConsistencyTimeout` after `timeout`. */
-type Wait = (timeout: Duration.Duration) => Effect.Effect<void, unknown>;
+/** What a read's `atLeast` asks it to wait for. */
+interface Wait {
+  /** Every write it names. */
+  readonly all: WaitFn;
+  /** The writes it names whose receipts this Api signed, or `undefined` when there are none. */
+  readonly signed: Effect.Effect<WaitFn | undefined>;
+}
 
 /**
  * Read a key for a caller, judged before anything the caller asked for
@@ -703,11 +723,11 @@ type Wait = (timeout: Duration.Duration) => Effect.Effect<void, unknown>;
  * waits for `atLeast`, the state after the wait (only if it moved).
  *
  * A caller `validate` refuses now may be let in by the write it waits for
- * (it just got access). Its read waits up to `REFUSED_WAIT` and is judged
- * again on the state after it. A caller still refused gets the refusal only
- * once `REFUSED_WAIT` has passed since the read began, so how long the read
- * takes tells it nothing about the key (#2906). The wait covers only the
- * key being read: a `validate` that reads another view judges it as it is.
+ * (it just got access). It waits only for writes whose receipts this Api
+ * signed, which it made, and is judged again on the state after them. With
+ * no such write, it is refused at once. A receipt the Api can't vouch for
+ * names a write anyone may have made, and how long its wait took would tell
+ * the caller when that write reached a key it may not read (#2906).
  */
 const judgedRead = Effect.fn(function* <A>(
   read: Effect.Effect<A, unknown>,
@@ -715,42 +735,24 @@ const judgedRead = Effect.fn(function* <A>(
   versionOf: (value: A) => number,
   wait: Wait | undefined,
 ) {
-  const started = yield* Clock.currentTimeNanos;
   const current = yield* read;
   if (wait === undefined) {
     yield* judge(current);
     return current;
   }
-  const allowed = Exit.isSuccess(yield* Effect.exit(judge(current)));
-  // An allowed caller waits the whole `WAIT_TIMEOUT`; a refused one, only `REFUSED_WAIT`.
-  const waitedInTime = allowed
-    ? yield* Effect.as(wait(WAIT_TIMEOUT), true)
-    : yield* wait(WAIT_TIMEOUT).pipe(
-        Effect.timeoutOption(REFUSED_WAIT),
-        Effect.map(Option.isSome),
-        Effect.orElseSucceed(() => false),
-      );
-  const waited = yield* read;
-  if (allowed) {
+  const verdict = yield* Effect.exit(judge(current));
+  if (Exit.isSuccess(verdict)) {
+    yield* wait.all(WAIT_TIMEOUT);
+    const waited = yield* read;
     if (versionOf(waited) !== versionOf(current)) yield* judge(waited);
     return waited;
   }
-  const verdict = yield* Effect.exit(judge(waited));
-  const elapsed = (yield* Clock.currentTimeNanos) - started;
-  if (Exit.isFailure(verdict)) {
-    // Rounded up to whole milliseconds: a timer drops the fraction, and the
-    // refusal would come up to 1ms before `REFUSED_WAIT` has passed.
-    const left = Math.ceil(Number(Duration.toNanosUnsafe(REFUSED_WAIT) - elapsed) / 1e6);
-    if (left > 0) yield* Effect.sleep(Duration.millis(left));
-    return yield* Effect.failCause(verdict.cause);
-  }
-  if (waitedInTime) return waited;
-  // Let in before its write arrived: wait for the rest of it, within the same `WAIT_TIMEOUT`.
-  const rest = Duration.toNanosUnsafe(WAIT_TIMEOUT) - elapsed;
-  yield* wait(Duration.nanos(rest > 0n ? rest : 0n));
-  const caughtUp = yield* read;
-  if (versionOf(caughtUp) !== versionOf(waited)) yield* judge(caughtUp);
-  return caughtUp;
+  const signed = yield* wait.signed;
+  if (signed === undefined) return yield* Effect.failCause(verdict.cause);
+  yield* signed(WAIT_TIMEOUT);
+  const waited = yield* read;
+  yield* judge(waited);
+  return waited;
 });
 
 /**
@@ -763,17 +765,55 @@ const judgedRead = Effect.fn(function* <A>(
 const waitFor = (
   caughtUp: Query.CaughtUp | undefined,
   atLeast: Query.AtLeastInput | undefined,
+  receiptKey: ReceiptKey["Service"] | undefined,
   key?: string,
 ): Wait | undefined => {
   const receipts = Query.receiptsOf(atLeast);
-  return caughtUp === undefined || receipts.length === 0
-    ? undefined
-    : (timeout) =>
-        Effect.forEach(receipts, (receipt) => caughtUp(receipt, { key, timeout }), {
-          concurrency: "unbounded",
-          discard: true,
-        });
+  if (caughtUp === undefined || receipts.length === 0) return undefined;
+  const on =
+    (writes: ReadonlyArray<Query.AtLeast>): WaitFn =>
+    (timeout) =>
+      Effect.forEach(writes, (write) => caughtUp(write, { key, timeout }), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+  return {
+    all: on(receipts),
+    signed: Effect.suspend(() => {
+      if (receiptKey === undefined) return Effect.succeed(undefined);
+      return Effect.filter(receipts, (receipt) =>
+        receipt.sig === undefined
+          ? Effect.succeed(false)
+          : // A signature the key can't check is not one it made.
+            receiptKey.verify(receipt, receipt.sig).pipe(Effect.orElseSucceed(() => false)),
+      ).pipe(
+        Effect.map((writes) => (writes.length === 0 ? undefined : on(writes))),
+        // The Api runs inside its runtime, which provides RuntimeContext.
+        (effect) => effect as unknown as Effect.Effect<WaitFn | undefined>,
+      );
+    }),
+  };
 };
+
+/** Sign each commit of a command's receipt, or leave them unsigned without a key or when signing fails. */
+const signCommits = (
+  receiptKey: ReceiptKey["Service"] | undefined,
+  commits: ReadonlyArray<Command.Commit>,
+): Effect.Effect<ReadonlyArray<Command.Commit>> =>
+  receiptKey === undefined
+    ? Effect.succeed(commits)
+    : // The Api runs inside its runtime, which provides RuntimeContext.
+      (Effect.forEach(commits, (commit) =>
+        receiptKey.sign(commit).pipe(
+          Effect.map((sig): Command.Commit => ({
+            stream: commit.stream,
+            version: commit.version,
+            sig,
+          })),
+          // An unsigned receipt still serves a caller that may read the key.
+          Effect.orElseSucceed(() => commit),
+        ),
+      ) as unknown as Effect.Effect<ReadonlyArray<Command.Commit>>);
 
 type Handler = (input: never) => unknown;
 
@@ -798,7 +838,8 @@ const handlersOf = (
   Effect.gen(function* () {
     const problem = notInModel(apiModel, unresolved);
     if (problem) return yield* Effect.die(problem);
-    const internals = yield* Model.Internals;
+    const internals = yield* Model.internalsOf(apiModel);
+    const receiptKey = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptKey));
     const handlers: Record<string, Handler> = {};
     for (const entry of entries) {
       if (entry.kind === "Command") {
@@ -820,12 +861,16 @@ const handlersOf = (
               Effect.tap((receipt) =>
                 consistency === "strong" ? internals.applied(receipt) : Effect.void,
               ),
-              Effect.map((receipt) => ({
-                reply: receipt.reply,
-                stream: receipt.stream,
-                version: receipt.version,
-                commits: receipt.commits,
-              })),
+              Effect.flatMap((receipt) =>
+                Effect.map(signCommits(receiptKey, receipt.commits), (commits) => ({
+                  reply: receipt.reply,
+                  stream: receipt.stream,
+                  version: receipt.version,
+                  // `stream` and `version` are the first commit's.
+                  ...(commits[0]?.sig === undefined ? {} : { sig: commits[0].sig }),
+                  commits,
+                })),
+              ),
             ),
           );
         continue;
@@ -871,7 +916,7 @@ const handlersOf = (
             host.peek(refOf(id)).pipe(Effect.map(Option.getOrNull)),
             check("get", refOf(id)),
             (entry) => entry?.envelope.seq ?? 0,
-            waitFor(caughtUp, atLeast),
+            waitFor(caughtUp, atLeast, receiptKey),
           ),
         );
         handlers[`${name}.watch`] = stream(rpcs.watch, ({ key: id }) =>
@@ -886,7 +931,7 @@ const handlersOf = (
           ),
         );
         handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
-          const start = after ?? 0;
+          const start = startOf(after);
           return Stream.unwrap(
             latest(id).pipe(
               Effect.map((last) =>
@@ -914,7 +959,7 @@ const handlersOf = (
               latest(id),
               check("list", refOf(id)),
               (entry) => entry?.envelope.seq ?? 0,
-              waitFor(caughtUp, atLeast),
+              waitFor(caughtUp, atLeast, receiptKey),
             ).pipe(
               Effect.andThen(
                 host.list(refOf(id), {
@@ -945,7 +990,7 @@ const handlersOf = (
             host.snapshot(refOf(id)),
             (snapshot) => check(mode, refOf(id))(snapshot.state),
             (snapshot) => snapshot.cursor,
-            waitFor(caughtUp, atLeast, id),
+            waitFor(caughtUp, atLeast, receiptKey, id),
           );
         handlers[`${name}.get`] = effect(rpcs.get, ({ key: id, atLeast, where }) =>
           (Query.receiptsOf(atLeast).length === 0
@@ -979,7 +1024,7 @@ const handlersOf = (
           ),
         );
         handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
-          const start = after ?? 0;
+          const start = startOf(after);
           return Stream.unwrap(
             viewStore.read(id).pipe(
               Effect.map((snapshot) =>
@@ -1132,7 +1177,7 @@ const liveReads = (
       mode: read.mode,
       where: where as Subscription["where"],
       context: {},
-      cursor: live.cursor ?? (read.mode === "watch" ? -1 : (after ?? 0)),
+      cursor: read.mode === "watch" ? (live.cursor ?? -1) : startOf(live.cursor ?? after),
     };
     // Where the middleware set its verdict's expiry (`Domain.setExpiry`), read once they all ran.
     const expiry: RequestContext.Expiry = { at: undefined };
@@ -1366,9 +1411,10 @@ const build = (
       RpcSerialization.layerNdjson,
       Layer.succeedContext(middleware),
     );
-    // One server per request: Workers forbid sharing I/O objects across requests.
-    const rpc = RpcServer.toHttpEffect(group).pipe(Effect.flatten, Effect.provide(layer));
-    const live = liveReads(entries, yield* Model.Internals, middleware);
+    // Start the dispatcher in the host scope. The returned handler allocates
+    // the parser, response queue and disconnect finalizer in each request.
+    const rpc = yield* RpcServer.toHttpEffect(group).pipe(Effect.provide(layer));
+    const live = liveReads(entries, yield* Model.internalsOf(model), middleware);
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
       return request.headers.upgrade?.toLowerCase() === "websocket" ? yield* live : yield* rpc;
@@ -1474,18 +1520,28 @@ const build = (
  * ```
  *
  * ### Reading your own writes
- * A client remembers the commands it sent. Its `get`, `list`, `snapshot`,
- * `peek` and queries carry their receipts and wait until the view, stream or
- * projection has applied them. `atLeast` names other writes to wait for, and
- * `[]` waits for none.
+ * A command with `consistency: "strong"` answers once every view its events
+ * reach has applied them, so any read after the answer includes it.
+ * Provide `Domain.DefaultConsistency` as `"strong"` to send every command
+ * that way.
  *
  * **Example:** A read right after a command
  * ```typescript
  * const bank = yield* CustomerApi.client;
- * yield* bank.DepositMoney({ accountId, amount: 1_000 });
+ * yield* bank.DepositMoney({ accountId, amount: 1_000 }, { consistency: "strong" });
  * const summary = yield* bank.AccountSummary.get(accountId); // includes the deposit
- * const now = yield* bank.AccountSummary.get(accountId, { atLeast: [] });
  * ```
+ *
+ * **Example:** A client whose commands all wait for their views
+ * ```typescript
+ * const bank = yield* CustomerApi.clientHttp("https://bank.example.com/api").pipe(
+ *   Effect.provideService(Domain.DefaultConsistency, "strong"),
+ * );
+ * ```
+ *
+ * A command that answered at its commit returns a receipt. Pass it to
+ * `get`, `list`, `snapshot`, `peek` or a query as `atLeast`, and the read
+ * waits until the view, stream or projection has applied it.
  *
  * A read waits up to 10 seconds for its writes, then fails with
  * `ConsistencyTimeout`. A read `validate` refuses is judged again on the
@@ -1624,7 +1680,7 @@ const decodeLiveFrame = Schema.decodeUnknownEffect(Schema.fromJsonString(LiveFra
 /** The RPCs served as live reads. */
 const isLiveRead = (tag: string) => tag.endsWith(".watch") || tag.endsWith(".events");
 
-/** Attempts in a row a live read may fail to (re)connect before it fails. */
+/** Consecutive reconnect attempts allowed after a live read receives a frame. */
 const RECONNECTS = 8;
 
 /**
@@ -1633,8 +1689,9 @@ const RECONNECTS = 8;
  * `events`) opens its own WebSocket, which the Api hands to the instance that
  * owns the key (a Durable Object on Cloudflare, an actor on Rivet, an entity
  * on Effect Cluster). Each commit is pushed down the socket, so nothing
- * polls; on Cloudflare the object hibernates in between. A dropped socket
- * reconnects and resumes after the last value it delivered.
+ * polls; on Cloudflare the object hibernates in between. A connection failure
+ * before the first frame fails the read immediately. After the first frame,
+ * a dropped socket reconnects with backoff and resumes from the last cursor.
  *
  * A browser cannot set headers on a WebSocket, and a URL ends up in logs,
  * so headers client middleware attaches apply to calls only. A live read
@@ -1677,6 +1734,7 @@ export const protocolWebSocket = (
         Effect.gen(function* () {
           let cursor: number | undefined;
           let ended = false;
+          let receivedFrame = false;
           let failures = 0;
           const connect = Effect.gen(function* () {
             const live: LiveRequest = {
@@ -1695,6 +1753,7 @@ export const protocolWebSocket = (
             while (!ended) {
               for (const text of yield* pull) {
                 const { cursor: next, ...message } = yield* decodeLiveFrame(text);
+                receivedFrame = true;
                 failures = 0;
                 if (next !== undefined) cursor = next;
                 if (message._tag === "Exit") ended = true;
@@ -1724,7 +1783,7 @@ export const protocolWebSocket = (
               continue;
             }
             // A close without an `Exit` (a deploy, an evicted object) reconnects and resumes.
-            if (++failures > RECONNECTS) {
+            if (!receivedFrame || ++failures > RECONNECTS) {
               return yield* RpcClientError.RpcClientError.make({
                 reason: RpcClientError.RpcClientDefect.make({
                   message: `Live read ${request.tag} lost its connection`,

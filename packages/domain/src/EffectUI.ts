@@ -1,4 +1,3 @@
-import { Command, Query, Subscription } from "@effect/ui";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -11,10 +10,12 @@ import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { Command, Query, Subscription } from "effect/ui";
 import type * as Aggregate from "./Aggregate.ts";
 import type * as Api from "./Api.ts";
-import type * as DomainCommand from "./Command.ts";
+import * as DomainCommand from "./Command.ts";
 import { sendPayload } from "./internal.ts";
 import type * as Middleware from "./Middleware.ts";
 import type * as Projection from "./Projection.ts";
@@ -53,7 +54,7 @@ type Rejection<C extends DomainCommand.Any> = C["rejects"][number]["Type"];
 type Denial<C extends DomainCommand.Any> = C["middleware"][number]["error"]["Type"];
 
 /** One stream a command committed to. */
-export type Receipt = Readonly<{ stream: string; version: number }>;
+export type Receipt = Readonly<{ stream: string; version: number; sig?: string }>;
 
 /** A committed command: its id, its reply, the first stream it wrote, and every stream. */
 export type Success<C extends DomainCommand.Any> = Readonly<{
@@ -64,13 +65,16 @@ export type Success<C extends DomainCommand.Any> = Readonly<{
 }>;
 
 /**
- * A refusal is final. `Unknown` can be sent again with its `commandId`. `TimedOut`, only for a
+ * A refusal is final. `Reused` is final too: the `commandId` was sent before with another input,
+ * and nothing was applied, so send the command again under a new id. `Unknown` can be sent again
+ * with its `commandId`. `TimedOut`, only for a
  * command made with `consistency: "strong"`, means the command committed at `receipt` and a view
  * did not apply it in time.
  */
 export type Failure<C extends DomainCommand.Any, Strong extends boolean = false> =
   | Readonly<{ _tag: "Rejected"; commandId: string; rejection: Rejection<C> }>
   | Readonly<{ _tag: "Denied"; commandId: string; error: Denial<C> }>
+  | Readonly<{ _tag: "Reused"; commandId: string }>
   | Readonly<{ _tag: "Unknown"; commandId: string }>
   | (Strong extends true
       ? Readonly<{ _tag: "TimedOut"; commandId: string; receipt: Receipt }>
@@ -344,6 +348,12 @@ export interface QueryConfig<Q extends DomainQuery.Any> {
   readonly key?: ((entry: Api.EntryOf<Q>) => string) | undefined;
   /** Entries per page, capped by the query Layer's `take.max`. */
   readonly take?: number | undefined;
+  /**
+   * Restore successful results, including loaded pages, across reloads when the app provides
+   * `QueryPersistence.layerKvs`.
+   * @default false
+   */
+  readonly persist?: boolean | undefined;
 }
 
 /** Options for one View's stream query. */
@@ -353,6 +363,12 @@ export interface ViewConfig {
    * subscription per key stays open that long after its last component leaves.
    */
   readonly idleTimeToLive?: Duration.Input | undefined;
+  /**
+   * Restore the last snapshot before the live stream catches up when the app provides
+   * `QueryPersistence.layerKvs`.
+   * @default false
+   */
+  readonly persist?: boolean | undefined;
 }
 
 /** Options for `make`. */
@@ -363,7 +379,7 @@ export interface MakeOptions<A extends Api.Any = Api.Any> {
   readonly commands?:
     | { readonly [C in Api.CommandsOf<A> as C["tag"]]?: CommandConfig<A, C> }
     | undefined;
-  /** Per-query paging options, by query name. */
+  /** Per-query paging and persistence options, by query name. */
   readonly queries?:
     | { readonly [Q in Api.QueriesOf<A> as Q["queryName"]]?: QueryConfig<Q> }
     | undefined;
@@ -396,7 +412,11 @@ export type ClientOf<A extends Api.Any, O = {}> = {
     readonly layer: Layer.Layer<Services<A>, never, LayerRequirements<A>>;
   };
 
-const Receipt = Schema.Struct({ stream: Schema.String, version: Schema.Number });
+const Receipt = Schema.Struct({
+  stream: Schema.String,
+  version: Schema.Number,
+  sig: Schema.optional(Schema.String),
+});
 
 /** At most this many streams are held for read-your-writes. */
 const heldLimit = 32;
@@ -427,7 +447,13 @@ type QueryCall = (
   options: DomainQuery.RunOptions & { readonly headers?: Headers.Input | undefined },
 ) => Effect.Effect<unknown, unknown>;
 
-/** Look the headers up on each call: under `layer`, else where the Command runs. */
+// Keep middleware and CommandHeaders as defaults. The build scope can close before
+// a call runs, and the calling fiber owns its scope and any per-request overrides.
+const captureDefaults = Effect.gen(function* () {
+  const defaults = Context.omit(Scope.Scope)(yield* Effect.context<never>());
+  return (current: Context.Context<never>) => Context.merge(defaults, current);
+});
+
 const headersFor = (name: string) =>
   Effect.serviceOption(CommandHeaders).pipe(
     Effect.flatMap((headers) =>
@@ -510,6 +536,7 @@ const commandService = (
     error: Schema.Union([
       Schema.TaggedStruct("Rejected", { commandId: Schema.String, rejection }),
       Schema.TaggedStruct("Denied", { commandId: Schema.String, error: denial }),
+      Schema.TaggedStruct("Reused", { commandId: Schema.String }),
       Schema.TaggedStruct("Unknown", { commandId: Schema.String }),
       ...(strong
         ? [Schema.TaggedStruct("TimedOut", { commandId: Schema.String, receipt: Receipt })]
@@ -526,9 +553,7 @@ const commandService = (
     Effect.gen(function* () {
       const client = (yield* Effect.service(api.Client)) as AnyClient;
       const held = yield* Held;
-      // The context, not the headers, is captured once per Layer build: the services the command
-      // client needs (its middleware), and `CommandHeaders` when it is provided under `layer`.
-      const context = yield* Effect.context<never>();
+      const withDefaults = yield* captureDefaults;
       return (args: CommandArgs<DomainCommand.Any>) =>
         Effect.gen(function* () {
           const commandId = args.commandId ?? (yield* yield* NewCommandId);
@@ -546,12 +571,22 @@ const commandService = (
                 ...(config.consistency === undefined ? {} : { consistency: config.consistency }),
               },
               { headers },
-            )) as { reply: unknown; stream: string; version: number; commits: Array<Receipt> };
+            )) as {
+              reply: unknown;
+              stream: string;
+              version: number;
+              sig?: string;
+              commits: Array<Receipt>;
+            };
             yield* hold(held, receipt.commits);
             return {
               commandId,
               reply,
-              receipt: { stream: receipt.stream, version: receipt.version },
+              receipt: {
+                stream: receipt.stream,
+                version: receipt.version,
+                ...(receipt.sig === undefined ? {} : { sig: receipt.sig }),
+              },
               commits: receipt.commits,
             };
           }).pipe(
@@ -577,7 +612,7 @@ const commandService = (
               },
             ),
           );
-        }).pipe(Effect.provide(context)) as Effect.Effect<any, any>;
+        }).pipe(Effect.updateContext(withDefaults)) as Effect.Effect<any, any>;
     }) as Effect.Effect<any, never, any>,
   );
   return { service, layer };
@@ -653,6 +688,7 @@ const queryService = (
     args: { input: inputOf(query.rpc) },
     error: readError(guards),
     staleTime: options.staleTime ?? 0,
+    ...(config.persist === undefined ? {} : { persist: config.persist }),
   };
   // The cast skips Effect UI's NoServices check: a success Schema that needs services to decode
   // fails only at runtime.
@@ -676,17 +712,17 @@ const queryService = (
   const build = Effect.gen(function* () {
     const client = (yield* Effect.service(api.Client)) as Record<string, QueryCall>;
     const held = yield* Held;
-    // The context, not the headers, is captured once per Layer build: `CommandHeaders` when it
-    // is provided under `layer`.
-    const context = yield* Effect.context<never>();
+    const withDefaults = yield* captureDefaults;
     return query.definition.paged
       ? ({ input }: QueryArgs<DomainQuery.Any>, cursor: Option.Option<string>) =>
           fetchQuery(query, client[name]!, held, input, {
             ...(Option.isSome(cursor) ? { after: cursor.value } : {}),
             ...(config.take === undefined ? {} : { take: config.take }),
-          }).pipe(Effect.provide(context))
+          }).pipe(Effect.updateContext(withDefaults))
       : ({ input }: QueryArgs<DomainQuery.Any>) =>
-          fetchQuery(query, client[name]!, held, input, {}).pipe(Effect.provide(context));
+          fetchQuery(query, client[name]!, held, input, {}).pipe(
+            Effect.updateContext(withDefaults),
+          );
   }) as Effect.Effect<any, never, any>;
   return { service, layer: (service as any).toLayer(build) as Layer.Layer<any, never, any> };
 };
@@ -709,6 +745,7 @@ const classifyFailure = (command: DomainCommand.Any, commandId: string, error: u
   if (command.middleware.some((middleware) => Schema.is(middleware.error)(error))) {
     return { _tag: "Denied", commandId, error };
   }
+  if (Schema.is(DomainCommand.CommandIdReused)(error)) return { _tag: "Reused", commandId };
   return { _tag: "Unknown", commandId };
 };
 
@@ -755,12 +792,12 @@ const viewQuery = (api: Api.Any, view: View.Any, name: string, config: ViewConfi
     ),
     error: readError(guards),
     ...(config.idleTimeToLive === undefined ? {} : { idleTimeToLive: config.idleTimeToLive }),
+    ...(config.persist === undefined ? {} : { persist: config.persist }),
   } as any);
   const build = Effect.gen(function* () {
     const client = (yield* Effect.service(api.Client)) as Record<string, Api.ViewClient<View.Any>>;
     const held = yield* Held;
-    // The context, not the headers, is captured once per Layer build, as for queries.
-    const context = yield* Effect.context<never>();
+    const withDefaults = yield* captureDefaults;
     return ({ key }: { readonly key: string }) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -794,7 +831,7 @@ const viewQuery = (api: Api.Any, view: View.Any, name: string, config: ViewConfi
             ? Stream.fail(readFailure(guards, cause))
             : Stream.failCause(cause),
         ),
-        Stream.provideContext(context),
+        Stream.updateContext(withDefaults),
       );
   }) as Effect.Effect<any, never, any>;
   return { service, layer: (service as any).toLayer(build) as Layer.Layer<any, never, any> };
@@ -873,6 +910,16 @@ const readClient = (api: Api.Any, entry: ReadEntry, name: string) => ({
  * other query: a query without `waitsFor` refetches only when a command's `invalidates` names it.
  * A View's stream query is never invalidated by default: its open stream pushes the change. Its
  * optimistic patch reopens it once the run succeeds (see `viewQuery`).
+ *
+ * ### Restoring cached data across reloads
+ * **Example:** Save ledger pages and the latest account snapshot
+ * ```typescript
+ * const Bank = DomainEffectUI.make(CustomerApi, {
+ *   queries: { AccountLedger: { take: 20, persist: true } },
+ *   views: { AccountSummary: { persist: true } },
+ * });
+ * ```
+ * Provide `QueryPersistence.layerKvs` at mount with a separate prefix per signed-in user.
  */
 export function make<A extends Api.Any>(
   api: A & ("layer" extends keyof Api.ClientOf<A> ? never : unknown),

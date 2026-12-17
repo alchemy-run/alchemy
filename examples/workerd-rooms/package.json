@@ -1,0 +1,22 @@
+{
+  "name": "workerd-rooms-example",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "examples/workerd-rooms"
+  },
+  "type": "module",
+  "scripts": {
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy"
+  },
+  "dependencies": {
+    "@alchemy.run/docker": "workspace:*",
+    "@alchemy.run/workerd": "workspace:*",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  }
+}

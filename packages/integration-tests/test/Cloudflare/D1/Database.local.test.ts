@@ -635,7 +635,7 @@ test.provider(
       // Out-of-band: the rows are visible through the cloud API — the
       // remote-proxied binding really hit the live database.
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const queryDb = yield* d1.queryDatabase;
+      const queryDb = yield* d1.queryD1;
       const result = yield* queryDb({
         accountId,
         databaseId: deployed.db.databaseId,
@@ -649,7 +649,7 @@ test.provider(
       yield* stack.destroy();
 
       // Destroy deleted the real database (stamped live mode).
-      const gone = yield* d1.getDatabase({ accountId, databaseId: deployed.db.databaseId }).pipe(
+      const gone = yield* d1.getD1({ accountId, databaseId: deployed.db.databaseId }).pipe(
         Effect.as(false),
         Effect.catchTag("DatabaseNotFound", () => Effect.succeed(true)),
       );
@@ -657,6 +657,60 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:d1", "provider:cloudflare:worker", "live"],
+    timeout: 120_000,
+  },
+);
+
+/**
+ * #4035: databases in one stack migrate concurrently, each through its own
+ * gateway. The first gateway to boot owns the shared local storage and the
+ * others reach the simulator through it, so the owner finishing its own
+ * migrations must not fail the ones still running.
+ */
+test.provider(
+  "D1 migrations apply concurrently across databases",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const migrationsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "alchemy-d1-local-concurrent-",
+      });
+      // Enough migrations that each database is still migrating when the
+      // next gateway has booted (gateways boot one at a time).
+      const names = Array.from(
+        { length: 100 },
+        (_, i) => `${String(i + 1).padStart(4, "0")}_t${i}.sql`,
+      );
+      yield* Effect.forEach(names, (name, i) =>
+        fs.writeFileString(
+          path.join(migrationsDir, name),
+          [
+            `CREATE TABLE t${i} (id INTEGER PRIMARY KEY, body TEXT NOT NULL);`,
+            ...Array.from(
+              { length: 20 },
+              (_, j) => `INSERT INTO t${i} (body) VALUES ('row-${j}-${"x".repeat(200)}');`,
+            ),
+          ].join("\n"),
+        ),
+      );
+
+      yield* stack.destroy();
+
+      const databases = yield* stack.deploy(
+        Effect.forEach(["A", "B", "C"], (id) =>
+          Cloudflare.D1.Database(`ConcurrentMigratedDB${id}`, { migrations: migrationsDir }),
+        ),
+      );
+
+      for (const database of databases) {
+        expect(Object.keys(database.migrationsHashes).sort()).toEqual(names);
+      }
+
+      yield* stack.destroy();
+    }).pipe(Effect.scoped, logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:d1", "local"],
     timeout: 120_000,
   },
 );

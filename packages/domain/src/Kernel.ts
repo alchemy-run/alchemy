@@ -202,12 +202,12 @@ const parentOf = (delivery: Delivery) =>
 export interface Kernel {
   readonly aggregateKit: (
     aggregate: Aggregate.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) => Omit<AggregateKit, "push">;
   readonly decisionKit: (decision: Decision.Any) => DecisionKit;
   readonly viewKit: (
     view: View.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) => Omit<ViewKit, "push">;
   readonly policyKit: (
     policy: Policy.Any,
@@ -1289,7 +1289,7 @@ const build = (
 
   const aggregateKit = (
     aggregate: Aggregate.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ): Omit<AggregateKit, "push"> => {
     const def = aggregate.definition;
     const codecs = codecsOf(aggregate);
@@ -1755,13 +1755,17 @@ const build = (
       new DefinitionError({
         reason: new UndeclaredDecision({ aggregate: name, command: command.tag, returned, list }),
       });
-    const named = Object.entries(def.reads);
+    const named = Object.entries(decision.reads);
     /**
      * The instances a decoded command involves: each once, in stream order,
      * and the stream (or streams) each name in `reads` stands for.
      */
-    const readsOf = (decoded: unknown) => {
-      const ids = def.keyOf(decoded);
+    const readsOf = Effect.fnUntraced(function* (
+      decoded: unknown,
+      sent: Readonly<Record<string, Json>>,
+    ) {
+      // A `keyOf` that reads the command's context gets what it was sent with.
+      const ids = yield* Decision.keysOf(def, decoded, yield* RequestContext.restore(sent));
       const byStream = new Map<
         string,
         { keys: Array<string>; aggregate: Aggregate.Any; id: string }
@@ -1784,7 +1788,7 @@ const build = (
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([stream, read]) => ({ ...read, stream })),
       };
-    };
+    });
     /** One value per name in `reads`: of its instance, or of each of its instances. */
     const byName = (
       streams: Record<string, string | ReadonlyArray<string>>,
@@ -1798,14 +1802,16 @@ const build = (
       );
     return {
       name,
-      reads: (json) =>
-        Effect.sync((): ReadonlyArray<DecisionRead> =>
-          readsOf(codecs.command.decode(json)).reads.map(({ keys, aggregate, id, stream }) => ({
-            keys,
-            aggregate: aggregate.aggregateName,
-            id,
-            stream,
-          })),
+      reads: (json, context) =>
+        Effect.map(
+          Effect.suspend(() => readsOf(codecs.command.decode(json), context)),
+          ({ reads }): ReadonlyArray<DecisionRead> =>
+            reads.map(({ keys, aggregate, id, stream }) => ({
+              keys,
+              aggregate: aggregate.aggregateName,
+              id,
+              stream,
+            })),
         ),
       decide: (input) => {
         const correlationId = input.correlationId ?? input.commandId;
@@ -1817,7 +1823,7 @@ const build = (
         };
         const decide = Effect.gen(function* () {
           const decoded = codecs.command.decode(input.command) as { readonly _tag: string };
-          const { streams, reads } = readsOf(decoded);
+          const { streams, reads } = yield* readsOf(decoded, input.context);
           const now = DateTime.makeUnsafe(input.now);
           const states = new Map(input.states.map((state) => [state.stream, state]));
           // What `decide` sees of each instance, under every name that stands for it.
@@ -2016,7 +2022,7 @@ const build = (
 
   const viewKit = (
     view: View.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ): Omit<ViewKit, "push"> => {
     const def = view.definition;
     const stateful = def.state !== undefined;

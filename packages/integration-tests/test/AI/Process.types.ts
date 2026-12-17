@@ -1,4 +1,6 @@
 import * as AI from "@alchemy.run/ai";
+import * as Domain from "@alchemy.run/domain";
+import * as GitHub from "@alchemy.run/github";
 import type * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -73,4 +75,47 @@ void AI.Process<Engineer>()("Engineer", {})`Do it.`;
 // The default model is one of yours, whose Layer it requires.
 type _TheDefaultModelRequiresItsModel = Assert<
   Equals<ReturnType<typeof AI.DefaultModel<Fast>>, Layer.Layer<AI.DefaultModel, never, Fast>>
+>;
+
+// Mentioning a binding requires its Layer and a sandbox for the session's commands to run in.
+declare const Code: GitHub.Repository;
+class Shipper extends (AI.Process<Shipper>()("Shipper", {
+  description: "Push a branch.",
+})`Push your branch with ${GitHub.PushRepository(Code)}.`) {}
+type _AMentionedBindingIsRequired = Assert<
+  Equals<
+    Effect.Services<typeof Shipper>,
+    AI.Harness | AI.DefaultModel | GitHub.PushRepository | AI.Sandboxes
+  >
+>;
+
+class Noted extends Domain.Event("Noted", { text: Schema.String }) {}
+class Note extends Domain.Command("Note", {
+  input: { id: Schema.String, text: Schema.String },
+  events: [Noted],
+  rejects: [],
+}) {}
+class Pad extends Domain.Aggregate("Pad", {
+  id: Schema.String,
+  state: Schema.Struct({ notes: Schema.Number }),
+  initial: { notes: 0 },
+  commands: [Note],
+  keyOf: (command) => command.id,
+  decide: { Note: (_, command) => [new Noted({ text: command.text })] },
+  evolve: { Noted: (pad) => ({ notes: pad.notes + 1 }) },
+}) {}
+class Pads extends Domain.Model("Pads", { aggregates: [Pad] }) {}
+class Scribe extends AI.Process<Scribe>()("Scribe", {}) {}
+const direct = Scribe.toLayer({ description: "Take notes." })`Write with ${Pads.Note}.`;
+const inGroup = Scribe.toLayer({
+  description: "Take notes.",
+})`Write with ${AI.ToolGroup(Pads.Note)}.`;
+const inCodeMode = Scribe.toLayer({
+  description: "Take notes.",
+})`Write from a program over ${AI.CodeMode(Pads.Note)}.`;
+type _AGroupedMentionIsRequired = Assert<
+  Equals<Layer.Services<typeof inGroup>, Layer.Services<typeof direct>>
+>;
+type _AMentionInCodeModeIsRequired = Assert<
+  Equals<Layer.Services<typeof inCodeMode>, Layer.Services<typeof direct> | AI.CodeModeConvention>
 >;

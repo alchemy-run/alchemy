@@ -48,6 +48,10 @@ const routeDrift = Effect.fn(function* ({
   yes = false,
 }: SyncArgs) {
   const cli = yield* Cli;
+  const terminal = yield* Interaction.Interaction;
+  // Without --repair, --yes or a terminal to ask, the check only reads state:
+  // it needs only read access to the store and never blocks a deploy.
+  const readOnly = !repair && !yes && !terminal.terminal.input;
   const snapshot = yield* Alchemist.importStack(main).pipe(
     Effect.flatMap((stack) =>
       Alchemist.Drift.scan({
@@ -55,6 +59,7 @@ const routeDrift = Effect.fn(function* ({
         stage,
         profile,
         envFile: Option.getOrUndefined(envFile),
+        stateAccess: readOnly ? "read-only" : "read-write",
       }),
     ),
     renderPlanning({
@@ -74,8 +79,7 @@ const routeDrift = Effect.fn(function* ({
 
   // `--yes` answers the repair prompt, so it repairs like `--repair`.
   if (!repair && !yes) {
-    const terminal = yield* Interaction.Interaction;
-    if (!terminal.terminal.input) {
+    if (readOnly) {
       yield* cli.displayPlan(snapshot.native);
       return yield* setExitCode(EXIT_DRIFT_DETECTED);
     }

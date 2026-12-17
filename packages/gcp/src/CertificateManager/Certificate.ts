@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -33,7 +34,7 @@ export type CertificateSelfManaged = {
   /** PEM-encoded certificate chain. Leaf first, then intermediates. Input-only. */
   pemCertificate?: string;
   /** PEM-encoded private key of the leaf certificate. Input-only. */
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
 };
 
 export type CertificateManaged = {
@@ -113,7 +114,7 @@ export type CertificateProps = {
    * PEM private key for a self-managed certificate. Input-only. Changing
    * it replaces the certificate.
    */
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
   /**
    * Nested self-managed payload. Top-level `pemCertificate` /
    * `pemPrivateKey` take precedence when both are set.
@@ -152,30 +153,20 @@ export type Certificate = Resource<
     description: string | undefined;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
-    /** PEM certificate chain returned by the API. */
+    /** PEM certificate chain returned by the API (self-managed certificates only; omitted for Google-managed certificates, which rotate automatically). */
     pemCertificate: string | undefined;
-    /** Subject alternative DNS names on the certificate. */
+    /** Subject alternative DNS names on the certificate (self-managed certificates only). */
     sanDnsnames: string[];
-    /** RFC3339 expiry, if known. */
-    expireTime: string | undefined;
     /** Google-managed domains, if this is a managed certificate. */
     managedDomains: string[];
-    /** Provisioning state of a managed certificate. */
-    managedState: string | undefined;
     /** DnsAuthorization names used by a managed certificate. */
     managedDnsAuthorizations: string[];
     /** CertificateIssuanceConfig name, if set. */
     issuanceConfig: string | undefined;
     /** SPIFFE identity of a managed-identity certificate. */
     managedIdentity: string | undefined;
-    /** Provisioning-issue reason, if the managed certificate failed. */
-    provisioningIssue: string | undefined;
-    /** Resource names that currently reference this certificate. */
-    usedBy: string[];
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
   Providers,
@@ -358,7 +349,7 @@ const toId = (id: string, certificateId: string | undefined, existing?: string) 
 
 const selfManagedOf = (props: {
   pemCertificate?: string;
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
   selfManaged?: CertificateSelfManaged;
 }): CertificateSelfManaged => ({
   pemCertificate: props.pemCertificate ?? props.selfManaged?.pemCertificate,
@@ -371,7 +362,7 @@ const typeOf = (
     managed?: CertificateManaged;
     managedIdentity?: CertificateManagedIdentity;
     pemCertificate?: string;
-    pemPrivateKey?: string;
+    pemPrivateKey?: Redacted.Redacted<string>;
     selfManaged?: CertificateSelfManaged;
   },
   fallback: CertificateType = "SELF_MANAGED",
@@ -420,7 +411,9 @@ const pemDiffers = (next: CertificateSelfManaged, previous: CertificateSelfManag
   if (
     next.pemPrivateKey !== undefined &&
     previous.pemPrivateKey !== undefined &&
-    normalizePem(next.pemPrivateKey) !== normalizePem(previous.pemPrivateKey)
+    // PEM text compares after normalizing line endings.
+    next.pemPrivateKey.pipe(Redacted.value, normalizePem) !==
+      previous.pemPrivateKey.pipe(Redacted.value, normalizePem)
   ) {
     return true;
   }
@@ -430,29 +423,28 @@ const pemDiffers = (next: CertificateSelfManaged, previous: CertificateSelfManag
 const toAttrs = (cert: certificatemanager.Certificate, project: string) => {
   const name = cert.name ?? "";
   const parsed = parseName(name);
+  const type = typeFromCert(cert);
   return {
     name,
     certificateId: parsed.certificateId,
     project: parsed.project || project,
     location: parsed.location,
-    type: typeFromCert(cert),
+    type,
     scope: normalizeScope(cert.scope),
     description: cert.description,
     labels: userLabels(cert.labels),
-    pemCertificate: cert.pemCertificate,
-    sanDnsnames: cert.sanDnsnames ?? [],
-    expireTime: cert.expireTime,
+    // For managed / managed-identity certificates, Google populates and
+    // rotates `pemCertificate` and `sanDnsnames` asynchronously, and
+    // `expireTime`, `managedState`, `provisioningIssue`, `usedBy`, and
+    // `updateTime` all change on their own during provisioning, map
+    // attachment, and renewal — storing them would read as drift.
+    pemCertificate: type === "SELF_MANAGED" ? cert.pemCertificate : undefined,
+    sanDnsnames: type === "SELF_MANAGED" ? (cert.sanDnsnames ?? []) : [],
     managedDomains: cert.managed?.domains ?? [],
-    managedState: cert.managed?.state,
     managedDnsAuthorizations: cert.managed?.dnsAuthorizations ?? [],
     issuanceConfig: cert.managed?.issuanceConfig,
     managedIdentity: cert.managedIdentity?.identity,
-    provisioningIssue: cert.managed?.provisioningIssue?.reason,
-    usedBy: (cert.usedBy ?? [])
-      .map((entry) => entry.name)
-      .filter((value): value is string => typeof value === "string"),
     createTime: cert.createTime,
-    updateTime: cert.updateTime,
   };
 };
 

@@ -171,7 +171,15 @@ export const verifyEffectUIRendering = (
       const css = yield* request(new URL(stylesheet![1]!, base + route.path).href);
       expect(css.status).toBe(200);
       expect(css.type).toMatch(/text\/css/);
-      const head = yield* request(base + route.path, { method: "HEAD" });
+      // A fresh URL can still 404 on an edge that hasn't seen the deploy,
+      // after another edge served the GET above.
+      const head = yield* request(base + route.path, { method: "HEAD" }).pipe(
+        Effect.repeat({
+          until: (response) => response.status !== 404,
+          schedule: Schedule.spaced("2 seconds"),
+          times: 10,
+        }),
+      );
       expect({ head: route.path, status: head.status }).toEqual({ head: route.path, status: 200 });
       expect(head.body).toBe("");
     }

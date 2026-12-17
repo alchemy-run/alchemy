@@ -8,6 +8,7 @@ import * as dynamodb from "@distilled.cloud/aws/dynamodb";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Alchemist from "alchemy/Alchemist";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
   current,
@@ -43,7 +44,14 @@ const tags = [
 
 /** A stage's state objects in the S3 store, by object key. */
 const s3Texts = Effect.fn(function* (bucket: string, stage: string) {
-  const listed = yield* s3.listObjectsV2({ Bucket: bucket, Prefix: `${STACK}/${stage}/` });
+  // A bucket another process just created can 404 for a few seconds.
+  const listed = yield* s3.listObjectsV2({ Bucket: bucket, Prefix: `${STACK}/${stage}/` }).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "NoSuchBucket",
+      schedule: Schedule.spaced("2 seconds"),
+      times: 15,
+    }),
+  );
   const texts = new Map<string, string>();
   for (const { Key } of listed.Contents ?? []) {
     if (Key === undefined || Key.endsWith("__lease__.json")) continue;

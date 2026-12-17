@@ -1,8 +1,10 @@
 import * as AI from "@alchemy.run/ai";
-import { makeHarness } from "@alchemy.run/ai/Harness";
+import { grantsOf, makeHarness, type SessionGrants } from "@alchemy.run/ai/Harness";
+import { granting } from "@alchemy.run/ai/Sandbox";
 import { threadStateStoreOf } from "@alchemy.run/ai/ThreadState";
 import {
   callTool,
+  isToolGroup,
   isToolTag,
   type ToolHandler,
   type ToolSpec,
@@ -37,13 +39,23 @@ export const recording = () => {
   const values = new Map<string, string>();
   const opened: Array<{ models: ReadonlyArray<string>; tools: ReadonlyArray<string> }> = [];
   const toolName = (tool: unknown) => (tool as { toolName: string }).toolName;
+  /** What each process's sessions give their sandbox, as the harness was opened with it. */
+  let grants: ReadonlyArray<SessionGrants> = [];
   const layer = makeHarness<never>("recording", (options) =>
     Effect.map(Effect.context<never>(), (provided) => {
+      grants = options.grants;
       opened.push({
         models: options.models.map((model) => model.modelName),
         tools: options.tools.map(toolName),
       });
-      for (const tool of options.tools) {
+      // A group stands for its tools, as on a real harness.
+      const flat = (tools: ReadonlyArray<unknown>): ReadonlyArray<unknown> =>
+        tools.flatMap((tool) =>
+          AI.isCodeMode(tool) || isToolGroup(tool)
+            ? flat(tool.tools as ReadonlyArray<unknown>)
+            : [tool],
+        );
+      for (const tool of flat(options.tools)) {
         const { spec, handler } = tool as { spec?: ToolSpec; handler?: ToolHandler<ToolSpec> };
         if (spec !== undefined && handler !== undefined)
           tools.set(toolName(tool), { spec, handler });
@@ -62,6 +74,7 @@ export const recording = () => {
         values: {
           get: (key) => Effect.sync(() => values.get(key)),
           put: (key, value) => Effect.sync(() => void values.set(key, value)),
+          delete: (key) => Effect.sync(() => void values.delete(key)),
         },
         toolName: (tool) => `rec_${toolName(tool)}`,
         session: (name, options) => {
@@ -138,6 +151,7 @@ export const recording = () => {
                   ...(all.length > items.length && last !== undefined ? { next: last.seq } : {}),
                 };
               }),
+            delete: Effect.sync(() => void sessions.delete(name)),
           };
         },
       };
@@ -173,5 +187,8 @@ export const recording = () => {
       // The recording harness never opens a sandbox: a test that needs one passes it.
       Effect.provideService(AI.Sandbox, sandbox),
     );
-  return { layer, sessions, opened, values, call };
+  /** A session's sandbox as a harness gives it to a tool: `sandbox`, with what the session was granted. */
+  const sandboxOf = (session: string, sandbox: AI.Sandbox["Service"]) =>
+    granting(sandbox, grantsOf(grants, session));
+  return { layer, sessions, opened, values, call, sandboxOf };
 };

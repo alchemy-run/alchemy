@@ -1507,6 +1507,11 @@ import { HostServiceAccount, HostServiceAccountProvider } from "./IAM/HostServic
 import { Member as IamMember, MemberProvider as IamMemberProvider } from "./IAM/Member.ts";
 import { Policy as IamPolicy, PolicyProvider as IamPolicyProvider } from "./IAM/Policy.ts";
 import {
+  ProjectAuditConfig as IamProjectAuditConfig,
+  ProjectAuditConfigProvider as IamProjectAuditConfigProvider,
+} from "./IAM/ProjectAuditConfig.ts";
+import { Role as IamRole, RoleProvider as IamRoleProvider } from "./IAM/Role.ts";
+import {
   ServiceAccount as IamServiceAccount,
   ServiceAccountProvider as IamServiceAccountProvider,
 } from "./IAM/ServiceAccount.ts";
@@ -1514,6 +1519,10 @@ import {
   ServiceAccountKey as IamServiceAccountKey,
   ServiceAccountKeyProvider as IamServiceAccountKeyProvider,
 } from "./IAM/ServiceAccountKey.ts";
+import {
+  ServiceAccountPublicKey as IamServiceAccountPublicKey,
+  ServiceAccountPublicKeyProvider as IamServiceAccountPublicKeyProvider,
+} from "./IAM/ServiceAccountPublicKey.ts";
 import { WorkloadIdentityPool, WorkloadIdentityPoolProvider } from "./IAM/WorkloadIdentityPool.ts";
 import {
   WorkloadIdentityProvider,
@@ -1571,6 +1580,8 @@ import { DecryptHttp } from "./KMS/DecryptHttp.ts";
 import { EncryptHttp } from "./KMS/EncryptHttp.ts";
 import { ImportJob, ImportJobProvider } from "./KMS/ImportJob.ts";
 import { KeyRing, KeyRingProvider } from "./KMS/KeyRing.ts";
+import { MacSignHttp } from "./KMS/MacSignHttp.ts";
+import { MacVerifyHttp } from "./KMS/MacVerifyHttp.ts";
 import {
   SingleTenantHsmInstanceProposal,
   SingleTenantHsmInstanceProposalProvider,
@@ -3570,6 +3581,8 @@ const makeProviders = () =>
           IamPolicy,
           HostServiceAccount,
           IamMember,
+          IamProjectAuditConfig,
+          IamRole,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       Object.assign(
@@ -3580,6 +3593,7 @@ const makeProviders = () =>
           JobTemplate,
           IamServiceAccount,
           IamServiceAccountKey,
+          IamServiceAccountPublicKey,
           WorkloadIdentityPool,
           WorkloadIdentityProvider,
           ProjectService,
@@ -4695,8 +4709,11 @@ const makeProviders = () =>
                 IamPolicyProvider(),
                 HostServiceAccountProvider(),
                 IamMemberProvider(),
+                IamProjectAuditConfigProvider(),
+                IamRoleProvider(),
                 IamServiceAccountProvider(),
                 IamServiceAccountKeyProvider(),
+                IamServiceAccountPublicKeyProvider(),
                 WorkloadIdentityPoolProvider(),
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),
@@ -4776,6 +4793,8 @@ const makeProviders = () =>
           GetPubsubliteTopicHttp,
           DecryptHttp,
           EncryptHttp,
+          MacSignHttp,
+          MacVerifyHttp,
           AccessSecretVersionHttp,
           AddSecretVersionHttp,
           GetParameterHttp,

@@ -11,6 +11,7 @@
 import { controlPlaneUrl, Credentials, DEFAULT_REGION } from "@distilled.cloud/archil/Credentials";
 import * as Objects from "@distilled.cloud/archil/Objects";
 import { ConfigError } from "@distilled.cloud/core/errors";
+import type * as S3Credentials from "@distilled.cloud/s3/Credentials";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
@@ -24,21 +25,30 @@ import type { Disk } from "./Disk.ts";
 import { DiskUser } from "./DiskUser.ts";
 import { DeployerKey } from "./internal/DeployerKey.ts";
 
-/** Runs disk object effects and streams with one set of object credentials. */
+/**
+ * What pointing `@distilled.cloud/s3` at a disk can fail with, before any
+ * request: the host has no keys for the disk, or names an unknown region.
+ */
+export type ObjectsAccessError = ConfigError;
+
+/**
+ * Runs `@distilled.cloud/s3` effects and streams against a disk's
+ * S3-compatible API with one set of credentials.
+ */
 export interface ObjectsRunner {
   <A, E, R>(
     effect: Effect.Effect<A, E, R>,
   ): Effect.Effect<
     A,
-    E,
-    Exclude<R, Objects.ObjectCredentials | HttpClient.HttpClient> | RuntimeContext
+    E | ObjectsAccessError,
+    Exclude<R, S3Credentials.Credentials | HttpClient.HttpClient> | RuntimeContext
   >;
   stream<A, E, R>(
     stream: Stream.Stream<A, E, R>,
   ): Stream.Stream<
     A,
-    E,
-    Exclude<R, Objects.ObjectCredentials | HttpClient.HttpClient> | RuntimeContext
+    E | ObjectsAccessError,
+    Exclude<R, S3Credentials.Credentials | HttpClient.HttpClient> | RuntimeContext
   >;
 }
 
@@ -56,7 +66,7 @@ export interface Authorize {
 
 // TypeScript can't infer a generic call signature whose requirement is
 // `Exclude<R, …>` from `Effect.provide`, so runners assert their shape.
-const runnerOf = <Rm>(layer: Layer.Layer<Rm>) => ({
+const runnerOf = <Rm, Em>(layer: Layer.Layer<Rm, Em>) => ({
   run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(layer)),
   stream: <A, E, R>(stream: Stream.Stream<A, E, R>) => stream.pipe(Stream.provide(layer)),
 });
@@ -80,11 +90,11 @@ export const ApiAccess = Effect.gen(function* () {
         region: r,
       })),
     );
-    const layer = Layer.mergeAll(Objects.ObjectCredentialsFromApiKey, FetchHttpClient.layer).pipe(
-      Layer.provideMerge(Layer.succeed(Credentials, credentials)),
-    );
+    const layer = Layer.mergeAll(Layer.succeed(Credentials, credentials), FetchHttpClient.layer);
     const { run, stream } = runnerOf(layer);
-    const objects = Object.assign(run, { stream }) as unknown as ObjectsRunner;
+    // Object calls carry the same API key to the disk's S3-compatible API.
+    const s3 = runnerOf(Layer.provideMerge(Objects.layerS3(), layer));
+    const objects = Object.assign(s3.run, { stream: s3.stream }) as unknown as ObjectsRunner;
     return Object.assign(run, { stream, objects }) as unknown as Authorize;
   });
 });
@@ -107,7 +117,7 @@ export const DiskKeyAccess = Effect.gen(function* () {
     const accessKeyId = yield* user.accessKeyId;
     const secretAccessKey = yield* user.secretAccessKey;
     const region = yield* disk.region;
-    const auth = Effect.gen(function* () {
+    const keys = Effect.gen(function* () {
       const keyId = yield* accessKeyId;
       const secret = yield* secretAccessKey;
       if (keyId === undefined || secret === undefined) {
@@ -115,16 +125,13 @@ export const DiskKeyAccess = Effect.gen(function* () {
           message: `The S3 user for ${disk.LogicalId} has no keys; redeploy to create them again.`,
         });
       }
-      return yield* Objects.diskKeysAuth({
+      return Objects.layerS3Keys({
         region: yield* region,
         accessKeyId: keyId,
         secretAccessKey: secret,
       });
     });
-    const layer = Layer.mergeAll(
-      Layer.succeed(Objects.ObjectCredentials, auth),
-      FetchHttpClient.layer,
-    );
+    const layer = Layer.mergeAll(Layer.unwrap(keys), FetchHttpClient.layer);
     const { run, stream } = runnerOf(layer);
     return Object.assign(run, { stream }) as unknown as ObjectsRunner;
   });
@@ -175,5 +182,19 @@ export const runtimePrefix = Effect.fn(function* (label: string) {
   };
 });
 
-/** `<prefix>-<name>`. */
-export const runtimeName = (prefix: string, name: string) => `${prefix}-${name}`;
+/** Longest names Archil accepts: a sandbox's is a DNS label (longer fails with HTTP 500). */
+export const MAX_SANDBOX_NAME = 63;
+export const MAX_DISK_NAME = 100;
+
+/**
+ * `<prefix>-<name>`, at most `maxLength` characters. A longer one keeps its
+ * start and ends in a hash of the whole name instead, so the same `name`
+ * always maps to the same sandbox or disk and two long names stay distinct.
+ */
+export const runtimeName = (prefix: string, name: string, maxLength: number) => {
+  const full = `${prefix}-${name}`;
+  if (full.length <= maxLength) return full;
+  const hash = fnv1a(name);
+  const room = maxLength - prefix.length - hash.length - 2;
+  return `${prefix}-${name.slice(0, Math.max(0, room)).replace(/-+$/, "")}-${hash}`;
+};

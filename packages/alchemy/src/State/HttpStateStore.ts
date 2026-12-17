@@ -45,17 +45,27 @@ export interface HttpStateStoreProps extends HttpStateStoreCredentials {
 
 export const checkHttpStateStoreAuth = (
   { url, authToken }: { url: string; authToken: string },
-  /**
-   * `false` makes a single attempt, so a caller can react to a failure such as
-   * an unresolvable host before spending the retry budget on it.
-   */
-  options: { readonly retry?: boolean } = {},
+  options: {
+    /**
+     * `false` makes a single attempt, so a caller can react to a failure such as
+     * an unresolvable host before spending the retry budget on it.
+     */
+    readonly retry?: boolean;
+    /**
+     * Rewrites each request after the bearer token is set, e.g. to add the
+     * headers a proxy in front of the store requires. Applied only to
+     * requests sent to `url`.
+     */
+    readonly transformClient?: (
+      req: HttpClientRequest.HttpClientRequest,
+    ) => HttpClientRequest.HttpClientRequest;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const apiClient = yield* HttpApiClient.make(StateApi, {
       baseUrl: url,
       transformClient: HttpClient.mapRequest((req) =>
-        req.pipe(HttpClientRequest.bearerToken(authToken)),
+        req.pipe(HttpClientRequest.bearerToken(authToken), options.transformClient ?? identity),
       ),
     });
     return yield* apiClient.state.listStacks().pipe(
@@ -74,8 +84,14 @@ export const checkHttpStateStoreAuth = (
               error.response.status === 404 ||
               error.response.status >= 500)),
         // Bounded: a store that 404s/500s forever is a hard failure, not
-        // something to spin on until the process is killed.
-        schedule: Schedule.max([Schedule.fixed(200), Schedule.recurs(75)]),
+        // something to spin on until the process is killed. The store retries
+        // a failing Durable Object call itself for up to ~15s per request, so
+        // the attempts are capped by elapsed time as well as by count.
+        schedule: Schedule.max([
+          Schedule.fixed(200),
+          Schedule.recurs(75),
+          Schedule.during("2 minutes"),
+        ]),
       }),
     );
   });

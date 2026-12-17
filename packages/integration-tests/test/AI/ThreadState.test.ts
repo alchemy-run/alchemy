@@ -168,9 +168,35 @@ describe("a session's state", { tags: ["unit"] }, () => {
 
         yield* deadline.set({ at });
         expect(yield* deadline).toEqual({ at });
-        expect(harness.values.get("state:Writer/a:deadline")).toBe(
-          JSON.stringify({ at: "2027-03-04T05:06:07.000Z" }),
-        );
+        expect(JSON.parse(harness.values.get("state:Writer/a")!)).toEqual({
+          deadline: JSON.stringify({ at: "2027-03-04T05:06:07.000Z" }),
+        });
+      }),
+    ),
+  );
+
+  it.effect("a deleted session's state goes with it", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const writer = yield* Writer;
+        yield* writer.get("a").send("Write about owls.");
+        yield* writer.get("b").send("Write about bats.");
+        yield* writer.get("a").state(Phase).set({ phase: "publish", moves: 2 });
+        yield* writer
+          .get("a")
+          .state(Deadline)
+          .set({
+            at: Schema.decodeUnknownSync(Schema.DateTimeUtcFromString)("2027-03-04T05:06:07Z"),
+          });
+        yield* writer.get("b").state(Phase).set({ phase: "draft", moves: 1 });
+
+        yield* writer.delete("a");
+        // The name opened again starts from each state's `initial`.
+        yield* writer.get("a").send("Write about moths.");
+        expect(yield* writer.get("a").state(Phase)).toEqual({ phase: "research", moves: 0 });
+        expect(yield* writer.get("a").state(Deadline)).toEqual(Deadline.spec.initial);
+        // Another session's state stays.
+        expect(yield* writer.get("b").state(Phase)).toEqual({ phase: "draft", moves: 1 });
       }),
     ),
   );
@@ -193,9 +219,13 @@ describe("a session's state", { tags: ["unit"] }, () => {
       expect(yield* phase).toEqual({ phase: "draft", moves: 21 });
       // Another session's is its own.
       expect(yield* writer.get("b").state(Phase)).toEqual({ phase: "research", moves: 0 });
+
+      // A deleted session's state goes with it.
+      yield* writer.delete("a");
+      expect(yield* writer.get("a").state(Phase)).toEqual({ phase: "research", moves: 0 });
     }).pipe(
       // Each session in an instance of its own: every call crosses to it.
-      Effect.provide(AI.layerInMemory(WriterPlayed)),
+      Effect.provide(AI.MemorySessions(WriterPlayed)),
       Effect.provide(RuntimeContext.phantom),
     ),
   );

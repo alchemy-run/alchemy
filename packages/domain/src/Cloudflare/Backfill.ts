@@ -265,7 +265,7 @@ const BackfillLive = () =>
       // checking runs no one waits on. Best effort: it ends by itself once they complete.
       if (output?.instanceId !== undefined && output.status !== "complete")
         yield* workflows
-          .patchInstanceStatus({
+          .editInstanceStatus({
             accountId,
             workflowName: news.workflowName,
             instanceId: output.instanceId,
@@ -387,7 +387,7 @@ const BackfillLive = () =>
     // only stop the instance a deploy may have left waiting.
     delete: Effect.fn(function* ({ output }) {
       yield* workflows
-        .patchInstanceStatus({
+        .editInstanceStatus({
           accountId: output.accountId,
           workflowName: output.workflowName,
           instanceId: output.instanceId,

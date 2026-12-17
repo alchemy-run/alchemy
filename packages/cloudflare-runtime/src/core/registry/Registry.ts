@@ -191,7 +191,16 @@ export const RegistryLive = Layer.effect(
               suffix: ".tmp",
             });
             yield* fs.writeFileString(temporaryPath, serialized);
-            yield* fs.rename(temporaryPath, entryPath);
+            // On Windows the rename fails with EPERM while another process
+            // has the entry open (a registry reading it) or is removing it.
+            // Those hold it for a moment, so try again.
+            yield* fs.rename(temporaryPath, entryPath).pipe(
+              Effect.retry({
+                while: (error) => error.reason._tag === "PermissionDenied",
+                schedule: Schedule.spaced("20 millis"),
+                times: 50,
+              }),
+            );
           }),
         ).pipe(
           Effect.andThen(
@@ -228,6 +237,26 @@ export const RegistryLive = Layer.effect(
                   current === serialized ? fs.remove(entryPath) : Effect.void,
                 ),
                 Effect.ignore,
+                // Drop the entry from memory too, rather than waiting for the
+                // watcher or the next poll to notice the file is gone: a
+                // storage owner stopping after its replacement started
+                // (make-before-break) would otherwise stay elected, and the
+                // replacement's storage calls would go to a dead runtime.
+                Effect.andThen(
+                  SubscriptionRef.update(ref, (map) => {
+                    const current = MutableHashMap.get(map, entry.scriptName);
+                    // A refresh re-reads entries from disk, so match this
+                    // write's content rather than its object identity.
+                    return current._tag === "Some" &&
+                      JSON.stringify(current.value, null, 2) === serialized
+                      ? MutableHashMap.remove(map, entry.scriptName)
+                      : map;
+                  }),
+                ),
+                // One step under the lock `publish` and `refresh` hold: a
+                // replacement's publish can't land between the check and the
+                // removal, and a refresh either sees the file or the drop.
+                updateLock.withPermits(1),
               ),
             ),
           ),

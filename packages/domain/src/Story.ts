@@ -17,7 +17,9 @@ import type { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import * as Aggregate from "./Aggregate.ts";
 import type * as Command from "./Command.ts";
 import type * as Compaction from "./Compaction.ts";
+import * as Decision from "./Decision.ts";
 import * as ExternalSystem from "./ExternalSystem.ts";
+import * as Implemented from "./Implemented.ts";
 import * as InMemory from "./InMemory.ts";
 import type * as Key from "./Key.ts";
 import * as Model from "./Model.ts";
@@ -789,7 +791,7 @@ const normalize = (value: unknown, redact = false): unknown => {
   if (Array.isArray(value)) return value.map((v) => normalize(v, redact));
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) out[key] = normalize((value as any)[key], redact);
+    for (const key of Object.keys(value).sort()) out[key] = normalize((value as any)[key], redact);
     return out;
   }
   return value;
@@ -1081,7 +1083,7 @@ interface StoryOptions<Policies, LE, LR, Systems, Provided = never, Hosted = nev
    * ```typescript
    * const story = Story.make(Board, {
    *   layer: IssueWorkLive,
-   *   host: (board) => AI.layerInMemory(TriagePlayed.pipe(Layer.provide(board))),
+   *   host: (board) => AI.MemorySessions(TriagePlayed.pipe(Layer.provide(board))),
    * });
    * ```
    */
@@ -1228,14 +1230,17 @@ const explore = <E, R>(
 const instancesOf = (
   definitions: Model.Any["definitions"],
   command: { readonly _tag: string },
+  /** What the story provides the command: a `keyOf` may read it. */
+  context: Context.Context<never>,
 ): ReadonlyArray<Aggregate.Ref> => {
   for (const aggregate of definitions.aggregates) {
-    const id = Aggregate.targetOf(aggregate, command);
+    const id = Aggregate.targetOf(aggregate, command, context);
     if (id !== undefined) return [Aggregate.makeRef(aggregate, id)];
   }
   const decision = definitions.decisions?.find((d) => d.decisionName === command._tag);
   if (decision === undefined) return [];
-  const ids = decision.definition.keyOf(command);
+  const ids = Decision.keysNow(decision.definition, command, context);
+  if (ids === undefined) return [];
   return Object.entries(decision.reads).flatMap(([name, aggregate]) =>
     [ids[name]!].flat().map((id) => Aggregate.makeRef(aggregate, id)),
   );
@@ -1246,30 +1251,32 @@ const isStoryFailure = (error: unknown): error is StoryFailure =>
   typeof error === "object" &&
   (error as { readonly _tag?: unknown })._tag === "StoryFailure";
 
-const make =
-  <
-    Name extends string,
-    Provided,
-    Policies,
-    LE = never,
-    LR = never,
-    Systems extends ExternalSystem.Any = never,
-    Cmds extends Command.Any = never,
-    Hosted = never,
-  >(
-    // The model's command classes: each `when` is checked against the one with its tag.
-    domain: Model.ModelClass<Name, Provided, Policies> & {
-      readonly commands: ReadonlyArray<Cmds>;
-    },
-    ...[options = {}]: [Policies] extends [never]
-      ? [options?: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted>]
-      : [
-          options: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted> & {
-            readonly layer: unknown;
-          },
-        ]
-  ) =>
-  <const S extends ReadonlyArray<Step>>(
+const make = <
+  Name extends string,
+  Provided,
+  Policies,
+  LE = never,
+  LR = never,
+  Systems extends ExternalSystem.Any = never,
+  Cmds extends Command.Any = never,
+  Hosted = never,
+>(
+  // The model's command classes: each `when` is checked against the one with its tag.
+  domain: Model.ModelClass<Name, Provided, Policies> & {
+    readonly commands: ReadonlyArray<Cmds>;
+  },
+  ...[options = {}]: [Policies] extends [never]
+    ? [options?: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted>]
+    : [
+        options: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted> & {
+          readonly layer: unknown;
+        },
+      ]
+) => {
+  // Where the implementations this story's Layer holds were written, once a
+  // run has built the model: `Verify` reads the code there.
+  const holds: { implemented: Implemented.Sites | undefined } = { implemented: undefined };
+  const story = <const S extends ReadonlyArray<Step>>(
     ...steps: S & Checked<S, Cmds>
   ): Effect.Effect<
     void,
@@ -1374,6 +1381,7 @@ const make =
 
         const run = Effect.gen(function* () {
           const internals = yield* Model.Internals;
+          holds.implemented = internals.implemented;
           const vault = yield* Vault;
           const cursors = new Map<string, number>();
           // The step that committed each event, by `Aggregate/id#index`.
@@ -1461,7 +1469,11 @@ const make =
             // A command touches the instances it is for: the one its aggregate
             // routes it to, or each one its decision reads.
             if (s._tag === "When") {
-              for (const ref of instancesOf(domain.definitions, s.command)) {
+              for (const ref of instancesOf(
+                domain.definitions,
+                s.command,
+                provided as Context.Context<never>,
+              )) {
                 touched.set(refName(ref), ref);
               }
             }
@@ -1581,7 +1593,11 @@ const make =
                 for (const [key, { service, make }] of computed) {
                   const made = yield* make({
                     command: s.command,
-                    refs: instancesOf(domain.definitions, s.command),
+                    refs: instancesOf(
+                      domain.definitions,
+                      s.command,
+                      provided as Context.Context<never>,
+                    ),
                   }).pipe(Effect.exit);
                   if (Exit.isFailure(made)) {
                     return yield* fail(
@@ -2160,6 +2176,8 @@ const make =
         | Vault
       >
     >;
+  return Object.assign(story, { [Implemented.OfStory]: () => holds.implemented });
+};
 
 /**
  * Given / when / then specifications of a domain model, run against the real

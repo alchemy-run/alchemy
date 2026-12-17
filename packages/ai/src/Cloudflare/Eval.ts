@@ -86,6 +86,10 @@ export interface EvalWorkerLoaderOptions {
  * A program's call is given up at `timeoutMs`. Programs do not resume
  * after a restart; for that, use a QuickJS evaluator.
  *
+ * The script is a module of its own in the isolate, so a script that
+ * throws fails with the error's message and the frames of its stack that
+ * are in the script, by the script's own lines.
+ *
  * **Example:** Code mode in a loaded isolate
  * ```typescript
  * const CodeModeLive = AI.CodeModeEffect.pipe(Layer.provide(AICloudflare.EvalWorkerLoader()));
@@ -105,13 +109,13 @@ export const EvalWorkerLoader = (
       return {
         run: (script, tools) =>
           Effect.gen(function* () {
-            const source = isolateModule(script);
+            const source = scriptModule(script);
             // The same program loads the same isolate.
-            const id = yield* load(() => digest(source));
+            const id = yield* load(() => digest(`${ISOLATE_MODULE}\n${source}`));
             const isolate = yield* loader.get(id, () => ({
               compatibilityDate: options.compatibilityDate ?? "2026-01-28",
               mainModule: "program.js",
-              modules: { "program.js": source },
+              modules: { "program.js": ISOLATE_MODULE, [SCRIPT_FILE]: source },
               env: {},
               globalOutbound: null,
             }));
@@ -237,7 +241,7 @@ type CallOutcome =
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly message: string };
 
-/** The entrypoint of the module `isolateModule` writes, as the binding's stub gives it. */
+/** The entrypoint of `ISOLATE_MODULE`, as the binding's stub gives it. */
 interface ProgramIsolate {
   readonly run: (
     call: (tool: string, args: unknown) => Promise<CallOutcome>,
@@ -254,14 +258,25 @@ const digest = async (text: string): Promise<string> =>
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 
+/** The module a script is, which its frames in a stack are reported under. */
+const SCRIPT_FILE = "script.js";
+
 /**
- * The isolate's module: its entrypoint runs `script` as the body of an
- * async function over `tools`, `console` and `text`, with each tool call
- * going back through `call`.
+ * A script as a module of its own: the body of an async function over
+ * `tools`, `console` and `text`, starting on the module's first line, so
+ * line N of the module is line N of the script.
  */
-const isolateModule = (
-  script: string,
-): string => `import { WorkerEntrypoint } from "cloudflare:workers";
+const scriptModule = (script: string): string =>
+  `export default async (tools, console, text) => {${script}\n}\n`;
+
+/**
+ * The isolate's main module, the same for every script: its entrypoint
+ * runs the script with each tool call going back through `call`. A script
+ * that throws fails with the error's message and the frames of its stack
+ * that are in the script.
+ */
+const ISOLATE_MODULE = String.raw`import { WorkerEntrypoint } from "cloudflare:workers";
+import __alchemyScript from "./${SCRIPT_FILE}";
 const __alchemyShow = (value) => {
   if (typeof value === "string") return value;
   try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
@@ -285,20 +300,19 @@ export default class extends WorkerEntrypoint {
             },
     });
     try {
-      const value = await (async (tools, console, text) => {
-${script}
-      })(tools, console, text);
+      const value = await __alchemyScript(tools, console, text);
       return {
         ok: true,
         value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)),
         output: __alchemyOutput,
       };
     } catch (error) {
-      const message =
-        error !== null && typeof error === "object" && typeof error.message === "string"
-          ? error.message
-          : String(error);
-      return { ok: false, message, output: __alchemyOutput };
+      const thrown = error !== null && typeof error === "object";
+      const message = thrown && typeof error.message === "string" ? error.message : String(error);
+      const frames = thrown && typeof error.stack === "string"
+        ? error.stack.split("\n").filter((line) => /^\s+at .*\b${SCRIPT_FILE.replace(".", "\\.")}:\d+:\d+\)?\s*$/.test(line))
+        : [];
+      return { ok: false, message: [message, ...frames].join("\n"), output: __alchemyOutput };
     }
   }
 }

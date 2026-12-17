@@ -46,8 +46,16 @@ export interface ThreadStateValues {
   readonly put: (key: string, value: string) => Effect.Effect<void, unknown, RuntimeContext>;
 }
 
-/** One lock per stored value, for as long as the instance that owns the storage lives. */
+/** One lock per session's stored states, for as long as the instance that owns the storage lives. */
 const locks = new WeakMap<object, Map<string, Semaphore.Semaphore>>();
+
+/**
+ * Where the session `id` keeps every state it has, in a harness's values:
+ * one value, so deleting the session removes them all.
+ *
+ * @internal
+ */
+export const threadStateKey = (id: string) => `state:${id}`;
 
 /**
  * The state of the session `id`, kept in a harness's values. A harness
@@ -59,25 +67,31 @@ export const threadStateStoreOf = (
   values: ThreadStateValues,
   id: string,
 ): ThreadStateStore["Service"] => {
-  const key = (name: string) => `state:${id}:${name}`;
-  /** One writer at a time to each stored value, so a swap compares and stores as one step. */
-  const alone = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) => {
+  const key = threadStateKey(id);
+  /** One writer at a time to the session's states, so a swap compares and stores as one step. */
+  const alone = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
     let held = locks.get(values);
     if (held === undefined) locks.set(values, (held = new Map()));
-    let lock = held.get(key(name));
-    if (lock === undefined) held.set(key(name), (lock = Semaphore.makeUnsafe(1)));
+    let lock = held.get(key);
+    if (lock === undefined) held.set(key, (lock = Semaphore.makeUnsafe(1)));
     return lock.withPermits(1)(effect);
   };
-  const get = (name: string) => Effect.orDie(values.get(key(name)));
-  const put = (name: string, value: string) => Effect.orDie(values.put(key(name), value));
+  /** Every state of the session, by name, as the JSON each encodes to. */
+  const all = Effect.map(
+    Effect.orDie(values.get(key)),
+    (stored): Readonly<Record<string, string>> => (stored === undefined ? {} : JSON.parse(stored)),
+  );
+  const write = (states: Readonly<Record<string, string>>, name: string, value: string) =>
+    Effect.orDie(values.put(key, JSON.stringify({ ...states, [name]: value })));
   return {
-    get,
-    put: (name, value) => alone(name, put(name, value)),
+    get: (name) => Effect.map(all, (states) => states[name]),
+    put: (name, value) => alone(Effect.flatMap(all, (states) => write(states, name, value))),
     swap: (name, expected, next) =>
       alone(
-        name,
-        Effect.flatMap(get(name), (stored) =>
-          stored === expected ? Effect.as(put(name, next), true) : Effect.succeed(false),
+        Effect.flatMap(all, (states) =>
+          states[name] === expected
+            ? Effect.as(write(states, name, next), true)
+            : Effect.succeed(false),
         ),
       ),
   };

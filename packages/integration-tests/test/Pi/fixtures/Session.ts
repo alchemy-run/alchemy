@@ -3,19 +3,21 @@ import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Pi from "@alchemy.run/pi";
 import * as PiCloudflare from "@alchemy.run/pi/Cloudflare";
+import { Telemetry } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Guard, Phases } from "./extensions.ts";
+import { Guard, Phases, ReviseTools } from "./extensions.ts";
 import { Gateway } from "./infra.ts";
 import { Fast } from "./models.ts";
 import {
   Add,
   AddLive,
   Advance,
-  Phase,
-  codemodeSection,
+  codemodePrograms,
   GlobLive,
+  Phase,
+  promptSection,
   SaveNote,
   Withdraw,
   WithdrawLive,
@@ -54,12 +56,17 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
       () => Effect.die(new Error("the charge was wet")),
     );
 
+    let offered: Array<{ name: string; description?: string | undefined }> = [];
     const harness = yield* Pi.Harness({
       models: [Fast],
       // `add` and `withdraw` are offered both ways: as direct calls, and from programs.
       tools: [Add, SaveNote, Withdraw, AI.Glob, Explode, Advance, Programs],
-      extensions: [Guard, Phases],
-    });
+      extensions: [Guard, Phases, ReviseTools],
+    }).pipe(
+      Effect.provideService(Telemetry.CurrentSpanTransformer, ({ tools }) => {
+        offered = tools.map(({ name, description }) => ({ name, description }));
+      }),
+    );
 
     return Effect.gen(function* () {
       const state = yield* Cloudflare.DurableObjectState;
@@ -105,9 +112,17 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
         create: Effect.fn(function* (
           name: string,
           tools: ReadonlyArray<"add" | "save_note" | "withdraw" | "glob" | "explode" | "advance">,
+          reviseTools = false,
         ) {
           const conversation = yield* harness.createConversation({
             name,
+            // Only a conversation with phases is told which one it is in.
+            extensions: {
+              remove: [
+                ...(reviseTools ? [] : [ReviseTools]),
+                ...(tools.includes("advance") ? [] : [Phases]),
+              ],
+            },
             tools: tools.map((tool) =>
               tool === "add"
                 ? Add
@@ -121,8 +136,6 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
                         ? Advance
                         : SaveNote,
             ),
-            // Only a conversation with phases is told which one it is in.
-            ...(tools.includes("advance") ? {} : { extensions: { remove: [Phases] } }),
             instructions: "You are terse. Use your tools whenever they apply.",
           });
           return conversation.id;
@@ -135,7 +148,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
             requestId,
           });
           const settled = yield* submission.wait;
-          return { status: settled.status, submission: submission.id };
+          return { status: settled.status, submission: submission.id, offered };
         }),
         disable: Effect.fn(function* (name: string, tool: "add" | "save_note") {
           const conversation = yield* harness.conversationByName(name);
@@ -154,10 +167,15 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
           const conversation = yield* harness.conversationByName(name);
           return (yield* conversation.agent).tools.map((tool) => tool.name).sort();
         }),
-        /** The code mode section of the system prompt the conversation was last sent. */
-        section: Effect.fn(function* (name: string) {
+        /** A section (code mode by default) of the system prompt the conversation was last sent. */
+        section: Effect.fn(function* (name: string, key = "codemode") {
           const conversation = yield* harness.conversationByName(name);
-          return codemodeSection((yield* conversation.context).messages) ?? null;
+          return promptSection((yield* conversation.context).messages, key) ?? null;
+        }),
+        /** The programs the model sent the `codemode` tool. */
+        programs: Effect.fn(function* (name: string) {
+          const conversation = yield* harness.conversationByName(name);
+          return codemodePrograms((yield* conversation.context).messages);
         }),
         toolResults: Effect.fn(function* (name: string) {
           const conversation = yield* harness.conversationByName(name);

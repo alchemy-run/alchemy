@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
 import * as Provider from "alchemy/Provider";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -50,7 +51,7 @@ describe(
           );
 
           // Update with the SAME key wrapped in Redacted — the provider's
-          // `extractValue` must unwrap it so diff sees no key change (update in
+          // `reveal` must unwrap it so diff sees no key change (update in
           // place, not replacement) and the wire value round-trips unredacted.
           const updated = yield* stack.deploy(
             Effect.gen(function* () {
@@ -176,7 +177,7 @@ describe(
             },
           });
 
-          // Before the fix this crashed in `diff`: `extractValue(undefined)`
+          // Before the fix this crashed in `diff`: `reveal(undefined)`
           // called `Redacted.value(undefined)` on the lost `olds.encodedKey`.
           // After the fix, diff skips the comparison and the engine recreates
           // the key cleanly.
