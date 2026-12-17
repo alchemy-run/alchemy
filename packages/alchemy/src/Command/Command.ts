@@ -273,8 +273,8 @@ export const CommandExecutorLive = () =>
 
       /** Spawns a command, returning the child process handle. */
       const spawn = (props: CommandProps) =>
-        parseCommand(props).pipe(
-          Effect.flatMap(({ bin, args }) =>
+        Effect.zip(parseCommand(props), isNonInteractive).pipe(
+          Effect.flatMap(([{ bin, args }, nonInteractive]) =>
             Effect.flatMap(trustEnv, (trust) =>
               Effect.acquireRelease(
                 spawner.spawn(
@@ -297,7 +297,7 @@ export const CommandExecutorLive = () =>
                       ),
                     },
                     extendEnv: true,
-                    stdin: isNonInteractive() ? "ignore" : "inherit",
+                    stdin: nonInteractive ? "ignore" : "inherit",
                     stdout: "pipe",
                     stderr: "pipe",
                     // The Effect process runtime creates a detached process group

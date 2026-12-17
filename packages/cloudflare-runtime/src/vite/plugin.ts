@@ -219,6 +219,7 @@ const DENIED_FILES = [
  * as an absolute path.
  */
 const deniedAlchemyDir = (): string[] => {
+  // oxlint-disable-next-line node/no-process-env -- runs in Vite's config hook, outside Effect
   const dir = process.env.ALCHEMY_DIR;
   if (!dir) return [];
   const glob = NodePath.resolve(dir)
