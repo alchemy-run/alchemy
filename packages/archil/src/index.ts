@@ -49,6 +49,7 @@ export * from "./ExecDisks.ts";
 export * from "./Image.ts";
 export { ArchilFailed, ArchilNotReady } from "./internal/archil.ts";
 export * from "./MountDisk.ts";
+export * from "./PostgresDatabase.ts";
 export * from "./Providers.ts";
 export * from "./ReadDisk.ts";
 export * from "./ReadWriteDisk.ts";
