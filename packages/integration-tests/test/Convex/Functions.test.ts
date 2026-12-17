@@ -44,12 +44,15 @@ const variables = (url: string) =>
 
 const READS_AUTH_DOMAIN = `export default { providers: [{ domain: process.env.AUTH_DOMAIN, applicationID: "convex" }] };\n`;
 
-/** Makes the app fail to bundle, so the push fails after the variables are written. */
+/** Makes Convex refuse the app, with an error that repeats the value of TOKEN. */
 const breakApp = Effect.fn(function* (rootDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(rootDir, "convex/hello.ts");
-  yield* fs.writeFileString(file, `${yield* fs.readFileString(file)}import "./does-not-exist";\n`);
+  yield* fs.writeFileString(
+    file,
+    `${yield* fs.readFileString(file)}throw new Error("refused with " + process.env.TOKEN);\n`,
+  );
 });
 
 const client = (url: string) => new ConvexHttpClient(url);
@@ -194,25 +197,16 @@ test.provider(
       yield* stack.destroy();
       const name = yield* testName("functions-broken");
       const rootDir = yield* scratchApp("functions-broken");
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const file = path.join(rootDir, "convex/hello.ts");
-      yield* fs.writeFileString(
-        file,
-        `${yield* fs.readFileString(file)}import "./does-not-exist";\n`,
-      );
-
+      yield* breakApp(rootDir);
       const secret = "s3cr3t-value-123";
       const failed = yield* stack
         .deploy(app(name, rootDir, { TOKEN: Redacted.make(secret) }))
-        .pipe(Effect.result);
-      expect(Result.isFailure(failed)).toBe(true);
-      if (Result.isFailure(failed)) {
-        const text = `${String(failed.failure)} ${JSON.stringify(failed.failure)}`;
-        expect(text).toContain("does-not-exist");
-        expect(text).not.toMatch(/\|ey[A-Za-z0-9_-]{10,}/);
-        expect(text).not.toContain(secret);
-      }
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
+      const text = `${String(failed)} ${JSON.stringify(failed)}`;
+      expect(text).toContain("refused with [REDACTED]");
+      expect(text).not.toMatch(/\|ey[A-Za-z0-9_-]{10,}/);
+      expect(text).not.toContain(secret);
       yield* stack.destroy();
     }),
   options,
@@ -324,7 +318,7 @@ test.provider(
 
       yield* breakApp(rootDir);
       const failed = yield* stack.deploy(app(name, rootDir, { MODE: "two" })).pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "BundleFailed" });
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       expect((yield* variables(deployment.url)).MODE).toBe("one");
       yield* stack.destroy();
     }),
@@ -377,7 +371,8 @@ test.provider(
       ).toBe(false);
 
       yield* breakApp(rootDir);
-      yield* stack.deploy(app(name, rootDir)).pipe(Effect.flip);
+      const failed = yield* stack.deploy(app(name, rootDir)).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       expect(yield* pushKeys(deployment.deploymentName)).toEqual([]);
       yield* stack.destroy();
     }),

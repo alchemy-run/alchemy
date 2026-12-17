@@ -8,6 +8,7 @@ import type { JSONValue } from "convex/values";
 import * as Cron from "effect/Cron";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import type { Args, FunctionDeclaration } from "./Function.ts";
 
@@ -125,7 +126,7 @@ export const cronJobSpecs = (jobs: ReadonlyArray<CronJob>): ReadonlyArray<CronJo
     }
   }
   return Object.entries(crons.crons)
-    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .toSorted(([a], [b]) => Order.String(a, b))
     .map(([name, job]) => {
       const { schedule } = job;
       if (schedule.type !== "interval" && schedule.type !== "cron") {

@@ -23,11 +23,4 @@ export class InvalidConvexProject extends Data.TaggedError("InvalidConvexProject
 /** A bundle imports a `_generated` file that does not exist. */
 export class GeneratedCodeMissing extends Data.TaggedError("GeneratedCodeMissing")<{
   readonly message: string;
-  readonly errors: ReadonlyArray<string>;
-}> {}
-
-/** The bundler rejected the app's code. */
-export class BundleFailed extends Data.TaggedError("BundleFailed")<{
-  readonly message: string;
-  readonly errors: ReadonlyArray<string>;
 }> {}

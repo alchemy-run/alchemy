@@ -3,6 +3,7 @@
  * path determines its Convex module. Its source export determines what to
  * bundle. Components have their own paths, tables and schedules.
  */
+import { resolveMainPath } from "alchemy/Bundle/TempRoot";
 import type { AuthConfig } from "convex/server";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -30,7 +31,7 @@ export interface FunctionSpec extends SourceExport {
   readonly kind: FunctionKind;
 }
 
-export interface ModuleSpec {
+interface ModuleSpec {
   /** The prefix before the colon, such as `stats/channels`. */
   readonly module: string;
   readonly node: boolean;
@@ -41,7 +42,7 @@ export interface ModuleSpec {
  * What the app and a component that the app defines both hold: files of
  * functions, tables and jobs.
  */
-export interface PartSpec {
+interface PartSpec {
   readonly modules: ReadonlyArray<ModuleSpec>;
   readonly schema?: {
     readonly tables: ReadonlyArray<string>;
@@ -52,12 +53,12 @@ export interface PartSpec {
 }
 
 /** A component from a package: its name and the import specifier of its definition. */
-export interface PackageComponentSpec extends ComponentProps {
+interface PackageComponentSpec extends ComponentProps {
   readonly name: string;
 }
 
 /** A component that the app defines: its name and what it holds. */
-export interface LocalComponentSpec extends PartSpec {
+interface LocalComponentSpec extends PartSpec {
   readonly name: string;
 }
 
@@ -65,7 +66,7 @@ export interface LocalComponentSpec extends PartSpec {
 export type ComponentSpec = PackageComponentSpec | LocalComponentSpec;
 
 /** Whether the app defines the component, and Alchemy writes its modules. */
-export const isLocalSpec = (component: ComponentSpec): component is LocalComponentSpec =>
+const isLocalSpec = (component: ComponentSpec): component is LocalComponentSpec =>
   "modules" in component;
 
 /**
@@ -98,7 +99,7 @@ export interface AppInput extends PartInput, BuildOptions {
  * backend reads from a schema module, by a call of `export` on its default
  * export. Convex's types hide that method, so it is looked up here.
  */
-export const exportedSchema = (tables: ReadonlyArray<Table<any, any, any>>): string => {
+const exportedSchema = (tables: ReadonlyArray<Table<any, any, any>>): string => {
   const definition: object = schemaOf(...tables);
   const exported: unknown =
     "export" in definition && typeof definition.export === "function"
@@ -143,7 +144,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       : yield* path.toFileUrl(path.resolve(main)).pipe(Effect.mapError(missing));
     if (!url) return yield* missing();
     const file = yield* path.fromFileUrl(url).pipe(Effect.mapError(missing));
-    const real = yield* fs.realPath(file).pipe(Effect.mapError(missing));
+    const real = yield* resolveMainPath(file).pipe(Effect.mapError(missing));
     const stat = yield* fs.stat(real).pipe(Effect.mapError(missing));
     if (stat.type !== "File") return yield* missing();
     return { url, real, file };

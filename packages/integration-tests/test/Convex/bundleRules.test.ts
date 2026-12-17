@@ -9,7 +9,6 @@ import {
   externalPackageVersions,
   findExternalPackages,
   isExternalPackage,
-  packageNameOf,
   resolveNodeModule,
 } from "@alchemy.run/convex/internal/bundle/externalPackages";
 import { readProjectConfig } from "@alchemy.run/convex/internal/bundle/projectConfig";
@@ -18,6 +17,7 @@ import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 
 const tags = ["unit", "provider:convex", "local"];
@@ -199,18 +199,6 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         expect((yield* findEntryPoints(nodeHttp).pipe(Effect.flip))._tag).toBe(
           "InvalidConvexProject",
         );
-      }),
-    { tags },
-  );
-
-  it.effect(
-    "the package of an import path keeps the scope",
-    () =>
-      Effect.sync(() => {
-        expect(packageNameOf("ms")).toBe("ms");
-        expect(packageNameOf("lodash/fp/get")).toBe("lodash");
-        expect(packageNameOf("@scope/name")).toBe("@scope/name");
-        expect(packageNameOf("@scope/name/deep/file.js")).toBe("@scope/name");
       }),
     { tags },
   );
@@ -434,19 +422,23 @@ layer(PlatformServices)("convex bundle rules", (it) => {
   );
 
   it.effect(
-    "a key of convex.json that the builder does not know stops the build",
+    "a key of convex.json that the builder does not know gives a warning",
     () =>
       Effect.gen(function* () {
-        for (const [text, key] of [
-          [`{"futureOption":true}`, "`futureOption`"],
-          [`{"node":{"nodeVersion":"22","futureOption":1}}`, "`node.futureOption`"],
-          [`{"bundler":{"minify":true}}`, "`bundler.minify`"],
-        ] as const) {
-          const root = yield* project({ "convex.json": text });
-          const error = yield* readProjectConfig(root).pipe(Effect.flip);
-          expect(error._tag).toBe("InvalidConvexProject");
-          expect(error.message).toContain(key);
-        }
+        const messages: string[] = [];
+        const logger = Logger.make(({ message }) => {
+          messages.push(String(message));
+        });
+        const root = yield* project({
+          "convex.json": `{"futureOption":true,"node":{"nodeVersion":"22","futureNode":1}}`,
+        });
+        const config = yield* readProjectConfig(root).pipe(
+          Effect.provideService(Logger.CurrentLoggers, new Set([logger])),
+        );
+        expect(config.node).toEqual({ nodeVersion: "22" });
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toContain("futureOption");
+        expect(messages[0]).toContain("futureNode");
       }),
     { tags },
   );

@@ -1,3 +1,5 @@
+// Alchemy modifications are licensed under Apache-2.0.
+// This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 // Ported from convex 1.48.0, src/bundler/index.ts (walkDir, entryPoints, determineEnvironment).
 // Directive parsing follows convex 1.51.2, src/bundler/index.ts (hasUseNodeDirective).
 
@@ -8,7 +10,7 @@ import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import { InvalidConvexProject } from "./errors.ts";
 
-export interface EntryPoints {
+interface EntryPoints {
   /** Absolute paths, in the CLI's order. */
   readonly isolate: ReadonlyArray<string>;
   readonly node: ReadonlyArray<string>;
@@ -48,13 +50,11 @@ export const environmentOf = Effect.fn(function* (relPath: string, source: strin
     source.includes("use node") &&
     (yield* Effect.tryPromise({
       try: async () => {
-        const { parse } = await import("@babel/parser");
-        const { program } = parse(source, {
-          sourceType: "module",
-          // In .ts files, <T>value is a type assertion. Only enable JSX for JSX loaders.
-          plugins: /\.[jt]sx$/.test(relPath) ? ["typescript", "jsx"] : ["typescript"],
-        });
-        return program.directives.some((d) => d.value.value === "use node");
+        const { parseAst } = await import("rolldown/parseAst");
+        // In .ts files, <T>value is a type assertion. Only enable JSX for JSX loaders.
+        const lang = /\.[jt]sx$/.test(relPath) ? "tsx" : "ts";
+        const { body } = parseAst(source, { sourceType: "module", lang }, relPath);
+        return body.some((node) => "directive" in node && node.directive === "use node");
       },
       catch: (cause) => invalid(`Cannot determine the runtime for ${relPath}: ${String(cause)}`),
     }));

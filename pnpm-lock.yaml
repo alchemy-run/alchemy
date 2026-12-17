@@ -11234,9 +11234,6 @@ importers:
 
   packages/convex:
     dependencies:
-      '@babel/parser':
-        specifier: 7.28.5
-        version: 7.28.5
       '@distilled.cloud/convex':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/convex
@@ -11249,6 +11246,9 @@ importers:
       esbuild:
         specifier: 0.27.0
         version: 0.27.0
+      rolldown:
+        specifier: 1.2.16
+        version: 1.2.16
     devDependencies:
       '@alchemy.run/aws':
         specifier: workspace:*
@@ -17647,11 +17647,6 @@ packages:
 
   '@babel/parser@7.24.1':
     resolution: {integrity: sha512-Zo9c7N3xdOIQrNip7Lc9wvRPzlRtovHVE4lkz8WEDr7uYh/GMQhSiIgFxGIArRHYdJE5kxtZjAf8rT0xhdLCzg==}
-    engines: {node: '>=6.0.0'}
-    hasBin: true
-
-  '@babel/parser@7.28.5':
-    resolution: {integrity: sha512-KKBU1VGYR7ORr3At5HAtUQ+TV3SzRCXmA/8OdDZiLDBIZxVyzXuztPjfLd3BV1PRAQGCMWWSHYhL0F8d5uHBDQ==}
     engines: {node: '>=6.0.0'}
     hasBin: true
 
@@ -36110,10 +36105,6 @@ snapshots:
       '@babel/types': 8.0.6
 
   '@babel/parser@7.24.1':
-    dependencies:
-      '@babel/types': 7.29.8
-
-  '@babel/parser@7.28.5':
     dependencies:
       '@babel/types': 7.29.8
 

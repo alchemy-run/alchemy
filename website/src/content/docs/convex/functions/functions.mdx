@@ -168,16 +168,15 @@ Declare external Node.js dependencies in the packages that contain the actions u
 
 Git forks, relative paths, patches, tags and aliases can differ from the registry copy. With `externalPackages: ["*"]`, Alchemy keeps them in the bundle. If you list one by name, folder projects warn and bundle it. Declared apps reject it. Remove the name from `externalPackages` to bundle it.
 
-After a successful deployment, Alchemy saves the names in `components` so the plan can show which mounts a retry will remove. If you upgrade from a preview that didn't save these names, retry warnings become reliable after the first successful deployment with this version.
+After a successful deployment, Alchemy saves the names in `components` so the plan can show which mounts a retry will remove.
 
 ## How it differs from `convex deploy`
 
 - Alchemy pins esbuild to the version used by the Convex CLI in its integration tests. Other CLI versions can produce different JavaScript and source maps.
-- When a source file mentions `"use node"`, Alchemy checks its directives with the same Babel parser as the CLI. If parsing fails, deployment stops with the file name and error. The CLI can fall back to a text match.
+- When a source file mentions `"use node"`, Alchemy checks its directives with a parser. If parsing fails, deployment stops with the file name and error. The CLI can fall back to a text match.
 - No codegen. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
 - No typecheck.
 - No WorkOS AuthKit setup: `authKit` in `convex.json` gets a warning, and you set the variables of AuthKit by other means.
-- A key of `convex.json` that the push doesn't know stops the deploy with `InvalidConvexProject`, where `convex deploy` warns and goes on.
 - Only `schema.ts` and `schema.js` define the schema. If two files would produce the same module, such as `schema.ts` and `schema.tsx`, Alchemy stops before pushing.
 - A nested folder with either `convex.config.ts` or `convex.config.js` belongs to a component. Alchemy keeps its functions out of the parent app. Convex CLI 1.51.2 can also expose a JavaScript component’s functions on the parent.
 - All modules go in one plain JSON request.
@@ -230,7 +229,7 @@ Alchemy writes the variables that the new code needs, starts the push and checks
 
 If validation fails or the initial variable write loses its reply, Alchemy reads the variables again. It restores only values that still match the attempted write.
 
-- `BundleFailed`, `GeneratedCodeMissing` and `InvalidConvexProject`: your code didn't bundle.
+- `BundleError`, `GeneratedCodeMissing` and `InvalidConvexProject`: your code didn't bundle.
 - `CodePushFailed`: Convex refused the push or returned an invalid response. For example, a missing schema status fails at `waitForSchema`. Alchemy removes the key and secret variables from the error.
 - `SchemaValidationFailed`: existing documents don't match the new schema. The error names the table.
 - `ConcurrentPush`: another push or a variable update ran at the same time. Restoring the previous values could overwrite another writer's changes. Alchemy leaves the variables in place. Check them before deploying again.

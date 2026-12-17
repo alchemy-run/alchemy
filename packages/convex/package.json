@@ -63,11 +63,11 @@
     "build:package": "node scripts/build.ts"
   },
   "dependencies": {
-    "@babel/parser": "7.28.5",
     "@distilled.cloud/convex": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
     "@noble/ciphers": "^2.3.0",
-    "esbuild": "0.27.0"
+    "esbuild": "0.27.0",
+    "rolldown": "catalog:"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",

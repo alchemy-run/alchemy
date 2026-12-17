@@ -1,17 +1,12 @@
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
-import { planEnvSync } from "@alchemy.run/convex/internal/env";
-import { pushCode } from "@alchemy.run/convex/internal/push";
 import provider from "@alchemy.run/convex/package.json" with { type: "json" };
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import cli from "convex/package.json" with { type: "json" };
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpResponse from "effect/http/HttpClientResponse";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import { ADMIN_KEY, requestFromCli } from "./requestFromCli.ts";
 import { addExternalPackage, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
 
@@ -34,63 +29,6 @@ const build = Effect.fn(function* (appDir: string) {
 });
 
 layer(PlatformServices)("convex push request", (it) => {
-  it.effect(
-    "a malformed schema evaluation stops before startPush and undoes variable writes",
-    () =>
-      Effect.gen(function* () {
-        const request = yield* buildPushRequest({ spec: { modules: [], auth: { providers: [] } } });
-        const prediction = (index: object) => ({
-          componentSchemaEvaluations: {
-            "": { definitionPath: "", schemaValidation: true, tables: [], indexes: [index] },
-          },
-          newComponentDefinitions: [],
-        });
-        const noRoot = { componentSchemaEvaluations: {}, newComponentDefinitions: [] };
-        for (const [body, skipLargeIndexesCheck] of [
-          [{}, false],
-          [noRoot, false],
-          [noRoot, true],
-          [
-            prediction({ name: "messages.by_user", change: "dropped", needsBackfill: false }),
-            false,
-          ],
-          [prediction({ name: "messages.by_user", change: "added", numDocs: 200000 }), false],
-        ] as const) {
-          const calls: string[] = [];
-          const client = HttpClient.make((req, url) =>
-            Effect.sync(() => {
-              calls.push(url.pathname);
-              const response =
-                url.pathname === "/api/v1/list_environment_variables"
-                  ? { environmentVariables: { MODE: "new" } }
-                  : url.pathname === "/api/v1/update_environment_variables"
-                    ? {}
-                    : body;
-              return HttpResponse.fromWeb(req, Response.json(response));
-            }),
-          );
-          const failure = yield* pushCode({
-            request,
-            target: { url: "http://localhost:3210", token: Redacted.make(ADMIN_KEY) },
-            skipLargeIndexesCheck,
-            allowUnstagingSchema: false,
-            observed: { MODE: "old" },
-            desired: { MODE: "new" },
-            plan: planEnvSync({ MODE: "old" }, { MODE: "new" }, ["MODE"]),
-          }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
-          expect(failure).toMatchObject({ _tag: "CodePushFailed", step: "evaluateSchema" });
-          if (body === noRoot)
-            expect(failure).toMatchObject({ code: "MissingRootSchemaEvaluation" });
-          expect(calls).toEqual([
-            "/api/v1/update_environment_variables",
-            "/api/deploy2/evaluate_schema",
-            "/api/v1/list_environment_variables",
-            "/api/v1/update_environment_variables",
-          ]);
-        }
-      }),
-    unit,
-  );
   it.effect(
     "the production build reproduces the CLI file byte for byte",
     () =>
@@ -115,11 +53,7 @@ layer(PlatformServices)("convex push request", (it) => {
         );
         const chunks = modules.filter((module) => module.startsWith("isolate _deps/"));
         expect(chunks.length).toBeGreaterThan(0);
-        expect(
-          modules
-            .filter((module) => !chunks.includes(module))
-            .toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-        ).toEqual([
+        expect(modules.filter((module) => !chunks.includes(module)).toSorted()).toEqual([
           "isolate auth.config.js",
           "isolate crons.js",
           "isolate http.js",
@@ -364,7 +298,7 @@ layer(PlatformServices)("convex push request", (it) => {
             "export const join = " + source + ".join;",
           );
           const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
-          expect(error._tag).toBe("BundleFailed");
+          expect(error._tag).toBe("BundleError");
           expect(error.message).toContain("node:path");
         }
       }),
@@ -401,23 +335,6 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
-    "fails before push on an unresolved package",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const appDir = yield* scratchApp("push-request-unresolved");
-        yield* fs.writeFileString(
-          path.join(appDir, "convex/missing.ts"),
-          'export { query } from "missing-convex-test-package";',
-        );
-        const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
-        expect(error._tag).toBe("BundleFailed");
-        expect(error.message).toContain("missing-convex-test-package");
-      }),
-    local,
-  );
-  it.effect(
     "fails with GeneratedCodeMissing when a module imports a _generated file that is absent",
     () =>
       Effect.gen(function* () {
@@ -436,7 +353,7 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
-    "fails with BundleFailed on an unresolved import",
+    "fails with BundleError on an unresolved import",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -447,7 +364,7 @@ layer(PlatformServices)("convex push request", (it) => {
           `import "./does-not-exist";\nexport const a = 1;\n`,
         );
         const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
-        expect(error._tag).toBe("BundleFailed");
+        expect(error._tag).toBe("BundleError");
         expect(error.message).toContain("does-not-exist");
       }),
     local,

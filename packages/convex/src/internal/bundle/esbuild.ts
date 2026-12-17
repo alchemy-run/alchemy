@@ -1,14 +1,17 @@
+// Alchemy modifications are licensed under Apache-2.0.
+// This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 // Ported from convex 1.48.0, src/bundler/index.ts, src/bundler/debugBundle.ts
 // and src/cli/lib/components/definition/bundle.ts.
 import { dirname } from "node:path";
 import type { ModuleConfig, ModuleEnvironment } from "@distilled.cloud/convex/unstable/functions";
+import { bundleErrorFromUnknown } from "alchemy/Bundle/Bundle";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { BuildOptions, Plugin } from "esbuild";
 import type { GlueModule } from "../layers/glue.ts";
 import { componentAddress, type ComponentSpec } from "../layers/modules.ts";
-import { BundleFailed, GeneratedCodeMissing } from "./errors.ts";
+import { GeneratedCodeMissing } from "./errors.ts";
 import {
   asyncHooksShimPlugin,
   externalPackagesPlugin,
@@ -84,10 +87,9 @@ const failure = (cause: unknown) => {
   const message = String(cause);
   return /Could not resolve "[^"]*_generated[\\/]/.test(message)
     ? new GeneratedCodeMissing({
-        errors: [message],
         message: `A generated import is missing. Run \`convex codegen\` first.\n${message}`,
       })
-    : new BundleFailed({ errors: [message], message });
+    : bundleErrorFromUnknown(cause);
 };
 
 /** Definitions are single files. Function modules share chunks within one runtime. */

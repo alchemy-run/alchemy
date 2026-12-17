@@ -1,3 +1,5 @@
+// Alchemy modifications are licensed under Apache-2.0.
+// This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 // Ported from convex 1.48.0, src/cli/lib/config.ts (readProjectConfig, configFilepath),
 // with `node.defaultMemoryMb` from 1.51.0.
 import * as Effect from "effect/Effect";
@@ -9,81 +11,46 @@ import { readAppPackageJson } from "./externalPackages.ts";
 
 export const DEFAULT_FUNCTIONS = "convex/";
 
-// The keys that the builder reads are the fields below. The key lists are the
-// ones of the CLI's config schema, from convex 1.48.0 to 1.51.1.
-const NODE_FIELDS = {
-  /** Node dependencies to install separately. "*" selects every eligible package. */
-  externalPackages: Schema.String.pipe(Schema.Array, Schema.optional),
-  /** The version of Node.js for actions, such as "22". */
-  nodeVersion: Schema.optional(Schema.String),
-  /** The memory of a Node.js action, in megabytes. */
-  defaultMemoryMb: Schema.optional(Schema.Int),
-};
+const Ignored = Schema.optional(Schema.Unknown);
 
-const BUNDLER_FIELDS = {
-  /** Include source text in source maps. */
-  includeSourcesContent: Schema.optional(Schema.Boolean),
-};
-
-const FIELDS = {
+// The keys of the CLI's config schema, from convex 1.48.0 to 1.51.1.
+const ConvexJson = Schema.Struct({
   functions: Schema.optional(Schema.String),
-  node: Schema.optional(Schema.Struct(NODE_FIELDS)),
-  bundler: Schema.optional(Schema.Struct(BUNDLER_FIELDS)),
-};
-
-const ConvexJson = Schema.Struct(FIELDS);
+  node: Schema.optional(
+    Schema.Struct({
+      /** Node dependencies to install separately. "*" selects every eligible package. */
+      externalPackages: Schema.String.pipe(Schema.Array, Schema.optional),
+      /** The version of Node.js for actions, such as "22". */
+      nodeVersion: Schema.optional(Schema.String),
+      /** The memory of a Node.js action, in megabytes. */
+      defaultMemoryMb: Schema.optional(Schema.Int),
+    }),
+  ),
+  bundler: Schema.optional(
+    Schema.Struct({
+      /** Include source text in source maps. */
+      includeSourcesContent: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  // For editors.
+  $schema: Ignored,
+  // This resource generates no code.
+  codegen: Ignored,
+  generateCommonJSApi: Ignored,
+  // This resource does not check types.
+  typescriptCompiler: Ignored,
+  // Preferences for the AI files that the CLI writes in development.
+  aiFiles: Ignored,
+  // WorkOS AuthKit is not set up here. A warning says so.
+  authKit: Ignored,
+  // Deprecated. The CLI does nothing with them.
+  project: Ignored,
+  team: Ignored,
+  prodUrl: Ignored,
+});
 
 /** Options shared by convex.json and declared apps. */
 export type BuildOptions = Pick<typeof ConvexJson.Type, "node" | "bundler">;
-
-const SECTION_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  node: Object.keys(NODE_FIELDS),
-  bundler: Object.keys(BUNDLER_FIELDS),
-};
-
-/** The top-level keys that the builder leaves alone on purpose: a push does not need them. */
-const IGNORED_KEYS: ReadonlyArray<string> = [
-  // For editors.
-  "$schema",
-  // This resource generates no code.
-  "codegen",
-  "generateCommonJSApi",
-  // This resource does not check types.
-  "typescriptCompiler",
-  // Preferences for the AI files that the CLI writes in development.
-  "aiFiles",
-  // WorkOS AuthKit is not set up here. A warning says so.
-  "authKit",
-  // Deprecated. The CLI does nothing with them.
-  "project",
-  "team",
-  "prodUrl",
-];
-
-const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/**
- * The keys of a `convex.json` that the builder neither reads nor ignores on
- * purpose, with `node.` or `bundler.` before a key inside those objects.
- */
-export const unknownConfigKeys = (
-  json: Readonly<Record<string, unknown>>,
-): ReadonlyArray<string> => [
-  ...Object.keys(json).filter(
-    (key) => !Object.keys(FIELDS).includes(key) && !IGNORED_KEYS.includes(key),
-  ),
-  ...Object.entries(SECTION_KEYS).flatMap(([section, known]) => {
-    const value = json[section];
-    return isObject(value)
-      ? Object.keys(value)
-          .filter((key) => !known.includes(key))
-          .map((key) => `${section}.${key}`)
-      : [];
-  }),
-];
-
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 /** Read `convex.json` and apply the CLI's default functions folder. */
 export const readProjectConfig = Effect.fn(function* (appDir: string) {
@@ -119,20 +86,16 @@ export const readProjectConfig = Effect.fn(function* (appDir: string) {
   const invalid = (message: string) => new InvalidConvexProject({ path: configPath, message });
   const unreadable = (cause: { readonly message: string }) =>
     invalid(`Cannot read ${configPath}: ${cause.message}`);
-  const raw = yield* fs
-    .readFileString(configPath)
-    .pipe(Effect.flatMap(Schema.decodeEffect(Json)), Effect.mapError(unreadable));
-  if (!isObject(raw)) return yield* invalid(`${configPath} must hold an object.`);
-  // The CLI warns and goes on. Here an option that is not read could change
-  // the push without a sign, so the build stops.
-  const unknown = unknownConfigKeys(raw);
-  if (unknown.length > 0) {
-    return yield* invalid(
-      `${configPath} has ${unknown.map((key) => `\`${key}\``).join(", ")}, which this builder does not know, so the push could differ from \`convex deploy\`. Remove the ${unknown.length === 1 ? "key" : "keys"}, or use a version of this package that knows ${unknown.length === 1 ? "it" : "them"}.`,
-    );
-  }
-  const json = yield* Schema.decodeEffect(ConvexJson)(raw).pipe(Effect.mapError(unreadable));
-  if ("authKit" in raw) {
+  const text = yield* fs.readFileString(configPath).pipe(Effect.mapError(unreadable));
+  const decode = Schema.decodeEffect(Schema.fromJsonString(ConvexJson));
+  const json = yield* decode(text).pipe(Effect.mapError(unreadable));
+  // The CLI also warns about a key that it does not know, and goes on.
+  yield* decode(text, { errors: "all", onExcessProperty: "error" }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning(`${configPath} has keys that this push does not use. ${cause.message}`),
+    ),
+  );
+  if (json.authKit !== undefined) {
     yield* Effect.logWarning(
       `${configPath} has \`authKit\`, which this push does not act on: it sets up no WorkOS AuthKit environment and none of its variables on the deployment. Set those variables by other means.`,
     );

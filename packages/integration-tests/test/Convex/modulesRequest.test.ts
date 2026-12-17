@@ -367,7 +367,7 @@ const modulesOf = (request: PushRequest) =>
   request.appDefinition.changedModules
     .map((module) => `${module.environment} ${module.path}`)
     .filter((module) => !module.includes(" _deps/"))
-    .toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    .toSorted();
 
 const IMPORT = /(?:^|[;\n])\s*import\s*(?:[^"';]*?from\s*)?["']([^"']+)["']/g;
 
@@ -500,7 +500,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           const error = yield* buildPushRequest({
             spec: yield* specOf({ functions: [fn] }),
           }).pipe(Effect.flip);
-          expect(error._tag).toBe("BundleFailed");
+          expect(error._tag).toBe("BundleError");
           expect(error.message).toContain('Could not resolve "node:');
         }
       }),

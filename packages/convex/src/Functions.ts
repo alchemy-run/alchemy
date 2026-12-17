@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import * as management from "@distilled.cloud/convex/management";
 import * as Artifacts from "alchemy/Artifacts";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
@@ -19,6 +19,7 @@ import { State } from "alchemy/State/State";
 import { unwrapRedacted } from "alchemy/Util/data";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { initialCwd } from "alchemy/Util/Node";
+import { hashInput } from "alchemy/Util/sha256";
 import type { AuthConfig } from "convex/server";
 import { isArray } from "effect/Array";
 import * as Clock from "effect/Clock";
@@ -70,7 +71,6 @@ import {
 import type { Table } from "./Table.ts";
 
 export {
-  BundleFailed,
   ConvexPackageNotFound,
   GeneratedCodeMissing,
   InvalidConvexProject,
@@ -348,7 +348,7 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * even if a later step fails. Retry the same revision with the same variables
  * so Alchemy can record which names it manages before you change or revert them.
  *
- * ### Failed Pushes
+ * ### Failed Pushes <!-- api-prose -->
  * If the initial variable write loses its reply or schema validation fails,
  * Alchemy restores only values that still match its attempted write.
  * After starting a push, Alchemy checks the managed values again. On
@@ -408,7 +408,7 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * }).pipe(adopt(true));
  * ```
  *
- * ### Credentials
+ * ### Credentials <!-- api-prose -->
  * On Convex Cloud each push makes a deploy key that can only push and manage
  * variables, expires after two hours, and is deleted once the push ends. No
  * key is kept in state. A self-hosted backend uses its admin key.
@@ -791,8 +791,11 @@ const urlOf = (props: FunctionsTarget) => (props.deployment ?? props.backend).ur
 // can replace a provisional value (such as an auth issuer) during apply.
 const requestFor = (props: ProviderProps) => {
   const input = props.app ? { spec: props.app } : { appDir: props.rootDir };
-  const key = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-  return buildPushRequest(input).pipe(Artifacts.cached("convex-request:" + key));
+  return hashInput(input).pipe(
+    Effect.flatMap((key) =>
+      buildPushRequest(input).pipe(Artifacts.cached("convex-request:" + key)),
+    ),
+  );
 };
 
 /** Plan and apply compare the same inputs. Strategies rebuild after generating files. */
@@ -827,22 +830,18 @@ const prepareDeployment = Effect.fn(function* (
     }
   }
   const { version } = yield* Effect.promise(() => import("esbuild"));
-  const hash = createHash("sha256")
-    .update(
-      JSON.stringify({
-        files,
-        strategy: inputKey === undefined ? undefined : envHash({ inputKey }, Redacted.value(salt)),
-        url: urlOf(props),
-        revision: props.backend?.dataRevision,
-        env: envHash(desired, Redacted.value(salt)),
-        app:
-          app && !props.app
-            ? { ...app, nodeDependencies: app.nodeDependencies.toSorted(byPackageName) }
-            : app,
-        esbuild: version,
-      }),
-    )
-    .digest("hex");
+  const hash = yield* hashInput({
+    files,
+    strategy: inputKey === undefined ? undefined : envHash({ inputKey }, Redacted.value(salt)),
+    url: urlOf(props),
+    revision: props.backend?.dataRevision,
+    env: envHash(desired, Redacted.value(salt)),
+    app:
+      app && !props.app
+        ? { ...app, nodeDependencies: app.nodeDependencies.toSorted(byPackageName) }
+        : app,
+    esbuild: version,
+  });
   return { hash, build: app ? Effect.succeed(app) : build };
 });
 

@@ -1,3 +1,5 @@
+// Alchemy modifications are licensed under Apache-2.0.
+// This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 // Ported from convex 1.48.0, src/cli/lib/checkForLargeIndexDeletion.ts,
 // checkForLargeIndexBackfill.ts and checkForStagedValidatorDeletion.ts.
 // These files are the same in convex 1.51.1.
@@ -7,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /** The table size from which `convex deploy` asks before it drops or builds an index. */
-export const LARGE_TABLE_DOCUMENTS = 100_000;
+const LARGE_TABLE_DOCUMENTS = 100_000;
 
 // Distilled validates the component response but models each index as
 // Schema.Unknown. Check the fields used below before comparing table sizes.
@@ -28,7 +30,7 @@ export const hasValidIndexes = (evaluation: Push.EvaluateSchemaResponse) =>
     validIndexes(component?.indexes),
   );
 
-export interface IndexOnLargeTable {
+interface IndexOnLargeTable {
   /** The component of the index. Empty for the app. */
   readonly componentPath: string;
   /** `<table>.<index>`. */
@@ -66,25 +68,23 @@ const predictions = (evaluation: Push.EvaluateSchemaResponse) =>
     prediction === undefined ? [] : [{ componentPath, prediction }],
   );
 
-/** The indexes that the push drops on tables with `minDocuments` documents or more. */
-export const droppedIndexes = (
+/** The indexes that the push drops on large tables. */
+const droppedIndexes = (
   evaluation: Push.EvaluateSchemaResponse,
-  minDocuments: number,
 ): ReadonlyArray<IndexOnLargeTable> =>
   predictions(evaluation).flatMap(({ componentPath, prediction }) =>
     prediction.indexes
-      .filter((index) => index.change === "dropped" && index.numDocs >= minDocuments)
+      .filter((index) => index.change === "dropped" && index.numDocs >= LARGE_TABLE_DOCUMENTS)
       .map((index) => ({ componentPath, name: index.name, documents: index.numDocs })),
   );
 
 /**
- * The indexes whose backfill the push waits for, on tables with `minDocuments`
- * documents or more: added by this push, or enabled before their staged
- * backfill finished. A staged index is backfilled in the background.
+ * The indexes of large tables whose backfill the push waits for: added by this
+ * push, or enabled before their staged backfill finished. A staged index is
+ * backfilled in the background.
  */
-export const blockingIndexes = (
+const blockingIndexes = (
   evaluation: Push.EvaluateSchemaResponse,
-  minDocuments: number,
 ): ReadonlyArray<IndexOnLargeTable> =>
   predictions(evaluation).flatMap(({ componentPath, prediction }) =>
     prediction.indexes
@@ -93,13 +93,13 @@ export const blockingIndexes = (
           index.needsBackfill &&
           index.staged !== true &&
           (index.change === "added" || index.change === "enabled") &&
-          index.numDocs >= minDocuments,
+          index.numDocs >= LARGE_TABLE_DOCUMENTS,
       )
       .map((index) => ({ componentPath, name: index.name, documents: index.numDocs })),
   );
 
 /** The tables whose staged validation the push throws away. */
-export const discardedValidators = (
+const discardedValidators = (
   evaluation: Push.EvaluateSchemaResponse,
 ): ReadonlyArray<DiscardedValidator> =>
   predictions(evaluation).flatMap(({ componentPath, prediction }) =>
@@ -131,14 +131,14 @@ export const checkSchema = Effect.fn(function* (
 ) {
   const { url } = options;
   if (!options.skipLargeIndexesCheck) {
-    const dropped = droppedIndexes(evaluation, LARGE_TABLE_DOCUMENTS);
+    const dropped = droppedIndexes(evaluation);
     if (dropped.length > 0) {
       return yield* new LargeIndexDeletion({
         indexes: dropped,
         message: `This push drops indexes of tables with ${LARGE_TABLE_DOCUMENTS} documents or more on ${url}: ${listed(dropped)}. The documents stay, but a dropped index must be backfilled again to get it back. Set skipLargeIndexesCheck to allow it.`,
       });
     }
-    const blocking = blockingIndexes(evaluation, LARGE_TABLE_DOCUMENTS);
+    const blocking = blockingIndexes(evaluation);
     if (blocking.length > 0) {
       return yield* new LargeIndexBackfill({
         indexes: blocking,

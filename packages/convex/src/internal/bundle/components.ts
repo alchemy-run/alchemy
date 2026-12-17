@@ -1,3 +1,5 @@
+// Alchemy modifications are licensed under Apache-2.0.
+// This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 // Ported from convex 1.48.0, src/cli/lib/components/definition/directoryStructure.ts.
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

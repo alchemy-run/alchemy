@@ -1,11 +1,10 @@
 import { expect } from "@alchemy.run/test";
 import { getEnv } from "alchemy/Auth/Env";
+import { exec } from "alchemy/Util/exec";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Stream from "effect/Stream";
 import { CONVEX_CLI } from "./support.ts";
 
 /** Not a key: the CLI calls no server when it only writes the request. */
@@ -19,7 +18,6 @@ export const ADMIN_KEY = "push-request-test|not-a-key";
 export const requestFromCli = Effect.fn(function* (appDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-convex-push-request-" });
   const file = path.join(dir, "request");
   // No `CONVEX_*` variable of this machine may select another deployment.
@@ -37,7 +35,7 @@ export const requestFromCli = Effect.fn(function* (appDir: string) {
     const value = yield* getEnv(key);
     if (value !== undefined) parent[key] = value;
   }
-  const child = yield* spawner.spawn(
+  const { exitCode, stdout, stderr } = yield* exec(
     ChildProcess.make(
       CONVEX_CLI,
       [
@@ -63,19 +61,9 @@ export const requestFromCli = Effect.fn(function* (appDir: string) {
         },
         extendEnv: false,
         stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
       },
     ),
   );
-  const [exitCode, stdout, stderr] = yield* Effect.all(
-    [
-      child.exitCode,
-      child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-      child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-    ],
-    { concurrency: "unbounded" },
-  );
-  expect(`${Number(exitCode)}\n${stdout}\n${stderr}`).toMatch(/^0\n/);
+  expect(`${exitCode}\n${stdout}\n${stderr}`).toMatch(/^0\n/);
   return yield* fs.readFileString(`${file}.json`);
 });

@@ -55,6 +55,7 @@ export const containerFor = (id: string, backend: Backend | SiteBackend) => {
     },
     ports,
     start: true,
+    stopTimeout: "1 second",
   });
 };
 

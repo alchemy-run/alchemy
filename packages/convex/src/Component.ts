@@ -14,6 +14,7 @@ import {
   QueryRunner,
   type Success,
 } from "./Function.ts";
+import { splitPath } from "./internal/layers/glue.ts";
 import { type DeclarationsOf, FunctionSource, type ServedFunction } from "./Serve.ts";
 import type { Table } from "./Table.ts";
 
@@ -99,11 +100,11 @@ type ComponentNode = AnyChildComponents[string][string];
  * app. Convex's own proxy makes it.
  */
 const referenceIn = (component: string, path: string): ComponentNode => {
-  const colon = path.lastIndexOf(":");
-  const [first = "", ...rest] = [...path.slice(0, colon).split("/"), path.slice(colon + 1)];
+  const { module, name } = splitPath(path);
+  const [first = "", ...rest] = [...module.split("/"), name];
   let node = componentsGeneric()[component]?.[first];
   for (const key of rest) node = node?.[key];
-  if (colon === -1 || node === undefined) {
+  if (!path.includes(":") || node === undefined) {
     throw new Error(`"${path}" of the component "${component}" is not the path of a function.`);
   }
   return node;

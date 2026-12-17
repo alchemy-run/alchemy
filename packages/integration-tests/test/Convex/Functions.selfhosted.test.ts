@@ -1,7 +1,6 @@
 import * as Convex from "@alchemy.run/convex";
 import { fromDeployment } from "@alchemy.run/convex/Credentials";
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
-import { blockingIndexes, droppedIndexes } from "@alchemy.run/convex/internal/schemaChecks";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -123,9 +122,8 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
       nextBackend?: Backend;
       intercept?: (path: string) => Response | undefined;
       loseWriteReply?: boolean;
-      nullWait?: boolean;
       startBody?: string;
-      commitAnswer?: () => Response;
+      loseCommitReply?: boolean;
       changeVariableBeforeStart?: boolean;
       changeVariableBeforeCommit?: boolean;
       changeVariableAfterCommit?: boolean;
@@ -168,18 +166,16 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
             const body = await answer.arrayBuffer();
             if (state.changeVariableAfterCommit && pathname === FINISH_PUSH && answer.ok)
               await Effect.runPromise(editMode);
-            if (state.nullWait && path === "/api/deploy2/wait_for_schema")
-              return Response.json(null);
             if (
               state.loseWriteReply &&
               path === "/api/v1/update_environment_variables" &&
               answer.ok
             ) {
               state.loseWriteReply = false;
-              return Response.json({ code: "BadGateway", message: "lost reply" }, { status: 502 });
+              return Response.error();
             }
-            return state.commitAnswer && pathname === FINISH_PUSH && answer.ok
-              ? state.commitAnswer()
+            return state.loseCommitReply && pathname === FINISH_PUSH && answer.ok
+              ? Response.error()
               : new Response(body, {
                   status: answer.status,
                   headers: { "content-type": answer.headers.get("content-type") ?? "text/plain" },
@@ -461,8 +457,7 @@ test.provider(
       proxy.state.intercept = (path) => {
         const attempt = (calls[path] = (calls[path] ?? 0) + 1);
         // Outlast the SDK default of three attempts.
-        if (reads.includes(path) && attempt <= 3)
-          return Response.json({ code: "ServiceUnavailable", message: "busy" }, { status: 503 });
+        if (reads.includes(path) && attempt <= 3) return Response.error();
       };
       yield* stack.deploy(app("retry", backend, { rootDir, url: proxy.url, env: { MODE: "one" } }));
       for (const path of reads) expect(calls[path]).toBeGreaterThanOrEqual(4);
@@ -475,7 +470,7 @@ test.provider(
 );
 
 test.provider(
-  "a lost or malformed commit answer leaves the variables as they are",
+  "a lost commit answer leaves the variables as they are",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -491,30 +486,25 @@ test.provider(
 
       const file = path.join(rootDir, "convex/hello.ts");
       const original = yield* fs.readFileString(file);
-      for (const [mode, answer] of [
-        ["lost", () => Response.error()],
-        ["malformed", () => Response.json({})],
-      ] as const) {
-        yield* fs.writeFileString(file, original.replace("hello from the fixture", mode));
-        proxy.state.commitAnswer = answer;
-        const update = app("unknown", backend, {
-          rootDir,
-          env: { MODE: mode, ADDED: "new" },
-          url: proxy.url,
-        });
-        const failed = yield* stack.deploy(update).pipe(Effect.flip);
-        expect(failed).toMatchObject({ _tag: "PushOutcomeUnknown" });
-        // Convex committed the push, so the new code needs the new value.
-        expect(yield* hello(backend)).toBe(mode);
-        expect((yield* variables(backend)).MODE).toBe(mode);
-        delete proxy.state.commitAnswer;
-        yield* stack.deploy(update);
-        yield* fs.writeFileString(file, original);
-        yield* stack.deploy(
-          app("unknown", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }),
-        );
-        expect((yield* variables(backend)).ADDED).toBeUndefined();
-      }
+      yield* fs.writeFileString(file, original.replace("hello from the fixture", "lost"));
+      proxy.state.loseCommitReply = true;
+      const update = app("unknown", backend, {
+        rootDir,
+        env: { MODE: "two", ADDED: "new" },
+        url: proxy.url,
+      });
+      const failed = yield* stack.deploy(update).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "PushOutcomeUnknown" });
+      // Convex committed the push, so the new code needs the new value.
+      expect(yield* hello(backend)).toBe("lost");
+      expect((yield* variables(backend)).MODE).toBe("two");
+      proxy.state.loseCommitReply = false;
+      yield* stack.deploy(update);
+      yield* fs.writeFileString(file, original);
+      yield* stack.deploy(
+        app("unknown", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }),
+      );
+      expect((yield* variables(backend)).ADDED).toBeUndefined();
       yield* stack.destroy();
     }),
   options,
@@ -581,45 +571,6 @@ test.provider(
         .pipe(Effect.flip);
       expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
       expect((yield* variables(backend)).MODE).toBe("two");
-      yield* stack.destroy();
-    }),
-  options,
-);
-
-test.provider(
-  "the checks before a push find a dropped and an added index of a table with documents",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const backend = yield* makeBackend;
-      const rootDir = yield* scratchApp("selfhosted-indexes");
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const schema = path.join(rootDir, "convex/schema.ts");
-      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
-      yield* startBackend(stack, "indexes", backend);
-      yield* stack.deploy(app("indexes", backend, { rootDir }));
-      yield* Effect.tryPromise(() =>
-        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: "kept" }),
-      );
-
-      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_tag", ["tag"])`));
-      const request = yield* buildPushRequest({ appDir: rootDir });
-      const evaluation = yield* Push.evaluateSchema({
-        ...request,
-        adminKey: backend.adminKey,
-      }).pipe(Effect.provide(fromDeployment({ url: backend.url })));
-      // The table has one document, so the size of a large table is 1 here.
-      expect(droppedIndexes(evaluation, 1)).toEqual([
-        { componentPath: "", name: "messages.by_body", documents: 1 },
-      ]);
-      expect(blockingIndexes(evaluation, 1)).toEqual([
-        { componentPath: "", name: "messages.by_tag", documents: 1 },
-      ]);
-      expect(droppedIndexes(evaluation, 2)).toEqual([]);
-      expect(blockingIndexes(evaluation, 2)).toEqual([]);
-      // With the real size, the deploy runs the same checks and pushes.
-      yield* stack.deploy(app("indexes", backend, { rootDir }));
       yield* stack.destroy();
     }),
   options,
@@ -1180,30 +1131,9 @@ test.provider(
       const failure = yield* stack.deploy(program("two")).pipe(Effect.flip);
       const mode = (yield* variables(backend)).MODE;
       yield* stack.destroy();
-      expect(failure._tag).toBe("BadGateway");
+      expect(failure._tag).toBe("HttpClientError");
       expect(proxy.state.startBody).toBeUndefined();
       expect(mode).toBe("one");
-    }),
-  options,
-);
-
-test.provider(
-  "a null schema poll response fails with CodePushFailed and restores variables",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const backend = yield* makeBackend;
-      const rootDir = yield* scratchApp("review-wait");
-      yield* startBackend(stack, "review-wait", backend);
-      const proxy = yield* lossyProxy(backend);
-      const program = (MODE: string) =>
-        app("review-wait", backend, { rootDir, url: proxy.url, env: { MODE } });
-      yield* stack.deploy(program("one"));
-      proxy.state.nullWait = true;
-      const failure = yield* stack.deploy(program("two")).pipe(Effect.flip);
-      expect(failure).toMatchObject({ _tag: "CodePushFailed", step: "waitForSchema" });
-      expect((yield* variables(backend)).MODE).toBe("one");
-      yield* stack.destroy();
     }),
   options,
 );

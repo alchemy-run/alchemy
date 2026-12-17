@@ -34,6 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -177,8 +178,7 @@ export type DeclarationsOf<Fns extends ReadonlyArray<ServedFunction>> =
 
 /** @internal */
 export const isServedFunction = (value: unknown): value is ServedFunction =>
-  (typeof value === "function" || (typeof value === "object" && value !== null)) &&
-  FunctionSource in value;
+  Predicate.hasProperty(value, FunctionSource);
 
 /**
  * Register a declared function with Convex, implemented by `layer`. Export

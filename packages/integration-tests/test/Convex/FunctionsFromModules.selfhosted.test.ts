@@ -1,5 +1,4 @@
 // Deploy served functions, routes, schedules and components to a local Convex backend.
-import { createSign, generateKeyPairSync } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import * as Convex from "@alchemy.run/convex";
 import * as Docker from "@alchemy.run/docker";
@@ -9,10 +8,14 @@ import * as Output from "alchemy/Output";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
+import { SecureRandom, Signature } from "effect/crypto";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import { Jwk, Jwt } from "effect/jose";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -510,26 +513,26 @@ test.provider(
   options,
 );
 
+const Signatures = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
 /**
  * A key pair of the test: the public key as a JWKS in a `data:` URI, which
  * Convex takes in place of an address, and a signer of tokens.
  */
-const makeKeys = (kid: string) => {
-  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const jwks = {
-    keys: [{ ...publicKey.export({ format: "jwk" }), alg: "RS256", use: "sig", kid }],
-  };
-  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const makeKeys = Effect.fn(function* (kid: string) {
+  const { publicKey, privateKey } = yield* Jwk.generateKeyPair({ algorithm: "RS256", kid });
+  const key = yield* Jwk.importPrivate(privateKey, "RS256");
   return {
-    jwks: `data:text/plain;charset=utf-8;base64,${Buffer.from(JSON.stringify(jwks)).toString("base64")}`,
-    token: (claims: { readonly iss: string; readonly sub: string; readonly aud: string }) => {
-      const seconds = Math.floor(Date.now() / 1000);
-      const head = `${part({ alg: "RS256", typ: "JWT", kid })}.${part({ ...claims, iat: seconds, exp: seconds + 600 })}`;
-      const signature = createSign("RSA-SHA256").update(head).sign(privateKey);
-      return `${head}.${signature.toString("base64url")}`;
-    },
+    jwks: `data:text/plain;charset=utf-8;base64,${Base64.encode(JSON.stringify({ keys: [publicKey] }))}`,
+    token: Effect.fn(function* (claims: Jwt.RegisteredClaims) {
+      const iat = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+      const token = yield* Jwt.sign(Jwt.RegisteredClaims, { ...claims, iat, exp: iat + 600 }, key, {
+        typ: "JWT",
+      });
+      return Redacted.value(token);
+    }, Effect.provide(Signatures)),
   };
-};
+}, Effect.provide(Signatures));
 
 /** What `identity:whoami` answers for `token`, or the text of the backend's refusal. */
 const whoami = (backend: Backend, token?: string) =>
@@ -551,8 +554,8 @@ test.provider(
       yield* stack.destroy();
       const backend = yield* makeSiteBackend;
       yield* startBackend(stack, "auth", backend);
-      const keys = makeKeys("test-key");
-      const stranger = makeKeys("test-key");
+      const keys = yield* makeKeys("test-key");
+      const stranger = yield* makeKeys("test-key");
       const push =
         (issuer: string) =>
         (containerId: Output.Output<string>): Push => ({
@@ -577,18 +580,25 @@ test.provider(
         yield* stack.deploy(app("auth", backend, push(issuer)));
         const answers = {
           noToken: yield* whoami(backend),
-          signed: yield* whoami(backend, keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE })),
+          signed: yield* whoami(
+            backend,
+            yield* keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE }),
+          ),
           otherIssuer: yield* whoami(
             backend,
-            keys.token({ iss: "https://elsewhere.example.com", sub: "user-1", aud: AUDIENCE }),
+            yield* keys.token({
+              iss: "https://elsewhere.example.com",
+              sub: "user-1",
+              aud: AUDIENCE,
+            }),
           ),
           otherKey: yield* whoami(
             backend,
-            stranger.token({ iss: issuer, sub: "user-1", aud: AUDIENCE }),
+            yield* stranger.token({ iss: issuer, sub: "user-1", aud: AUDIENCE }),
           ),
           otherAudience: yield* whoami(
             backend,
-            keys.token({ iss: issuer, sub: "user-1", aud: "another-app" }),
+            yield* keys.token({ iss: issuer, sub: "user-1", aud: "another-app" }),
           ),
         };
         expect(answers.noToken).toBe(null);
@@ -713,9 +723,9 @@ test.provider(
       const backend = yield* makeSiteBackend;
       yield* startBackend(stack, "local-component", backend);
       const calls = audited(backend);
-      const keys = makeKeys("test-key");
+      const keys = yield* makeKeys("test-key");
       const issuer = "https://tokens.example.com";
-      const token = keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE });
+      const token = yield* keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE });
       const signedIn = new ConvexHttpClient(backend.url);
       signedIn.setAuth(token);
 

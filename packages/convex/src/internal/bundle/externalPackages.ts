@@ -1,3 +1,5 @@
+// Alchemy modifications are licensed under Apache-2.0.
+// This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 // Ported from convex 1.48.0, src/bundler/external.ts and src/bundler/index.ts (externalPackageVersions),
 // with real-path comparisons from 1.51.1 and local package protocols from 1.51.2.
 import type { NodeDependency } from "@distilled.cloud/convex/unstable/functions";
@@ -47,13 +49,6 @@ const InstalledPackageJson = Schema.fromJsonString(
     optionalDependencies: Versions,
   }),
 );
-
-/** The package name of an import path: `@scope/name/sub` gives `@scope/name`, `name/sub` gives `name`. */
-export const packageNameOf = (importPath: string): string =>
-  importPath
-    .split("/")
-    .slice(0, importPath.startsWith("@") ? 2 : 1)
-    .join("/");
 
 /** The nearest `package.json` from `appDir` upwards. The CLI does not look in the root folder. */
 const findPackageJson = Effect.fn(function* (appDir: string) {
