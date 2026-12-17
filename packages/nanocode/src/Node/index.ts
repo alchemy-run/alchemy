@@ -29,6 +29,6 @@ export const SqliteStorage = (path: string) =>
         Effect.try({ try: () => Sql.open(path), catch: failure }),
         (db) => Effect.sync(() => db.close()),
       );
-      return { module: () => module, sql: { ...sql, sole_writer: true } };
+      return { module: () => module, sql: Effect.succeed({ ...sql, sole_writer: true }) };
     }),
   );

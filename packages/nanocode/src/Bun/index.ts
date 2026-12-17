@@ -58,6 +58,6 @@ export const SqliteStorage = (path: string) =>
         transaction: (_kind, _op, statements) => transaction(statements),
       };
       // Reusing a compiled module on Bun 1.3.14 changes the GateLog key on reopen.
-      return { module: () => WebAssembly.compile(bytes), sql };
+      return { module: () => WebAssembly.compile(bytes), sql: Effect.succeed(sql) };
     }),
   );

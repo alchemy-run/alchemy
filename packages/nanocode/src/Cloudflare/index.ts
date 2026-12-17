@@ -1,7 +1,6 @@
 import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { Contracts } from "nanocode-ts";
 import { Storage } from "../Runtime.ts";
 
 /**
@@ -25,36 +24,13 @@ export const DurableObjectStorage = (
     Storage,
     Effect.gen(function* () {
       const { raw } = yield* DurableObjectState;
-      const state = raw as unknown as {
-        waitUntil(work: Promise<void>): void;
-        storage: {
-          sql: {
-            exec(
-              query: string,
-              ...values: Contracts.SqlValue[]
-            ): { raw(): Iterable<Contracts.SqlValue[]> };
-          };
-          transactionSync<A>(run: () => A): A;
-        };
-      };
-      const { storage } = state;
-      const sql: Contracts.SqlHost = {
-        dialect: "sqlite",
-        sole_writer: true,
-        sync_reads: true,
-        value_limit: 2_097_152,
-        transaction(_kind, _op, statements, access) {
-          const run = () =>
-            statements.map(([query, ...args]) =>
-              Array.from(storage.sql.exec(query, ...args).raw()),
-            );
-          return access === "read" ? run() : storage.transactionSync(run);
-        },
-      };
       return {
         module: () => module,
-        sql,
-        waitUntil: (work: Promise<void>) => state.waitUntil(work),
+        sql: Effect.promise(async () => {
+          const { Sql } = await import("nanocode-ts/cloudflare");
+          return Sql.create(raw.storage);
+        }),
+        waitUntil: (work: Promise<void>) => raw.waitUntil(work),
       };
     }),
   );

@@ -46,7 +46,8 @@ const idle: SessionState = { status: "idle", queued: [] };
 export const HarnessLive = makeHarness<Storage>("nanocode", ({ models, grants }) =>
   Effect.gen(function* () {
     const storage = yield* Storage;
-    const { sql, waitUntil } = storage;
+    const { waitUntil } = storage;
+    const sql = yield* storage.sql;
     const { tables, values, inbox } = store(sql);
     const context = yield* Effect.context<RuntimeContext>();
     const run = Effect.runPromiseWith(context);

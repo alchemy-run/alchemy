@@ -8,7 +8,7 @@ export class Storage extends Context.Service<
   Storage,
   {
     readonly module: () => Parameters<typeof AgentRuntime.instantiate>[0];
-    readonly sql: Contracts.SqlHost;
+    readonly sql: Effect.Effect<Contracts.SqlHost>;
     readonly waitUntil?: (work: Promise<void>) => void;
   }
 >()("Nanocode.Storage") {}
@@ -35,9 +35,13 @@ export const open = Effect.fn("Nanocode.open")(function* (
   options: Contracts.RuntimeOptions,
   host: Contracts.HostOptions = {},
 ) {
-  const { module, sql } = yield* Storage;
+  const storage = yield* Storage;
+  const sql = yield* storage.sql;
   const agent = yield* Effect.acquireRelease(
-    Effect.tryPromise({ try: () => AgentRuntime.instantiate(module(), sql, host), catch: failure }),
+    Effect.tryPromise({
+      try: () => AgentRuntime.instantiate(storage.module(), sql, host),
+      catch: failure,
+    }),
     (agent) => Effect.promise(() => agent.dispose()),
   );
   const use = <A>(call: (agent: AgentRuntime.AgentRuntime) => Promise<A>) =>
