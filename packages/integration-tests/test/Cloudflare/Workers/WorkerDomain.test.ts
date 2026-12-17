@@ -550,7 +550,7 @@ test.provider(
         expect((yield* findAttachment(LOOKUP_HOSTNAME))?.service).toEqual(worker.workerName);
 
         const developmentMode = (value: "on" | "off") =>
-          zones.patchSetting({ zoneId, settingId: "development_mode", value });
+          zones.editSettings({ zoneId, settingId: "development_mode", value });
         yield* Effect.addFinalizer(() => developmentMode("off").pipe(Effect.ignore));
         yield* developmentMode("on");
 

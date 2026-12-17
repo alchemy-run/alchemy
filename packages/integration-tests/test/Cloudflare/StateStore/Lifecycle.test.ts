@@ -411,7 +411,7 @@ test.provider(
 
 /** The immutable ID of `scriptName`, which an Access `worker` destination names. */
 const workerId = (accountId: string, scriptName: string) =>
-  workers.listScripts.items({ accountId }).pipe(
+  workers.listLegacyScripts.items({ accountId }).pipe(
     Stream.filter((script) => script.id === scriptName),
     Stream.runHead,
     Effect.map((script) => (script._tag === "Some" ? script.value.tag : undefined)),

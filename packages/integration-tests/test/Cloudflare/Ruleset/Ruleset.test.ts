@@ -399,7 +399,7 @@ describe.sequential(
         const deployed = yield* stack.deploy(program([rule]));
 
         const developmentMode = (value: "on" | "off") =>
-          zones.patchSetting({
+          zones.editSettings({
             zoneId: deployed.zoneId,
             settingId: "development_mode",
             value,
