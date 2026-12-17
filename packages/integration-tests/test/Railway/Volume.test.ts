@@ -13,6 +13,7 @@ import * as Schedule from "effect/Schedule";
 import VolumeApi, { Data, MARKER, MARKER_FILE, VOLUME_PATH } from "./fixtures/volume-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { serviceVolumes } from "./serviceVolumes.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -249,6 +250,109 @@ test.provider(
       "live",
     ],
     timeout: 120_000,
+  },
+);
+
+test.provider(
+  "a service's environments share one volume, each with an instance",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const prodOnly = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const api = yield* Railway.Service("Api", {
+          project,
+          environment,
+          image: "hashicorp/http-echo",
+          port: 5678,
+          publicDomain: false,
+        });
+        const data = yield* Railway.Volume("Data", {
+          project,
+          environment,
+          mountPath: "/data",
+          service: api,
+        });
+        return { project, api, data };
+      });
+      const first = yield* stack.deploy(prodOnly);
+      expect(yield* serviceVolumes(first.project.projectId, first.api.serviceId)).toEqual([
+        { volumeId: first.data.volumeId, environmentIds: [first.data.environmentId] },
+      ]);
+
+      // Railway caps a project at 100 volumes: staging gets an instance of
+      // production's volume, not a volume of its own.
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, api, data } = yield* prodOnly;
+          const staging = yield* Railway.Environment("Staging", { project });
+          const stagingApi = yield* Railway.Service("StagingApi", {
+            project,
+            environment: staging,
+            name: api.name,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+          });
+          const stagingData = yield* Railway.Volume("StagingData", {
+            project,
+            environment: staging,
+            mountPath: "/data",
+            service: stagingApi,
+          });
+          return { project, api, data, stagingApi, stagingData };
+        }),
+      );
+      expect(created.stagingApi.serviceId).toEqual(created.api.serviceId);
+      expect(created.data.volumeId).toEqual(first.data.volumeId);
+      expect(created.stagingData.volumeId).toEqual(created.data.volumeId);
+      expect(created.stagingData.volumeInstanceId).not.toEqual(created.data.volumeInstanceId);
+      expect(created.stagingData.serviceId).toEqual(created.api.serviceId);
+      // The shared volume keeps production's name.
+      expect(created.stagingData.name).toEqual(created.data.name);
+      expect(yield* serviceVolumes(created.project.projectId, created.api.serviceId)).toEqual([
+        {
+          volumeId: created.data.volumeId,
+          environmentIds: [created.data.environmentId, created.stagingData.environmentId].sort(),
+        },
+      ]);
+
+      // Dropping staging's Volume removes only its instance.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const result = yield* prodOnly;
+          const staging = yield* Railway.Environment("Staging", { project: result.project });
+          yield* Railway.Service("StagingApi", {
+            project: result.project,
+            environment: staging,
+            name: result.api.name,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+          });
+          return result;
+        }),
+      );
+      expect(yield* serviceVolumes(created.project.projectId, created.api.serviceId)).toEqual([
+        { volumeId: created.data.volumeId, environmentIds: [created.data.environmentId] },
+      ]);
+      const prodVolume = yield* readVolumeInstance(created.data.volumeInstanceId);
+      expect(prodVolume.volume.name).toEqual(created.data.name);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilVolumeGone(created.data.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "provider:railway:volume",
+      "live",
+    ],
+    timeout: 420_000,
   },
 );
 

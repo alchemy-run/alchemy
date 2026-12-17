@@ -14,7 +14,14 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { environmentVolumes, waitUntilDeleted } from "./GraphQL.ts";
+import {
+  addVolumeInstance,
+  deleteVolumeInEnvironment,
+  environmentVolumes,
+  sharedServiceVolume,
+  volumeSharedElsewhere,
+  waitUntilDeleted,
+} from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { MultipleVolumes } from "./MountVolume.ts";
 import { ownedProjects, type Project } from "./Project.ts";
@@ -313,6 +320,40 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * A second volume on the same Service fails with
  * `Railway.MultipleVolumes`. Railway does not give each replica its
  * own disk.
+ * :::
+ *
+ * ### Share a Service's volume across environments
+ * A Volume attached to a Service that already has a volume at the same
+ * `mountPath` in another environment gives this environment an instance of
+ * that volume rather than creating one: an empty disk of its own, as
+ * Railway's own environments do. Railway caps a project at 100 volumes. A
+ * shared volume keeps its name, and deleting it from one environment removes
+ * only that environment's instance.
+ *
+ * **Example:** One volume, an instance per environment
+ * ```typescript
+ * const staging = yield* Railway.Environment("Staging", { project: site });
+ * const api = yield* Railway.Service("Api", { project: site, image: "hashicorp/http-echo" });
+ * const stagingApi = yield* Railway.Service("StagingApi", {
+ *   project: site,
+ *   environment: staging,
+ *   name: api.name,
+ *   image: "hashicorp/http-echo",
+ * });
+ * const data = yield* Railway.Volume("Data", { project: site, mountPath: "/data", service: api });
+ * const stagingData = yield* Railway.Volume("StagingData", {
+ *   project: site,
+ *   environment: staging,
+ *   mountPath: "/data",
+ *   service: stagingApi,
+ * });
+ * // stagingData.volumeId === data.volumeId
+ * ```
+ *
+ * :::caution[Two different volumes fail]
+ * When other environments hold different volumes for the Service at that
+ * path, reconcile fails with `Railway.AmbiguousServiceVolume` rather than
+ * guess. A non-ephemeral environment's volume wins over a PR environment's.
  * :::
  *
  * ### Backups
@@ -817,6 +858,29 @@ export const VolumeProvider = () =>
             });
           }
 
+          // Another environment's volume for this service gets an instance
+          // here rather than a new volume: Railway caps a project at 100 volumes.
+          if (current === undefined && desiredServiceId !== undefined) {
+            const shared = yield* sharedServiceVolume({
+              projectId,
+              environmentId,
+              serviceId: desiredServiceId,
+              mountPath: props.mountPath,
+            });
+            if (shared !== undefined) {
+              yield* addVolumeInstance({
+                environmentId,
+                serviceId: desiredServiceId,
+                volumeId: shared,
+                mountPath: props.mountPath,
+              });
+              current = yield* waitForInstance(environmentId, projectId, shared);
+              if (current === undefined || isGone(current)) {
+                return yield* new VolumeNotCreated({ resourceName: name, projectId });
+              }
+            }
+          }
+
           if (current === undefined) {
             const created = yield* volumeCreate({
               projectId,
@@ -847,7 +911,14 @@ export const VolumeProvider = () =>
             return yield* new VolumeNotCreated({ resourceName: name, projectId });
           }
 
-          if (current.volume.name !== name) {
+          if (
+            current.volume.name !== name &&
+            !(yield* volumeSharedElsewhere({
+              projectId,
+              environmentId,
+              volumeId: current.volumeId,
+            }))
+          ) {
             yield* stampName(current.volumeId, name);
             current =
               (yield* getByInstanceId(current.id)) ??
@@ -893,7 +964,10 @@ export const VolumeProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       const volumeId = output.volumeId;
       if (volumeId.length === 0) return;
-      yield* volumeDelete(volumeId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
+      yield* deleteVolumeInEnvironment(
+        { projectId: output.projectId, environmentId: output.environmentId, volumeId },
+        volumeDelete(volumeId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void)),
+      );
       yield* waitUntilGone({
         volumeInstanceId: output.volumeInstanceId,
         volumeId,
