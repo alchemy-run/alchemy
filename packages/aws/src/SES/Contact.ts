@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 
@@ -117,6 +118,20 @@ export const Contact = Resource<Contact>("AWS.SES.Contact");
 // object is not mistaken for a change.
 const stringifyAttributes = (attributes: Record<string, unknown> | undefined): string | undefined =>
   attributes === undefined ? undefined : JSON.stringify(attributes);
+
+// AWS marks `AttributesData` sensitive, so distilled types it as
+// `Redacted<string>` (alchemy-run/distilled#3259); older distilled releases
+// type it as `string`. Both encoders accept a plain string, the older one
+// only that, so the plain string goes out and only its type follows the SDK.
+type AttributesData = NonNullable<sesv2.CreateContactRequest["AttributesData"]>;
+
+const toAttributesData = (json: string | undefined): AttributesData | undefined =>
+  json as unknown as AttributesData | undefined;
+
+const fromAttributesData = (
+  data: string | Redacted.Redacted<string> | undefined,
+): string | undefined =>
+  data === undefined || typeof data === "string" ? data : Redacted.value(data);
 
 const normalizeAttributes = (
   attributes: Record<string, unknown> | string | undefined,
@@ -246,7 +261,9 @@ export const ContactProvider = () =>
         reconcile: Effect.fn(function* ({ news, output }) {
           const contactListName = output?.contactListName ?? news.contactListName;
           const emailAddress = output?.emailAddress ?? news.emailAddress;
-          const attributesData = yield* Effect.sync(() => stringifyAttributes(news.attributes));
+          const attributesData = yield* Effect.sync(() =>
+            toAttributesData(stringifyAttributes(news.attributes)),
+          );
 
           // 1. OBSERVE — cloud state is authoritative.
           const observed = yield* getContact(contactListName, emailAddress);
@@ -291,7 +308,7 @@ export const ContactProvider = () =>
               managesAttributes &&
               (yield* Effect.sync(
                 () =>
-                  normalizeAttributes(observed.AttributesData) !==
+                  normalizeAttributes(fromAttributesData(observed.AttributesData)) !==
                   normalizeAttributes(news.attributes),
               ));
 
