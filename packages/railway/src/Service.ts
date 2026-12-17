@@ -107,7 +107,10 @@ export interface ServiceProps extends PlatformProps {
   port?: number;
   /**
    * Whether to create and manage a generated `*.up.railway.app` domain.
-   * Existing unowned generated or custom domains are not removed.
+   * Adopting a service takes its existing generated domain with it, the
+   * way adopting a Worker takes its `workers.dev` URL, so no second
+   * hostname is minted. Other unowned generated or custom domains are not
+   * removed.
    * @default true
    */
   publicDomain?: boolean;
@@ -506,6 +509,22 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *     return { url: api.url };
  *   }),
  * );
+ * ```
+ *
+ * ### Adopt an existing service
+ * Adopting a service keeps the generated domain it already has, so
+ * anything pointing at that hostname keeps working. A service with no
+ * generated domain gets one.
+ *
+ * **Example:** Adopt a dashboard-created service and its domain
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   name: "api",
+ *   image: "hashicorp/http-echo",
+ *   port: 5678,
+ * }).pipe(Alchemy.adopt(true));
+ * // api.url is the service's existing https://api-production.up.railway.app
  * ```
  *
  * ### Private service

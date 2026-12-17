@@ -55,6 +55,7 @@ import {
   deleteOwnedServiceDomain,
   ensureServiceDomain,
   findServiceDomainById,
+  listServiceDomains,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
 import {
@@ -1311,6 +1312,18 @@ export const ServiceProvider = () =>
             : yield* waitForInstance(environmentId, current.id);
 
           const publicDomain = props.publicDomain !== false;
+          // Adopting a service takes its generated domain with it, the way
+          // adopting a Worker takes its workers.dev URL: reuse it instead of
+          // minting a second hostname. Prefer the one `subdomain` names.
+          let domainId = output?.domainId;
+          if (publicDomain && domainId === undefined && olds === undefined && existed) {
+            const live = yield* listServiceDomains(projectId, environmentId, current.id);
+            const named =
+              props.subdomain === undefined
+                ? undefined
+                : live.find((row) => row.domain.startsWith(`${props.subdomain}.`));
+            domainId = (named ?? live[0])?.id;
+          }
           let domain: ServiceDomainRecord | undefined;
           if (publicDomain) {
             // Railway's generated-domain API refuses a service that already
@@ -1323,7 +1336,7 @@ export const ServiceProvider = () =>
               projectId,
               environmentId,
               serviceId: current.id,
-              domainId: output?.domainId ?? null,
+              domainId: domainId ?? null,
             });
           } else {
             // Only the recorded generated domain belongs to this resource.
