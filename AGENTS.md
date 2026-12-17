@@ -112,6 +112,10 @@ A package that uses another declares it in `package.json`: a `dependency` when i
 
 Provider suites, and core suites that deploy to a provider, live in `packages/integration-tests` and run with `pnpm test:integration`; `packages/alchemy/test` stays provider-free.
 
+## Shared utilities
+
+Small helpers that every package needs (unwrapping a `Redacted` value, hashing, encoding, deep-walking plain data) live in core's [`packages/alchemy/src/Util/`](./packages/alchemy/src/Util/), imported as `alchemy/Util/<Module>` (e.g. `import { reveal } from "alchemy/Util/Redaction"`). Look there before writing one. If it isn't there, add it there and import it, rather than inlining the expression or declaring a private copy in your file: inlined one-liners multiply across packages (one `Redacted` unwrap once existed as ~180 copies) and drift apart.
+
 # The Resource Factory Process
 
 Alchemy resource coverage is produced as a **software factory**: fleets of agents implement and live-test IaC resources in waves, and every API mismatch the tests surface is fed back as a patch to distilled. The factory was used to take Cloudflare from 36 to 239 cataloged resources (250 test files / 600+ test cases, 1000+ patched operations) and is the template for every future provider.
@@ -723,10 +727,11 @@ When a binding, a runtime-to-runtime call, or a CI deploy needs credentials, loo
    - Google ID tokens from the metadata server (Cloud Run, Cloud Functions) → AWS `AssumeRoleWithWebIdentity`.
    - An AWS role's signed `GetCallerIdentity` → GCP workload identity federation (Lambda, ECS, EC2, App Runner, Batch, EKS Pod Identity).
    - Fly Machine OIDC tokens from `/.fly/api` → AWS (an IAM OIDC provider) and GCP (a workload identity pool).
+   - Cloudflare Workers OIDC tokens from an `oidc_token` binding (`sub = worker:<id>`) → AWS (an IAM OIDC provider), GCP (a workload identity pool) and Azure (a federated identity credential).
    - CI tokens (GitHub Actions, GitLab, Vercel) → see `alchemy/Auth/OidcToken`.
 
-   A host exposes its platform's tokens to bindings through `BaseRuntimeContext.oidcToken(audience)`, and its bundler sets `__ALCHEMY_HOST_IDENTITY__` so bindings keep only the exchange path. References: the federated branches of [AWSBindings.ts](./packages/aws/src/AWSBindings.ts) and [GCPBindings.ts](./packages/gcp/src/GCPBindings.ts), and [Fly internal/Oidc.ts](./packages/fly/src/internal/Oidc.ts).
-3. **The platform issues nothing** (Cloudflare Workers, Railway, Fly Sprites today): create a key for an identity that may do only what this one host needs, keep it `Redacted` so it deploys as a secret, and say in the binding's JSDoc why no federated path exists.
+   A host exposes its platform's tokens to bindings through `BaseRuntimeContext.oidcToken(audience)`, and its bundler sets `__ALCHEMY_HOST_IDENTITY__` so bindings keep only the exchange path. A host whose platform fixes each audience at deploy also implements `BaseRuntimeContext.oidcAudience`: a binding calls it at deploy to declare the audience and gets back the issuer and subject to trust. References: the federated branches of [AWSBindings.ts](./packages/aws/src/AWSBindings.ts), [GCPBindings.ts](./packages/gcp/src/GCPBindings.ts) and [AzureBindings.ts](./packages/azure/src/AzureBindings.ts), [Fly internal/Oidc.ts](./packages/fly/src/internal/Oidc.ts), and [Cloudflare WorkerRuntimeContext.ts](./packages/cloudflare/src/Workers/WorkerRuntimeContext.ts).
+3. **The platform issues nothing** (Railway, Fly Sprites, a Worker under `alchemy dev` today): create a key for an identity that may do only what this one host needs, keep it `Redacted` so it deploys as a secret, and say in the binding's JSDoc why no federated path exists.
 
 The same order applies when one runtime calls another. Authorize the caller by an identity the platform signs: IAM for Lambda invokes, a Google ID token checked by Cloud Run's invoker role, Fly's signed `Fly-Src` header naming the calling App ([Fly rpc.ts](./packages/fly/src/rpc.ts)). Use a shared random token only where the platform signs nothing (Railway's private network).
 

@@ -5,6 +5,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -72,19 +73,12 @@ export const Secret = Resource<Secret>("DigitalOcean.Security.Secret");
 const physicalName = (id: string) => createPhysicalName({ id, lowercase: true, maxLength: 63 });
 
 const plainValues = (values: SecretProps["values"]): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(values).map(([key, value]) => [
-      key,
-      typeof value === "string" ? value : Redacted.value(value),
-    ]),
-  );
+  Object.fromEntries(Object.entries(values).map(([key, value]) => [key, reveal(value)]));
 
 const storedValues = (secret: ApiSecret): Record<string, string> =>
   Object.fromEntries(
     Object.entries(secret.values ?? {}).flatMap(([key, value]) =>
-      value === undefined
-        ? []
-        : [[key, typeof value === "string" ? value : Redacted.value(value)] as const],
+      value === undefined ? [] : [[key, reveal(value)] as const],
     ),
   );
 

@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -315,8 +316,8 @@ const retryWhileConflicting = <A, E extends { _tag: string }, R>(
  */
 const subsetMatches = (desired: unknown, observed: unknown): boolean => {
   if (desired === undefined) return true;
-  const want = Redacted.isRedacted(desired) ? Redacted.value(desired) : desired;
-  const have = Redacted.isRedacted(observed) ? Redacted.value(observed) : observed;
+  const want = reveal(desired);
+  const have = reveal(observed);
   if (Array.isArray(want)) {
     if (!Array.isArray(have) || have.length !== want.length) return false;
     return want.every((item, i) => subsetMatches(item, have[i]));

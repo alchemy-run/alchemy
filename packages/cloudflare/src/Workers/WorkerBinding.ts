@@ -2,6 +2,7 @@ import type * as workers from "@distilled.cloud/cloudflare/workers";
 import type * as Output from "alchemy/Output";
 import type { Rpc } from "alchemy/Rpc";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -221,7 +222,7 @@ export const toUploadBindings = (bindings: ReadonlyArray<WorkerBinding>): Array<
     binding.type === "r2_s3_credentials"
       ? []
       : binding.type === "secret_text"
-        ? [{ ...binding, text: revealSecretText(binding.text) }]
+        ? [{ ...binding, text: reveal(binding.text) }]
         : [binding],
   );
 
@@ -229,10 +230,6 @@ export const toUploadBindings = (bindings: ReadonlyArray<WorkerBinding>): Array<
 export type UploadBinding =
   | Exclude<WorkerBinding, R2S3CredentialsWorkerBinding | SecretTextWorkerBinding>
   | WireSecretTextWorkerBinding;
-
-/** A `secret_text` binding's value in plain text. */
-export const revealSecretText = (text: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(text) ? Redacted.value(text) : text;
 
 export type WorkerSettingsBinding = workers.BindingItemOutput;
 

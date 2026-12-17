@@ -2,6 +2,7 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
@@ -149,9 +150,8 @@ export const WorkspaceSubscriptionProvider = () =>
             state: news.state ?? "active",
             allowTracing: news.allowTracing,
             // The API takes the keys as plain strings.
-            primaryKey: news.primaryKey === undefined ? undefined : Redacted.value(news.primaryKey),
-            secondaryKey:
-              news.secondaryKey === undefined ? undefined : Redacted.value(news.secondaryKey),
+            primaryKey: reveal(news.primaryKey),
+            secondaryKey: reveal(news.secondaryKey),
           },
         }),
       remove: (subscriptionId, key) =>

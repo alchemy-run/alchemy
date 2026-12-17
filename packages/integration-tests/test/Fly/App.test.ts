@@ -8,6 +8,7 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { expectGeneratedAppName, longAppName } from "./names.ts";
 
 const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
@@ -44,9 +45,7 @@ describe.concurrent("App", () => {
 
         expect(created.appId).toEqual(expect.any(String));
         expect(created.appName).toEqual(expect.any(String));
-        expect(created.appName.length).toBeGreaterThan(0);
-        expect(created.appName.length).toBeLessThanOrEqual(30);
-        expect(created.appName).toMatch(/^[a-z][a-z0-9-]*$/);
+        expectGeneratedAppName(stack, "Site", created.appName);
         expect(created.url).toEqual(`https://${created.appName}.fly.dev`);
         expect(created.orgSlug).toEqual(expect.any(String));
 
@@ -116,6 +115,43 @@ describe.concurrent("App", () => {
         yield* stack.destroy();
 
         const gone = yield* waitUntilGone(replaced.appName);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "keep an explicit name longer than 30 characters",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const name = longAppName(stack.stage, "fly-long-name");
+
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.App("LongNameSite", { name });
+          }),
+        );
+
+        expect(created.appName).toEqual(name);
+        expect(created.url).toEqual(`https://${name}.fly.dev`);
+        const fetched = yield* machines.getApp({ app_name: name });
+        expect(fetched.name).toEqual(name);
+
+        const redeployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.App("LongNameSite", { name });
+          }),
+        );
+        expect(redeployed.appId).toEqual(created.appId);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(name);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {

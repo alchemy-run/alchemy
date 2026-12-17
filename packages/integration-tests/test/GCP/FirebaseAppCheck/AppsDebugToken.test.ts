@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as firebaseappcheck from "@distilled.cloud/gcp/firebaseappcheck_v1";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -79,9 +80,7 @@ test.provider.skipIf(!runLifecycle)(
 
       expect(updated.name).toEqual(created.name);
       expect(updated.displayName).toEqual("alchemy-prod");
-      expect(updated.token === undefined ? undefined : Redacted.value(updated.token)).toEqual(
-        created.token,
-      );
+      expect(reveal(updated.token)).toEqual(created.token);
 
       yield* stack.destroy();
 

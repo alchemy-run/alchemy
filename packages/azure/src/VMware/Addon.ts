@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -23,7 +24,6 @@ import {
   sameFingerprint,
   sameName,
   secretFingerprint,
-  unredact,
 } from "./common.ts";
 
 export type AddonType = "SRM" | "VR" | "HCX" | "Arc";
@@ -245,7 +245,7 @@ export const AddonProvider = () =>
           // request, so the arm is asserted rather than built.
           properties: {
             addonType: news.addonType,
-            licenseKey: unredact(news.licenseKey),
+            licenseKey: reveal(news.licenseKey),
             vrsCount: news.vrsCount,
             offer: news.offer,
             vCenter: news.vCenter,

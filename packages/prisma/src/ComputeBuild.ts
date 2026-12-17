@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 import * as ByteSize from "effect/ByteSize";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -1677,9 +1678,7 @@ const processBuildEnv = (
 ) =>
   Object.fromEntries(
     Object.entries(env).flatMap(([key, value]) =>
-      value === undefined
-        ? []
-        : [[key, Redacted.isRedacted(value) ? Redacted.value(value) : value]],
+      value === undefined ? [] : [[key, reveal(value)]],
     ),
   ) as Record<string, string>;
 

@@ -81,6 +81,9 @@ const excluded = (file: string) =>
         ) || /\.(?:pem|key|p12|pfx)$/.test(part),
     );
 const sourceOnly = (file: string) => /(?:\.map|\.d\.[cm]?ts)$/.test(file);
+// The build's own maps ship (a framework writes them only when asked);
+// dependencies' maps and every type declaration stay out.
+const typeDeclaration = (file: string) => /\.d\.[cm]?ts$/.test(file);
 const native = (file: string) => /\.(?:node|dylib|dll|so(?:\.\d+)*)$/.test(file);
 const javascript = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 const nextExcluded = (relative: string) =>
@@ -297,7 +300,7 @@ export const stageWebsiteArtifact = Effect.fn(function* (props: WebsiteArtifactP
     const relative = path.relative(root, source).replaceAll("\\", "/");
     if (
       isSensitive(source) ||
-      sourceOnly(source) ||
+      (runtimePackage ? sourceOnly(source) : typeDeclaration(source)) ||
       (props.layout === "next" && nextExcluded(relative))
     )
       return;

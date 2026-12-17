@@ -3,6 +3,7 @@ import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { readEnvString } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   CurrentActivity,
   decodeExit,
@@ -531,7 +532,7 @@ const makeCalls = (
           Effect.map((execution) => ({
             status: execution.Status,
             // The workflow engine decodes the result's JSON itself.
-            result: execution.Result === undefined ? undefined : Redacted.value(execution.Result),
+            result: reveal(execution.Result),
           })),
         ),
       ),

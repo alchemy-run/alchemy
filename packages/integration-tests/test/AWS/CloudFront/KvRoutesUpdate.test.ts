@@ -1,11 +1,12 @@
 import * as AWS from "@alchemy.run/aws";
 import { KeyValueStore, KvRoutesUpdate } from "@alchemy.run/aws/CloudFront";
-import { extractValue, withKvsRegion } from "@alchemy.run/aws/CloudFront/common";
+import { withKvsRegion } from "@alchemy.run/aws/CloudFront/common";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
 import * as kvs from "@distilled.cloud/aws/cloudfront-keyvaluestore";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
@@ -121,7 +122,7 @@ describe(
 
 const getRoutesDocument = (store: string, fullKey: string) =>
   withKvsRegion(kvs.getKey({ KvsARN: store, Key: fullKey })).pipe(
-    Effect.map((resp) => JSON.parse(extractValue(resp.Value)) as string[]),
+    Effect.map((resp) => JSON.parse(reveal(resp.Value)) as string[]),
   );
 
 const routesMatch = (got: string[], expected: string[]) =>

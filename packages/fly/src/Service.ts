@@ -51,6 +51,7 @@ import type { MachineGuest, MachineImageRef, MachineService } from "./Machine.ts
 import {
   alchemyMetadataKeys,
   createFlyAppName,
+  FLY_APP_NAME_MAX_LENGTH,
   createFlyResourceName,
   diffMachineMetadata,
   matchesAlchemyPhysicalName,
@@ -220,12 +221,13 @@ export interface ServiceProps extends PlatformProps {
   services?: MachineService[];
   /**
    * Name of the Service's App, which is its `{name}.fly.dev` and
-   * `{name}.flycast` hostname. Globally unique across Fly. If omitted, a
-   * unique name is generated from the stack, stage and logical ID.
-   * Changing it replaces the Service.
+   * `{name}.flycast` hostname. Globally unique across Fly, max 63
+   * characters. If omitted, a unique name is generated from the stack,
+   * stage and logical ID. Changing it replaces the Service.
    *
-   * When `app` is set, this is instead the Machine name (unique per App;
-   * in blue/green mode a base for generation-qualified physical names).
+   * When `app` is set, this is instead the Machine name (unique per App,
+   * max 30 characters; in blue/green mode a base for generation-qualified
+   * physical names).
    */
   name?: string;
   /**
@@ -1798,7 +1800,7 @@ const ensureServiceApp = Effect.fn(function* (
   if (ownsApp) {
     const desired =
       props.name !== undefined
-        ? sanitizeFlyAppName(props.name)
+        ? sanitizeFlyAppName(props.name, FLY_APP_NAME_MAX_LENGTH)
         : output?.ownsApp === true
           ? output.appName
           : yield* createFlyAppName(id);
@@ -1893,7 +1895,9 @@ export const ServiceProvider = () =>
           }
           if (ownsApp && isResolved(news)) {
             const desiredAppName =
-              news.name !== undefined ? sanitizeFlyAppName(news.name) : output.appName;
+              news.name !== undefined
+                ? sanitizeFlyAppName(news.name, FLY_APP_NAME_MAX_LENGTH)
+                : output.appName;
             const nameChanged = desiredAppName !== output.appName;
             // Fly cannot move an App to another network.
             const networkChanged =
@@ -1980,7 +1984,7 @@ export const ServiceProvider = () =>
           const appName = ownsApp
             ? (output?.appName ??
               (olds?.name !== undefined
-                ? sanitizeFlyAppName(olds.name)
+                ? sanitizeFlyAppName(olds.name, FLY_APP_NAME_MAX_LENGTH)
                 : yield* createFlyAppName(id)))
             : (appNameOf(olds?.app) ?? output?.appName);
           const name = yield* resolveMachineName(

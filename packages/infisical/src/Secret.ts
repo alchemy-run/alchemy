@@ -5,6 +5,7 @@ import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -198,10 +199,6 @@ const keyOf = (props: SecretProps): Key => ({
 
 const valueOf = (props: SecretProps) => Redacted.value(props.value);
 
-/** Distilled returns the stored value as a `Redacted`. */
-const plain = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const request = (key: Key) => ({
   projectId: key.project,
   environment: key.environment,
@@ -249,7 +246,7 @@ const current = Effect.fnUntraced(function* (
 ) {
   return (
     !live.secretValueHidden &&
-    plain(live.secretValue) === valueOf(props) &&
+    reveal(live.secretValue) === valueOf(props) &&
     live.secretComment === (props.comment ?? "") &&
     metadataOf(live)[instanceTag] === instanceId &&
     (yield* hasAlchemyTags(id, metadataOf(live)))

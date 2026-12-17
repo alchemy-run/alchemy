@@ -34,6 +34,7 @@ import type { ProcessContext } from "alchemy/Runtime/ServerHost";
 import { RuntimeContext, packEnvValueKeepRedacted, readEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { logChildLine } from "alchemy/Util/LogRecord";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
@@ -1067,14 +1068,9 @@ const plainEnv = (
 ) =>
   Object.fromEntries(
     Object.entries(env).flatMap(([key, value]) =>
-      value === undefined
-        ? []
-        : [[key, Redacted.isRedacted(value) ? Redacted.value(value) : value]],
+      value === undefined ? [] : [[key, reveal(value)]],
     ),
   ) as Record<string, string | null>;
-
-const persistedArtifactHashValue = (value: Redacted.Redacted<string> | string | undefined) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 const managedEnvKeys = (
   env: Record<string, string | Redacted.Redacted<string> | null | undefined> = {},
@@ -1086,9 +1082,6 @@ const managedEnvKeys = (
 const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
 const ENV_VALUE_MAX_BYTES = 8 * 1024;
 const EXPORT_IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-const computeEnvValue = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 const validateComputeEnvironmentKey = (key: string) =>
   Effect.gen(function* () {
@@ -1102,7 +1095,7 @@ const validateComputeEnvironmentKey = (key: string) =>
 const validateComputeEnvironmentWrite = (key: string, value: string | Redacted.Redacted<string>) =>
   Effect.gen(function* () {
     yield* validateComputeEnvironmentKey(key);
-    const raw = computeEnvValue(value);
+    const raw = reveal(value);
     if (raw.length === 0) {
       return yield* new ComputeInvalidProps({
         message: `Prisma environment variable '${key}' value must be non-empty.`,
@@ -1256,9 +1249,7 @@ const processEnv = (
 ) =>
   Object.fromEntries(
     Object.entries(env).flatMap(([key, value]) =>
-      value === undefined || value === null
-        ? []
-        : [[key, Redacted.isRedacted(value) ? Redacted.value(value) : value]],
+      value === undefined || value === null ? [] : [[key, reveal(value)]],
     ),
   ) as Record<string, string>;
 
@@ -2308,7 +2299,7 @@ const ProviderLive = () =>
               environmentClass: currentEnvironmentScope.class,
               environmentBranchId: currentEnvironmentScope.branchId,
             });
-            const outputArtifactHash = persistedArtifactHashValue(
+            const outputArtifactHash = reveal(
               output?.artifactHash as Redacted.Redacted<string> | string | undefined,
             );
             const persistedDeployment = output?.deploymentId

@@ -34,8 +34,8 @@ const gone = (sid: string) =>
   );
 
 const putText = (diskId: string, key: string, text: string) =>
-  Objects.putObject({ disk: diskId }, key, text).pipe(
-    Effect.provide(Objects.ObjectCredentialsFromApiKey),
+  Objects.putObject({ Bucket: diskId, Key: key, Body: text }).pipe(
+    Effect.provide(Objects.layerS3()),
   );
 
 test.provider(

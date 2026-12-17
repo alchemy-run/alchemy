@@ -1,6 +1,7 @@
 import * as network from "@distilled.cloud/azure/network";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, userTags } from "../Arm.ts";
 import type { Providers } from "../Providers.ts";
@@ -166,8 +167,7 @@ export const VirtualNetworkGatewayConnectionProvider = () =>
               ? undefined
               : { id: news.expressRouteCircuitId },
           // The API takes the authorization key as a plain string.
-          authorizationKey:
-            news.authorizationKey === undefined ? undefined : Redacted.value(news.authorizationKey),
+          authorizationKey: reveal(news.authorizationKey),
           sharedKey: news.sharedKey,
           connectionProtocol:
             news.connectionType === "ExpressRoute"
