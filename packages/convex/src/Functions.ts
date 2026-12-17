@@ -142,7 +142,7 @@ type PushOptions = {
   env?: Record<string, string | Redacted.Redacted<string>>;
   /**
    * Use false to always push. By default Alchemy compares the built request.
-   * Folder projects can opt into file patterns. A folder with a push strategy
+   * Folder projects can opt into file patterns. A push strategy
    * watches files because the strategy can generate code before the build.
    * @default true
    */
@@ -204,17 +204,20 @@ export type Functions = Resource<
 
 type FolderFunctions = Functions & { Props: FunctionsProps };
 
-/** Control when Alchemy pushes a conventional Convex project. */
+/** Where a strategy works: the target of the push, and `rootDir` or the folder that Alchemy runs from. */
+export type PushStrategyTarget = FunctionsTarget & { rootDir: string };
+
+/** Control when Alchemy pushes, for example to build and upload a website around the push. */
 export interface PushStrategy {
   /** Read-only. Return a stable key for extra inputs such as build settings. */
   inputKey: (
-    target: FunctionsTarget & { rootDir: string },
+    target: PushStrategyTarget,
   ) => Effect.Effect<string, Provider.ProviderError, FileSystem.FileSystem | Path.Path>;
   /** Yield push at least once, sequentially in this fiber. A failed push ends the deployment even if caught.
    * Trusted code only: receives stack credentials or the self-hosted admin key. */
   run: (
     push: Effect.Effect<void, Provider.ProviderError>,
-    target: FunctionsTarget & { rootDir: string },
+    target: PushStrategyTarget,
   ) => Effect.Effect<
     void,
     Provider.ProviderError,
@@ -228,20 +231,12 @@ const Strategy = Symbol.for("@alchemy.run/convex/PushStrategy");
 const strategyOn = (resource: object): PushStrategy | undefined =>
   Object.getOwnPropertyDescriptor(resource, Strategy)?.value;
 
-/** Attach one push strategy to a Functions resource with a project folder. */
+/** Attach one push strategy to a Functions resource. */
 export const withPushStrategy =
   (strategy: PushStrategy) =>
-  <E, R>(resource: Effect.Effect<FolderFunctions, E, R>) =>
+  <F extends Functions, E, R>(resource: Effect.Effect<F, E, R>) =>
     Effect.tap(resource, (fn) =>
       Effect.gen(function* () {
-        if (fn.Props.rootDir === undefined)
-          return yield* Effect.die(
-            new InvalidConvexProject({
-              path: fn.FQN,
-              message:
-                "A push strategy requires a Convex project folder (rootDir). Remove the strategy for explicit declarations.",
-            }),
-          );
         const existing = strategyOn(fn);
         if (existing === strategy) return;
         if (existing)
@@ -259,12 +254,12 @@ export const withPushStrategy =
 const strategyFor = Effect.fn(function* (
   fqn: string,
   bindings: ReadonlyArray<{ data: Functions["Binding"] }>,
-  { rootDir, deployment, backend }: ProviderProps,
+  { rootDir = initialCwd, deployment, backend }: ProviderProps,
 ) {
   if (!bindings.length) return undefined;
   const resource = (yield* Stack).resources[fqn];
   const strategy = resource && strategyOn(resource);
-  if (!strategy || rootDir === undefined)
+  if (!strategy)
     return yield* new InvalidConvexProject({
       path: fqn,
       message: "Missing push strategy for Convex.Functions.",
@@ -355,11 +350,11 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * });
  * ```
  *
- * Only projects with `rootDir` support `withPushStrategy`. Use it to prepare inputs
- * and run effects after a successful commit.
- * A change to `inputKey` triggers `run(push, target)`. Each push bundles
- * the current files. Once code goes live its variables must stay in place,
- * even if a later step fails. Retry the same revision with the same variables
+ * Use `withPushStrategy` to prepare inputs and run effects after a successful
+ * commit, such as building and uploading a website. A change to `inputKey` or to
+ * a file under `rootDir` triggers `run(push, target)`. Without a `rootDir`,
+ * Alchemy watches the folder it runs from. Each push bundles the current files.
+ * Once code goes live its variables must stay in place, even if a later step fails. Retry the same revision with the same variables
  * so Alchemy can record which names it manages before you change or revert them.
  *
  * ### Failed Pushes <!-- api-prose -->
@@ -618,7 +613,7 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
    * resource's props, and so of the state.
    */
   crons?: ReadonlyArray<CronJob<DeclarationsOf<Fns>["path"]>>;
-  /** `http.ts` of an app without a `convex/` folder: the router made with `Convex.http`. */
+  /** `http.ts` of an app without a `convex/` folder: Effect routes or a Convex router, through `Convex.http`. */
   http?: ServedHttp;
   /**
    * `auth.config.ts` of an app without a `convex/` folder: the providers
@@ -809,10 +804,13 @@ const fromFolder = (id: string, props: Folder) => {
 
 const urlOf = (props: FunctionsTarget) => (props.deployment ?? props.backend).url;
 
+const requestInput = (props: ProviderProps) =>
+  props.app ? { spec: props.app } : { appDir: props.rootDir };
+
 // Reuse the planned request only while its inputs match. A cyclic dependency
 // can replace a provisional value (such as an auth issuer) during apply.
 const requestFor = (props: ProviderProps) => {
-  const input = props.app ? { spec: props.app } : { appDir: props.rootDir };
+  const input = requestInput(props);
   return hashInput(input).pipe(
     Effect.flatMap((key) =>
       buildPushRequest(input).pipe(Artifacts.cached("convex-request:" + key)),
@@ -846,17 +844,15 @@ const prepareDeployment = Effect.fn(function* (
       ? yield* workflow.strategy.inputKey(workflow.target)
       : undefined;
   // Only an ordinary push can reuse a request built during planning.
-  const build = workflow
-    ? buildPushRequest({ appDir: workflow.target.rootDir })
-    : requestFor(props);
+  const build = workflow ? buildPushRequest(requestInput(props)) : requestFor(props);
   const watchFiles = workflow !== undefined || typeof props.memo === "object";
   const app = watchFiles ? undefined : yield* build;
   let files: string | undefined;
-  if (watchFiles && !props.app && props.memo !== false) {
-    const cwd = props.rootDir;
+  if (watchFiles && props.memo !== false) {
+    const cwd = props.rootDir ?? initialCwd;
     const memo = typeof props.memo === "object" ? props.memo : {};
     files = yield* hashDirectory({ cwd, memo });
-    if (!memo.include && !memo.exclude) {
+    if (!props.app && !memo.include && !memo.exclude) {
       const path = yield* Path.Path;
       const root = path.resolve(initialCwd, cwd);
       const { functions } = yield* readProjectConfig(root);
@@ -874,6 +870,8 @@ const prepareDeployment = Effect.fn(function* (
     url: urlOf(props),
     revision: props.backend?.dataRevision,
     env: envHash(desired, Redacted.value(salt)),
+    // A strategy can generate files that the app imports, so compare the declarations.
+    declared: workflow ? props.app : undefined,
     app:
       app && !props.app
         ? { ...app, nodeDependencies: app.nodeDependencies.toSorted(byPackageName) }

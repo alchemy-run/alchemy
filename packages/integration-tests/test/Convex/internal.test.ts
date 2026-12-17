@@ -1,12 +1,56 @@
 import { planEnvSync, resolveEnv } from "@alchemy.run/convex/internal/env";
 import { PushOutcomeUnknown } from "@alchemy.run/convex/internal/push";
 import { runPush } from "@alchemy.run/convex/internal/runPush";
+import * as Convex from "@alchemy.run/convex/Server";
 import { expect, it } from "@alchemy.run/test";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 
 const tags = ["unit", "provider:convex", "local"];
+
+/** Two shapes that no field tells apart: the first has only optional fields. */
+const Users = Convex.Table(
+  "users",
+  Schema.Union([
+    Schema.Struct({ name: Schema.optionalKey(Schema.String) }),
+    Schema.Struct({ deletedAt: Schema.DateTimeUtcFromMillis }),
+  ]),
+  (table) => table.index("by_name", ["name"]),
+);
+
+it.effect(
+  "a table keeps the fields of the shape that a document has, and refuses a mix",
+  () =>
+    Effect.gen(function* () {
+      expect(Convex.validator(Users.schema).kind).toBe("union");
+      const deletedAt = DateTime.makeUnsafe(5);
+      const rows = new Map<string, Record<string, unknown>>();
+      const db = {
+        normalizeId: (_table: string, id: string) => (rows.has(id) ? id : null),
+        get: async (_table: string, id: string) => rows.get(id) ?? null,
+        insert: async (_table: string, value: object) => {
+          rows.set("1", { ...value, _id: "1", _creationTime: 1 });
+          return "1";
+        },
+      };
+      const onDatabase = Effect.provideContext(
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the calls that the test makes
+        Context.make(Convex.Reader, db as never).pipe(Context.add(Convex.Writer, db as never)),
+      );
+      const id = yield* Users.insert({ deletedAt }).pipe(onDatabase);
+      expect(rows.get("1")).toMatchObject({ deletedAt: 5 });
+      expect(Option.getOrThrow(yield* Users.get(id).pipe(onDatabase))).toMatchObject({ deletedAt });
+      expect(yield* Users.normalizeId("elsewhere").pipe(onDatabase)).toEqual(Option.none());
+      const mixed = { name: "Ada", deletedAt };
+      expect((yield* Users.insert(mixed).pipe(onDatabase, Effect.flip))._tag).toBe("SchemaError");
+    }),
+  { tags },
+);
 
 it.effect(
   "a Layer cannot overwrite an explicit deployment variable",

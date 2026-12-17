@@ -144,27 +144,6 @@ test.provider(
   local,
 );
 
-test.provider(
-  "a push strategy requires a project folder, even for untyped callers",
-  (stack) =>
-    Effect.gen(function* () {
-      const strategy = Convex.withPushStrategy({
-        inputKey: () => Effect.succeed("build"),
-        run: (push) => push,
-      });
-      yield* stack.plan(
-        Convex.Functions("Folder", Effect.succeed({ backend, rootDir: "." })).pipe(strategy),
-      );
-      const direct = Convex.Functions("Direct", { backend, functions: messageFunctions });
-      // @ts-expect-error explicit declarations cannot use a custom push strategy
-      const exit = yield* stack.plan(direct.pipe(strategy)).pipe(Effect.exit);
-      expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(
-        "requires a Convex project folder",
-      );
-    }),
-  local,
-);
-
 type Refusal = { readonly _tag: string; readonly message: string };
 
 /** The tag and the message of the error that `effect` fails with. */

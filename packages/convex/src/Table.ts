@@ -15,9 +15,14 @@ import * as Schema from "effect/Schema";
 import { Reader, Writer } from "./Function.ts";
 import { Id, validator, type ValidatorOf } from "./Value.ts";
 
-/** An object schema whose fields Convex can store. */
-export type TableSchema = Schema.Struct<Schema.Struct.Fields> &
+type ObjectSchema = Schema.Struct<Schema.Struct.Fields> &
   Schema.Codec<any, Record<string, any>, never, never>;
+
+/** An object schema whose fields Convex can store, or a union of them for documents of several shapes. */
+export type TableSchema =
+  | ObjectSchema
+  | (Schema.Union<ReadonlyArray<ObjectSchema>> &
+      Schema.Codec<any, Record<string, any>, never, never>);
 
 type BaseDefinition<S extends TableSchema> = TableDefinition<ValidatorOf<S["Encoded"]>>;
 
@@ -80,6 +85,10 @@ export interface Table<
   readonly Id: Schema.Codec<GenericId<Name>, GenericId<Name>, never, never>;
   /** A stored document, with `_id` and `_creationTime`. */
   readonly Document: Schema.Codec<Document<Name, S>, any, never, never>;
+  /** The ID in `value`, for text from outside such as a URL. None if it is not an ID of this table. */
+  readonly normalizeId: (
+    value: string,
+  ) => Effect.Effect<Option.Option<GenericId<Name>>, never, Reader>;
   /** The document with this ID, if it exists. */
   readonly get: (
     id: GenericId<Name>,
@@ -131,6 +140,19 @@ export interface Table<
  * export default Convex.schema(Messages);
  * ```
  *
+ * **Example:** Documents of several shapes
+ * ```typescript
+ * export const Invites = Convex.Table(
+ *   "invites",
+ *   Schema.Union([
+ *     Schema.Struct({ status: Schema.Literal("open"), code: Schema.String }),
+ *     Schema.Struct({ status: Schema.Literal("used"), by: Convex.Id("users") }),
+ *   ]),
+ *   (table) => table.index("by_code", ["code"]),
+ * );
+ * ```
+ * A document must match one shape exactly: a field of no shape is refused.
+ *
  * ### Reading and Writing
  * **Example:** Read by index, then insert
  * ```typescript
@@ -163,25 +185,36 @@ export function Table(
 ): Table<string, any, any> {
   const base = defineTable(validator(schema) as ValidatorOf<Record<string, unknown>>);
   const id = Id(name);
-  const DocumentSchema = Schema.Struct({
-    ...schema.fields,
-    _id: id,
-    _creationTime: Schema.Number,
-  }) as unknown as Schema.Codec<any, any, never, never>;
+  const shapes = "members" in schema ? schema.members : [schema];
+  const oneOf = (members: ReadonlyArray<Schema.Constraint>) =>
+    (members.length === 1 ? members[0] : Schema.Union(members)) as Schema.Codec<
+      any,
+      any,
+      never,
+      never
+    >;
+  const DocumentSchema = oneOf(
+    shapes.map(({ fields }) => Schema.Struct({ ...fields, _id: id, _creationTime: Schema.Number })),
+  );
+  // Effect drops fields that a shape does not have, so a document could match
+  // the wrong shape and lose data. Convex's objects are exact too.
+  const options = shapes.length === 1 ? undefined : ({ onExcessProperty: "error" } as const);
   const decode = (document: unknown) =>
-    Schema.decodeUnknownEffect(DocumentSchema)(document).pipe(Effect.orDie);
+    Schema.decodeUnknownEffect(DocumentSchema, options)(document).pipe(Effect.orDie);
   const decodeAll = (documents: ReadonlyArray<unknown>) => Effect.forEach(documents, decode);
   const encode = (value: unknown) =>
-    Schema.encodeEffect(schema)(value) as Effect.Effect<Record<string, any>, Schema.SchemaError>;
+    Schema.encodeEffect(
+      schema as Schema.Codec<any, any, never, never>,
+      options,
+    )(value) as Effect.Effect<Record<string, any>, Schema.SchemaError>;
   const encodeSome = (value: Record<string, unknown>) =>
     Effect.forEach(Object.entries(value), ([key, field]) =>
       field === undefined
         ? Effect.succeed([key, undefined] as const)
-        : (
-            Schema.encodeEffect(schema.fields[key] as Schema.Codec<any, any, never, never>)(
-              field,
-            ) as Effect.Effect<unknown, Schema.SchemaError>
-          ).pipe(Effect.map((encoded) => [key, encoded] as const)),
+        : Schema.encodeEffect(
+            oneOf(shapes.flatMap(({ fields }) => fields[key] ?? [])),
+            options,
+          )(field).pipe(Effect.map((encoded): readonly [string, unknown] => [key, encoded])),
     ).pipe(Effect.map(Object.fromEntries));
   const read = <A>(use: (db: Reader["Service"]) => Promise<A>) =>
     Reader.use((db) => Effect.promise(() => use(db)));
@@ -223,6 +256,8 @@ export function Table(
     definition: indexes === undefined ? base : indexes(base),
     Id: id,
     Document: DocumentSchema,
+    normalizeId: (value) =>
+      Reader.useSync((db) => Option.fromNullishOr(db.normalizeId(name, value))),
     get: (documentId) =>
       read((db) => db.get(name, documentId)).pipe(
         Effect.flatMap((document) =>

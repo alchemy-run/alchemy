@@ -190,6 +190,16 @@ export const AppHttp = Convex.http(routes, { main: import.meta.url });
 
 For a direct push, `main` tells Alchemy where to find each exported function or router. In a conventional folder, use `export default Convex.http(routes)` in `convex/http.ts` and `Convex.serve(fn, layer)` for the functions. Omit `import.meta.url` in both files because Convex isolates reject it.
 
+`Convex.http` also takes a router made with Convex's own `httpRouter`. Use it for a library that adds routes to one:
+
+```typescript
+import { httpRouter } from "convex/server";
+
+const router = httpRouter();
+auth.addHttpRoutes(router);
+export const AppHttp = Convex.http(router, { main: import.meta.url });
+```
+
 The `auth` option takes Convex's public provider settings, including outputs from other resources. You can pass an Effect for the whole configuration or for individual fields. Alchemy stores these settings in state and bundles them with the app. For a provider that reads a deployment environment variable, keep a conventional `convex/auth.config.ts`.
 
 ## Local and npm components
@@ -323,11 +333,11 @@ By default, folder projects and explicit declarations compare the built request.
 
 Both styles track changes to deployment variables and support `memo: false` to always push. When switching between a folder and declarations, check the plan and include all functions you want to keep.
 
-Only folder projects support `withPushStrategy`. A strategy can generate files that the backend imports, so Alchemy waits until the strategy calls `push` to build the code. Each push builds again. By default Alchemy watches non-ignored files under `rootDir`, the configured functions directory, the nearest lockfile and the strategy’s `inputKey`.
+With `withPushStrategy`, your own steps run around the push, such as building and uploading a website. A strategy can generate files that the backend imports, so Alchemy waits until the strategy calls `push` to build the code. Each push builds again. By default Alchemy watches non-ignored files under `rootDir`, the configured functions directory, the nearest lockfile and the strategy’s `inputKey`. Without a `convex/` folder it watches the folder you run Alchemy from.
 
 In the strategy, call `yield* push` directly. Each push must finish before the next one starts. Wrapping `push` in `Effect.timeout` runs it in a separate fiber, which Alchemy rejects. You can still put a timeout on your strategy’s own work, such as generating a manifest.
 
-With an explicit list of functions, every imported file must exist when Alchemy plans the deployment. Generate those files before running Alchemy. Run Alchemy from the same directory locally and in CI to avoid a push caused only by different paths in the bundle.
+With an explicit list of functions, your stack imports the files that hold them. Every file they import must exist when Alchemy starts. For a file that a strategy generates, use `await import("./built.js")` inside an HTTP handler. Run Alchemy from the same directory locally and in CI to avoid a push caused only by different paths in the bundle.
 
 In a folder project, passing a `memo` object selects file tracking. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
 

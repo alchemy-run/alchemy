@@ -15,10 +15,13 @@ export class UnsupportedSchema extends Data.TaggedError("UnsupportedSchema")<{
 type Leaf = ReadonlyArray<unknown> | ArrayBuffer | GenericId<string>;
 type Depth = [unknown, unknown, unknown, unknown];
 
-/** The dotted paths into `T`'s nested objects, which Convex indexes and filters by. */
+/**
+ * The dotted paths into `T`'s nested objects, which Convex indexes and filters
+ * by. A union of objects has the paths of every member.
+ */
 export type FieldPathsOf<T, D extends ReadonlyArray<unknown> = Depth> = [T] extends [Leaf]
   ? never
-  : [T] extends [Record<string, unknown>]
+  : T extends Record<string, unknown>
     ? {
         [K in keyof T & string]:
           | K
