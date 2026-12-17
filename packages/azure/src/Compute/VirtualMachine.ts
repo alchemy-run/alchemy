@@ -16,6 +16,7 @@ import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runti
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { packEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
@@ -1142,7 +1143,7 @@ const releaseSas = Effect.fn(function* (
     signedExpiry: expiry,
   });
   // The SAS goes into a URL the VM fetches, so it is needed as text.
-  return serviceSasToken === undefined ? undefined : Redacted.value(serviceSasToken);
+  return reveal(serviceSasToken);
 });
 
 /**

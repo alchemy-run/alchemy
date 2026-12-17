@@ -2,6 +2,7 @@ import * as boat from "@distilled.cloud/boat-dev/boat";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { BoatUnexpectedResponse, InvalidEnvironmentValue } from "./Errors.ts";
@@ -219,9 +220,6 @@ export interface Environment extends Resource<
  * @product Environment
  */
 export const Environment = declarable<Environment>()(Resource<Environment>("Boat.Environment"));
-
-const reveal = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * One `KEY=value` line as Boat reads it: single quotes keep a value

@@ -1,6 +1,7 @@
 import * as network from "@distilled.cloud/azure/network";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
@@ -114,8 +115,7 @@ export const ExpressRouteConnectionProvider = () =>
         properties: {
           expressRouteCircuitPeering: { id: news.expressRouteCircuitPeeringId },
           // The API takes the authorization key as a plain string.
-          authorizationKey:
-            news.authorizationKey === undefined ? undefined : Redacted.value(news.authorizationKey),
+          authorizationKey: reveal(news.authorizationKey),
           routingWeight: news.routingWeight,
           enableInternetSecurity: news.enableInternetSecurity ?? false,
           expressRouteGatewayBypass: news.expressRouteGatewayBypass,

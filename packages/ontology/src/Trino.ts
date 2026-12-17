@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * An ontology's lake read by Trino: the engine that queries Iceberg tables
  * wherever they are kept, and the SQL Athena and Starburst speak too.
@@ -73,8 +74,7 @@ export const Engine = <E = never, R = never>(options: {
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
       const given = Effect.isEffect(options.password) ? yield* options.password : options.password;
-      const password =
-        given !== undefined && Redacted.isRedacted(given) ? Redacted.value(given) : given;
+      const password = reveal(given);
       const signed = (request: HttpClientRequest.HttpClientRequest) =>
         password === undefined
           ? request

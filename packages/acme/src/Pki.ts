@@ -1,4 +1,5 @@
 import { Jose } from "@distilled.cloud/acme";
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * Keys, PKCS#10 certificate requests and X.509 parsing for the ACME flow.
  * WebCrypto plus the tiny DER codec in `Der.ts` — no native code, so the
@@ -109,7 +110,7 @@ export const importPrivateKey = (
   pem: Redacted.Redacted<string> | string,
 ): Effect.Effect<{ readonly key: CryptoKey; readonly algorithm: KeyAlgorithm }, PkiError> =>
   tryPromise("Importing the certificate key failed.", async () => {
-    const text = Redacted.isRedacted(pem) ? Redacted.value(pem) : pem;
+    const text = reveal(pem);
     const der = fromPem(text);
     const algorithm = algorithmOfPkcs8(der);
     const key = await crypto.subtle.importKey(

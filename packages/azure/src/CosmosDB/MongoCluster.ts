@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -337,8 +338,7 @@ const toAttrs = (
 ): MongoCluster["Attributes"] => {
   const props = cluster.properties ?? {};
   // The host and user are parsed out of the connection string template.
-  const template =
-    props.connectionString === undefined ? undefined : Redacted.value(props.connectionString);
+  const template = reveal(props.connectionString);
   const user = props.administrator?.userName;
   return {
     mongoClusterName: name,

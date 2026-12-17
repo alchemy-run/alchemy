@@ -3,6 +3,7 @@ import { Domain, Project } from "@alchemy.run/aws/DataZone";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as datazone from "@distilled.cloud/aws/datazone";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -50,9 +51,7 @@ test.provider(
       const created = yield* findProject(result.domainId, result.projectId);
       expect(created).toBeDefined();
       expect(Redacted.value(created!.name)).toBe(result.projectName);
-      expect(
-        created!.description === undefined ? undefined : Redacted.value(created!.description),
-      ).toBe("analytics project");
+      expect(reveal(created!.description)).toBe("analytics project");
 
       // 2. Update the description — converges via updateProject, same project.
       const updated = yield* stack.deploy(
@@ -70,9 +69,7 @@ test.provider(
       expect(updated.projectId).toBe(result.projectId);
 
       const observed = yield* findProject(result.domainId, result.projectId);
-      expect(
-        observed!.description === undefined ? undefined : Redacted.value(observed!.description),
-      ).toBe("analytics project (updated)");
+      expect(reveal(observed!.description)).toBe("analytics project (updated)");
 
       // 3. Destroy — the project is deleted before its domain.
       yield* stack.destroy();

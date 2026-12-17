@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { revealDeep } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -23,13 +24,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import {
-  canonicalJson,
-  getSqlVirtualMachineGroup,
-  lower,
-  matchesObserved,
-  unredact,
-} from "./common.ts";
+import { canonicalJson, getSqlVirtualMachineGroup, lower, matchesObserved } from "./common.ts";
 
 /**
  * Active Directory accounts and witness used to operate the Windows Server
@@ -343,7 +338,7 @@ export const SqlVirtualMachineGroupProvider = () =>
           properties: {
             sqlImageOffer: news.sqlImageOffer,
             sqlImageSku: news.sqlImageSku,
-            wsfcDomainProfile: unredact(news.wsfcDomainProfile) as sqlvm.WsfcDomainProfile,
+            wsfcDomainProfile: revealDeep(news.wsfcDomainProfile) as sqlvm.WsfcDomainProfile,
           },
         });
       }

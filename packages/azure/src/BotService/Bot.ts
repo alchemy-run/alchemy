@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -361,7 +362,7 @@ export const BotProvider = () =>
       const appInsightsApiKey = news.developerAppInsightsApiKey;
       const luisKey = news.luisKey;
       // The API takes the LUIS key as a plain string.
-      const plainLuisKey = luisKey === undefined ? undefined : Redacted.value(luisKey);
+      const plainLuisKey = reveal(luisKey);
 
       // Observe.
       let observed: ObservedBot | undefined = yield* getBot(subscriptionId, resourceGroup, name);
