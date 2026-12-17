@@ -14,7 +14,7 @@ import { packEnvValueKeepRedacted, RuntimeContext, unpackEnvValue } from "../../
 import { EventLifetime } from "../EventLifetime.ts";
 import { WorkerEnvironment } from "../WorkerEnvironment.ts";
 import { makeRequestEffect } from "./HttpServer.ts";
-import { fromWorkerdSocket, type TcpSocket } from "./Socket.ts";
+import { fromInboundSocket, type InboundSocket } from "./Socket.ts";
 import {
   EventHandlerMethods,
   ExportedHandlerMethods,
@@ -49,16 +49,16 @@ const makeRequestHandler =
       : undefined;
 
 /**
- * The shape's `connect` handler, run for each inbound TCP connection
- * (forwarded by Spectrum or by another Worker's `connect()`). The handler's
- * Effect lives as long as the connection: workerd keeps the socket open
- * until it settles.
+ * The shape's `connect` handler, run for each inbound TCP connection or
+ * UDP flow (forwarded by Spectrum or by another Worker's `connect()`). The
+ * handler's Effect lives as long as the connection: workerd keeps the socket
+ * open until it settles.
  */
 const makeConnectHandler =
-  (handler: (socket: TcpSocket) => Effect.Effect<void>): FunctionListener<void> =>
+  (handler: (socket: InboundSocket) => Effect.Effect<void>): FunctionListener<void> =>
   (event) =>
     isWorkerEvent(event) && event.type === "connect"
-      ? handler(fromWorkerdSocket(event.input as cf.Socket))
+      ? handler(fromInboundSocket(event.input as cf.Socket))
       : undefined;
 
 /**

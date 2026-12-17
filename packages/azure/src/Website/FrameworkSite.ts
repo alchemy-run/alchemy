@@ -33,7 +33,7 @@ import type { Providers } from "../Providers.ts";
 import type { ResourceGroup } from "../Resources/ResourceGroup.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import { StorageAccount } from "../Storage/StorageAccount.ts";
-import { serverDirectoryBuild } from "./ServerDirectory.ts";
+import { serverDirectoryBuild, sourcemapBuild, withSourcemap } from "./ServerDirectory.ts";
 import { StaticWebsite } from "./StaticWebsite.ts";
 
 /**
@@ -174,6 +174,13 @@ export interface FrameworkSiteConfig {
    * @default false
    */
   serverDirectory?: boolean;
+  /**
+   * Source maps for the server Function's bundle, chained through the maps
+   * the framework build links from its server entry. `"hidden"` omits the
+   * `//# sourceMappingURL` comment.
+   * @default false
+   */
+  sourcemap?: boolean | "hidden";
   /**
    * Client directories whose children get their own Front Door patterns, so
    * the other paths below them reach the server. Next.js passes `["_next"]`:
@@ -490,6 +497,8 @@ export const deploySite = Effect.fn(function* (props: {
   readonly errorPage: string | undefined;
   /** Ship the server entry's directory with the Function (see {@link FrameworkSiteConfig.serverDirectory}). */
   readonly serverDirectory?: boolean;
+  /** Source maps for the Function bundle (see {@link FrameworkSiteConfig.sourcemap}). */
+  readonly sourcemap?: boolean | "hidden";
 }) {
   const { site } = props;
   if (props.serverEntry !== undefined && site.frontDoor === false) {
@@ -529,12 +538,14 @@ export const deploySite = Effect.fn(function* (props: {
           maximumInstanceCount: site.maximumInstanceCount,
           tags: site.tags,
           build: !props.serverDirectory
-            ? undefined
+            ? sourcemapBuild(props.sourcemap)
             : typeof props.serverEntry === "string"
-              ? serverDirectoryBuild(props.serverEntry)
+              ? withSourcemap(serverDirectoryBuild(props.serverEntry), props.sourcemap)
               : Output.isOutput(props.serverEntry)
-                ? Output.map(props.serverEntry, (entry: string) => serverDirectoryBuild(entry))
-                : undefined,
+                ? Output.map(props.serverEntry, (entry: string) =>
+                    withSourcemap(serverDirectoryBuild(entry), props.sourcemap),
+                  )
+                : sourcemapBuild(props.sourcemap),
         })
       : undefined;
 
@@ -687,6 +698,7 @@ const runFrameworkSite = Effect.fn("Azure.Website.FrameworkSite")(function* (
     spa: false,
     errorPage: undefined,
     serverDirectory: config.serverDirectory,
+    sourcemap: config.sourcemap,
   });
 });
 
