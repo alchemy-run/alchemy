@@ -621,7 +621,7 @@ describe
               organization,
               database: first.database.name,
               branch: "main",
-              parameters: { pgconf: { statement_timeout: "30s" } },
+              parameters: { pgconf: { log_lock_waits: "on" } },
             });
             yield* Planetscale.waitForPendingPostgresChanges(
               organization,
@@ -646,7 +646,7 @@ describe
             for (const key of [
               "pgconf.jit",
               "pgbouncer.default_pool_size",
-              "pgconf.statement_timeout",
+              "pgconf.log_lock_waits",
             ]) {
               expect(databaseReset.get(key)?.value).toEqual(databaseReset.get(key)?.defaultValue);
             }
