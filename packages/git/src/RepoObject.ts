@@ -144,7 +144,7 @@ import {
 import * as Zlib from "./Protocol/Zlib.ts";
 import { decodeStagedBatch } from "./PushWire.ts";
 import { RegistryStore, ulid } from "./RegistryObject.ts";
-import { computeClosure, yieldToEventLoop } from "./Store/Closure.ts";
+import { computeClosure } from "./Store/Closure.ts";
 import { encodeHeadSnapshot, type HeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { SPILL_PART_BYTES } from "./Store/IncomingBody.ts";
 import { headKey, packIdOfKey, packKeyOf } from "./Store/Keys.ts";
@@ -4357,25 +4357,24 @@ export const GitRepoLive = GitRepo.make(
 
       /** The current bundle's sorted member oids (DESIGN §22.18), cached per bundle. */
       let bundleMembers: { readonly key: string; readonly oids: Uint8Array } | undefined;
-      const readBundleMembers = (bundle: BundleInfo) =>
-        Effect.gen(function* () {
-          if (bundleMembers?.key === bundle.key) return bundleMembers.oids;
-          const object = yield* blobs
-            .get(bundle.key.replace(/\.pack$/, ".oids"))
-            .pipe(
-              Effect.mapError((error) =>
-                StoreError.make({ reason: `bundle members: ${error.reason}` }),
-              ),
-            );
-          if (object === null) return undefined;
-          const oids = yield* object.bytes.pipe(
+      const readBundleMembers = Effect.fn(function* (bundle: BundleInfo) {
+        if (bundleMembers?.key === bundle.key) return bundleMembers.oids;
+        const object = yield* blobs
+          .get(bundle.key.replace(/\.pack$/, ".oids"))
+          .pipe(
             Effect.mapError((error) =>
               StoreError.make({ reason: `bundle members: ${error.reason}` }),
             ),
           );
-          bundleMembers = { key: bundle.key, oids };
-          return oids;
-        });
+        if (object === null) return undefined;
+        const oids = yield* object.bytes.pipe(
+          Effect.mapError((error) =>
+            StoreError.make({ reason: `bundle members: ${error.reason}` }),
+          ),
+        );
+        bundleMembers = { key: bundle.key, oids };
+        return oids;
+      });
 
       const readBundle: Effect.Effect<BundleInfo | undefined, StoreError> = getConfig(
         "bundle",
