@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Pi from "@alchemy.run/pi";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Notes } from "./infra.ts";
@@ -91,6 +92,25 @@ export const codemodePrograms = (
   );
 
 /** A tool declared with its implementation: its Effect binds what the tool uses. */
+/** What a conversation is working on, kept beside its transcript. */
+export const Assignment = Pi.Document("alchemy-test.assignment", {
+  schema: Schema.Struct({ summary: Schema.String }),
+  initial: { summary: "" },
+});
+
+/** Records the conversation's assignment in its document. */
+export const Assign = AI.Tool(
+  "assign",
+  {
+    description: "Record what the current assignment is. Use it when asked to record one.",
+    parameters: Schema.Struct({ summary: Schema.String }),
+    success: Schema.Void,
+  },
+  Effect.fn(function* ({ summary }) {
+    yield* Assignment.update((assignment) => ({ ...assignment, summary })).pipe(Effect.orDie);
+  }),
+);
+
 export class SaveNote extends AI.Tool<SaveNote>()(
   "save_note",
   {

@@ -127,9 +127,6 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
             return yield* HttpServerResponse.json({
               section: yield* session.section(name!, body.key),
             });
-          case "instruct":
-            yield* session.instruct(name!, body.text);
-            return yield* HttpServerResponse.json({ ok: true });
           case "programs":
             return yield* HttpServerResponse.json(yield* session.programs(name!));
           case "results":

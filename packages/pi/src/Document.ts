@@ -1,0 +1,183 @@
+import type { Context as ChordContext } from "@earendil-works/chord/context";
+import {
+  defineDoc,
+  type ConversationDocToken,
+  type ConversationId,
+  type JsonObject,
+  type Tx,
+} from "@earendil-works/pi-durable";
+import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { PiError } from "./Errors.ts";
+import { fromPi } from "./internal/promise.ts";
+
+/**
+ * A document was used where it can't be: outside a tool call or a section
+ * (`outside`), or written from a section, which only reads (`read-only`).
+ */
+export class DocumentUnavailable extends Data.TaggedError("DocumentUnavailable")<{
+  readonly kind: string;
+  readonly reason: "outside" | "read-only";
+  readonly message: string;
+}> {}
+
+/** What the running tool call or section may do with its conversation's documents. */
+export interface DocumentAccess {
+  readonly conversationId: ConversationId;
+  readonly snapshot: (
+    token: ConversationDocToken<JsonObject>,
+    context: ChordContext,
+  ) => Promise<Readonly<JsonObject> | undefined>;
+  /** Absent in a section: sections only read. */
+  readonly commit:
+    | (<A>(change: (tx: Tx) => Promise<A>, context: ChordContext) => Promise<A>)
+    | undefined;
+}
+
+/** The documents of the conversation a tool call or section runs for. */
+export class CurrentDocuments extends Context.Service<CurrentDocuments, DocumentAccess>()(
+  "~alchemy/Pi/CurrentDocuments",
+) {}
+
+/** A Schema whose encoded form is stored as a Pi document. */
+export type DocumentSchema = Schema.Codec<any, any, never, never>;
+
+/** A typed document kept per conversation, beside its transcript. */
+export interface Document<S extends DocumentSchema> {
+  /** The stored kind: part of what is persisted, so keep it stable. */
+  readonly kind: string;
+  readonly schema: S;
+  /** Pi's token for the document. */
+  readonly token: ConversationDocToken<JsonObject>;
+  /** The latest committed value, or `initial` when nothing has been written. */
+  readonly get: Effect.Effect<S["Type"], PiError | DocumentUnavailable>;
+  /** Replace the value with what `f` returns, in one Pi commit. Tools only. */
+  readonly update: (
+    f: (value: S["Type"]) => S["Type"],
+  ) => Effect.Effect<S["Type"], PiError | DocumentUnavailable>;
+}
+
+/**
+ * Declare a document a Pi harness keeps for each conversation, beside its
+ * transcript. A tool reads and updates it for the conversation that called
+ * it; an extension's section reads it before each model request.
+ *
+ * Values are stored in the Schema's encoded form and decoded on read. The
+ * kind and version are persisted: change `version` when the shape changes.
+ *
+ * ### Declaring a document
+ * **Example:** A task's assignment
+ * ```typescript
+ * export const Assignment = Pi.Document("acme.assignment", {
+ *   schema: Schema.Struct({
+ *     summary: Schema.String,
+ *     status: Schema.Literals(["open", "done"]),
+ *   }),
+ *   initial: { summary: "", status: "open" },
+ * });
+ * ```
+ *
+ * ### Updating it from a tool
+ * **Example:** A tool that records the assignment
+ * ```typescript
+ * const Assign = AI.Tool(
+ *   "assign",
+ *   {
+ *     description: "Record what the current assignment is.",
+ *     parameters: Schema.Struct({ summary: Schema.String }),
+ *     success: Schema.Void,
+ *   },
+ *   Effect.fn(function* ({ summary }) {
+ *     yield* Assignment.update((a) => ({ ...a, summary })).pipe(Effect.orDie);
+ *   }),
+ * );
+ * ```
+ *
+ * ### Reading it in a section
+ * **Example:** Show the assignment in every request's system prompt
+ * ```typescript
+ * export class Tasks extends Pi.Extension<Tasks>()(
+ *   "tasks",
+ *   {},
+ *   Effect.succeed({
+ *     sections: {
+ *       assignment: Effect.fn(function* () {
+ *         const { summary } = yield* Assignment.get;
+ *         return summary ? `Current assignment: ${summary}` : undefined;
+ *       }),
+ *     },
+ *   }),
+ * ) {}
+ * ```
+ */
+export const Document = <S extends DocumentSchema>(
+  kind: string,
+  options: {
+    readonly schema: S;
+    readonly initial: S["Type"];
+    /**
+     * The version of the stored shape.
+     * @default 1
+     */
+    readonly version?: number;
+  },
+): Document<S> => {
+  const { schema, initial } = options;
+  const encode = Schema.encodeSync(schema);
+  const decode = Schema.decodeUnknownSync(schema);
+  const token = defineDoc<JsonObject>({
+    scope: "conversation",
+    history: "latest",
+    fork: "current",
+    kind,
+    version: options.version ?? 1,
+    initial: () => encode(initial) as JsonObject,
+    // Store a full value now and then, so a read replays few deltas.
+    checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 31,
+  });
+  const access = Effect.flatMap(Effect.serviceOption(CurrentDocuments), (current) =>
+    current._tag === "Some"
+      ? Effect.succeed(current.value)
+      : Effect.fail(
+          new DocumentUnavailable({
+            kind,
+            reason: "outside",
+            message: `Pi document "${kind}" is read in a Pi tool call or extension section.`,
+          }),
+        ),
+  );
+  return {
+    kind,
+    schema,
+    token,
+    get: Effect.flatMap(access, ({ snapshot }) =>
+      fromPi(async (context) => {
+        const stored = await snapshot(token, context);
+        return stored === undefined ? initial : decode(stored);
+      }),
+    ),
+    update: (f) =>
+      Effect.flatMap(access, ({ conversationId, commit }) =>
+        commit === undefined
+          ? Effect.fail(
+              new DocumentUnavailable({
+                kind,
+                reason: "read-only",
+                message: `Pi document "${kind}" is written by tools; a section only reads it.`,
+              }),
+            )
+          : fromPi((context) =>
+              commit(async (tx) => {
+                const draft = (await tx.doc(token, conversationId)) as Record<string, unknown>;
+                const next = f(decode(JSON.parse(JSON.stringify(draft))));
+                const encoded = encode(next) as Record<string, unknown>;
+                for (const key of Object.keys(draft)) if (!(key in encoded)) delete draft[key];
+                Object.assign(draft, encoded);
+                return next;
+              }, context),
+            ),
+      ),
+  };
+};

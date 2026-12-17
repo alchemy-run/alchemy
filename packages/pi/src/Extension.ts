@@ -1,11 +1,12 @@
 import type { Sandbox } from "@alchemy.run/ai/Sandbox";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { JsonObject, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
-import type { ConversationDocToken, ConversationId } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import type { DocumentUnavailable } from "./Document.ts";
 import type { PiError } from "./Errors.ts";
 import type { AnyTool, ToolRequirements, ToolServices } from "./Tool.ts";
 
@@ -25,10 +26,6 @@ export type ExtensionServices = Exclude<ToolServices, Sandbox>;
 /** The input a dynamic section renders from. */
 export interface SectionInput {
   readonly conversationId: ConversationId;
-  /** Read the committed document of this conversation, or undefined if it has not been written. */
-  readonly snapshot: <T extends JsonObject>(
-    token: ConversationDocToken<T>,
-  ) => Effect.Effect<Readonly<T> | undefined, PiError>;
 }
 
 /**
@@ -40,7 +37,14 @@ export interface ExtensionImpl {
   readonly sections?: Readonly<
     Record<
       string,
-      (input: SectionInput) => Effect.Effect<string | undefined, never, ExtensionServices>
+      /**
+       * Render the section, or return `undefined` to leave it out. It reads
+       * the conversation's documents with `Pi.Document`'s `get`; a failure
+       * leaves the section out of this request.
+       */
+      (
+        input: SectionInput,
+      ) => Effect.Effect<string | undefined, PiError | DocumentUnavailable, ExtensionServices>
     >
   >;
   readonly hooks?: {

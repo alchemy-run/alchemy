@@ -29,6 +29,7 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { CurrentDocuments } from "./Document.ts";
 import { makeSandbox } from "./Env.ts";
 import { messageOf } from "./internal/promise.ts";
 
@@ -87,7 +88,7 @@ const declaresFailure = (spec: ToolSpec): spec is ToolSpec & { failure: Schema.T
 /** Runs a tool's Effect where the harness was yielded. */
 export type RunTool = <A, E>(
   effect: Effect.Effect<A, E, ToolServices>,
-  services: Context.Context<Sandbox | ToolCall>,
+  services: Context.Context<Sandbox | ToolCall | CurrentDocuments>,
   signal: AbortSignal | undefined,
 ) => Promise<Exit.Exit<A, E>>;
 
@@ -115,7 +116,14 @@ export const toRegistration = (
       const services = Context.make(ToolCall, {
         conversationId: String(api.conversationId),
         callId: api.callId,
-      }).pipe(Context.add(Sandbox, makeSandbox(requireEnv(api.env))));
+      }).pipe(
+        Context.add(Sandbox, makeSandbox(requireEnv(api.env))),
+        Context.add(CurrentDocuments, {
+          conversationId: api.conversationId,
+          snapshot: (token, context) => api.snapshot(token, api.conversationId, context),
+          commit: (change, context) => api.commit(change, context),
+        }),
+      );
       const exit = await run(callTool(spec, handler, args), services, context.abortSignal);
       // A defect or interruption: Pi turns a throw into the model's error result.
       if (!Exit.isSuccess(exit)) throw new Error(messageOf(exit.cause.pipe(Cause.squash)));

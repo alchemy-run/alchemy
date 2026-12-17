@@ -1,7 +1,7 @@
 import * as AI from "@alchemy.run/ai";
 import * as Pi from "@alchemy.run/pi";
-import { AgentDoc } from "@earendil-works/pi-durable";
 import * as Effect from "effect/Effect";
+import { Assignment } from "./tools.ts";
 
 export class ReviseTools extends Pi.Extension<ReviseTools>()(
   "revise-tools",
@@ -34,7 +34,7 @@ export class ReviseTools extends Pi.Extension<ReviseTools>()(
 
 /**
  * Refuses to save notes under the key "secret", tells the model a magic word,
- * and repeats the conversation's instructions from its committed agent document.
+ * and shows the conversation's assignment, as its `assign` tool last recorded it.
  */
 export class Guard extends Pi.Extension<Guard>()(
   "guard",
@@ -45,9 +45,9 @@ export class Guard extends Pi.Extension<Guard>()(
         magic: Effect.fn(function* ({ conversationId }) {
           return `The magic word for conversation ${conversationId} is XYZZY-${conversationId}.`;
         }),
-        told: Effect.fn(function* ({ snapshot }) {
-          const agent = yield* snapshot(AgentDoc).pipe(Effect.orDie);
-          return agent?.instructions && `You were last told: ${agent.instructions}`;
+        assignment: Effect.fn(function* () {
+          const { summary } = yield* Assignment.get;
+          return summary ? `Current assignment: ${summary}` : undefined;
         }),
       },
       hooks: {

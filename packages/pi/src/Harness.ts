@@ -58,6 +58,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { CODEMODE_TOOL, makeExtension as makeCodeMode, type Programmed } from "./CodeMode.ts";
+import { CurrentDocuments } from "./Document.ts";
 import { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import type { AnyExtension, ExtensionImpl, ExtensionRequirements } from "./Extension.ts";
 import { mcpExtensionName, mcpRegistrations, mcpToolName } from "./internal/mcp.ts";
@@ -651,7 +652,7 @@ export const Harness = <
           handler === undefined
             ? (tool as unknown as { registration: ToolRegistration }).registration
             : toRegistration(tool.toolName, (tool as { spec: any }).spec, handler, runTool);
-        const runHook = <A>(effect: Effect.Effect<A, never, any>) =>
+        const runHook = <A, E>(effect: Effect.Effect<A, E, any>) =>
           Effect.runPromiseWith(base as Context.Context<any>)(effect);
 
         const baseExtension: PiExtension = {
@@ -683,16 +684,16 @@ export const Harness = <
               section(key, () => text),
             ),
             ...Object.entries(impl?.sections ?? {}).map(([key, render]) =>
-              section(key, ({ conversationId, read }, context) =>
+              section(key, ({ conversationId, read }) =>
                 runHook(
-                  render({
-                    conversationId,
-                    snapshot: (token) =>
-                      Effect.tryPromise({
-                        try: () => read.snapshot(token, conversationId, context),
-                        catch: (cause) => new PiError({ message: messageOf(cause), cause }),
-                      }),
-                  }),
+                  render({ conversationId }).pipe(
+                    // A section reads its conversation's documents; it never writes them.
+                    Effect.provideService(CurrentDocuments, {
+                      conversationId,
+                      snapshot: (token, context) => read.snapshot(token, conversationId, context),
+                      commit: undefined,
+                    }),
+                  ),
                 ),
               ),
             ),

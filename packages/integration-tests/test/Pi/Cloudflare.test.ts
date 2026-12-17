@@ -407,7 +407,7 @@ test(
 );
 
 test(
-  "an extension's hook blocks a tool call and its sections reach the model",
+  "an extension's hook blocks a tool call and its section reaches the model",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;
     const { id } = yield* call(`/${user}/guarded/create`, { tools: ["save_note"] });
@@ -433,18 +433,37 @@ test(
     expect(textOf(messages.filter((message) => message.role === "assistant").at(-1)!)).toContain(
       `XYZZY-${id}`,
     );
+  }),
+  { tags, timeout: 180_000 },
+);
 
-    // A section reads the conversation's latest committed agent document.
-    const told = Effect.map(
-      call(`/${user}/guarded/section`, { key: "told" }),
-      (body) => (body as { section: string | null }).section,
-    );
-    expect(yield* told).toBe(
-      "You were last told: You are terse. Use your tools whenever they apply.",
-    );
-    yield* call(`/${user}/guarded/instruct`, { text: "Answer in one word." });
-    yield* call(`/${user}/guarded/prompt`, { text: "Say hi.", requestId: "guard-3" });
-    expect(yield* told).toBe("You were last told: Answer in one word.");
+test(
+  "a tool updates its conversation's document and a section reads it in the next request",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    const assignment = (name: string) =>
+      Effect.map(
+        call(`/${user}/${name}/section`, { key: "assignment" }),
+        (body) => (body as { section: string | null }).section,
+      );
+    yield* call(`/${user}/assigned/create`, { tools: ["assign"] });
+    yield* call(`/${user}/other/create`, { tools: ["assign"] });
+    yield* call(`/${user}/other/prompt`, { text: "Say hi.", requestId: "other-1" });
+    // Nothing recorded yet: the section leaves itself out.
+    expect(yield* assignment("other")).toBeNull();
+
+    yield* call(`/${user}/assigned/prompt`, {
+      text: 'Use the assign tool to record the assignment "ship the docs".',
+      requestId: "assign-1",
+    });
+    const results = (yield* call(`/${user}/assigned/results`)) as Results;
+    expect(results.find((result) => result.tool === "assign")?.isError).toBe(false);
+    // The answer after the tool call was requested with the new value.
+    expect(yield* assignment("assigned")).toBe("Current assignment: ship the docs");
+
+    // The other conversation's document is its own.
+    yield* call(`/${user}/other/prompt`, { text: "Say hi again.", requestId: "other-2" });
+    expect(yield* assignment("other")).toBeNull();
   }),
   { tags, timeout: 180_000 },
 );

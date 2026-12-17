@@ -12,6 +12,7 @@ import { Gateway } from "./infra.ts";
 import { Fast } from "./models.ts";
 import {
   Add,
+  Assign,
   AddLive,
   codemodePrograms,
   GlobLive,
@@ -58,7 +59,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
     const harness = yield* Pi.Harness({
       models: [Fast],
       // `add` and `withdraw` are offered both ways: as direct calls, and from programs.
-      tools: [Add, SaveNote, Withdraw, AI.Glob, Explode, Programs],
+      tools: [Add, Assign, SaveNote, Withdraw, AI.Glob, Explode, Programs],
       extensions: [Guard, ReviseTools],
     }).pipe(
       Effect.provideService(Telemetry.CurrentSpanTransformer, ({ tools }) => {
@@ -93,7 +94,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
         }),
         create: Effect.fn(function* (
           name: string,
-          tools: ReadonlyArray<"add" | "save_note" | "withdraw" | "glob" | "explode">,
+          tools: ReadonlyArray<"add" | "assign" | "save_note" | "withdraw" | "glob" | "explode">,
           reviseTools = false,
         ) {
           const conversation = yield* harness.createConversation({
@@ -108,7 +109,9 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
                     ? AI.Glob
                     : tool === "explode"
                       ? Explode
-                      : SaveNote,
+                      : tool === "assign"
+                        ? Assign
+                        : SaveNote,
             ),
             instructions: "You are terse. Use your tools whenever they apply.",
           });
@@ -131,10 +134,6 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
         enable: Effect.fn(function* (name: string, tool: "add" | "save_note") {
           const conversation = yield* harness.conversationByName(name);
           yield* conversation.configure({ tools: { add: [tool === "add" ? Add : SaveNote] } });
-        }),
-        instruct: Effect.fn(function* (name: string, instructions: string) {
-          const conversation = yield* harness.conversationByName(name);
-          yield* conversation.configure({ instructions });
         }),
         addCodeMode: Effect.fn(function* (name: string) {
           const conversation = yield* harness.conversationByName(name);
