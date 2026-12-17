@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -11,7 +12,11 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { resolveOrgSlug } from "./Environment.ts";
 import * as AddOns from "./internal/AddOns.ts";
-import { createFlyAppName, matchesAlchemyPhysicalName, sanitizeFlyAppName } from "./Metadata.ts";
+import {
+  createFlyResourceName,
+  matchesAlchemyPhysicalName,
+  sanitizeFlyAppName,
+} from "./Metadata.ts";
 import type { Providers } from "./Providers.ts";
 
 export const DEFAULT_REDIS_REGION = "iad";
@@ -271,9 +276,6 @@ const backoff = Schedule.min([
   Schedule.spaced(Duration.seconds(5)),
 ]);
 
-const unwrapSensitive = (value: Redacted.Redacted<string> | null | undefined): string | undefined =>
-  value == null ? undefined : Redacted.value(value);
-
 const recordOf = (value: unknown): Record<string, unknown> => {
   if (value != null && typeof value === "object" && !Array.isArray(value)) {
     return { ...(value as Record<string, unknown>) };
@@ -339,14 +341,14 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
     if (name !== undefined) return sanitizeFlyAppName(name);
     if (existing !== undefined) return existing;
-    return yield* createFlyAppName(id);
+    return yield* createFlyResourceName(id);
   });
 
 const urlOf = (
   row: ObservedRedis,
   previous?: Redacted.Redacted<string>,
 ): Redacted.Redacted<string> | undefined => {
-  const raw = unwrapSensitive(row.publicUrl);
+  const raw = reveal(row.publicUrl ?? undefined);
   if (raw !== undefined && raw.length > 0) return Redacted.make(raw);
   return previous;
 };
@@ -560,10 +562,10 @@ export const attachRedisSecrets = Effect.fn(function* (
         status: "missing",
       });
     }
-    let url = unwrapSensitive(row.publicUrl);
+    let url = reveal(row.publicUrl ?? undefined);
     if ((url === undefined || url.length === 0) && row.id !== undefined) {
       const detail = yield* AddOns.getAddOn({ id: row.id });
-      url = unwrapSensitive(detail?.publicUrl);
+      url = reveal(detail?.publicUrl ?? undefined);
     }
     if (url === undefined || url.length === 0) {
       return yield* new RedisPending({
@@ -621,10 +623,10 @@ export const RedisProvider = () =>
     lookup: Effect.fn(function* ({ name }) {
       const found = yield* findRedisAddOn({ name });
       if (found === undefined) return undefined;
-      let url = unwrapSensitive(found.publicUrl);
+      let url = reveal(found.publicUrl ?? undefined);
       if ((url === undefined || url.length === 0) && found.id !== undefined) {
         const detail = yield* AddOns.getAddOn({ id: found.id });
-        url = unwrapSensitive(detail?.publicUrl);
+        url = reveal(detail?.publicUrl ?? undefined);
       }
       return toAttrs(found, {
         name,
@@ -762,7 +764,7 @@ export const RedisProvider = () =>
       }
 
       let latest = (yield* findRedisAddOn({ id: current.id, name })) ?? current;
-      if (unwrapSensitive(latest.publicUrl) === undefined && latest.id !== undefined) {
+      if (reveal(latest.publicUrl ?? undefined) === undefined && latest.id !== undefined) {
         const detail = yield* AddOns.getAddOn({ id: latest.id });
         latest = { ...latest, ...detail };
       }

@@ -2,6 +2,7 @@ import type * as Credentials from "@distilled.cloud/aws/Credentials";
 import type * as Region from "@distilled.cloud/aws/Region";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -227,11 +228,7 @@ export const ConnectHttp = Layer.effect(
         const value = yield* getSecretValue({
           SecretId: secretId,
         });
-        const secretString = value.SecretString
-          ? typeof value.SecretString === "string"
-            ? value.SecretString
-            : Redacted.value(value.SecretString)
-          : "{}";
+        const secretString = value.SecretString ? reveal(value.SecretString) : "{}";
         const secret = JSON.parse(secretString) as {
           username?: string;
           password?: string;

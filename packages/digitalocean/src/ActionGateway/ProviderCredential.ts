@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -104,9 +105,6 @@ const kindOf = (props: ProviderCredentialProps) =>
     : props.oauthClient !== undefined
       ? ("PROVIDER_CREDENTIAL_KIND_OAUTH_CLIENT" as const)
       : ("PROVIDER_CREDENTIAL_KIND_NONE" as const);
-
-const reveal = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
 
 const observe = (id: string) =>
   noneIfNotFound(DO.getProviderCredentials({ id }).pipe(Effect.map((r) => r.credential))).pipe(

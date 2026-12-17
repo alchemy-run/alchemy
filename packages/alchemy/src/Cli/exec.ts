@@ -28,7 +28,7 @@ import { LogProcess, parentLogLayer } from "../Util/LogRecord.ts";
 import { initialCwd } from "../Util/Node.ts";
 import { PlatformServices } from "../Util/PlatformServices.ts";
 import { logShutdown, parentExited } from "../Util/Shutdown.ts";
-import { processTrace, withTraceParent } from "../Util/TraceParent.ts";
+import { withProcessTrace } from "../Util/TraceParent.ts";
 import { handleCliErrors, installShutdownFeedback } from "./commands/errors.ts";
 import { renderPlanning } from "./commands/render.ts";
 import { stackOutputsView } from "./components/view/StackOutputs.tsx";
@@ -292,11 +292,9 @@ export const devKeepAlive = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Ef
     ),
   );
 
-const makeExec = () => {
-  // Decoded eagerly when the program is constructed, not when it runs.
-  // oxlint-disable-next-line effecttsgo/schema-sync
-  const options = Schema.decodeSync(DevOptions)(JSON.parse(process.env.ALCHEMY_EXEC_OPTIONS!));
-  return Effect.gen(function* () {
+const makeExec = () =>
+  Effect.gen(function* () {
+    const options = yield* Config.schema(Schema.fromJsonString(DevOptions), "ALCHEMY_EXEC_OPTIONS");
     yield* installShutdownFeedback;
     // Subscribe to the spawner's sidecar log stream BEFORE the stack runs:
     // this process owns the terminal renderer, so sidecar output printed
@@ -323,13 +321,12 @@ const makeExec = () => {
     logShutdown("exec"),
     // Spans join the trace `alchemy dev` passed down, like the records
     // logged outside them already do.
-    withTraceParent(processTrace),
+    withProcessTrace,
     Effect.provide(Layer.provideMerge(parentLogLayer(), services)),
     Effect.provideService(LogProcess, "exec"),
     Effect.scoped,
     handleCliErrors,
   );
-};
 
 /** Fully wired sidecar CLI program. */
 export const exec: () => Effect.Effect<void, Effect.Error<ReturnType<typeof makeExec>>> = makeExec;

@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
@@ -261,7 +262,7 @@ export const MtlsCertificateProvider = () =>
         oldName !== name ||
         (news.ca ?? undefined) !== (olds.ca ?? undefined) ||
         (news.certificates ?? undefined) !== (olds.certificates ?? undefined) ||
-        unwrap(news.privateKey) !== unwrap(olds.privateKey)
+        reveal(news.privateKey) !== reveal(olds.privateKey)
       ) {
         // There is no update API for mTLS certificates — every change is a
         // replacement. Cloudflare rejects a duplicate name, so a replacement
@@ -414,9 +415,6 @@ const findByContent = (accountId: string, certificates: string) =>
 
 const samePem = (observed: string | null | undefined, desired: string) =>
   observed?.trim() === desired.trim();
-
-const unwrap = (value: Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.value(value);
 
 type CertificateShape = {
   id?: string | null;

@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -76,7 +77,7 @@ const unredactHeaders = (
   Object.fromEntries(
     Object.entries(headers ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => [k, Redacted.isRedacted(v) ? Redacted.value(v) : v]),
+      .map(([k, v]) => [k, reveal(v)]),
   );
 
 const hashHeaders = (headers: Record<string, string>) => sha256Object(headers);

@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import type * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Binding from "./Binding.ts";
@@ -112,8 +113,7 @@ export interface SecretKeyPayload {
   keyJwk?: SecretKeyJwk;
 }
 
-const unwrap = <A>(value: Redacted.Redacted<A> | undefined): A | undefined =>
-  value === undefined ? undefined : Redacted.value(value);
+const unwrap = <A>(value: Redacted.Redacted<A> | undefined): A | undefined => reveal(value);
 
 /**
  * A Cloudflare Workers Secret Key binding — key material uploaded once and

@@ -330,6 +330,7 @@ export async function launchBrowser({ headful }: { headful?: boolean }): Promise
 
   const browserProcess = launch({
     executablePath,
+    // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
     args: process.env.CI ? [...args, "--no-sandbox"] : args,
     // @puppeteer/browsers defaults to an empty environment. Chrome needs
     // a user home for NSS and other configuration outside its profile.
@@ -557,11 +558,15 @@ export function getGlobalWranglerCachePath(): string {
 function xdgCacheDir(): string {
   const home = NodeOs.homedir() || NodeOs.tmpdir();
   if (process.platform === "darwin") {
+    // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
     return process.env.XDG_CACHE_HOME || NodePath.join(home, "Library", "Caches");
   }
   if (process.platform === "win32") {
+    // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
     const localAppData = process.env.LOCALAPPDATA || NodePath.join(home, "AppData", "Local");
+    // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
     return process.env.XDG_CACHE_HOME || NodePath.join(localAppData, "xdg.cache");
   }
+  // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
   return process.env.XDG_CACHE_HOME || NodePath.join(home, ".cache");
 }

@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -202,8 +203,8 @@ export const NotificationWebhookProvider = () =>
       if (oldUrl !== undefined && oldUrl !== news.url) {
         return { action: "replace" } as const;
       }
-      const oldSecret = olds?.secret === undefined ? undefined : Redacted.value(olds.secret);
-      const newSecret = news.secret === undefined ? undefined : Redacted.value(news.secret);
+      const oldSecret = reveal(olds?.secret);
+      const newSecret = reveal(news.secret);
       if (olds !== undefined && oldSecret !== newSecret) {
         return { action: "replace" } as const;
       }

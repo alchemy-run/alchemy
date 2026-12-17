@@ -5,6 +5,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -413,8 +414,7 @@ export const EnvironmentProvider = () =>
             env = (yield* waitForSettled(domainId, environmentId!)) ?? env;
             const drifted =
               Redacted.value(env.name) !== name ||
-              (env.description === undefined ? undefined : Redacted.value(env.description)) !==
-                (news.description ?? undefined);
+              reveal(env.description) !== (news.description ?? undefined);
             if (drifted) {
               yield* datazone.updateEnvironment({
                 domainIdentifier: domainId,
