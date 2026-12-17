@@ -312,6 +312,15 @@ export interface ServiceProps extends PlatformProps {
    */
   builder?: ServiceBuilder;
   /**
+   * Pass `null` to unlink a config-as-code file (`railway.json` /
+   * `railway.toml`). Railway applies a linked file over dashboard and API
+   * settings, so an adopted service that still links one keeps following it
+   * instead of these props. Omit to leave the current link alone. Railway has
+   * deprecated config-as-code and no longer accepts new paths, so a file
+   * cannot be linked from here.
+   */
+  configFile?: null;
+  /**
    * Git watch patterns that trigger a rebuild.
    */
   watchPatterns?: string[];
@@ -354,6 +363,11 @@ export type Service = Resource<
     cronSchedule: string | undefined;
     /** Observed root directory. */
     rootDirectory: string | undefined;
+    /**
+     * Observed linked config-as-code file (`configFile` / `railwayConfigFile`).
+     * `undefined` when no file is linked.
+     */
+    configFile: string | undefined;
     /**
      * Region the service is placed in. Set when
      * `deploy.multiRegionConfig` has replicas in exactly one region.
@@ -665,6 +679,25 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *   port: 5678,
  *   ipv6Egress: true,
  * });
+ * ```
+ *
+ * ### Unlink config-as-code
+ * A linked `railway.json` / `railway.toml` overrides the settings a stack
+ * declares. Adopt the service and pass `configFile: null` to unlink it. A
+ * file linked again later is reported by drift detection (`alchemy drift` or
+ * `deploy --detect-drift`), and the next deploy unlinks it again.
+ *
+ * **Example:** Adopt a service and unlink its config file
+ * ```typescript
+ * import { adopt } from "alchemy/AdoptPolicy";
+ *
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   name: "api", // the existing service's name
+ *   repo: "acme/web",
+ *   dockerfilePath: "apps/api/Dockerfile",
+ *   configFile: null,
+ * }).pipe(adopt(true));
  * ```
  *
  * ### Cron

@@ -52,6 +52,7 @@ import {
   validateServiceBuilder,
 } from "./ServiceBuilder.ts";
 import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
+import { readServiceConfigFile, syncServiceConfigFile } from "./ServiceConfigFile.ts";
 import {
   deleteOwnedServiceDomain,
   ensureServiceDomain,
@@ -73,6 +74,7 @@ import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
 
 export { ServiceBuilderConflict, ServiceBuilderNotApplied } from "./ServiceBuilder.ts";
+export { ServiceConfigFileNotApplied } from "./ServiceConfigFile.ts";
 export { ServiceIpv6EgressNotApplied } from "./ServiceIpv6Egress.ts";
 export {
   ServiceImageUpdatesInvalid,
@@ -899,6 +901,7 @@ const toAttrs = (input: {
   replicas?: number | undefined;
   limits?: ServiceLimits | undefined;
   builder?: string | undefined;
+  configFile?: string | undefined;
   ipv6Egress: boolean | undefined;
   imageUpdates?: ObservedImageUpdates | undefined;
   waitForChecks?: boolean | undefined;
@@ -918,6 +921,7 @@ const toAttrs = (input: {
   startCommand: input.instance?.startCommand ?? undefined,
   cronSchedule: input.instance?.cronSchedule ?? undefined,
   rootDirectory: input.instance?.rootDirectory ?? undefined,
+  configFile: input.configFile,
   region: input.region,
   ipv6Egress: input.ipv6Egress,
   imageUpdates: input.imageUpdates,
@@ -985,6 +989,11 @@ export const ServiceProvider = () =>
               return { action: "update" as const };
             }
           }
+          // A config file linked out of band (or since adoption) overrides
+          // the declared settings until it is unlinked.
+          if (news.configFile === null && output.configFile !== undefined) {
+            return { action: "update" as const };
+          }
           return undefined;
         }),
 
@@ -1044,6 +1053,11 @@ export const ServiceProvider = () =>
             projectId: resolvedProjectId,
             serviceId: found.id,
           });
+          const configFile = yield* readServiceConfigFile({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
           const ipv6Egress =
             resolvedEnvId.length > 0
               ? yield* readServiceIpv6Egress({
@@ -1075,6 +1089,7 @@ export const ServiceProvider = () =>
             replicas: placement?.replicas,
             limits,
             builder,
+            configFile,
             ipv6Egress,
             imageUpdates,
             waitForChecks,
@@ -1147,6 +1162,7 @@ export const ServiceProvider = () =>
             startCommand: undefined,
             cronSchedule: undefined,
             rootDirectory: undefined,
+            configFile: undefined,
             region: undefined,
             ipv6Egress: undefined,
             imageUpdates: undefined,
@@ -1450,6 +1466,14 @@ export const ServiceProvider = () =>
           // Only a source Railway builds from code picks up a new builder;
           // an image service would redeploy the same image.
           if (builderResult.changed && source.mode !== "image") needsDeploy = true;
+          const configFileResult = yield* syncServiceConfigFile({
+            environmentId,
+            projectId,
+            serviceId,
+            configFile: props.configFile,
+          });
+          const configFile = configFileResult.configFile;
+          if (configFileResult.changed) needsDeploy = true;
           const placeIpv6Egress = () =>
             syncServiceIpv6Egress({
               environmentId,
@@ -1613,6 +1637,7 @@ export const ServiceProvider = () =>
             replicas: placement.replicas,
             limits,
             builder: builderResult.builder,
+            configFile,
             ipv6Egress,
             imageUpdates,
             waitForChecks,
