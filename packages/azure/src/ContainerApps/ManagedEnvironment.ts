@@ -29,7 +29,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   toIdentity,
   type ContainerAppsIdentity,
@@ -63,7 +62,7 @@ export interface ManagedEnvironmentLogs {
     /** Workspace ID (`customerId`) of the Log Analytics workspace. */
     customerId: string;
     /** Primary shared key of the workspace. */
-    sharedKey: string | Redacted.Redacted<string>;
+    sharedKey: Redacted.Redacted<string>;
   };
 }
 
@@ -449,7 +448,7 @@ const mutableProperties = (
               ? undefined
               : {
                   customerId: props.appLogsConfiguration.logAnalyticsConfiguration.customerId,
-                  sharedKey: reveal(props.appLogsConfiguration.logAnalyticsConfiguration.sharedKey),
+                  sharedKey: props.appLogsConfiguration.logAnalyticsConfiguration.sharedKey,
                 },
         },
   peerAuthentication:

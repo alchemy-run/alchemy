@@ -15,14 +15,7 @@ import {
 import { createChildName, sameName, subsetMatches } from "../ContainerService/Common.ts";
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
-import {
-  type ClusterRef,
-  isHostOwned,
-  parseClusterId,
-  reveal,
-  revealMap,
-  sameSecrets,
-} from "./Common.ts";
+import { type ClusterRef, isHostOwned, parseClusterId, sameSecrets } from "./Common.ts";
 
 /** Git reference to check out. The most specific one set wins. */
 export interface FluxRepositoryRef {
@@ -142,12 +135,12 @@ export interface FluxAzureBlob {
    * Storage account key. Never returned by Azure.
    * @default unset
    */
-  accountKey?: string | Redacted.Redacted<string>;
+  accountKey?: Redacted.Redacted<string>;
   /**
    * SAS token. Never returned by Azure.
    * @default unset
    */
-  sasToken?: string | Redacted.Redacted<string>;
+  sasToken?: Redacted.Redacted<string>;
   /**
    * Client ID of a managed identity used to read the container.
    * @default unset
@@ -172,7 +165,7 @@ export interface FluxAzureBlob {
      * Client secret. Never returned by Azure.
      * @default unset
      */
-    clientSecret?: string | Redacted.Redacted<string>;
+    clientSecret?: Redacted.Redacted<string>;
   };
   /**
    * Name of a Kubernetes secret on the cluster holding the credentials.
@@ -287,7 +280,7 @@ export interface FluxConfigurationProps {
    * whenever their values change from the last deploy.
    * @default {}
    */
-  configurationProtectedSettings?: Record<string, string | Redacted.Redacted<string>>;
+  configurationProtectedSettings?: Record<string, Redacted.Redacted<string>>;
   /**
    * Suspend reconciliation of the sources and Kustomizations.
    * @default false
@@ -471,8 +464,8 @@ const toAzureBlob = (blob: FluxAzureBlob | undefined): kc.AzureBlobDefinition | 
         containerName: blob.containerName,
         timeoutInSeconds: blob.timeoutInSeconds,
         syncIntervalInSeconds: blob.syncIntervalInSeconds,
-        accountKey: blob.accountKey === undefined ? undefined : reveal(blob.accountKey),
-        sasToken: blob.sasToken === undefined ? undefined : reveal(blob.sasToken),
+        accountKey: blob.accountKey,
+        sasToken: blob.sasToken,
         managedIdentity:
           blob.managedIdentityClientId === undefined
             ? undefined
@@ -483,10 +476,7 @@ const toAzureBlob = (blob: FluxAzureBlob | undefined): kc.AzureBlobDefinition | 
             : {
                 clientId: blob.servicePrincipal.clientId,
                 tenantId: blob.servicePrincipal.tenantId,
-                clientSecret:
-                  blob.servicePrincipal.clientSecret === undefined
-                    ? undefined
-                    : reveal(blob.servicePrincipal.clientSecret),
+                clientSecret: blob.servicePrincipal.clientSecret,
               },
         localAuthRef: blob.localAuthRef,
       };
@@ -524,7 +514,7 @@ const toProperties = (
   bucket: news.bucket,
   azureBlob: toAzureBlob(news.azureBlob),
   kustomizations: toKustomizations(news.kustomizations),
-  configurationProtectedSettings: revealMap(news.configurationProtectedSettings),
+  configurationProtectedSettings: news.configurationProtectedSettings,
   waitForReconciliation: news.waitForReconciliation,
   reconciliationWaitDuration: news.reconciliationWaitDuration,
 });
@@ -532,8 +522,8 @@ const toProperties = (
 /** Secret values Azure never returns; compared against the last deploy. */
 const secretsOf = (
   props: FluxConfigurationProps | undefined,
-): Record<string, string | Redacted.Redacted<string>> => {
-  const secrets: Record<string, string | Redacted.Redacted<string>> = {
+): Record<string, Redacted.Redacted<string>> => {
+  const secrets: Record<string, Redacted.Redacted<string>> = {
     ...props?.configurationProtectedSettings,
   };
   const blob = props?.azureBlob;

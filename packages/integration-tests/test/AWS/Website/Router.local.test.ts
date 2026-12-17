@@ -8,6 +8,7 @@ import * as Output from "alchemy/Output";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Cookies from "effect/http/Cookies";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
@@ -213,6 +214,12 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
           excludes: ["router-inline-url"],
         });
 
+        // Every Set-Cookie the URL origin sends reaches the viewer, as on
+        // CloudFront, not just the last one (#2197).
+        const cookies = yield* fetchRouter(routerUrl, "/api/__cookies");
+        expect(cookies.status).toBe(200);
+        expect(Cookies.toRecord(cookies.cookies)).toEqual({ first: "1", second: "2" });
+
         yield* stack.destroy();
       }),
     { tags: ["local"], timeout: 120_000 },
@@ -335,6 +342,11 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
         // rewrites the origin — the site's dev server sees the hostname the
         // request arrived on, exactly as a deployed server origin would.
         expect(echoed.headers["x-forwarded-host"]).toBe(new URL(routerUrl).host);
+
+        // ── A dev server's cookies all reach the viewer (#2197) ────────────
+        const cookies = yield* fetchRouter(routerUrl, "/site-a/__cookies");
+        expect(cookies.status).toBe(200);
+        expect(Cookies.toRecord(cookies.cookies)).toEqual({ first: "1", second: "2" });
 
         // ── Live edit: the dev server reads from disk per request, so the
         // next edge request serves the new content without re-applying ─────
@@ -625,19 +637,21 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
             Name: summary!.Name,
             IfMatch: described.ETag!,
             Stage: "DEVELOPMENT",
-            EventObject: new TextEncoder().encode(
-              JSON.stringify({
-                version: "1.0",
-                context: { eventType: "viewer-request" },
-                viewer: { ip: "127.0.0.1" },
-                request: {
-                  method: "GET",
-                  uri: "/docs/__echo",
-                  querystring: { q: { value: "1" } },
-                  headers: { host: { value: host } },
-                  cookies: {},
-                },
-              }),
+            EventObject: Redacted.make(
+              new TextEncoder().encode(
+                JSON.stringify({
+                  version: "1.0",
+                  context: { eventType: "viewer-request" },
+                  viewer: { ip: "127.0.0.1" },
+                  request: {
+                    method: "GET",
+                    uri: "/docs/__echo",
+                    querystring: { q: { value: "1" } },
+                    headers: { host: { value: host } },
+                    cookies: {},
+                  },
+                }),
+              ),
             ),
           });
         }).pipe(Effect.provide(flociServices()));
@@ -696,7 +710,7 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
           const created = yield* cloudfront.createFunction({
             Name: `${name}-${suffix}`,
             FunctionConfig: { Comment: "parity", Runtime: "cloudfront-js-2.0" },
-            FunctionCode: new TextEncoder().encode(code),
+            FunctionCode: Redacted.make(new TextEncoder().encode(code)),
           });
           // Always delete the scratch function, even when the test call fails,
           // so a failed run never leaves a function behind (or blocks a rerun
@@ -706,7 +720,7 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
               Name: `${name}-${suffix}`,
               IfMatch: created.ETag!,
               Stage: "DEVELOPMENT",
-              EventObject: event,
+              EventObject: Redacted.make(event),
             })
             .pipe(
               Effect.ensuring(

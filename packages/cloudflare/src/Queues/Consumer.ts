@@ -453,7 +453,7 @@ export const ConsumerProviderLive = () =>
       ) {
         const scriptTags = Effect.fn(function* (scriptName: string) {
           const settings = yield* workers
-            .getScriptScriptAndVersionSetting({ accountId: acct, scriptName })
+            .getLegacyScriptAndVersionSettings({ accountId: acct, scriptName })
             .pipe(
               Effect.catchTag(["WorkerNotFound", "WorkerHasNoVersions"], () => Effect.undefined),
             );
@@ -564,7 +564,7 @@ export const ConsumerProviderLive = () =>
       // window as create when the worker is mid-upload, so apply
       // the same bounded retry.
       yield* queues
-        .updateConsumer({
+        .replaceConsumer({
           accountId: acct,
           queueId,
           consumerId,

@@ -136,7 +136,7 @@ test.provider(
         // Attach a second hostname to the same script out-of-band — the
         // reconciler never recorded it, so it is unmanaged drift.
         yield* workers
-          .putDomain({
+          .updateDomain({
             accountId,
             hostname: OUT_OF_BAND_HOSTNAME,
             service: worker.workerName,
@@ -263,7 +263,7 @@ test.provider(
 
         // A hostname attached outside Alchemy is still real drift.
         yield* workers
-          .putDomain({
+          .updateDomain({
             accountId,
             hostname: ZONED_DRIFT_HOSTNAME,
             service: worker.workerName,
@@ -309,7 +309,7 @@ test.provider(
 const listRedirectTargets = Effect.fn(function* (zoneId: string, scriptName: string) {
   const prefix = `alchemy:worker:${scriptName}:redirect:`;
   const entrypoint = yield* rulesets
-    .getPhasForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
+    .getEntrypointForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
     .pipe(Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)));
   return Object.fromEntries(
     (entrypoint?.rules ?? []).flatMap((rule) => {
@@ -550,7 +550,7 @@ test.provider(
         expect((yield* findAttachment(LOOKUP_HOSTNAME))?.service).toEqual(worker.workerName);
 
         const developmentMode = (value: "on" | "off") =>
-          zones.patchSetting({ zoneId, settingId: "development_mode", value });
+          zones.editSettings({ zoneId, settingId: "development_mode", value });
         yield* Effect.addFinalizer(() => developmentMode("off").pipe(Effect.ignore));
         yield* developmentMode("on");
 

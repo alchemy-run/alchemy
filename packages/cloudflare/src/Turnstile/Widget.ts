@@ -8,7 +8,6 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Turnstile.Widget" as const;
@@ -389,7 +388,7 @@ export const WidgetProvider = () =>
       const priorVersion = output?.secretVersion ?? olds?.secretVersion ?? 1;
       const rotated =
         desiredVersion > priorVersion
-          ? yield* turnstile.rotateSecretWidget({
+          ? yield* turnstile.rotateWidgetSecret({
               accountId: observed.accountId,
               sitekey: observed.sitekey,
               invalidateImmediately: news.invalidatePreviousSecret ?? false,
@@ -472,12 +471,12 @@ const toAttributes = (
     | turnstile.GetWidgetResponse
     | turnstile.CreateWidgetResponse
     | turnstile.UpdateWidgetResponse
-    | turnstile.RotateSecretWidgetResponse,
+    | turnstile.RotateWidgetSecretResponse,
   accountId: string,
   secretVersion: number,
 ): WidgetAttributes => ({
   sitekey: widget.sitekey,
-  secret: toRedacted(widget.secret),
+  secret: widget.secret,
   accountId,
   name: widget.name,
   // Distilled widens generated string enums to open unions (`string & {}`).

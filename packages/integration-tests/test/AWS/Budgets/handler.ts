@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -63,7 +64,9 @@ export default BudgetsTestFunction.make(
           comparisonOperator: "GREATER_THAN",
           threshold: 80,
           thresholdType: "PERCENTAGE",
-          subscribers: [{ subscriptionType: "EMAIL", address: "budget-test@example.com" }],
+          subscribers: [
+            { subscriptionType: "EMAIL", address: Redacted.make("budget-test@example.com") },
+          ],
         },
       ],
     });
@@ -84,7 +87,9 @@ export default BudgetsTestFunction.make(
       },
       executionRoleArn: execRole.roleArn,
       approvalModel: "MANUAL",
-      subscribers: [{ subscriptionType: "EMAIL", address: "budget-test@example.com" }],
+      subscribers: [
+        { subscriptionType: "EMAIL", address: Redacted.make("budget-test@example.com") },
+      ],
     });
 
     // --- budget-scoped bindings ---

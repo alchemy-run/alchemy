@@ -54,7 +54,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   secretsMatch,
   toIdentity,
@@ -1034,7 +1033,7 @@ const toDesired = (props: ContainerAppProps, ctx: DesiredContext) => {
           {
             server: registry.loginServer,
             username: registry.tokenName,
-            passwordSecretRef: REGISTRY_SECRET,
+            passwordSecretRef: Redacted.make(REGISTRY_SECRET),
           },
         ],
       };
@@ -1091,7 +1090,7 @@ const withPlainSecretRefs = (properties: app.GetContainerAppResponse["properties
           ...properties.configuration,
           registries: registries.map((registry) => ({
             ...registry,
-            passwordSecretRef: reveal(registry.passwordSecretRef),
+            passwordSecretRef: registry.passwordSecretRef,
           })),
         },
       };

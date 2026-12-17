@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as secretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as secretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as Alchemy from "alchemy";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -160,7 +160,7 @@ test.provider(
 
       // Out-of-band: the secret exists in the real store.
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const live = yield* secretsStore.getStoreSecret({
+      const live = yield* secretsStore.getSecret({
         accountId,
         storeId: deployed.secret.storeId,
         secretId: deployed.secret.secretId,
@@ -174,7 +174,7 @@ test.provider(
       // dev run). The store itself is account-level infrastructure whose
       // delete is an intentional no-op.
       const gone = yield* secretsStore
-        .getStoreSecret({
+        .getSecret({
           accountId,
           storeId: deployed.secret.storeId,
           secretId: deployed.secret.secretId,

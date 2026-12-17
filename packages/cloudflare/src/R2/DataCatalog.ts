@@ -286,7 +286,7 @@ export const DataCatalogProvider = () =>
       // R2 Data Catalog is an account-scoped collection: one warehouse per
       // bucket that has the catalog enabled. Only `active` warehouses map to
       // a live resource — `read` treats `inactive` (disabled) as gone.
-      return yield* rdc.listR2DataCatalogs({ accountId }).pipe(
+      return yield* rdc.listR2DataCatalog({ accountId }).pipe(
         Effect.map(({ warehouses }) =>
           warehouses.filter((w) => w.status === "active").map((w) => toAttributes(w, accountId)),
         ),
@@ -335,10 +335,10 @@ export const DataCatalogProvider = () =>
         const rotated =
           olds?.token === undefined || Redacted.value(olds.token) !== Redacted.value(news.token);
         if (credentialStatus !== "present" || rotated) {
-          yield* rdc.createCredential({
+          yield* rdc.createCredentials({
             accountId: acct,
             bucketName,
-            token: Redacted.value(news.token),
+            token: news.token,
           });
           credentialStatus = "present";
         }

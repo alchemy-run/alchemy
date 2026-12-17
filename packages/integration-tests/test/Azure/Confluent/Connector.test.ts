@@ -5,7 +5,6 @@ import * as confluent from "@distilled.cloud/azure/confluent";
 import * as storage from "@distilled.cloud/azure/storage";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { reveal } from "../secret.ts";
 import {
   clusterStack,
   logLevel,
@@ -105,7 +104,7 @@ test.provider.skipIf(!runWithConfluentUser)(
       });
       const secret = apiKey.properties?.spec?.secret;
       const secrets: Secrets = {
-        storageAccountKey: reveal(keys.keys?.[0]?.value) ?? "",
+        storageAccountKey: keys.keys?.[0]?.value?.pipe(Redacted.value) ?? "",
         apiKey: apiKey.id ?? "",
         apiSecret:
           secret === undefined ? "" : typeof secret === "string" ? secret : Redacted.value(secret),

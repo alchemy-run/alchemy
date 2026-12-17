@@ -20,7 +20,7 @@ export interface GetKeyRequest extends Omit<kvs.GetKeyRequest, "KvsARN"> {}
  *
  * // runtime
  * const res = yield* getKey({ Key: "routes:/about" });
- * const value = typeof res.Value === "string" ? res.Value : Redacted.value(res.Value);
+ * const value = Redacted.value(res.Value);
  * ```
  *
  * @binding

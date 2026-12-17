@@ -63,7 +63,7 @@ const findDomainId = Effect.gen(function* () {
     .flatMap((page) => page.items ?? [])
     .find(
       (s) =>
-        (Redacted.isRedacted(s.name) ? Redacted.value(s.name) : s.name) === BINDINGS_DOMAIN_NAME &&
+        Redacted.value(s.name) === BINDINGS_DOMAIN_NAME &&
         s.status !== "DELETING" &&
         s.status !== "DELETED",
     );
@@ -142,9 +142,7 @@ describe.sequential(
           // must be a member of the fixture project.
           const projects = yield* datazone.listProjects({ domainIdentifier: domainId! });
           const project = (projects.items ?? []).find(
-            (p) =>
-              (Redacted.isRedacted(p.name) ? Redacted.value(p.name) : p.name) ===
-              BINDINGS_PROJECT_NAME,
+            (p) => Redacted.value(p.name) === BINDINGS_PROJECT_NAME,
           );
           expect(project).toBeTruthy();
           yield* datazone
