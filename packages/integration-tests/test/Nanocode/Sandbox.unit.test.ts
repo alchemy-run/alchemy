@@ -13,6 +13,42 @@ import { Editor, EditorLive, model, scripted, Scripted, file } from "./fixtures/
 
 describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
   test.effect(
+    "a cell tool shares thread state with its session until deletion",
+    () => {
+      class Count extends AI.ThreadState("count", { schema: Schema.Number, initial: 0 }) {}
+      const increment = AI.Tool(
+        "increment",
+        {
+          description: "Increment the count.",
+          parameters: Schema.Struct({}),
+          success: Schema.Number,
+        },
+        () => Count.update((n) => n + 1),
+      );
+      const editor = Editor.toLayer({ description: "Count." })`Use ${AI.CodeMode(increment)}.`;
+      const live = Layer.mergeAll(
+        HarnessLive,
+        AI.DefaultModel(Scripted),
+        RuntimeContext.phantom,
+      ).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(scripted("text(await tools.increment({}))"), SqliteStorage(":memory:")),
+        ),
+      );
+      return Effect.gen(function* () {
+        const process = yield* Editor;
+        const session = process.get("first");
+        yield* session.state(Count).set(41);
+        yield* session.prompt("Increment.");
+        expect(yield* session.state(Count)).toBe(42);
+        expect(yield* process.get("second").state(Count)).toBe(0);
+        yield* process.delete("first");
+        expect(yield* process.get("first").state(Count)).toBe(0);
+      }).pipe(Effect.provide(editor.pipe(Layer.provideMerge(live))));
+    },
+    { timeout: 10000 },
+  );
+  test.effect(
     "native cells use structured tool results and the configured fetch policy",
     () =>
       Effect.gen(function* () {

@@ -16,6 +16,7 @@ import type { AnyModel } from "@alchemy.run/ai/Model";
 import { storedAs } from "@alchemy.run/ai/Process";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { SessionLive, SessionEntry } from "@alchemy.run/ai/Session";
+import { ThreadStateStore, threadStateStoreOf } from "@alchemy.run/ai/ThreadState";
 import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
 import { makeCallback, type Callback } from "alchemy/Callback";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -341,6 +342,7 @@ function makeEngine(
             entry.cwd,
           ).pipe(
             Scope.provide(scope),
+            Effect.provideService(ThreadStateStore, threadStateStoreOf(values, name)),
             Effect.provideService(ToolSession, { name, id: entry.id, acting }),
           ),
         );

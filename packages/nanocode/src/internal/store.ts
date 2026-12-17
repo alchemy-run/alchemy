@@ -1,5 +1,6 @@
 import type { EngineValues } from "@alchemy.run/ai/Harness";
 import type { SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
+import { threadStateKey } from "@alchemy.run/ai/ThreadState";
 import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
@@ -85,10 +86,12 @@ export function store(sql: Contracts.SqlHost) {
             throw new Error("Invalid GateLog table");
           return ["DROP TABLE IF EXISTS " + name];
         });
+        const name = key.slice("session:".length);
         await run(...drops, [
-          "DELETE FROM alchemy_nanocode WHERE key IN (?,?)",
+          "DELETE FROM alchemy_nanocode WHERE key IN (?,?,?)",
           key,
-          "as:" + key.slice("session:".length),
+          "as:" + name,
+          threadStateKey(name),
         ]);
       },
     };

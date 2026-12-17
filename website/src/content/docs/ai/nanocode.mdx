@@ -171,7 +171,7 @@ Declare both Workers in your stack. The API Worker can authorize requests and us
 
 ## Deploy the native HTTP and WebSocket API
 
-[Split deployment guide](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md) shows how to use `Split` for Nanocode clients. The runner Worker owns the model stream and WebAssembly. A private Worker hosts the SQLite Durable Objects and calls the runner over RPC. Use `SplitSessions` from `@alchemy.run/nanocode/Cloudflare/SplitSessions` to share native sessions with an `AI.Process` client. The adapter supports prompts, sends and history. It queues steers as new turns. Use the runner’s own socket endpoint for streaming. For the complete Alchemy process API and Effect tools, use `DurableObjectSessions`, which keeps its own session store.
+[Split deployment guide](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md) shows how to use `Split` for Nanocode clients. The runner Worker owns the model stream and WebAssembly. A private Worker hosts the SQLite Durable Objects and calls the runner over RPC. Use `SplitSessions` from `@alchemy.run/nanocode/Cloudflare/SplitSessions` to share native sessions with an `AI.Process` client. The adapter supports prompts, sends and history. It queues steers as new turns. Use the runner’s own socket endpoint for streaming. For `AI.ThreadState`, Effect tools and the complete Alchemy process API, use `DurableObjectSessions`, which keeps its own session store.
 
 ## Use the native runtime
 

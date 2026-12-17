@@ -137,7 +137,7 @@ a new turn like `send`. A prompt timeout stops waiting for
 the reply. Retry with the same request ID to retrieve the turn.
 
 For sockets, use the native endpoint. The adapter returns 501 from `serve`
-and fails unsupported operations such as `events`, `status`, `withdraw`,
+and fails unsupported operations such as `events`, `state`, `status`, `withdraw`,
 `interrupt` and `delete`. For the complete Alchemy process API, use the
 private process host below. The two deployments have separate stores.
 

@@ -9,6 +9,7 @@ import {
   granting,
   type Sandboxes,
 } from "@alchemy.run/ai/Sandbox";
+import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import {
   isTool,
   isToolGroup,
@@ -43,7 +44,10 @@ interface ToolOutput {
 
 interface Tool {
   spec: Contracts.HostTool;
-  call: (input: unknown, id: string) => Effect.Effect<ToolOutput, unknown, RuntimeContext>;
+  call: (
+    input: unknown,
+    id: string,
+  ) => Effect.Effect<ToolOutput, unknown, RuntimeContext | ThreadStateStore>;
 }
 
 const resolve = Effect.fn(function* (
@@ -146,7 +150,7 @@ export const toolset = Effect.fn(function* (
   root: string | undefined,
   cwd: string | undefined,
 ) {
-  const context = yield* Effect.context<RuntimeContext>();
+  const context = yield* Effect.context<RuntimeContext | ThreadStateStore>();
   const open = yield* Effect.cached(
     Effect.gen(function* () {
       if (!sandboxes) return yield* Effect.fail("Provide AI.Sandboxes to use this tool");

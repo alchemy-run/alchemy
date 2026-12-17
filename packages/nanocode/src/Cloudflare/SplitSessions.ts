@@ -5,6 +5,7 @@ import {
   type SendOptions,
 } from "@alchemy.run/ai/Harness";
 import type { ProcessService, ProcessTag, Session } from "@alchemy.run/ai/Process";
+import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import type * as Config from "effect/Config";
 import { SecureRandom } from "effect/crypto";
@@ -242,6 +243,13 @@ export const SplitSessions = <Service, Name extends string, R>(
           withdraw: () => Effect.fail(unsupported("withdraw")),
           interrupt: Effect.fail(unsupported("interrupt; cancel a turn by its request ID")),
           status: Effect.fail(unsupported("status")),
+          state: (declared) => {
+            const failed = Effect.fail(unsupported("AI.ThreadState"));
+            return threadStateOf<typeof declared.spec.initial, HarnessError>(failed, {
+              set: () => failed,
+              update: () => failed,
+            });
+          },
           history: ({ after, take = 50, order }: HistoryOptions = {}) =>
             Effect.tryPromise({
               try: async (signal) => {
