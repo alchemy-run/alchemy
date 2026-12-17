@@ -1,6 +1,5 @@
 /** @effect-diagnostics anyUnknownInErrorContext:off */
 
-import type { NodeServices } from "@effect/platform-node/NodeServices";
 import * as ConfigError from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -36,6 +35,7 @@ import type { Provider, ProviderCollectionLike } from "./Provider.ts";
 import { omitRenamePolicy } from "./Rename.ts";
 import { Resource, type ResourceLike } from "./Resource.ts";
 import type { Rpc } from "./Rpc.ts";
+import type { ProcessServices } from "./Runtime/Process.ts";
 import { ServerHost, type ProcessContext } from "./Runtime/ServerHost.ts";
 import {
   CurrentRuntimeContext,
@@ -175,7 +175,7 @@ export type MakeShape<Shape, BaseShape> = [Exclude<Shape, void | undefined>] ext
 // a fresh per-event `Scope` from the bridge — note the explicit `| Scope` on
 // the handler positions in `Main` / `MainRpc` above.
 export type PlatformServices =
-  | NodeServices
+  | ProcessServices
   | HttpClient
   | SecureRandom.SecureRandom
   | Provider<any>

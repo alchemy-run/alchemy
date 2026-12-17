@@ -69,6 +69,12 @@ const readServiceInstance = Query.fn((environmentId: string, serviceId: string) 
   };
 });
 
+const readLatestDeployment = Query.fn((environmentId: string, serviceId: string) =>
+  RailwayApi.serviceInstance({ environmentId, serviceId }).latestDeployment.pipe(
+    Query.map((deployment) => ({ id: deployment.id, status: deployment.status })),
+  ),
+);
+
 const updateServiceInstance = Query.fn(
   (args: { environmentId: string; serviceId: string; railwayConfigFile: string }) =>
     RailwayApi.serviceInstanceUpdate({
@@ -962,6 +968,73 @@ test.provider.skipIf(checksRepo === undefined)(
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(on.api.serviceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 180_000,
+  },
+);
+
+// A private image and credentials that can pull it, e.g. a GHCR package and a
+// `read:packages` token. The image must start without extra configuration.
+const registryImage = process.env.RAILWAY_TEST_REGISTRY_IMAGE;
+const registryUsername = process.env.RAILWAY_TEST_REGISTRY_USERNAME;
+const registryPassword = process.env.RAILWAY_TEST_REGISTRY_PASSWORD;
+
+test.provider.skipIf(!registryImage || !registryUsername || !registryPassword)(
+  "pull a private image and keep its registry credentials without redeploying",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const api = yield* Railway.Service("Registry", {
+          project,
+          environment,
+          image: registryImage!,
+          publicDomain: false,
+          registryCredentials: {
+            username: registryUsername!,
+            password: Redacted.make(registryPassword!),
+          },
+        });
+        return { api };
+      });
+
+      const created = yield* stack.deploy(program);
+      expect(created.api.registryCredentialsHash).toMatch(/^[0-9a-f]{64}$/);
+      // Railway pulled the private image and started it.
+      const latest = yield* readLatestDeployment(
+        created.api.environmentId,
+        created.api.serviceId,
+      ).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("5 seconds"),
+          until: (deployment) =>
+            deployment?.status === "SUCCESS" ||
+            deployment?.status === "FAILED" ||
+            deployment?.status === "CRASHED",
+          times: 24,
+        }),
+      );
+      expect(latest?.status).toEqual("SUCCESS");
+
+      // Forcing reconcile with unchanged credentials must not rewrite them,
+      // which would redeploy the service.
+      const again = yield* stack.deploy(program, { force: true });
+      expect(again.api.registryCredentialsHash).toEqual(created.api.registryCredentialsHash);
+      const after = yield* readLatestDeployment(again.api.environmentId, again.api.serviceId);
+      expect(after?.id).toEqual(latest?.id);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.api.serviceId)).toEqual("gone");
     }).pipe(logLevel),
   {
     tags: [

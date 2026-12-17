@@ -324,6 +324,20 @@ export interface ServiceProps extends PlatformProps {
    * Git watch patterns that trigger a rebuild.
    */
   watchPatterns?: string[];
+  /**
+   * Credentials Railway pulls a private {@link image} with (GHCR, Docker Hub,
+   * GitLab, …). Railway never returns stored credentials, so Alchemy records
+   * a SHA-256 fingerprint of them (`registryCredentialsHash`) and writes them
+   * only on create, on adoption, or when the fingerprint changes. Omitting the
+   * prop leaves the service's current credentials alone.
+   *
+   * For GHCR the username is the account and the password a token with
+   * `read:packages`.
+   */
+  registryCredentials?: {
+    username: string;
+    password: Redacted.Redacted<string> | string;
+  };
 }
 
 export type Service = Resource<
@@ -416,6 +430,11 @@ export type Service = Resource<
     code: {
       hash: string;
     };
+    /**
+     * SHA-256 fingerprint of the registry credentials last written, when
+     * `registryCredentials` is set. Never the credentials themselves.
+     */
+    registryCredentialsHash?: string;
   },
   ServiceBinding,
   Providers
@@ -539,6 +558,23 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *   port: 5678,
  * }).pipe(Alchemy.adopt(true));
  * // api.url is the service's existing https://api-production.up.railway.app
+ * ```
+ *
+ * ### Private registry image
+ * Railway pulls a private `image` with `registryCredentials` (a Pro plan
+ * feature). Railway never returns them, so Alchemy records a fingerprint and
+ * writes them only when they change; writing them redeploys the service.
+ *
+ * **Example:** Private GHCR image
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   image: "ghcr.io/acme/api:latest",
+ *   registryCredentials: {
+ *     username: "acme-bot",
+ *     password: Redacted.make(process.env.GHCR_TOKEN!),
+ *   },
+ * });
  * ```
  *
  * ### Private service

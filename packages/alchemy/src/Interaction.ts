@@ -29,7 +29,6 @@ import * as Option from "effect/Option";
 import { ChildProcess } from "effect/process";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
-import type { ReactNode } from "react";
 import { UserFacingError } from "./UserFacingError.ts";
 import { colorsEnabled, terminalStyle, unicodeEnabled } from "./Util/Terminal.ts";
 import { glyphsFor, statusColor, type StatusVariant } from "./Util/Theme.ts";
@@ -142,8 +141,30 @@ export interface ProgressOptions {
   readonly spinning?: boolean;
 }
 
-/** A composable layout. Views are inert; only a renderer draws them. */
-export type View = ReactNode;
+/**
+ * A composable layout. Views are inert; only a renderer draws them.
+ *
+ * Any React node is a View: JSX elements, text, numbers, fragments and
+ * arrays of them. It is spelled out structurally so these declarations
+ * type-check without `@types/react` installed.
+ */
+export type View =
+  | ViewElement
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | undefined
+  | Iterable<View>
+  | PromiseLike<View>;
+
+/** A JSX element, as React's `ReactElement` shapes it. */
+export interface ViewElement {
+  readonly type: unknown;
+  readonly props: unknown;
+  readonly key: string | null;
+}
 
 /** What the terminal behind this process can do. */
 export interface TerminalCapabilities {
