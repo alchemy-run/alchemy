@@ -171,15 +171,15 @@ export interface Definition<
    * Rules that hold for every step the aggregate can take, each named and
    * given the state before a command, the command, the events it recorded
    * and the state after: `true` while the rule holds. Where an invariant
-   * says what no state may be, a transition says what no command may do. One
-   * may be an `Effect.fn` that reads the context its commands' middleware
-   * provides, as `decide` does. `Prove.invariants` proves that no command
-   * can break one.
+   * says what no state may be, a transition says what no command may do. It
+   * reads no request context: a rule about who sent a command reads the
+   * event that recorded them. `Prove.invariants` proves that no command can
+   * break one.
    */
   readonly transitions?: {
     readonly [name: string]: (
       step: Transition<S["Type"], InstanceOf<C[number]>, InstanceOf<E>>,
-    ) => boolean | Effect.Effect<boolean, never, Command.ContextOf<C[number]>>;
+    ) => boolean | Effect.Effect<boolean>;
   };
   /**
    * Every command this aggregate handles, each declaring the events it
