@@ -36,7 +36,7 @@ export const fromAuthProvider = () =>
       lazyCredentials<SlackResolvedCredentials, ConfigError>()(
         SLACK_AUTH_PROVIDER_NAME,
         (creds) => creds,
-        { expiresAt: (creds) => creds.appConfig?.expiresAt },
+        { expiresAt: soonestExpiry },
       ),
     ),
     Layer.effect(
@@ -44,10 +44,18 @@ export const fromAuthProvider = () =>
       lazyCredentials<SlackResolvedCredentials, ConfigError>()(
         SLACK_AUTH_PROVIDER_NAME,
         (creds): Config => ({ token: creds.botToken, apiBaseUrl: creds.apiBaseUrl }),
-        { expiresAt: (creds) => creds.appConfig?.expiresAt },
+        { expiresAt: soonestExpiry },
       ),
     ),
   );
+
+/** When the first of the profile's expiring tokens is due to rotate. */
+const soonestExpiry = (creds: SlackResolvedCredentials) => {
+  const times = [creds.appConfig?.expiresAt, creds.developer?.expiresAt].filter(
+    (time) => time !== undefined,
+  );
+  return times.length === 0 ? undefined : Math.min(...times);
+};
 
 /** A distilled `Credentials` config for one token. */
 export const tokenConfig = (token: Redacted.Redacted<string>, apiBaseUrl: string): Config => ({
@@ -55,25 +63,48 @@ export const tokenConfig = (token: Redacted.Redacted<string>, apiBaseUrl: string
   apiBaseUrl,
 });
 
-/** The configuration token was not configured in the profile. */
+/** The profile can't manage apps: it neither signed in nor holds a configuration token. */
 export const missingAppConfigToken = () =>
-  `Slack.App needs an app configuration token. Generate one at https://api.slack.com/apps (Your App Configuration Tokens) and run \`alchemy profile edit --add Slack\` to store its refresh token.`;
+  `Slack.App needs a signed-in Slack profile. Run \`alchemy profile edit --add Slack\` and choose "Sign in".`;
+
+/** The profile did not sign in, so it has no developer token. */
+export const missingDeveloperToken = () =>
+  `Installing a Slack app needs a signed-in Slack profile. Run \`alchemy profile edit --add Slack\` and choose "Sign in", or set SLACK_SERVICE_TOKEN.`;
 
 /**
- * Run a Slack operation as the app configuration token (the App Manifest
- * API). Fails with the distilled `ConfigError` when the profile has none.
+ * Run a Slack operation on the App Manifest API: as the developer token a
+ * sign-in stored, or else as an app configuration token. Fails with the
+ * distilled `ConfigError` when the profile has neither.
  */
 export const withAppConfigToken = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const resolve = yield* SlackAuthCredentials;
     const creds = yield* resolve;
-    if (creds.appConfig === undefined) {
+    const token = creds.developer?.token ?? creds.appConfig?.token;
+    if (token === undefined) {
       return yield* new ConfigError({ message: missingAppConfigToken() });
+    }
+    return yield* effect.pipe(
+      Effect.provideService(Credentials, Effect.succeed(tokenConfig(token, creds.apiBaseUrl))),
+    );
+  });
+
+/**
+ * Run a Slack operation as the developer token: the methods Slack's CLI
+ * uses to install, uninstall and delete apps. Fails with the distilled
+ * `ConfigError` when the profile did not sign in.
+ */
+export const withDeveloperToken = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const resolve = yield* SlackAuthCredentials;
+    const creds = yield* resolve;
+    if (creds.developer === undefined) {
+      return yield* new ConfigError({ message: missingDeveloperToken() });
     }
     return yield* effect.pipe(
       Effect.provideService(
         Credentials,
-        Effect.succeed(tokenConfig(creds.appConfig.token, creds.apiBaseUrl)),
+        Effect.succeed(tokenConfig(creds.developer.token, creds.apiBaseUrl)),
       ),
     );
   });
