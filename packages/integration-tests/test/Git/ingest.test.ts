@@ -353,7 +353,6 @@ describe("spill by the hasher (DESIGN §22.10)", { tags: ["unit", "local"] }, ()
               return inline.hashPart(payload, opts);
             },
             hashBoundsPart: inline.hashBoundsPart,
-            resolveDeltas: inline.resolveDeltas,
           };
           return yield* run(
             {

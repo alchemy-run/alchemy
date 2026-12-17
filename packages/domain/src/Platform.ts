@@ -804,8 +804,14 @@ export type DecisionResult =
  */
 export interface DecisionKit {
   readonly name: string;
-  /** The instances a command involves, each once, ordered by stream. */
-  readonly reads: (command: Json) => Effect.Effect<ReadonlyArray<DecisionRead>>;
+  /**
+   * The instances a command involves, each once, ordered by stream. `context`
+   * is what the command was sent with: the decision's `keyOf` may read it.
+   */
+  readonly reads: (
+    command: Json,
+    context: Readonly<Record<string, Json>>,
+  ) => Effect.Effect<ReadonlyArray<DecisionRead>>;
   /** Decide purely against the states read: a rejection, or what to write to each instance. */
   readonly decide: (input: DecideInput) => Effect.Effect<DecideResult>;
 }
