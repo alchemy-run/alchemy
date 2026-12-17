@@ -77,7 +77,9 @@ import { decodeHeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { headKey } from "./Store/Keys.ts";
 
 /** A response body as a web stream, whatever shape the DO stub handed back. */
-const bodyStreamOf = (response: HttpServerResponse.HttpServerResponse): ReadableStream<Uint8Array> => {
+const bodyStreamOf = (
+  response: HttpServerResponse.HttpServerResponse,
+): ReadableStream<Uint8Array> => {
   const body = response.body as
     | { readonly _tag: "Raw"; readonly body: unknown }
     | { readonly _tag: "Uint8Array"; readonly body: Uint8Array }
@@ -91,7 +93,8 @@ const bodyStreamOf = (response: HttpServerResponse.HttpServerResponse): Readable
       break;
     }
     case "Uint8Array":
-      return new Response((body as { readonly body: Uint8Array }).body as unknown as BodyInit).body!;
+      return new Response((body as { readonly body: Uint8Array }).body as unknown as BodyInit)
+        .body!;
     case "Stream":
       return Stream.toReadableStream(
         (body as { readonly stream: Stream.Stream<Uint8Array, unknown> }).stream,
@@ -373,22 +376,24 @@ const makeCore = Effect.gen(function* () {
       yield* Effect.promise(() => options.increment.cancel().catch(() => {}));
       return undefined;
     }
-    const entries =
-      object.success.readable ?? Stream.toReadableStream(object.success.stream);
+    const entries = object.success.readable ?? Stream.toReadableStream(object.success.stream);
     const total = options.objectCount + options.extra;
     const pack = splicePack(total, [entries, options.increment]);
     const nak = pktText("NAK");
     const prefix = options.sideband
       ? concatBytes([nak, progressMessage(`Enumerating objects: ${total}, done.`)])
       : nak;
-    return HttpServerResponse.raw(pumpPackBody({ prefix, source: pack, sideband: options.sideband }), {
-      contentType: "application/x-git-upload-pack-result",
-      headers: {
-        "cache-control": "no-cache",
-        "x-git-served-by": "do-bundle:splice",
-        [BUNDLE_HASH_HEADER]: options.refsHash,
+    return HttpServerResponse.raw(
+      pumpPackBody({ prefix, source: pack, sideband: options.sideband }),
+      {
+        contentType: "application/x-git-upload-pack-result",
+        headers: {
+          "cache-control": "no-cache",
+          "x-git-served-by": "do-bundle:splice",
+          [BUNDLE_HASH_HEADER]: options.refsHash,
+        },
       },
-    });
+    );
   });
 
   /**
@@ -522,7 +527,8 @@ const makeCore = Effect.gen(function* () {
         increment: bodyStreamOf(response),
         sideband: response.headers[BUNDLE_SIDEBAND_HEADER] === "1",
       });
-      if (served === undefined) yield* Effect.logWarning(`bundle ${bundleKeyHeader} missing for a splice`);
+      if (served === undefined)
+        yield* Effect.logWarning(`bundle ${bundleKeyHeader} missing for a splice`);
       return served ?? internalError;
     }
     const served = yield* serveBundle({
@@ -564,6 +570,11 @@ const makeCore = Effect.gen(function* () {
         Effect.catchTag("PushDenied", (error) =>
           Effect.succeed(ReceivePackHttp.reject(push, error.reason)),
         ),
+        Effect.catchTags({
+          StoreError: (error) => Effect.succeed(ReceivePackHttp.unpackFailure(push, error.reason)),
+          PackIngestError: (error) =>
+            Effect.succeed(ReceivePackHttp.unpackFailure(push, error.reason)),
+        }),
       );
     }),
   ).pipe(
@@ -575,7 +586,6 @@ const makeCore = Effect.gen(function* () {
           ReceivePackHttp.failure(error.reason),
         ),
       WireProtocolError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
-      PackIngestError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
     }),
   );
 

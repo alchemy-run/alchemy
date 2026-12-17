@@ -13,6 +13,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as OpenApi from "effect/http-api/OpenApi";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Headers from "effect/http/Headers";
+import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -354,6 +355,44 @@ class NotesApi extends Domain.Api("NotesApi", {
 }) {}
 
 const World = Notes.layer(NoteViewLive).pipe(Layer.provideMerge(InMemory));
+
+describe("Domain Api HTTP dispatcher", { tags: ["unit", "local"] }, () => {
+  it.live("one dispatcher assigns distinct clients to successive POSTs with the same RPC id", () =>
+    Effect.gen(function* () {
+      const clients = new Set<number>();
+      const server = yield* NotesApi.pipe(
+        Effect.provideService(AuthorSession, (effect, { client, headers }) => {
+          clients.add(client.id);
+          return Effect.provideService(effect, Author, headers["x-author"]!);
+        }),
+      );
+      const handler = HttpEffect.toWebHandler(server.fetch);
+      for (const author of ["sam", "kim"]) {
+        const response = yield* Effect.promise(() =>
+          handler(
+            new Request("http://notes.test/", {
+              method: "POST",
+              headers: { "content-type": "application/ndjson", "x-author": author },
+              body:
+                JSON.stringify({
+                  _tag: "Request",
+                  id: "1",
+                  tag: "Write",
+                  headers: [],
+                  payload: { input: { id: "note", text: author } },
+                }) + "\n",
+            }),
+          ),
+        );
+        expect(yield* Effect.promise(() => response.json())).toMatchObject({
+          requestId: "1",
+          exit: { _tag: "Success", value: { reply: { by: author } } },
+        });
+      }
+      expect(clients.size).toBe(2);
+    }).pipe(Effect.provide(World)),
+  );
+});
 
 describe("Domain Api in process", { tags: ["unit", "local"] }, () => {
   it.live("clientInProcess calls an Api in process, through every entry's middleware", () =>

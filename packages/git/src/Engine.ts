@@ -40,12 +40,18 @@ import { sliceRandomAccess } from "./Store/PackSource.ts";
 
 const path = (repo: RepoMetaData) => ({ owner: repo.owner, repo: repo.name });
 
-const asStoreError = (error: { readonly _tag: string; readonly reason?: string }) =>
-  Schema.is(StoreError)(error)
-    ? error
-    : StoreError.make({
-        reason: `${error._tag}${error.reason === undefined ? "" : `: ${error.reason}`}`,
-      });
+const asStoreError = (error: {
+  readonly _tag: string;
+  readonly reason?: string;
+  readonly message?: string;
+}) => {
+  if (Schema.is(StoreError)(error)) return error;
+  // An RPC failure carries no `reason`: its message names the method and the cause.
+  const detail = error.reason ?? (error.message === "" ? undefined : error.message);
+  return StoreError.make({
+    reason: `${error._tag}${detail === undefined ? "" : `: ${detail}`}`,
+  });
+};
 
 const scopedMutation = <A, E, R>(
   updates: ReadonlyArray<RefUpdate>,
@@ -334,6 +340,23 @@ const make = Effect.gen(function* () {
       import: (payload: Parameters<typeof operations.repos.import>[0]["payload"]) =>
         operations.repos.import({ payload }),
       compact: (repo: RepoMetaData) => operations.repos.compact({ params: path(repo) }),
+      /**
+       * Requests one garbage-collection run unless one is already active. The host
+       * must request a follow-up after the grace period to reclaim deferred objects.
+       *
+       * ### Reclaiming unreachable history
+       * **Example:** Request collection and check the last completed run
+       * ```typescript
+       * const git = yield* Git.Engine;
+       * const repo = yield* git.repositories.get({ owner: "acme", repo: "docs" });
+       * yield* git.repositories.gc(repo);
+       * const status = yield* git.repositories.gcStatus(repo);
+       * ```
+       */
+      gc: (repo: RepoMetaData, input?: { readonly graceMs?: number | undefined }) =>
+        repos.getByName(repo.repoId).startGc(input),
+      /** Where garbage collection stands for one repository. */
+      gcStatus: (repo: RepoMetaData) => repos.getByName(repo.repoId).readGcStatus(),
     },
     refs: {
       list: (repo: RepoMetaData) => repos.getByName(repo.repoId).listRefs(),
