@@ -409,18 +409,14 @@ export const deleteApp = Effect.fn(function* (appName: string) {
   );
   const http = yield* HttpClient.HttpClient;
   const fetchOptions = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
-  const accepted = yield* machines.deleteApp({ app_name: appName }).pipe(
+  // `force` stops the App's running Machines first; without it Fly holds the
+  // DELETE open while any Machine runs.
+  const accepted = yield* machines.deleteApp({ app_name: appName, force: true }).pipe(
     Retry.none,
     // Bun can replay DELETE on a reused socket below the SDK retry policy.
     Effect.provideService(
       HttpClient.HttpClient,
-      HttpClient.mapRequest(http, (request) =>
-        request.pipe(
-          HttpClientRequest.setHeader("connection", "close"),
-          // Stops the App's Machines first; without it Fly expects them stopped.
-          HttpClientRequest.setUrlParam("force", "true"),
-        ),
-      ),
+      HttpClient.mapRequest(http, HttpClientRequest.setHeader("connection", "close")),
     ),
     Effect.provideService(FetchHttpClient.RequestInit, {
       ...Option.getOrUndefined(fetchOptions),
