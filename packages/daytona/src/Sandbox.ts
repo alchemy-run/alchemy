@@ -285,8 +285,8 @@ export interface SandboxAttributes {
   sandboxId: string;
   /** Sandbox name. */
   name: string;
-  /** Sandbox class (`linux` or `macos`). */
-  class: SandboxClass;
+  /** Sandbox class (`linux`, `macos`, or `gpu` for a sandbox created outside this stack). */
+  class: SandboxClass | "gpu";
   /** Current lifecycle status (`running`, `stopped`, `paused`, …). */
   status: string;
   /** Region the sandbox runs in. */

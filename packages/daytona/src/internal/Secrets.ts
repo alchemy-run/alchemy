@@ -39,11 +39,12 @@ export const ensureSecret = Effect.fn(function* (input: {
   readonly createOnly?: boolean | undefined;
 }) {
   const valueHash = yield* hashSecretValue(input.value);
+  const value = Redacted.isRedacted(input.value) ? input.value : Redacted.make(input.value);
   if (input.createOnly) {
     const created = yield* secrets.setSecret({
       name: input.name,
       ifNoneMatch: "*",
-      value: input.value,
+      value,
       allowed_domains: input.allowedDomains,
       description: input.description,
     });
@@ -55,7 +56,7 @@ export const ensureSecret = Effect.fn(function* (input: {
       .setSecret({
         name: input.name,
         ifNoneMatch: "*",
-        value: input.value,
+        value,
         allowed_domains: input.allowedDomains,
         description: input.description,
       })
@@ -69,7 +70,7 @@ export const ensureSecret = Effect.fn(function* (input: {
     const recreated = yield* secrets.setSecret({
       name: input.name,
       ifNoneMatch: "*",
-      value: input.value,
+      value,
       allowed_domains: input.allowedDomains,
       description: input.description,
     });
@@ -92,7 +93,7 @@ export const ensureSecret = Effect.fn(function* (input: {
     name: current.name,
     // Always send the value: a metadata-only patch would otherwise record a new
     // `updated_at` against a value someone may have just rotated.
-    value: input.value,
+    value,
     allowed_domains: domainsChanged ? input.allowedDomains : undefined,
     description: descriptionChanged ? desiredDescription : undefined,
   });

@@ -1,4 +1,5 @@
 import * as volumes from "@distilled.cloud/daytona/v2/volumes";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -37,13 +38,14 @@ export const waitForVolume = (id: string) =>
 
 const resolveSecretName = (
   ref: Ref<VolumeSecretRef> | string | Redacted.Redacted<string> | undefined,
-): string | Redacted.Redacted<string> | undefined => {
+): string | undefined => {
   if (ref === undefined) return undefined;
   if (typeof ref === "string") return ref;
   if (typeof ref === "object" && ref !== null && "name" in ref) {
     return resolved(ref as Ref<VolumeSecretRef>).name;
   }
-  return ref as Redacted.Redacted<string>;
+  // A secret's name, not its value: Daytona wants it as plain text.
+  return reveal(ref as Redacted.Redacted<string>);
 };
 
 export const toBucketRequest = (

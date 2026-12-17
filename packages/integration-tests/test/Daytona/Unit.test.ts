@@ -401,6 +401,7 @@ describe("Daytona unit", { tags: ["unit", "provider:daytona"] }, () => {
     it("narrows broad region groups for derived image builds and preserves leaf regions", () => {
       const regionList = {
         default_region_id: "eu-central-fra-1",
+        default_region_pinned: false,
         regions: [
           { id: "earth", name: "Earth", available: true, parent_region_ids: [] },
           { id: "eu", name: "Europe", available: true, parent_region_ids: ["earth"] },

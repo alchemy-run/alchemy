@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "./Providers.ts";
 
@@ -218,7 +218,10 @@ export const RegistryProvider = () =>
           host: normalizeRegistryHost(news.host),
           kind: news.kind,
           username: news.username,
-          password: news.password,
+          password:
+            news.password === undefined || Redacted.isRedacted(news.password)
+              ? news.password
+              : Redacted.make(news.password),
           description: news.description ?? null,
         });
         return toAttributes(saved);
