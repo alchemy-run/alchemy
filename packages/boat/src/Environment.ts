@@ -368,7 +368,11 @@ export const EnvironmentProvider = () =>
           if (environment.envContents.trim() !== desired.envContents.trim()) {
             delta.envContents = desired.envContents;
           }
-          if (sortedFiles(environment.secretFiles) !== sortedFiles(desired.secretFiles)) {
+          // With a customer key on, Boat returns the files sealed; resend them.
+          const current = Array.isArray(environment.secretFiles)
+            ? environment.secretFiles
+            : undefined;
+          if (current === undefined || sortedFiles(current) !== sortedFiles(desired.secretFiles)) {
             delta.secretFiles = desired.secretFiles;
           }
           for (const flag of [

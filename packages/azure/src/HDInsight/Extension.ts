@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -15,7 +16,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { clusterOwnedByStage, lower, reveal } from "./Common.ts";
+import { clusterOwnedByStage, lower } from "./Common.ts";
 
 export interface ExtensionProps {
   /**
@@ -168,8 +169,7 @@ export const ExtensionProvider = () =>
 
       // Ensure + sync. The key is not observable: a key change is detected
       // against the previously applied props.
-      const keyChanged =
-        olds !== undefined && reveal(olds.primaryKey) !== Redacted.value(news.primaryKey);
+      const keyChanged = olds !== undefined && !sameValue(olds.primaryKey, news.primaryKey);
       if (
         observed === undefined ||
         lower(observed.workspaceId) !== lower(news.workspaceId) ||

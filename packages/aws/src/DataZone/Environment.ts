@@ -7,9 +7,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { deleteGlueDatabase } from "../Glue/internal.ts";
-import { unredact } from "./internal.ts";
 
 /**
  * A name/value provisioning parameter passed to the environment's blueprint.
@@ -225,7 +225,7 @@ export const EnvironmentProvider = () =>
             }),
           );
         const summary = (found?.items ?? []).find(
-          (s) => unredact(s.name) === name && s.status !== "DELETING",
+          (s) => Redacted.value(s.name) === name && s.status !== "DELETING",
         );
         return summary?.id;
       });
@@ -300,7 +300,7 @@ export const EnvironmentProvider = () =>
         environmentId,
         domainId: env.domainId,
         projectId: env.projectId,
-        name: unredact(env.name),
+        name: Redacted.value(env.name),
         status: env.status,
         provider: env.provider,
         awsAccountId: env.awsAccountId,
@@ -412,8 +412,8 @@ export const EnvironmentProvider = () =>
             //    mutable aspects by diffing OBSERVED state against desired.
             env = (yield* waitForSettled(domainId, environmentId!)) ?? env;
             const drifted =
-              unredact(env.name) !== name ||
-              (env.description === undefined ? undefined : unredact(env.description)) !==
+              Redacted.value(env.name) !== name ||
+              (env.description === undefined ? undefined : Redacted.value(env.description)) !==
                 (news.description ?? undefined);
             if (drifted) {
               yield* datazone.updateEnvironment({

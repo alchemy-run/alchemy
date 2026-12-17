@@ -13,7 +13,7 @@ type RoutingAttributes = Routing["Attributes"];
 const toAttributes = (
   zoneId: string,
   result: Pick<
-    emailRouting.GetEmailRoutingResponse,
+    emailRouting.GetSettingsResponse,
     "id" | "name" | "enabled" | "status" | "supportSubaddress"
   >,
 ): RoutingAttributes => ({
@@ -123,7 +123,7 @@ export const RoutingProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          emailRouting.getEmailRouting({ zoneId }).pipe(
+          emailRouting.getSettings({ zoneId }).pipe(
             Effect.map((result) => toAttributes(zoneId, result)),
             // Plan-gated or partial zones reject the route; skip them.
             Effect.catchTag("InvalidRoute", () => Effect.undefined),
@@ -151,7 +151,7 @@ export const RoutingProvider = () =>
     }),
     read: Effect.fn(function* ({ output }) {
       if (!output?.zoneId) return undefined;
-      const result = yield* emailRouting.getEmailRouting({
+      const result = yield* emailRouting.getSettings({
         zoneId: output.zoneId,
       });
       return toAttributes(output.zoneId, result);
@@ -168,7 +168,10 @@ export const RoutingProvider = () =>
         if (subaddressing === undefined || result.supportSubaddress === subaddressing) {
           return toAttributes(zoneId, result);
         }
-        const edited = yield* emailRouting.edit({ zoneId, supportSubaddress: subaddressing });
+        const edited = yield* emailRouting.editSettings({
+          zoneId,
+          supportSubaddress: subaddressing,
+        });
         return toAttributes(zoneId, edited);
       } else {
         const result = yield* emailRouting.disableEmailRouting({ zoneId });

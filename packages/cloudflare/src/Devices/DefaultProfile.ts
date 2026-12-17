@@ -281,13 +281,13 @@ export const DeviceDefaultProfileProvider = () =>
       const desiredMode = news.mode ?? inferMode(obs.profile);
       const observedSm = obs.profile.serviceModeV2;
       const desiredSm = news.serviceModeV2;
-      const patchBody: zeroTrust.PatchDevicePolicyDefaultRequest = {
+      const patchBody: zeroTrust.UpdateDeviceProfileDefaultRequest = {
         accountId,
       };
       let needsPatch = false;
-      const setIf = <K extends keyof zeroTrust.PatchDevicePolicyDefaultRequest>(
+      const setIf = <K extends keyof zeroTrust.UpdateDeviceProfileDefaultRequest>(
         key: K,
-        desired: zeroTrust.PatchDevicePolicyDefaultRequest[K],
+        desired: zeroTrust.UpdateDeviceProfileDefaultRequest[K],
         observed: unknown,
       ) => {
         if (desired === undefined) return;
@@ -355,14 +355,14 @@ export const DeviceDefaultProfileProvider = () =>
       void desiredMode;
 
       if (needsPatch) {
-        yield* zeroTrust.patchDevicePolicyDefault(patchBody);
+        yield* zeroTrust.updateDeviceProfileDefault(patchBody);
       }
 
       // (b) Include list.
       if (news.splitTunnelInclude !== undefined) {
         const desired = news.splitTunnelInclude;
         if (!sameJSON(desired, obs.splitTunnelInclude)) {
-          yield* zeroTrust.putDevicePolicyDefaultInclude({
+          yield* zeroTrust.updateDeviceProfileDefaultInclude({
             accountId,
             body: desired.map(encodeSplit),
           });
@@ -373,7 +373,7 @@ export const DeviceDefaultProfileProvider = () =>
       if (news.splitTunnelExclude !== undefined) {
         const desired = news.splitTunnelExclude;
         if (!sameJSON(desired, obs.splitTunnelExclude)) {
-          yield* zeroTrust.putDevicePolicyDefaultExclude({
+          yield* zeroTrust.updateDeviceProfileDefaultExclude({
             accountId,
             body: desired.map(encodeSplit),
           });
@@ -384,9 +384,9 @@ export const DeviceDefaultProfileProvider = () =>
       if (news.fallbackDomains !== undefined) {
         const desired = news.fallbackDomains;
         if (!sameJSON(desired, obs.fallbackDomains)) {
-          yield* zeroTrust.putDevicePolicyDefaultFallbackDomain({
+          yield* zeroTrust.updateDeviceProfileDefaultFallbackDomain({
             accountId,
-            domains: desired.map(encodeFallback),
+            body: desired.map(encodeFallback),
           });
         }
       }
@@ -433,10 +433,10 @@ const observe = Effect.fn(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
   const [profile, include, exclude, fallback] = yield* Effect.all(
     [
-      zeroTrust.getDevicePolicyDefault({ accountId }),
-      listOrEmpty(zeroTrust.getDevicePolicyDefaultInclude({ accountId })),
-      listOrEmpty(zeroTrust.getDevicePolicyDefaultExclude({ accountId })),
-      listOrEmpty(zeroTrust.getDevicePolicyDefaultFallbackDomain({ accountId })),
+      zeroTrust.getDeviceProfileDefault({ accountId }),
+      listOrEmpty(zeroTrust.getDeviceProfileDefaultInclude({ accountId })),
+      listOrEmpty(zeroTrust.getDeviceProfileDefaultExclude({ accountId })),
+      listOrEmpty(zeroTrust.getDeviceProfileDefaultFallbackDomain({ accountId })),
     ],
     { concurrency: "unbounded" },
   );

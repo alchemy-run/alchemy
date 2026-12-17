@@ -17,6 +17,7 @@ import type { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import * as Aggregate from "./Aggregate.ts";
 import type * as Command from "./Command.ts";
 import type * as Compaction from "./Compaction.ts";
+import * as Decision from "./Decision.ts";
 import * as ExternalSystem from "./ExternalSystem.ts";
 import * as Implemented from "./Implemented.ts";
 import * as InMemory from "./InMemory.ts";
@@ -1229,14 +1230,17 @@ const explore = <E, R>(
 const instancesOf = (
   definitions: Model.Any["definitions"],
   command: { readonly _tag: string },
+  /** What the story provides the command: a `keyOf` may read it. */
+  context: Context.Context<never>,
 ): ReadonlyArray<Aggregate.Ref> => {
   for (const aggregate of definitions.aggregates) {
-    const id = Aggregate.targetOf(aggregate, command);
+    const id = Aggregate.targetOf(aggregate, command, context);
     if (id !== undefined) return [Aggregate.makeRef(aggregate, id)];
   }
   const decision = definitions.decisions?.find((d) => d.decisionName === command._tag);
   if (decision === undefined) return [];
-  const ids = decision.definition.keyOf(command);
+  const ids = Decision.keysNow(decision.definition, command, context);
+  if (ids === undefined) return [];
   return Object.entries(decision.reads).flatMap(([name, aggregate]) =>
     [ids[name]!].flat().map((id) => Aggregate.makeRef(aggregate, id)),
   );
@@ -1465,7 +1469,11 @@ const make = <
             // A command touches the instances it is for: the one its aggregate
             // routes it to, or each one its decision reads.
             if (s._tag === "When") {
-              for (const ref of instancesOf(domain.definitions, s.command)) {
+              for (const ref of instancesOf(
+                domain.definitions,
+                s.command,
+                provided as Context.Context<never>,
+              )) {
                 touched.set(refName(ref), ref);
               }
             }
@@ -1585,7 +1593,11 @@ const make = <
                 for (const [key, { service, make }] of computed) {
                   const made = yield* make({
                     command: s.command,
-                    refs: instancesOf(domain.definitions, s.command),
+                    refs: instancesOf(
+                      domain.definitions,
+                      s.command,
+                      provided as Context.Context<never>,
+                    ),
                   }).pipe(Effect.exit);
                   if (Exit.isFailure(made)) {
                     return yield* fail(

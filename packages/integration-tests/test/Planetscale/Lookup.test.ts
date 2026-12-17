@@ -75,6 +75,14 @@ describe
               database: "alchemy-missing-db",
               name: "main",
             }),
+            BackupPolicyById: Planetscale.BackupPolicy.lookup({
+              database: "alchemy-missing-db",
+              id: "alchemy-missing-policy",
+            }),
+            BackupPolicyByName: Planetscale.BackupPolicy.lookup({
+              database: "alchemy-missing-db",
+              name: "alchemy-missing-policy",
+            }),
           } as unknown as Record<string, Output.Output<unknown>>;
 
           const mismatches: Record<string, string> = {};
