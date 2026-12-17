@@ -48,10 +48,35 @@ jobs:
           install: true
           require-lockfile: true
 
-      - name: Docker versions
+      # The runner image's Docker is older than the suites assume: registry
+      # auth through DOCKER_AUTH_CONFIG needs Docker CLI 28.3 and Buildx 0.26,
+      # and registry build caches need the containerd image store.
+      - name: Install current Docker
         run: |
+          if ! grep -rqs download.docker.com /etc/apt/sources.list /etc/apt/sources.list.d; then
+            sudo install -m 0755 -d /etc/apt/keyrings
+            sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+            echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+              | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+          fi
+          sudo apt-get update
+          sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+          sudo mkdir -p /etc/docker
+          sudo test -f /etc/docker/daemon.json || echo '{}' | sudo tee /etc/docker/daemon.json > /dev/null
+          sudo jq '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.next > /dev/null
+          sudo mv /etc/docker/daemon.json.next /etc/docker/daemon.json
+          sudo systemctl restart docker
+          # The suites that pin a Buildx release, or none, hide the plugin by
+          # pointing DOCKER_CONFIG at a scratch directory, which only works
+          # for a plugin installed per user.
+          mkdir -p ~/.docker/cli-plugins
+          for dir in /usr/libexec/docker/cli-plugins /usr/local/lib/docker/cli-plugins /usr/lib/docker/cli-plugins /usr/local/libexec/docker/cli-plugins; do
+            if [ -e "$dir/docker-buildx" ]; then sudo mv "$dir/docker-buildx" ~/.docker/cli-plugins/docker-buildx; fi
+          done
+          sudo chown -R "$USER" ~/.docker
           docker version
           docker buildx version
+          docker info --format 'image store: {{.DriverStatus}}'
 
       # `live` suites deploy to a cloud account; everything else runs on the
       # local engine.
