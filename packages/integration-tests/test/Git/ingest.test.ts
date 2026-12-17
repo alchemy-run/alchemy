@@ -5,6 +5,12 @@ import { bufferRandomAccess } from "@alchemy.run/git/Protocol/PackParser";
 import { packHeader } from "@alchemy.run/git/Protocol/PackWriter";
 import * as Zlib from "@alchemy.run/git/Protocol/Zlib";
 import { ingestPackFrom, ingestStoreOf, PUMP_AHEAD_BYTES } from "@alchemy.run/git/RepoObject";
+import {
+  BaseCache,
+  coalesceRanges,
+  makeSignal,
+  ReadWindow,
+} from "@alchemy.run/git/Store/IngestFlow";
 import { EntryIndex, LocWire, OidMap } from "@alchemy.run/git/Store/IngestIndex";
 import { makeObjectStore } from "@alchemy.run/git/Store/ObjectStore";
 import { sliceRandomAccess } from "@alchemy.run/git/Store/PackSource";
@@ -399,6 +405,94 @@ describe("spill by the hasher (DESIGN §22.10)", { tags: ["unit", "local"] }, ()
 });
 
 const oidOf = (i: number) => i.toString(16).padStart(40, "0");
+
+describe("IngestFlow", { tags: ["unit", "local"] }, () => {
+  test("a Signal waiter wakes only once its condition holds; an interrupted waiter does not break later notifies", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const signal = makeSignal();
+        let ready = false;
+        let woke = false;
+        const waiter = yield* Effect.forkChild(
+          signal.waitUntil(() => ready).pipe(Effect.andThen(Effect.sync(() => (woke = true)))),
+        );
+        yield* Effect.yieldNow;
+        signal.notify();
+        yield* Effect.yieldNow;
+        expect(woke).toBe(false);
+        ready = true;
+        signal.notify();
+        yield* Fiber.join(waiter);
+        expect(woke).toBe(true);
+
+        const abandoned = yield* Effect.forkChild(signal.waitUntil(() => false));
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(abandoned);
+        signal.notify();
+        // Already true: no wait at all.
+        yield* signal.waitUntil(() => true);
+      }),
+    );
+  });
+
+  test("ReadWindow lets the producer read only so far past what is still needed", () => {
+    const window = new ReadWindow(100);
+    expect(window.mayRead(112)).toBe(true);
+    expect(window.mayRead(113)).toBe(false);
+    window.settle(500);
+    expect(window.mayRead(600)).toBe(true);
+    expect(window.mayRead(601)).toBe(false);
+    // A large entry streaming from 520 holds the window there, wherever
+    // the settled boundary is.
+    window.streamTo(520);
+    expect(window.neededFrom()).toBe(520);
+    expect(window.mayRead(621)).toBe(false);
+    // A straddler being stitched may pull the producer past the window.
+    window.want(2000);
+    expect(window.mayRead(1999)).toBe(true);
+    expect(window.mayRead(2000)).toBe(false);
+    window.settle(700);
+    expect(window.neededFrom()).toBe(700);
+    expect(window.mayRead(1999)).toBe(false);
+    window.finish();
+    expect(window.mayRead(1_000_000)).toBe(true);
+  });
+
+  test("coalesceRanges merges neighbours within the gap, up to the read size", () => {
+    const at = (a: number, length: number) => ({ at: a, length, put: () => {} });
+    const groups = coalesceRanges([at(300, 10), at(0, 10), at(15, 10), at(1000, 600)], {
+      gapBytes: 10,
+      maxBytes: 500,
+    });
+    expect(groups.map((g) => [g.start, g.end, g.items.length])).toEqual([
+      [0, 25, 2],
+      [300, 310, 1],
+      // Larger than one read on its own: read alone.
+      [1000, 1600, 1],
+    ]);
+    // Within the gap but past the read size: a new read.
+    expect(coalesceRanges([at(0, 300), at(305, 300)], { gapBytes: 10, maxBytes: 500 }).length).toBe(
+      2,
+    );
+  });
+
+  test("BaseCache evicts the oldest past its budget and keeps no oversized base", () => {
+    const bytes = (n: number) => ({ bytes: new Uint8Array(n) });
+    const cache = new BaseCache(100);
+    cache.set(1, bytes(25));
+    cache.set(2, bytes(25));
+    cache.set(3, bytes(25));
+    cache.set(1, bytes(25)); // set again: now the newest
+    cache.set(4, bytes(25));
+    expect(cache.bytes).toBe(100);
+    cache.set(5, bytes(10));
+    expect(cache.get(2)).toBeUndefined();
+    expect(cache.get(1)).toBeDefined();
+    expect(cache.bytes).toBe(85);
+    cache.set(6, bytes(26)); // over a quarter of the budget
+    expect(cache.get(6)).toBeUndefined();
+  });
+});
 
 describe("IngestIndex", { tags: ["unit", "local"] }, () => {
   test("OidMap stores, finds and lists oids across growth", () => {

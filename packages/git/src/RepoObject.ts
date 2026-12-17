@@ -142,6 +142,13 @@ import { computeClosure } from "./Store/Closure.ts";
 import { encodeHeadSnapshot, type HeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { SPILL_PART_BYTES } from "./Store/IncomingBody.ts";
 import {
+  BaseCache,
+  coalesceRanges,
+  makeSignal,
+  ReadWindow,
+  type RangeRequest,
+} from "./Store/IngestFlow.ts";
+import {
   EntryIndex,
   LocBlob,
   LocMemory,
@@ -241,6 +248,12 @@ export const RESOLVE_BUDGET_BYTES = 2 * 1024 * 1024;
  * scanner's default is 20 MiB, most of a Worker for one synchronous call).
  */
 export const SCAN_CACHE_BYTES = 1 * 1024 * 1024;
+/** The limits every pump `hashPart` call scans under. */
+const scanLimits = {
+  maxObjectSize: MAX_OBJECT_SIZE,
+  resolveBudget: RESOLVE_BUDGET_BYTES,
+  cacheBytes: SCAN_CACHE_BYTES,
+} as const;
 /** Delta bases kept in memory across the resolution rounds. */
 export const BASE_CACHE_BYTES = 4 * 1024 * 1024;
 /** Delta and base bytes resolved per set of ranged reads. */
@@ -252,9 +265,19 @@ export const RANGE_READ_BYTES = 1024 * 1024;
 /** Ranged reads in flight. */
 export const RANGE_READ_CONCURRENCY = 4;
 const EMPTY_BYTES = new Uint8Array(0);
+/** A thin pack's delta base, read from the repository's stored objects. */
+interface LiveBase {
+  readonly type: ObjectType;
+  readonly base: DeltaBase;
+}
 const flatEncoder = new TextEncoder();
 const flatDecoder = new TextDecoder();
-/** A fresh flat copy of `s`: a slice of a larger string keeps the whole string alive. */
+/**
+ * A fresh flat copy of `s`. A substring is a view that keeps its whole
+ * parent alive (a commit id pins the commit's text), and JavaScript has no
+ * call that copies a string's characters: a round trip through UTF-8 does.
+ * Ids are 40 ASCII characters, once per commit.
+ */
 const flatString = <S extends string>(s: S): S => flatDecoder.decode(flatEncoder.encode(s)) as S;
 
 // The tree-diff caps (`MAX_DIFF_FILES`, `MAX_DIFF_TREE_READS`) live with
@@ -1683,15 +1706,8 @@ export const ingestPackFrom = (
      */
     const scratch: Array<Incoming> = [];
     let materialBytes = 0;
-    /** Set by the pump: writes the resolved and scratch queues out. */
-    let flushMaterial: (() => Effect.Effect<void, PackIngestError | StoreError>) | undefined;
     /** In-memory span reads over the retained parts (set by the pump). */
     let readSpan: ((at: number, length: number) => Uint8Array | undefined) | undefined;
-    /**
-     * Stages a run of resolved entries (DESIGN §22.5): the parser's
-     * synchronous fast path hands over up to SINK_BATCH non-delta entries
-     * per fiber hop; delta-resolved entries arrive one at a time.
-     */
     /** Every oid this push stages: connectivity only asks the store about the rest. */
     const stagedOids = new OidMap();
     /**
@@ -1701,46 +1717,144 @@ export const ingestPackFrom = (
     let pipelineIndex: EntryIndex | undefined;
     const isStaged = (oid: string) =>
       pipelineIndex !== undefined ? pipelineIndex.withOid(oid) >= 0 : stagedOids.has(oid);
-    const stage = (entries: ReadonlyArray<Incoming>) =>
-      Effect.gen(function* () {
-        for (const entry of entries) {
-          if (pipelineIndex === undefined) stagedOids.set(entry.oid);
-          const material =
-            spilling && entry.fromDelta && entry.pack === undefined && entry.zdata !== undefined;
-          if (material && entry.type === ObjectType.blob) {
-            resolvedBlobs.push(entry);
-            materialBytes += entry.zdata!.byteLength;
-            if (materialBytes >= RESOLVED_FLUSH_BYTES && flushMaterial !== undefined) {
-              yield* flushMaterial();
-            }
-            continue;
+    /** Queues rows for the next staging batch, and parses what they reference. */
+    const stageRows = Effect.fn(function* (entries: ReadonlyArray<Incoming>) {
+      for (const entry of entries) {
+        // The content is parsed below and never staged: do not hold it
+        // in the batch.
+        batch.push(entry.content === undefined ? entry : { ...entry, content: undefined });
+        // Counted as inline until the flush decides; promoted rows carry
+        // no BLOB, so this over-counts — safe for a memory cap.
+        batchBytes += entry.zdata?.byteLength ?? entry.span ?? 0;
+        if (batch.length >= STAGE_BATCH_OBJECTS || batchBytes >= STAGE_BATCH_BYTES) {
+          yield* flush();
+        }
+        if (entry.type !== ObjectType.blob) {
+          if (entry.content === undefined) {
+            return yield* PackIngestError.make({
+              reason: `no content for ${entry.oid} (type ${entry.type})`,
+            });
           }
-          if (material && entry.index !== undefined) {
-            scratch.push(entry);
-            materialBytes += entry.zdata!.byteLength;
-          }
-          // The content is parsed below and never staged: do not hold it
-          // in the batch.
-          batch.push(entry.content === undefined ? entry : { ...entry, content: undefined });
-          // Counted as inline until the flush decides; promoted rows carry
-          // no BLOB, so this over-counts — safe for a memory cap.
-          batchBytes += entry.zdata?.byteLength ?? entry.span ?? 0;
-          if (batch.length >= STAGE_BATCH_OBJECTS || batchBytes >= STAGE_BATCH_BYTES) {
-            yield* flush();
-          }
-          if (entry.type !== ObjectType.blob) {
-            if (entry.content === undefined) {
-              return yield* PackIngestError.make({
-                reason: `no content for ${entry.oid} (type ${entry.type})`,
-              });
-            }
-            yield* record(entry.oid, entry.type, entry.content);
-          }
-          if (materialBytes >= RESOLVED_FLUSH_BYTES && flushMaterial !== undefined) {
-            yield* flushMaterial();
-          }
+          yield* record(entry.oid, entry.type, entry.content);
+        }
+      }
+    });
+    // ── material (DESIGN §22.16): resolved packs (rows point in) and scratch bases ──
+    /** Blob-storage keys of the material objects, by the key index the pipeline index records. */
+    const materialKeys: Array<string> = [];
+    const materialWrites: Array<Fiber.Fiber<void, PackIngestError>> = [];
+    let materialSeq = 0;
+    /**
+     * Writes `entries`' fresh zlib as one object at `key` (each behind its
+     * type/size header when `headers`, as a pack lays them out) and records
+     * where each landed in the pipeline index. One write is in flight at a
+     * time: each holds its concatenated bytes.
+     */
+    const writeMaterial = Effect.fn(function* (
+      key: string,
+      entries: ReadonlyArray<Incoming>,
+      headers: boolean,
+    ) {
+      const previous = materialWrites[materialWrites.length - 1];
+      if (previous !== undefined) yield* Fiber.join(previous);
+      const pieces: Array<Uint8Array> = [];
+      const offsets: Array<number> = [];
+      let cursor = 0;
+      for (const entry of entries) {
+        if (headers) {
+          const typeSize = encodeTypeSize(entry.type, entry.size);
+          pieces.push(typeSize);
+          cursor += typeSize.length;
+        }
+        offsets.push(cursor);
+        pieces.push(entry.zdata!);
+        cursor += entry.zdata!.byteLength;
+      }
+      const bytes = concatBytes(pieces);
+      pieces.length = 0;
+      const keyIndex = materialKeys.push(key) - 1;
+      materialWrites.push(
+        yield* Effect.forkDetach(
+          options.spill!.blobs.put(key, bytes).pipe(
+            Effect.mapError((error) =>
+              PackIngestError.make({ reason: `ingest write ${key}: ${error.reason}` }),
+            ),
+            Effect.provide(RuntimeContext.phantom),
+          ),
+        ),
+      );
+      entries.forEach((entry, k) => {
+        if (entry.index !== undefined) {
+          pipelineIndex?.locate(
+            entry.index,
+            LocBlob,
+            keyIndex,
+            offsets[k]!,
+            entry.zdata!.byteLength,
+          );
         }
       });
+      return { offsets, size: bytes.length };
+    });
+    /** Writes the queued resolved blobs and scratch bases out, and stages the blobs' rows. */
+    const flushMaterial = Effect.fn(function* () {
+      const spill = options.spill;
+      if (spill === undefined) return;
+      materialBytes = 0;
+      if (resolvedBlobs.length > 0) {
+        const entries = resolvedBlobs.splice(0);
+        const packId = `${spill.packId}-r${materialSeq++}`;
+        const key = packKeyOf(spill.repoId, packId);
+        const written = yield* writeMaterial(key, entries, true);
+        resolvedKeys.push(key);
+        resolvedKey = resolvedKeys.join(",");
+        phases.resolvedBytes = (phases.resolvedBytes ?? 0) + written.size;
+        phases.resolvedPacks = resolvedKeys.length;
+        // The rows point into the resolved pack: they carry no bytes.
+        yield* stageRows(
+          entries.map((entry, k) => ({
+            ...entry,
+            zdata: undefined,
+            span: entry.zdata!.byteLength,
+            pack: { packId, offset: written.offsets[k]! },
+          })),
+        );
+      }
+      if (scratch.length > 0) {
+        const entries = scratch.splice(0);
+        const key = incomingScratchKey(spill.key, materialSeq++);
+        scratchKeys.push(key);
+        const written = yield* writeMaterial(key, entries, false);
+        phases.scratchBytes = (phases.scratchBytes ?? 0) + written.size;
+      }
+    });
+    /**
+     * Stages a run of resolved entries (DESIGN §22.5): the parser's
+     * synchronous fast path hands over up to SINK_BATCH non-delta entries
+     * per fiber hop; delta-resolved entries arrive one at a time. While the
+     * body spills, delta-resolved blobs go to a resolved pack instead, and
+     * delta-resolved trees, commits and tags are also kept as scratch bases.
+     */
+    const stage = Effect.fn(function* (entries: ReadonlyArray<Incoming>) {
+      const rows: Array<Incoming> = [];
+      for (const entry of entries) {
+        if (pipelineIndex === undefined) stagedOids.set(entry.oid);
+        const material =
+          spilling && entry.fromDelta && entry.pack === undefined && entry.zdata !== undefined;
+        if (material && entry.type === ObjectType.blob) {
+          resolvedBlobs.push(entry);
+          materialBytes += entry.zdata!.byteLength;
+          continue;
+        }
+        if (material && entry.index !== undefined) {
+          scratch.push(entry);
+          materialBytes += entry.zdata!.byteLength;
+        }
+        rows.push(entry);
+      }
+      yield* stageRows(rows);
+      if (materialBytes >= RESOLVED_FLUSH_BYTES) yield* flushMaterial();
+    });
     /**
      * The hasher pipeline (DESIGN §22.7): pump the pack in parts through
      * the hasher; every part carries the previous part's incomplete tail.
@@ -1809,100 +1923,13 @@ export const ingestPackFrom = (
         /** Unspilled pushes: delta-resolved bytes stay in memory (bounded by the threshold). */
         const pinned = new Map<number, DeltaBase>();
         /** Thin bases read from the live store, by oid. */
-        const liveBases = new Map<
-          string,
-          { readonly type: ObjectType; readonly base: DeltaBase; readonly key: number }
-        >();
+        const liveBases = new Map<string, LiveBase>();
         // Deltas the scan left unresolved, as plain numbers (tens of
         // thousands in a history push): the entry's index, its OFS base's
         // header offset (-1 for a REF base), and the REF bases by position.
         const unresolvedIndex: Array<number> = [];
         const unresolvedBase: Array<number> = [];
         const unresolvedOid = new Map<number, Oid>();
-        // ── material: resolved packs (rows point in) and scratch bases ──
-        const materialKeys: Array<string> = [];
-        const materialWrites: Array<Fiber.Fiber<void, PackIngestError> | undefined> = [];
-        let lastWrite: Fiber.Fiber<void, PackIngestError> | undefined;
-        let materialSeq = 0;
-        const writeMaterial = (key: string, pieces: Array<Uint8Array>) =>
-          Effect.gen(function* () {
-            // One write in flight: each holds its concatenated bytes.
-            if (lastWrite !== undefined) yield* Fiber.join(lastWrite);
-            const bytes = concatBytes(pieces);
-            pieces.length = 0;
-            const keyIndex = materialKeys.push(key) - 1;
-            const fiber = yield* Effect.forkDetach(
-              spill!.blobs.put(key, bytes).pipe(
-                Effect.mapError((error) =>
-                  PackIngestError.make({ reason: `ingest write ${key}: ${error.reason}` }),
-                ),
-                Effect.provide(RuntimeContext.phantom),
-              ),
-            );
-            materialWrites.push(fiber);
-            lastWrite = fiber;
-            return { keyIndex, size: bytes.length };
-          });
-        flushMaterial = (): Effect.Effect<void, PackIngestError | StoreError> =>
-          Effect.gen(function* () {
-            if (spill === undefined) return;
-            materialBytes = 0;
-            if (resolvedBlobs.length > 0) {
-              const entries = resolvedBlobs.splice(0);
-              const packId = `${spill.packId}-r${materialSeq++}`;
-              const key = packKeyOf(spill.repoId, packId);
-              const pieces: Array<Uint8Array> = [];
-              const rows: Array<Incoming> = [];
-              const placed: Array<{ readonly index: number; offset: number; length: number }> = [];
-              let cursor = 0;
-              for (const entry of entries) {
-                const typeSize = encodeTypeSize(entry.type, entry.size);
-                pieces.push(typeSize, entry.zdata!);
-                const offset = cursor + typeSize.length;
-                rows.push({
-                  ...entry,
-                  zdata: undefined,
-                  span: entry.zdata!.byteLength,
-                  pack: { packId, offset },
-                });
-                if (entry.index !== undefined) {
-                  placed.push({ index: entry.index, offset, length: entry.zdata!.byteLength });
-                }
-                cursor = offset + entry.zdata!.byteLength;
-              }
-              entries.length = 0;
-              const written = yield* writeMaterial(key, pieces);
-              for (const p of placed)
-                index.locate(p.index, LocBlob, written.keyIndex, p.offset, p.length);
-              resolvedKeys.push(key);
-              resolvedKey = resolvedKeys.join(",");
-              phases.resolvedBytes = (phases.resolvedBytes ?? 0) + written.size;
-              phases.resolvedPacks = resolvedKeys.length;
-              yield* stage(rows);
-            }
-            if (scratch.length > 0) {
-              const entries = scratch.splice(0);
-              const key = incomingScratchKey(spill.key, materialSeq++);
-              const pieces: Array<Uint8Array> = [];
-              const placed: Array<{ readonly index: number; offset: number; length: number }> = [];
-              let cursor = 0;
-              for (const entry of entries) {
-                pieces.push(entry.zdata!);
-                placed.push({
-                  index: entry.index!,
-                  offset: cursor,
-                  length: entry.zdata!.byteLength,
-                });
-                cursor += entry.zdata!.byteLength;
-              }
-              entries.length = 0;
-              scratchKeys.push(key);
-              const written = yield* writeMaterial(key, pieces);
-              for (const p of placed)
-                index.locate(p.index, LocBlob, written.keyIndex, p.offset, p.length);
-              phases.scratchBytes = (phases.scratchBytes ?? 0) + written.size;
-            }
-          });
         // Raw-chunk dispatch (DESIGN §22.9–10): NO scanning here. Every
         // chunk goes to a hasher as it arrives (bounded concurrency), which
         // resyncs to the first entry boundary inside the chunk and scans and
@@ -2037,45 +2064,23 @@ export const ingestPackFrom = (
         // the multipart upload is completed, never on the scan path.
         const parts: Array<Effect.Effect<UploadedPart, PackIngestError>> = [];
         let producerDone = false;
-        const wakers: Array<() => void> = [];
-        const notifyConsumer = () => {
-          for (const w of wakers.splice(0)) w();
-        };
-        const awaitChunk = (k: number) =>
-          Effect.suspend(() =>
-            k < chunks.length || producerDone
-              ? Effect.void
-              : Effect.callback<void>((resume) => {
-                  wakers.push(() => resume(Effect.void));
-                }),
-          );
+        /** Wakes the consumer: a chunk arrived, or the body ended. */
+        const arrived = makeSignal();
         const availableEnd = () => {
           const last = chunks[chunks.length - 1];
           return last === undefined ? 12 : last.end;
         };
+        const awaitChunk = (k: number) =>
+          arrived.waitUntil(() => k < chunks.length || producerDone);
         /** Waits until bytes up to `end` have arrived (or the body ended). */
-        const awaitAvailable = (end: number): Effect.Effect<void> =>
-          Effect.suspend(() =>
-            availableEnd() >= end || producerDone
-              ? Effect.void
-              : Effect.callback<void>((resume) => {
-                  wakers.push(() => resume(Effect.void));
-                }).pipe(Effect.andThen(awaitAvailable(end))),
-          );
+        const awaitAvailable = (end: number) =>
+          arrived.waitUntil(() => availableEnd() >= end || producerDone);
         // ── flow control (DESIGN §22.16) ──
-        /** The settled boundary: everything below it is staged. */
-        let settledTo = 12;
-        /** While a large entry is hashed as it streams: how far it has read. */
-        let streamingAt: number | undefined;
-        /** A straddler being stitched needs the producer to read this far. */
-        let wantUntil = 0;
+        const window = new ReadWindow(PUMP_AHEAD_BYTES);
+        /** Wakes the producer: the window moved. */
+        const room = makeSignal();
         /** Pump-owned spill: body bytes below this were handed to an upload. */
         let partStart = 0;
-        const neededFrom = () => streamingAt ?? settledTo;
-        const producerWakers: Array<() => void> = [];
-        const notifyProducer = () => {
-          for (const w of producerWakers.splice(0)) w();
-        };
         /** Drops payloads every later step is past (spilled bodies only). */
         let dropped = 0;
         const dropChunks = () => {
@@ -2083,7 +2088,7 @@ export const ingestPackFrom = (
           const uploaded = hasher.writesSpill
             ? Number.POSITIVE_INFINITY
             : partStart - spill.packStart;
-          const limit = Math.min(neededFrom(), uploaded);
+          const limit = Math.min(window.neededFrom(), uploaded);
           while (dropped < chunks.length && chunks[dropped]!.end <= limit) {
             chunks[dropped]!.payload = EMPTY_BYTES;
             dropped += 1;
@@ -2091,17 +2096,9 @@ export const ingestPackFrom = (
         };
         const progress = () => {
           dropChunks();
-          notifyProducer();
+          room.notify();
         };
-        let consumerDone = false;
-        const awaitRoom = (at: number): Effect.Effect<void> =>
-          Effect.suspend(() =>
-            !spilling || at - neededFrom() <= PUMP_AHEAD_BYTES || at < wantUntil || consumerDone
-              ? Effect.void
-              : Effect.callback<void>((resume) => {
-                  producerWakers.push(() => resume(Effect.void));
-                }).pipe(Effect.andThen(awaitRoom(at))),
-          );
+        const awaitRoom = (at: number) => room.waitUntil(() => !spilling || window.mayRead(at));
         const dispatch = (
           payload: Uint8Array,
           opts: {
@@ -2116,9 +2113,7 @@ export const ingestPackFrom = (
               base: opts.base,
               skip: opts.skip,
               remaining: count,
-              maxObjectSize: MAX_OBJECT_SIZE,
-              resolveBudget: RESOLVE_BUDGET_BYTES,
-              cacheBytes: SCAN_CACHE_BYTES,
+              ...scanLimits,
               resync: opts.resync,
               spill:
                 upload === undefined || spill === undefined || !hasher.writesSpill
@@ -2155,7 +2150,7 @@ export const ingestPackFrom = (
               });
               offset += chunk.length;
               index += 1;
-              notifyConsumer();
+              arrived.notify();
               source.release?.(offset);
               if (chunk.length < partBytes) break;
             }
@@ -2239,7 +2234,7 @@ export const ingestPackFrom = (
             chunks.push({ index, base, end: base + chunk.length, payload: chunk, fiber });
             index += 1;
             received = at + chunk.length;
-            notifyConsumer();
+            arrived.notify();
             body.release?.(received);
             if (!hasher.writesSpill && received % partBytes === 0) {
               yield* uploadPart(received);
@@ -2251,7 +2246,7 @@ export const ingestPackFrom = (
           Effect.ensuring(
             Effect.sync(() => {
               producerDone = true;
-              notifyConsumer();
+              arrived.notify();
             }),
           ),
         );
@@ -2315,38 +2310,41 @@ export const ingestPackFrom = (
             const sha = makeSha1();
             sha.update(looseHeader(ObjectType.blob, typeSize.size));
             let out = 0;
-            const inflater = Zlib.makeStreamInflater((piece) => {
-              out += piece.length;
-              sha.update(piece);
-            }, MAX_OBJECT_SIZE);
-            let fed = dataStart;
-            streamingAt = dataStart;
-            try {
-              while (true) {
-                yield* awaitAvailable(fed + 1);
-                const end = Math.min(availableEnd(), fed + hashBytes);
-                if (end <= fed) {
-                  return yield* PackIngestError.make({ reason: `truncated entry at ${start}` });
-                }
-                const ended = yield* inflater
-                  .write(bytesFrom(fed, end))
-                  .pipe(Effect.mapError(asIngest));
-                fed = end;
-                if (ended) break;
-                streamingAt = fed;
-                progress();
-              }
-            } finally {
-              inflater.close();
-            }
-            const span = inflater.consumed();
+            window.streamTo(dataStart);
+            const span = yield* Effect.acquireUseRelease(
+              Effect.sync(() =>
+                Zlib.makeStreamInflater((piece) => {
+                  out += piece.length;
+                  sha.update(piece);
+                }, MAX_OBJECT_SIZE),
+              ),
+              (inflater) =>
+                Effect.gen(function* () {
+                  let fed = dataStart;
+                  while (true) {
+                    yield* awaitAvailable(fed + 1);
+                    const end = Math.min(availableEnd(), fed + hashBytes);
+                    if (end <= fed) {
+                      return yield* PackIngestError.make({ reason: `truncated entry at ${start}` });
+                    }
+                    const ended = yield* inflater
+                      .write(bytesFrom(fed, end))
+                      .pipe(Effect.mapError(asIngest));
+                    fed = end;
+                    if (ended) return inflater.consumed();
+                    window.streamTo(fed);
+                    progress();
+                  }
+                }),
+              (inflater) => Effect.sync(() => inflater.close()),
+            );
             if (out !== typeSize.size) {
               return yield* PackIngestError.make({
                 reason: `entry at ${start}: inflated ${out} bytes, header declared ${typeSize.size}`,
               });
             }
             // Bytes past the entry are needed again: hold from its end.
-            streamingAt = dataStart + span;
+            window.streamTo(dataStart + span);
             const r: ScanResult = {
               firstOffset: start,
               entries: [
@@ -2383,8 +2381,8 @@ export const ingestPackFrom = (
             while (true) {
               // Stitching needs every byte of the entry: let the producer
               // read past its window for it.
-              wantUntil = Math.max(wantUntil, need);
-              notifyProducer();
+              window.want(need);
+              room.notify();
               yield* awaitAvailable(need);
               const end = Math.min(need, availableEnd());
               const bytes = bytesFrom(start, end);
@@ -2392,9 +2390,7 @@ export const ingestPackFrom = (
                 .hashPart(bytes, {
                   base: start,
                   remaining: 1,
-                  maxObjectSize: MAX_OBJECT_SIZE,
-                  resolveBudget: RESOLVE_BUDGET_BYTES,
-                  cacheBytes: SCAN_CACHE_BYTES,
+                  ...scanLimits,
                 })
                 .pipe(Effect.mapError(asIngest));
               if (r.count === 1) return { bytes, r };
@@ -2439,9 +2435,7 @@ export const ingestPackFrom = (
           let speculative: Speculative | undefined;
           const settle = (to: number) => {
             prevEnd = to;
-            settledTo = to;
-            streamingAt = undefined;
-            wantUntil = 0;
+            window.settle(to);
             progress();
           };
           for (let k = 0; ; k++) {
@@ -2470,7 +2464,6 @@ export const ingestPackFrom = (
               const sp = yield* Fiber.join(speculative.fiber);
               speculative = undefined;
               staged += yield* stageResult(sp.bytes, sp.r.firstOffset, sp.r);
-              streamingAt = undefined;
               settle(sp.r.consumedTo);
             }
             if (chunkEnd <= prevEnd) {
@@ -2482,8 +2475,8 @@ export const ingestPackFrom = (
                 // Everything from the settled boundary through this chunk,
                 // scanned in order (plus a little of the next chunk so the last
                 // entry can complete, if there is one).
-                wantUntil = Math.max(wantUntil, chunkEnd + 64);
-                notifyProducer();
+                window.want(chunkEnd + 64);
+                room.notify();
                 yield* awaitChunk(k + 1);
                 const next = chunks[k + 1];
                 const to = next === undefined ? chunkEnd : Math.min(chunkEnd + 64, next.end);
@@ -2492,9 +2485,7 @@ export const ingestPackFrom = (
                   .hashPart(bytes, {
                     base: prevEnd,
                     remaining: count - staged,
-                    maxObjectSize: MAX_OBJECT_SIZE,
-                    resolveBudget: RESOLVE_BUDGET_BYTES,
-                    cacheBytes: SCAN_CACHE_BYTES,
+                    ...scanLimits,
                   })
                   .pipe(Effect.mapError(asIngest));
                 return { bytes, base: prevEnd, r: keepBelow(r, chunkEnd) };
@@ -2552,9 +2543,7 @@ export const ingestPackFrom = (
                 .hashPart(region, {
                   base: prevEnd,
                   remaining: count - staged,
-                  maxObjectSize: MAX_OBJECT_SIZE,
-                  resolveBudget: RESOLVE_BUDGET_BYTES,
-                  cacheBytes: SCAN_CACHE_BYTES,
+                  ...scanLimits,
                 })
                 .pipe(Effect.mapError(asIngest));
               const ends =
@@ -2586,7 +2575,6 @@ export const ingestPackFrom = (
             speculative = undefined;
             if (sp.r.count === 1 && start === prevEnd) {
               staged += yield* stageResult(sp.bytes, start, sp.r);
-              streamingAt = undefined;
               settle(sp.r.consumedTo);
             }
           }
@@ -2594,8 +2582,8 @@ export const ingestPackFrom = (
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              consumerDone = true;
-              notifyProducer();
+              window.finish();
+              room.notify();
             }),
           ),
         );
@@ -2623,9 +2611,7 @@ export const ingestPackFrom = (
                 .hashPart(bytes, {
                   base: prevEnd,
                   remaining: count - staged,
-                  maxObjectSize: MAX_OBJECT_SIZE,
-                  resolveBudget: RESOLVE_BUDGET_BYTES,
-                  cacheBytes: SCAN_CACHE_BYTES,
+                  ...scanLimits,
                 })
                 .pipe(Effect.mapError(asIngest));
               staged += yield* stageResult(bytes, prevEnd, r);
@@ -2701,14 +2687,7 @@ export const ingestPackFrom = (
         phases.unresolved = unresolvedIndex.length;
         let rangeReads = 0;
         /** Reads `ranges` of `key` (or of the pack, unspilled), coalescing neighbours. */
-        const readRanges = (
-          key: string | undefined,
-          ranges: ReadonlyArray<{
-            readonly at: number;
-            readonly length: number;
-            readonly put: (bytes: Uint8Array) => void;
-          }>,
-        ) =>
+        const readRanges = (key: string | undefined, ranges: ReadonlyArray<RangeRequest>) =>
           Effect.gen(function* () {
             if (key === undefined) {
               for (const r of ranges) {
@@ -2717,27 +2696,8 @@ export const ingestPackFrom = (
               }
               return;
             }
-            const sorted = [...ranges].sort((a, b) => a.at - b.at);
-            const groups: Array<{
-              start: number;
-              end: number;
-              items: Array<(typeof sorted)[number]>;
-            }> = [];
-            for (const r of sorted) {
-              const g = groups[groups.length - 1];
-              if (
-                g !== undefined &&
-                r.at <= g.end + RANGE_GAP_BYTES &&
-                r.at + r.length - g.start <= RANGE_READ_BYTES
-              ) {
-                g.end = Math.max(g.end, r.at + r.length);
-                g.items.push(r);
-              } else {
-                groups.push({ start: r.at, end: r.at + r.length, items: [r] });
-              }
-            }
             yield* Effect.forEach(
-              groups,
+              coalesceRanges(ranges, { gapBytes: RANGE_GAP_BYTES, maxBytes: RANGE_READ_BYTES }),
               (g) =>
                 Effect.gen(function* () {
                   rangeReads += 1;
@@ -2764,39 +2724,24 @@ export const ingestPackFrom = (
               { concurrency: RANGE_READ_CONCURRENCY, discard: true },
             );
           });
-        // Recently used bases, by entry index (insertion-ordered LRU).
-        const baseCache = new Map<number, DeltaBase>();
-        let baseCacheBytes = 0;
+        // Recently used bases, by entry index.
+        const baseCache = new BaseCache<DeltaBase>(BASE_CACHE_BYTES);
         const cacheBase = (i: number, base: DeltaBase) => {
-          if (!spilling || base.bytes.length > BASE_CACHE_BYTES / 4) return;
-          const had = baseCache.get(i);
-          if (had !== undefined) {
-            baseCache.delete(i);
-            baseCacheBytes -= had.bytes.length;
-          }
-          baseCache.set(i, base);
-          baseCacheBytes += base.bytes.length;
-          while (baseCacheBytes > BASE_CACHE_BYTES) {
-            const oldest = baseCache.keys().next().value!;
-            baseCacheBytes -= baseCache.get(oldest)!.bytes.length;
-            baseCache.delete(oldest);
-          }
+          if (spilling) baseCache.set(i, base);
         };
         const wireKey = spilling && spill !== undefined ? spill.key : undefined;
         const wireAt = (at: number) => (wireKey === undefined ? at : at + spill!.packStart);
         const batchBudget = hasher.chunkBytes ?? HASH_PART_BYTES;
-        /** The base of unresolved delta `pos`: an entry index, a live key (≤ -2), or -1. */
+        /** The pack entry that is the base of unresolved delta `pos`, or -1. */
         const baseOf = (pos: number): number => {
           const at = unresolvedBase[pos]!;
-          if (at >= 0) return index.atOffset(at);
-          const oid = unresolvedOid.get(pos)!;
-          const inPack = index.withOid(oid);
-          return inPack >= 0 ? inPack : (liveBases.get(oid)?.key ?? -1);
+          return at >= 0 ? index.atOffset(at) : index.withOid(unresolvedOid.get(pos)!);
         };
-        const liveByKey = new Map<
-          number,
-          { readonly type: ObjectType; readonly base: DeltaBase }
-        >();
+        /** The base of unresolved delta `pos` read from the live store (a thin pack's). */
+        const liveBaseOf = (pos: number): LiveBase | undefined => {
+          const oid = unresolvedOid.get(pos);
+          return oid === undefined ? undefined : liveBases.get(oid);
+        };
         let pending: Array<number> = unresolvedIndex.map((_, pos) => pos);
         while (pending.length > 0) {
           // Whatever the last round resolved becomes readable by range.
@@ -2805,7 +2750,7 @@ export const ingestPackFrom = (
           const ready: Array<number> = [];
           for (const pos of pending) {
             const base = baseOf(pos);
-            if (base >= 0 ? index.loc[base] !== LocNone : base <= -2) {
+            if (base >= 0 ? index.loc[base] !== LocNone : liveBaseOf(pos) !== undefined) {
               ready.push(pos);
               continue;
             }
@@ -2813,13 +2758,10 @@ export const ingestPackFrom = (
             if (base === -1 && oid !== undefined) {
               const found = yield* store.readBase(oid);
               if (found !== undefined) {
-                const live = {
+                liveBases.set(oid, {
                   type: found.type,
                   base: { bytes: found.content, isContent: true },
-                  key: -2 - liveBases.size,
-                };
-                liveBases.set(oid, live);
-                liveByKey.set(live.key, live);
+                });
                 ready.push(pos);
                 continue;
               }
@@ -2842,23 +2784,24 @@ export const ingestPackFrom = (
             readonly index: number;
             readonly dataOffset: number;
             readonly span: number;
-            /** The base's entry index, or a negative key for a live (thin) base. */
+            /** The base's entry index in the pack, or -1 for a live (thin) base. */
             readonly base: number;
             readonly baseType: ObjectType;
-            readonly live?: DeltaBase | undefined;
+            /** A base read from the live store, when it is not in the pack. */
+            readonly live?: LiveBase | undefined;
           }
           const readyAt = (k: number): Ready => {
             const pos = ready[k]!;
             const i = unresolvedIndex[pos]!;
             const base = baseOf(pos);
-            const live = base < 0 ? liveByKey.get(base) : undefined;
+            const live = base < 0 ? liveBaseOf(pos) : undefined;
             return {
               index: i,
               dataOffset: index.dataOffsets[i]!,
               span: index.spans[i]!,
               base,
               baseType: (live?.type ?? index.types[base]) as ObjectType,
-              live: live?.base,
+              live,
             };
           };
           /** The next segment from `from`: what one set of ranged reads serves, bounded by its deltas plus the bases they bring in. */
@@ -2888,9 +2831,8 @@ export const ingestPackFrom = (
             Effect.gen(function* () {
               const deltas = new Map<number, Uint8Array>();
               const bases = new Map<number, DeltaBase>();
-              type Range = { at: number; length: number; put: (b: Uint8Array) => void };
-              const wire: Array<Range> = [];
-              const byKey = new Map<number, Array<Range>>();
+              const wire: Array<RangeRequest> = [];
+              const byKey = new Map<number, Array<RangeRequest>>();
               for (const r of segment) {
                 wire.push({
                   at: wireAt(r.dataOffset),
@@ -2964,7 +2906,7 @@ export const ingestPackFrom = (
             // is carried once per batch.
             interface Batch {
               readonly bases: Array<DeltaBase>;
-              readonly slot: Map<number, number>;
+              readonly slot: Map<number | LiveBase, number>;
               readonly jobs: Array<DeltaJob>;
               readonly items: Array<Ready>;
               bytes: number;
@@ -2972,12 +2914,15 @@ export const ingestPackFrom = (
             let current: Batch | undefined;
             const resolveBatch = (b: Batch) =>
               hasher.resolveDeltas(b.bases, b.jobs, { maxObjectSize: MAX_OBJECT_SIZE }).pipe(
-                Effect.catchTag("HashError", (error) => {
-                  console.warn(`[pump] ${error.reason}; resolving inline`);
-                  return PartialScan.resolveDeltas(b.bases, b.jobs, {
-                    maxObjectSize: MAX_OBJECT_SIZE,
-                  });
-                }),
+                Effect.catchTag("HashError", (error) =>
+                  Effect.logWarning(`[pump] ${error.reason}; resolving inline`).pipe(
+                    Effect.andThen(
+                      PartialScan.resolveDeltas(b.bases, b.jobs, {
+                        maxObjectSize: MAX_OBJECT_SIZE,
+                      }),
+                    ),
+                  ),
+                ),
                 Effect.mapError(asIngest),
                 Effect.flatMap((results) =>
                   Effect.gen(function* () {
@@ -3014,8 +2959,9 @@ export const ingestPackFrom = (
               );
             for (const r of segment) {
               const delta = deltas.get(r.index)!;
-              const baseBytes = r.live ?? bases.get(r.base)!;
-              const key = r.base;
+              const baseBytes = r.live?.base ?? bases.get(r.base)!;
+              // A live base is one object per oid: it keys its own slot.
+              const key = r.live ?? r.base;
               const baseCost = current?.slot.has(key) === true ? 0 : baseBytes.bytes.length;
               if (
                 current === undefined ||
