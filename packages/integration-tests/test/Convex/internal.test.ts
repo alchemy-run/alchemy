@@ -31,31 +31,77 @@ const Users = Convex.Table(
   (table) => table.index("by_name", ["name"]),
 );
 
+/** One field that each shape stores in its own way. */
+const Visits = Convex.Table(
+  "visits",
+  Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("counted"), at: Schema.DateTimeUtcFromMillis }),
+    Schema.Struct({ kind: Schema.Literal("dated"), at: Schema.DateTimeUtcFromString }),
+  ]),
+);
+
+/** A database of one document, with the calls that the tests make. */
+const database = () => {
+  const rows = new Map<string, Record<string, unknown>>();
+  const put = async (_table: string, id: string, value: object) => {
+    rows.set(id, { ...value, _id: id, _creationTime: 1 });
+  };
+  const db = {
+    normalizeId: (_table: string, id: string) => (rows.has(id) ? id : null),
+    get: async (_table: string, id: string) => rows.get(id) ?? null,
+    insert: async (table: string, value: object) => put(table, "1", value).then(() => "1"),
+    replace: put,
+  };
+  const onDatabase = Effect.provideContext(
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the calls that the tests make
+    Context.make(Convex.Reader, db as never).pipe(Context.add(Convex.Writer, db as never)),
+  );
+  return { rows, onDatabase };
+};
+
 it.effect(
   "a table keeps the fields of the shape that a document has, and refuses a mix",
   () =>
     Effect.gen(function* () {
       expect(Convex.validator(Users.schema).kind).toBe("union");
       const deletedAt = DateTime.makeUnsafe(5);
-      const rows = new Map<string, Record<string, unknown>>();
-      const db = {
-        normalizeId: (_table: string, id: string) => (rows.has(id) ? id : null),
-        get: async (_table: string, id: string) => rows.get(id) ?? null,
-        insert: async (_table: string, value: object) => {
-          rows.set("1", { ...value, _id: "1", _creationTime: 1 });
-          return "1";
-        },
-      };
-      const onDatabase = Effect.provideContext(
-        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the calls that the test makes
-        Context.make(Convex.Reader, db as never).pipe(Context.add(Convex.Writer, db as never)),
-      );
+      const { rows, onDatabase } = database();
       const id = yield* Users.insert({ deletedAt }).pipe(onDatabase);
       expect(rows.get("1")).toMatchObject({ deletedAt: 5 });
       expect(Option.getOrThrow(yield* Users.get(id).pipe(onDatabase))).toMatchObject({ deletedAt });
       expect(yield* Users.normalizeId("elsewhere").pipe(onDatabase)).toEqual(Option.none());
       const mixed = { name: "Ada", deletedAt };
       expect((yield* Users.insert(mixed).pipe(onDatabase, Effect.flip))._tag).toBe("SchemaError");
+
+      // `Document` keeps the shape too, with the options of any caller.
+      expect(Convex.validator(Users.Document).kind).toBe("union");
+      const document = { deletedAt, _id: id, _creationTime: 1 };
+      expect(yield* Schema.decodeUnknownEffect(Users.Document)(rows.get("1"))).toEqual(document);
+      expect(yield* Schema.encodeEffect(Schema.Array(Users.Document))([document])).toEqual([
+        rows.get("1"),
+      ]);
+    }),
+  { tags },
+);
+
+it.effect(
+  "a patch stores a field as the shape of its document does, and can change the shape",
+  () =>
+    Effect.gen(function* () {
+      const { rows, onDatabase } = database();
+      const id = yield* Visits.insert({ kind: "dated", at: DateTime.makeUnsafe(0) }).pipe(
+        onDatabase,
+      );
+      yield* Visits.patch(id, { at: DateTime.makeUnsafe(5) }).pipe(onDatabase);
+      expect(rows.get("1")).toMatchObject({ kind: "dated", at: "1970-01-01T00:00:00.005Z" });
+      yield* Visits.patch(id, { kind: "counted" }).pipe(onDatabase);
+      expect(rows.get("1")).toMatchObject({ kind: "counted", at: 5 });
+
+      const user = yield* Users.insert({ name: "Ada" }).pipe(onDatabase);
+      yield* Users.patch(user, { name: undefined, deletedAt: DateTime.makeUnsafe(5) }).pipe(
+        onDatabase,
+      );
+      expect(rows.get("1")).toEqual({ deletedAt: 5, _id: "1", _creationTime: 1 });
     }),
   { tags },
 );
@@ -288,11 +334,21 @@ it.effect(
         Layer.succeed(Add, ({ body }) => Effect.succeed(body.length)),
         here,
       );
-      const plain = Convex.serve("notes:count", queryGeneric({ args: {}, handler: () => 0 }), here);
+      const count = () => queryGeneric({ args: {}, handler: () => 0 });
+      const plain = Convex.serve("notes:count", count(), here);
+      // A name that every object has already.
+      const inherited = Convex.serve("constructor:count", count(), here);
 
-      const modules = Convex.modules([add, plain]);
-      expect(modules).toEqual({ "notes/write": { add }, notes: { count: plain } });
+      const modules = Convex.modules([add, plain, inherited]);
+      expect(modules).toEqual({
+        "notes/write": { add },
+        notes: { count: plain },
+        constructor: { count: inherited },
+      });
       expect(modules["notes/write"].add.isInternal).toBe(true);
+      expect(() => Convex.serve("notes:total", plain, here)).toThrow(
+        'already served as "notes:count"',
+      );
 
       const reference = Convex.reference(Add);
       expect(getFunctionName(reference)).toBe("notes/write:add");

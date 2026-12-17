@@ -354,6 +354,7 @@ export const describeModules = Effect.fn(function* (
   ) {
     const components: Array<ComponentSpec> = [];
     const mountNames = new Set<string>();
+    const prefixes = new Map<string, string>();
     for (const input of inputs) {
       const { name, httpPrefix } = input;
       const mount = mountPath(parent, name);
@@ -364,11 +365,23 @@ export const describeModules = Effect.fn(function* (
         );
       }
       mountNames.add(name);
-      if (httpPrefix !== undefined && !httpPrefix.startsWith("/")) {
-        return yield* invalid(
-          `components.${mount}.httpPrefix`,
-          `"${httpPrefix}" must start with "/".`,
-        );
+      if (httpPrefix !== undefined) {
+        if (!httpPrefix.startsWith("/")) {
+          return yield* invalid(
+            `components.${mount}.httpPrefix`,
+            `"${httpPrefix}" must start with "/".`,
+          );
+        }
+        // Convex mounts by the prefix with a slash at its end, and the last component of one mount wins.
+        const address = httpPrefix.endsWith("/") ? httpPrefix : `${httpPrefix}/`;
+        const sibling = prefixes.get(address);
+        if (sibling !== undefined) {
+          return yield* invalid(
+            `components.${mount}.httpPrefix`,
+            `The components "${sibling}" and "${mount}" have the same address, "${httpPrefix}". Give each component its own \`httpPrefix\`.`,
+          );
+        }
+        prefixes.set(address, mount);
       }
       if ("functions" in input) {
         // Convex's rule for the name of a component. It is also the name of a folder.

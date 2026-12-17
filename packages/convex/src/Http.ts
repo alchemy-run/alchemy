@@ -108,7 +108,8 @@ export function http(
   const { lookup } = router;
   router.lookup = (path, method) => {
     const match = lookup(path, method);
-    return match && [actionAt(path), match[1], match[2]];
+    // A route that a library added to this router keeps its own handler.
+    return match && match[0] === action ? [actionAt(path), match[1], match[2]] : match;
   };
   for (const method of ROUTABLE_HTTP_METHODS) {
     router.route({ pathPrefix: "/", method, handler: action });

@@ -1,8 +1,10 @@
 import type { GenericId, GenericValidator, VAny, VObject } from "convex/values";
 import { v } from "convex/values";
 import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
+import * as SchemaGetter from "effect/SchemaGetter";
 
 /** The annotation that names the Convex validator a schema stands for. */
 const VALIDATOR = "@alchemy.run/convex/validator";
@@ -176,6 +178,36 @@ const fromAST = (ast: SchemaAST.AST): GenericValidator => {
  */
 export const validator = <S extends Schema.Top>(schema: S): ValidatorOf<S["Encoded"]> =>
   fromAST(SchemaAST.toEncoded(schema.ast)) as ValidatorOf<S["Encoded"]>;
+
+const EXACT = { onExcessProperty: "error" } as const;
+
+/**
+ * `schema` with exact objects, as Convex has them, whatever options the
+ * caller parses with: a value matches one member of a union with no field
+ * left over. Effect alone takes the first member that fits and drops the
+ * other fields.
+ *
+ * @internal
+ */
+export const exact = <T, E>(
+  schema: Schema.Codec<T, E, never, never>,
+): Schema.Codec<T, E, never, never> => {
+  const issue = Effect.mapError(({ issue }: Schema.SchemaError) => issue);
+  const stored = Schema.declare((_): _ is E => true, { [VALIDATOR]: () => validator(schema) });
+  return stored.pipe(
+    Schema.decodeTo(
+      Schema.declare((_): _ is T => true),
+      {
+        decode: SchemaGetter.transformEffect((value) =>
+          issue(Schema.decodeUnknownEffect(schema, EXACT)(value)),
+        ),
+        encode: SchemaGetter.transformEffect((value) =>
+          issue(Schema.encodeUnknownEffect(schema, EXACT)(value)),
+        ),
+      },
+    ),
+  );
+};
 
 /** The fields of an object schema as Convex validators, as Convex's `args` takes them. */
 export const fields = (schema: Schema.Top): Record<string, GenericValidator> => {

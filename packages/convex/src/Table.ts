@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Reader, Writer } from "./Function.ts";
-import { Id, validator, type ValidatorOf } from "./Value.ts";
+import { exact, Id, validator, type ValidatorOf } from "./Value.ts";
 
 type ObjectSchema = Schema.Struct<Schema.Struct.Fields> &
   Schema.Codec<any, Record<string, any>, never, never>;
@@ -193,29 +193,52 @@ export function Table(
       never,
       never
     >;
-  const DocumentSchema = oneOf(
-    shapes.map(({ fields }) => Schema.Struct({ ...fields, _id: id, _creationTime: Schema.Number })),
-  );
   // Effect drops fields that a shape does not have, so a document could match
   // the wrong shape and lose data. Convex's objects are exact too.
-  const options = shapes.length === 1 ? undefined : ({ onExcessProperty: "error" } as const);
+  const several = shapes.length > 1;
+  const oneShape = (codec: Schema.Codec<any, any, never, never>) =>
+    several ? exact(codec) : codec;
+  const DocumentSchema = oneShape(
+    oneOf(
+      shapes.map(({ fields }) =>
+        Schema.Struct({ ...fields, _id: id, _creationTime: Schema.Number }),
+      ),
+    ),
+  );
+  const stored = oneShape(schema);
   const decode = (document: unknown) =>
-    Schema.decodeUnknownEffect(DocumentSchema, options)(document).pipe(Effect.orDie);
+    Schema.decodeUnknownEffect(DocumentSchema)(document).pipe(Effect.orDie);
   const decodeAll = (documents: ReadonlyArray<unknown>) => Effect.forEach(documents, decode);
   const encode = (value: unknown) =>
-    Schema.encodeEffect(
-      schema as Schema.Codec<any, any, never, never>,
-      options,
-    )(value) as Effect.Effect<Record<string, any>, Schema.SchemaError>;
+    Schema.encodeUnknownEffect(stored)(value) as Effect.Effect<
+      Record<string, any>,
+      Schema.SchemaError
+    >;
   const encodeSome = (value: Record<string, unknown>) =>
     Effect.forEach(Object.entries(value), ([key, field]) =>
       field === undefined
         ? Effect.succeed([key, undefined] as const)
-        : Schema.encodeEffect(
-            oneOf(shapes.flatMap(({ fields }) => fields[key] ?? [])),
-            options,
-          )(field).pipe(Effect.map((encoded): readonly [string, unknown] => [key, encoded])),
+        : Schema.encodeEffect(oneOf(shapes.flatMap(({ fields }) => fields[key] ?? [])))(field).pipe(
+            Effect.map((encoded): readonly [string, unknown] => [key, encoded]),
+          ),
     ).pipe(Effect.map(Object.fromEntries));
+  // The shape of a document decides how a field is stored, and a patch can
+  // move the document to another shape. So the whole document is encoded.
+  const patched = (documentId: GenericId<string>, value: Record<string, unknown>) =>
+    write((db) => db.get(name, documentId)).pipe(
+      Effect.flatMap((document) =>
+        document === null
+          ? Effect.die(new Error(`The table "${name}" has no document ${documentId} to patch.`))
+          : decode(document),
+      ),
+      Effect.flatMap(({ _id, _creationTime, ...fields }) =>
+        encode(
+          Object.fromEntries(
+            Object.entries({ ...fields, ...value }).filter(([, field]) => field !== undefined),
+          ),
+        ),
+      ),
+    );
   const read = <A>(use: (db: Reader["Service"]) => Promise<A>) =>
     Reader.use((db) => Effect.promise(() => use(db)));
   const write = <A>(use: (db: Writer["Service"]) => Promise<A>) =>
@@ -268,9 +291,13 @@ export function Table(
     insert: (value) =>
       encode(value).pipe(Effect.flatMap((encoded) => write((db) => db.insert(name, encoded)))),
     patch: (documentId, value) =>
-      encodeSome(value as Record<string, unknown>).pipe(
-        Effect.flatMap((encoded) => write((db) => db.patch(name, documentId, encoded))),
-      ),
+      several
+        ? patched(documentId, value).pipe(
+            Effect.flatMap((encoded) => write((db) => db.replace(name, documentId, encoded))),
+          )
+        : encodeSome(value).pipe(
+            Effect.flatMap((encoded) => write((db) => db.patch(name, documentId, encoded))),
+          ),
     replace: (documentId, value) =>
       encode(value).pipe(
         Effect.flatMap((encoded) => write((db) => db.replace(name, documentId, encoded))),

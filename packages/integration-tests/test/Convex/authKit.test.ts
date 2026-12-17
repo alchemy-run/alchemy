@@ -1,10 +1,13 @@
 // What a push sends to WorkOS for `authKit`, against a stand-in for WorkOS.
 import { fillBuildEnv, setUpAuthKit } from "@alchemy.run/convex/internal/authKit";
 import { expect, it } from "@alchemy.run/test";
+import { packEnvValue } from "alchemy/RuntimeContext";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Logger from "effect/Logger";
+import * as Redacted from "effect/Redacted";
 
 const options = { tags: ["unit", "provider:convex", "local"] };
 const env = { WORKOS_CLIENT_ID: "client_1", WORKOS_API_KEY: "sk_test_secret_value" };
@@ -84,6 +87,31 @@ it.effect(
       );
       expect(unset.message).toContain("${buildEnv.HOST}");
       expect(sent).toHaveLength(1);
+    }),
+  options,
+);
+
+it.effect(
+  "authKit reads a key that a Layer bound, and shows it in no message",
+  () =>
+    Effect.gen(function* () {
+      const { sent, layer } = workos({ app_homepage_url: [422, '{"message":"Invalid URL"}'] });
+      const messages: string[] = [];
+      const logger = Logger.make(({ message }) => {
+        messages.push(String(message));
+      });
+      // The workos stand-in checks that the request carries the key itself.
+      const bound = packEnvValue(Redacted.make(env.WORKOS_API_KEY));
+      yield* setUpAuthKit(
+        { appHomepageUrl: "https://app.test/${authEnv.WORKOS_API_KEY}" },
+        { ...env, WORKOS_API_KEY: bound },
+      ).pipe(layer, Effect.provideService(Logger.CurrentLoggers, new Set([logger])));
+      expect(sent).toEqual([
+        `PUT app_homepage_url {"url":"https://app.test/${env.WORKOS_API_KEY}"}`,
+      ]);
+      expect(messages).toEqual([
+        "WorkOS does not take https://app.test/[REDACTED] as the app homepage URL.",
+      ]);
     }),
   options,
 );

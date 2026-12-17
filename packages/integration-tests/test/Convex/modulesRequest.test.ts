@@ -13,6 +13,7 @@ import { expect, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
+import { httpActionGeneric } from "convex/server";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -405,6 +406,12 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
             "/*",
           ]);
         }
+        // A route that a library adds to the router of Effect routes keeps its own handler.
+        const router = Convex.http(Layer.empty);
+        const callback = httpActionGeneric(async () => new Response("theirs"));
+        router.route({ path: "/callback", method: "GET", handler: callback });
+        expect(router.lookup("/callback", "GET")?.[0]).toBe(callback);
+        expect(router.lookup("/elsewhere", "GET")?.[0]).not.toBe(callback);
       }),
     local,
   );
@@ -806,6 +813,11 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(yield* refusal(specOf({ components: [Audit, sameName] }))).toContain(
           'Two components have the mount name "audit"',
         );
+        const at = (name: string, httpPrefix: string) =>
+          Convex.Component(name, { from: Counter.from, main: Counter.main, httpPrefix });
+        expect(
+          yield* refusal(specOf({ components: [at("first", "/shop"), at("second", "/shop/")] })),
+        ).toContain('The components "first" and "second" have the same address');
         expect(yield* refusal(specOf({ functions, crons: [...AppCrons, ...AppCrons] }))).toContain(
           "Cron identifier registered twice: tick",
         );

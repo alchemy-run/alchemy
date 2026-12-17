@@ -219,12 +219,16 @@ const kindOf = (fn: ConvexFunction): FunctionKind =>
 export const modules = <const Fns extends ReadonlyArray<ServedFunction>>(
   functions: Fns,
 ): ModulesOf<Fns> => {
-  const byModule: Record<string, Record<string, ServedFunction>> = {};
+  // Maps, so that a module named `constructor` is a module like any other.
+  const byModule = new Map<string, Map<string, ServedFunction>>();
   for (const served of functions) {
     const { module, name } = splitPath(served[FunctionSource].fn.path);
-    (byModule[module] ??= {})[name] = served;
+    const exports = byModule.get(module) ?? new Map<string, ServedFunction>();
+    byModule.set(module, exports.set(name, served));
   }
-  return byModule as ModulesOf<Fns>;
+  return Object.fromEntries(
+    [...byModule].map(([module, exports]) => [module, Object.fromEntries(exports)]),
+  ) as ModulesOf<Fns>;
 };
 
 /** @internal */
@@ -306,6 +310,12 @@ export function serve<F extends Declaration>(
     if (typeof fn !== "string" || !isConvexFunction(layer)) {
       throw new Error(
         "Pass `Convex.serve` a declaration and its Layer, or a path and a Convex query, mutation or action.",
+      );
+    }
+    if (isServedFunction(layer)) {
+      // The path is kept on the function, so it has one.
+      throw new Error(
+        `This function is already served as "${layer[FunctionSource].fn.path}", so it cannot also be served as "${fn}". Make a second function for the second path.`,
       );
     }
     const entry: FunctionEntry = { path: fn, kind: kindOf(layer), internal: "isInternal" in layer };
