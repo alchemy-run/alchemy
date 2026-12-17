@@ -1,9 +1,9 @@
-import { hostNamespaceOf } from "@alchemy.run/cloudflare/Workers/DurableObject";
 /**
  * A Durable Object for each session of a process.
  *
  * @module
  */
+import { hostNamespaceOf } from "@alchemy.run/cloudflare/Workers/DurableObject";
 import {
   layerObjectHost,
   connectObject,

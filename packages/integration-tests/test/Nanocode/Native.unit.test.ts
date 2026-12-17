@@ -126,6 +126,9 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
             if (provider === "claude") {
               expect(payload.messages.map((m: { role: string }) => m.role)).toEqual(["user"]);
               expect(JSON.stringify(payload.system)).toContain("# Environment");
+              expect(request!.headers.get("anthropic-beta")).not.toContain(
+                "mid-conversation-system",
+              );
             }
             const messages = provider === "codex" ? payload.input : payload.messages;
             expect(messages.some((message: { role: string }) => message.role === "user")).toBe(

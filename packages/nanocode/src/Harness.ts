@@ -77,7 +77,9 @@ export const harness = (options: HarnessOptions = {}) =>
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
           pool.closed = true;
-          await pool.idle?.runtime.dispose();
+          const idle = pool.idle;
+          pool.idle = undefined;
+          await idle?.runtime.dispose();
         }),
       );
       return makeHarness<Storage>("nanocode", (engine) => makeEngine(engine, options, pool));
@@ -270,6 +272,7 @@ function makeEngine(
           const selected = await run(findModel(entry.model));
           return run(messagesStream(selected, acting, body, specs, live, signal), { signal });
         };
+        const uncertain = new Set<string>();
         const bridge = recover
           ? await recoverCalls(
               calls,
@@ -292,6 +295,7 @@ function makeEngine(
               tools,
               specs,
               () => entry.active,
+              uncertain,
               dispatch,
             )
           : { tools, dispatch };
@@ -325,7 +329,18 @@ function makeEngine(
             entry,
             reusable: !waitUntil && !recover && !acting && !options.tools.length,
           };
-          if (entry.active) metric({ type: "resume" });
+          if (entry.active) {
+            metric({ type: "resume" });
+            if (
+              recover &&
+              native &&
+              Contracts.wireProvider(native.identity.provider, native.identity.model) === "codex"
+            ) {
+              // Responses API outputs have no error flag. GateLog records the result status.
+              for (const { item } of await transcript(runtime, name, entry.active))
+                if (item.type === "tool" && item.isError) uncertain.add(item.callId);
+            }
+          }
           if (entry.size === undefined && !entry.active) {
             const entries = await transcript(runtime, name);
             await tables(entry.id).history.commit(
@@ -350,9 +365,14 @@ function makeEngine(
         if (opened && !opened.runtime.closed) return opened;
         const entry = await ensureIdentity(model);
         if (pool.idle?.entry === entry) {
-          opened = pool.idle;
+          const idle = pool.idle;
           pool.idle = undefined;
-        } else opened = await connect(entry);
+          if (!idle.runtime.closed) {
+            opened = idle;
+            return opened;
+          }
+        }
+        opened = await connect(entry);
         return opened;
       };
       const queued = (turns: Contracts.TurnView[]) =>
@@ -391,6 +411,10 @@ function makeEngine(
               if (call) calls.push(call);
             }),
         );
+        const answer =
+          entry.size === undefined && waiters.has(report.request_id)
+            ? await transcript(runtime, name, report.request_id)
+            : entries;
         const size = (entry.size ?? 0) + entries.length;
         const { history } = tables(entry.id);
         await history.commit(
@@ -409,7 +433,7 @@ function makeEngine(
         if (waiter) {
           waiters.delete(report.request_id);
           try {
-            Deferred.doneUnsafe(waiter, Effect.succeed(reply(report, entries)));
+            Deferred.doneUnsafe(waiter, Effect.succeed(reply(report, answer)));
           } catch (error) {
             Deferred.doneUnsafe(waiter, Effect.fail(failure(error)));
           }

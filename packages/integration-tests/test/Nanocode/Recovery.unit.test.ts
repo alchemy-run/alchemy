@@ -7,7 +7,9 @@ import * as Path from "effect/Path";
 describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () => {
   for (const mode of ["receipt", "unknown"]) {
     test.effect(
-      "a crashed charge is never repeated with " + mode + " outcome",
+      mode === "receipt"
+        ? "only interrupted charges are reconciled, independently for each tenant"
+        : "a crashed charge with no receipt is never repeated",
       () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;

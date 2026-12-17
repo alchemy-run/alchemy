@@ -58,6 +58,9 @@ function authenticated(
   key: Redacted.Redacted<string>,
   send: (request: Request) => Promise<Response> = fetch,
 ): Dispatch {
+  const legacyClaude =
+    wire === "claude" &&
+    /^(?:claude-)?(?:(?:haiku|sonnet|opus)-)?[34](?:[.-]|$)/i.test(model.trim().split("/").at(-1)!);
   return async (request, signal) => {
     const url = new URL(request.endpoint);
     if (url.origin !== origin || request.method !== "POST")
@@ -67,21 +70,30 @@ function authenticated(
     else if (wire === "codex") headers.set("authorization", "Bearer " + reveal(key));
     else headers.set("x-goog-api-key", reveal(key));
     let body = request.body instanceof Uint8Array ? request.body.slice() : request.body;
-    if (
-      wire === "claude" &&
-      headers.get("anthropic-beta")?.includes("mid-conversation-system") &&
-      /^claude-(haiku|sonnet|opus)-4(?:-|$)/.test(model)
-    ) {
-      // Claude 4 accepts system blocks only at the top level.
-      const payload: { system?: unknown[]; messages: { role: string; content: unknown[] }[] } =
-        await new Response(body).json();
+    const beta = headers.get("anthropic-beta");
+    if (legacyClaude && beta?.includes("mid-conversation-system")) {
+      // Older Claude models reject system messages in the conversation.
+      const blocks = (value: string | unknown[]) =>
+        typeof value === "string" ? [{ type: "text", text: value }] : value;
+      const payload: {
+        system?: string | unknown[];
+        messages: { role: string; content: string | unknown[] }[];
+      } = await new Response(body).json();
       const system = payload.messages.filter((m) => m.role === "system");
       if (system.length) {
-        payload.system = [...(payload.system ?? []), ...system.flatMap((m) => m.content)];
+        payload.system = [
+          ...blocks(payload.system ?? []),
+          ...system.flatMap((m) => blocks(m.content)),
+        ];
         payload.messages = payload.messages.filter((m) => m.role !== "system");
       }
       body = new TextEncoder().encode(JSON.stringify(payload));
       headers.delete("content-length");
+      const betas = beta
+        .split(",")
+        .filter((value) => !value.trim().startsWith("mid-conversation-system-"));
+      if (betas.length) headers.set("anthropic-beta", betas.join(","));
+      else headers.delete("anthropic-beta");
     }
     const init = {
       method: request.method,

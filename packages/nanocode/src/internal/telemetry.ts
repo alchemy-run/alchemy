@@ -88,7 +88,7 @@ export function modelCall(
         ? undefined
         : replayed
           ? 0
-          : ((inputTokens - cachedTokens) * price.input +
+          : (Math.max(0, inputTokens - cachedTokens) * price.input +
               cachedTokens * (price.cached ?? price.input) +
               outputTokens * price.output) /
             1e6,

@@ -21,6 +21,7 @@ const fs = await Effect.runPromise(FileSystem.FileSystem.pipe(Effect.provide(Bun
 const charge = Charge.make(
   Effect.fn(function* () {
     const { callId } = yield* AI.ToolCall;
+    if (callId === "toolu_declined") return yield* Effect.die(new Error("declined"));
     const { id } = yield* currentSession;
     yield* fs
       .writeFileString(receipt(id, callId), "receipt-" + tenant, { flag: "wx" })
@@ -43,9 +44,10 @@ const model = Model.layer(
     LanguageModel.make({
       generateText: () => Effect.die("Expected a streamed turn"),
       streamText: ({ prompt }) => {
-        const result = prompt.content
+        const results = prompt.content
           .flatMap((m) => (m.role === "tool" ? m.content : []))
-          .find((p) => p.type === "tool-result");
+          .filter((p) => p.type === "tool-result");
+        const result = results.find((p) => p.id === "toolu_once");
         return result
           ? Stream.make<Array<Response.StreamPartEncoded>>(
               { type: "text-start", id: "a" },
@@ -54,7 +56,12 @@ const model = Model.layer(
               { type: "finish", reason: "stop", usage },
             )
           : Stream.make<Array<Response.StreamPartEncoded>>(
-              { type: "tool-call", name: "charge", id: "toolu_once", params: {} },
+              {
+                type: "tool-call",
+                name: "charge",
+                id: mode === "receipt" && !results.length ? "toolu_declined" : "toolu_once",
+                params: {},
+              },
               { type: "finish", reason: "tool-calls", usage },
             );
       },

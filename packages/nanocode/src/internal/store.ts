@@ -176,24 +176,29 @@ export function store(sql: Contracts.SqlHost) {
         ]);
         if (inserted.length) return true;
         const matching = await execute([
-          "SELECT id FROM " + table + " WHERE id=? AND turn=? AND name=?",
+          "SELECT context FROM " + table + " WHERE id=? AND turn=? AND name=?",
           context.call_id,
           turn,
           name,
         ]);
         if (!matching.length) throw new Error("Nanocode reused a tool call ID");
+        if (matching[0]![0] === null) throw new Error("Tool already failed");
         return false;
       },
+      // Keep the ID reserved until the turn commits, but never reconcile a returned error.
+      failed: (id: string) => execute(["UPDATE " + table + " SET context=NULL WHERE id=?", id]),
       receipt: (id: string, result: string) =>
         execute(["UPDATE " + table + " SET receipt=? WHERE id=?", result, id]),
       list: async () =>
-        (await execute(["SELECT name, context, receipt FROM " + table])).map(
-          ([name, context, receipt]) => ({
-            name: name as string,
-            context: JSON.parse(context as string) as Contracts.ToolCallContext,
-            receipt: typeof receipt === "string" ? receipt : undefined,
-          }),
-        ),
+        (
+          await execute([
+            "SELECT name, context, receipt FROM " + table + " WHERE context IS NOT NULL",
+          ])
+        ).map(([name, context, receipt]) => ({
+          name: name as string,
+          context: JSON.parse(context as string) as Contracts.ToolCallContext,
+          receipt: typeof receipt === "string" ? receipt : undefined,
+        })),
     };
   }
   function inbox(table: string) {
