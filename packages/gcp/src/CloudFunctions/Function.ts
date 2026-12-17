@@ -2,7 +2,7 @@ import * as cloudfunctions from "@distilled.cloud/gcp/cloudfunctions_v2";
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -867,15 +867,7 @@ export const FunctionProvider = () =>
     stables: ["name", "functionId", "project", "location", "environment", "createTime"],
 
     diff: Effect.fn(function* ({ news: desired, olds, output }) {
-      // Effect-native runtime exports remain unevaluated during planning.
-      // Their identity is represented by the code hash, so they must not
-      // prevent code changes from reaching the hash comparison below.
-      const news =
-        typeof desired === "object" && desired !== null && "exports" in desired
-          ? (Object.assign({}, desired, {
-              exports: stripEffects(desired.exports),
-            }) as typeof desired)
-          : desired;
+      const news = stripExportEffects(desired);
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
 
