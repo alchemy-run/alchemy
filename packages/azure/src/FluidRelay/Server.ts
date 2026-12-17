@@ -225,9 +225,6 @@ const getKeys = (subscriptionId: string, resourceGroup: string, fluidRelayServer
 const physicalName = (id: string) =>
   createPhysicalName({ id, maxLength: 50, lowercase: true, delimiter: "-" });
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const toAttrs = (
   resourceGroup: string,
   name: string,
@@ -247,8 +244,8 @@ const toAttrs = (
     storagesku: observed.properties?.storagesku,
     principalId: observed.identity?.principalId,
     tenantId: observed.identity?.tenantId,
-    primaryKey: redact(keys?.key1),
-    secondaryKey: redact(keys?.key2),
+    primaryKey: keys?.key1,
+    secondaryKey: keys?.key2,
     tags: userTags(observed.tags),
   };
 };

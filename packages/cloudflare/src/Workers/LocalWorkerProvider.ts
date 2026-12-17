@@ -65,6 +65,7 @@ import { getCompatibility } from "./Compatibility.ts";
 import { isDurableObjectExport } from "./DurableObject.ts";
 import { retiringBindings } from "./DurableObjectRetirement.ts";
 import { LocalEdge } from "./LocalEdge.ts";
+import { prepareLocalWorker, removePrebuilt } from "./LocalWorkerPrebuild.ts";
 import { routePatternHost } from "./RoutePattern.ts";
 import { materializeRuntimeBindings, WorkerValidationError } from "./RuntimeBindings.ts";
 import { resolveSource, SourceProviderError, type DevContext } from "./Source.ts";
@@ -1686,6 +1687,12 @@ export const LocalWorkerProvider = () =>
           yield* releaseEdgeDomain(fqn);
           yield* closeWorkerd(fqn);
           yield* stopProxy(fqn);
+          // The calling stack's, where `prepareLocalWorker` wrote it.
+          const callingStack = Option.getOrElse(yield* Effect.serviceOption(Stack), () => stack);
+          yield* removePrebuilt(dotAlchemy, callingStack, fqn).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(PlatformFileSystem.FileSystem, fs),
+          );
         }),
       } satisfies LocalProvider.LocalProviderSpec<
         Worker,
@@ -1697,6 +1704,9 @@ export const LocalWorkerProvider = () =>
         ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
       >;
     }),
+    // Plugins and other functions in `build` never reach this provider as
+    // data; bundle those Workers in the calling process instead (#3362).
+    { prepare: prepareLocalWorker },
   );
 
 const toRuntimeAssets = Effect.fn(function* (assets: WorkerAssetsConfig | undefined) {

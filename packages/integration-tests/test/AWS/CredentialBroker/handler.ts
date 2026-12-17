@@ -55,7 +55,8 @@ export default CredentialBrokerTestFunction.make(
             // The token endpoint lives on the user pool's domain.
             userPoolId: domain.userPoolId,
             clientAuthenticationConfiguration: {
-              clientId: client.clientId,
+              // The credential provider takes the app client ID as a plain string.
+              clientId: client.clientId.pipe(Output.map(Redacted.value)),
               clientSecret: {
                 clientSecret: client.clientSecret.as<Redacted.Redacted<string>>(),
               },

@@ -2,6 +2,7 @@ import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { CredentialsFromAmbientOrEnv } from "./Credentials.ts";
 import { Encrypt, type EncryptRequest } from "./Encrypt.ts";
 import { base64ToBytes, bytesToBase64, makeHttpSecretKeyBinding } from "./SecretKeyHttp.ts";
@@ -34,7 +35,8 @@ export const EncryptHttp = Layer.effect(
             machines.encryptSecretKey({
               app_name: yield* appName,
               secret_name: yield* secretName,
-              plaintext: bytesToBase64(request.plaintext),
+              // The API takes the bytes base64-encoded.
+              plaintext: request.plaintext.pipe(Redacted.value, bytesToBase64, Redacted.make),
               associated_data:
                 request.associatedData === undefined
                   ? undefined

@@ -2,8 +2,10 @@ import * as avp from "@distilled.cloud/aws/verifiedpermissions";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 
 export class VerifiedPermissionsPolicyInvalidProps extends Data.TaggedError(
@@ -15,13 +17,13 @@ export class VerifiedPermissionsPolicyInvalidProps extends Data.TaggedError(
 
 /**
  * Identifies a Cedar entity, e.g.
- * `{ entityType: "PhotoApp::User", entityId: "alice" }`.
+ * `{ entityType: Redacted.make("PhotoApp::User"), entityId: Redacted.make("alice") }`.
  */
 export interface EntityIdentifier {
   /** The Cedar entity type, e.g. `PhotoApp::User`. */
-  entityType: string;
+  entityType: Redacted.Redacted<string>;
   /** The entity ID, e.g. `alice`. */
-  entityId: string;
+  entityId: Redacted.Redacted<string>;
 }
 
 export interface PolicyProps {
@@ -39,11 +41,11 @@ export interface PolicyProps {
    * Exactly one of `statement` (static) or `templateId` (template-linked)
    * must be provided.
    */
-  statement?: string;
+  statement?: Redacted.Redacted<string>;
   /**
    * An optional description stored alongside a static policy statement.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ID of a {@link PolicyTemplate} to instantiate as a
    * **template-linked** policy. Template-linked policies cannot be updated
@@ -93,12 +95,12 @@ export interface Policy extends Resource<
  *
  * yield* AWS.VerifiedPermissions.Policy("AllowAlice", {
  *   policyStoreId: store.policyStoreId,
- *   statement: `permit(
+ *   statement: Redacted.make(`permit(
  *     principal == PhotoApp::User::"alice",
  *     action == PhotoApp::Action::"viewPhoto",
  *     resource
- *   );`,
- *   description: "Alice can view any photo",
+ *   );`),
+ *   description: Redacted.make("Alice can view any photo"),
  * });
  * ```
  *
@@ -107,17 +109,17 @@ export interface Policy extends Resource<
  * ```typescript
  * const template = yield* AWS.VerifiedPermissions.PolicyTemplate("ViewPhoto", {
  *   policyStoreId: store.policyStoreId,
- *   statement: `permit(
+ *   statement: Redacted.make(`permit(
  *     principal == ?principal,
  *     action == PhotoApp::Action::"viewPhoto",
  *     resource
- *   );`,
+ *   );`),
  * });
  *
  * yield* AWS.VerifiedPermissions.Policy("AliceCanView", {
  *   policyStoreId: store.policyStoreId,
  *   templateId: template.policyTemplateId,
- *   principal: { entityType: "PhotoApp::User", entityId: "alice" },
+ *   principal: { entityType: Redacted.make("PhotoApp::User"), entityId: Redacted.make("alice") },
  * });
  * ```
  *
@@ -126,6 +128,12 @@ export interface Policy extends Resource<
 export const Policy = Resource<Policy>("AWS.VerifiedPermissions.Policy");
 
 /** Desired props → the wire `PolicyDefinition` union. */
+const toWireEntity = (entity: EntityIdentifier | undefined): avp.EntityIdentifier | undefined =>
+  entity && {
+    entityType: entity.entityType,
+    entityId: entity.entityId,
+  };
+
 const toDefinition = (news: PolicyProps) =>
   Effect.gen(function* () {
     if (news.templateId !== undefined && news.statement !== undefined) {
@@ -138,8 +146,8 @@ const toDefinition = (news: PolicyProps) =>
       return {
         templateLinked: {
           policyTemplateId: news.templateId,
-          principal: news.principal,
-          resource: news.resource,
+          principal: toWireEntity(news.principal),
+          resource: toWireEntity(news.resource),
         },
       } as const;
     }
@@ -149,7 +157,10 @@ const toDefinition = (news: PolicyProps) =>
       });
     }
     return {
-      static: { statement: news.statement, description: news.description },
+      static: {
+        statement: news.statement,
+        description: news.description,
+      },
     } as const;
   });
 
@@ -192,10 +203,10 @@ export const PolicyProvider = () =>
             (olds.templateId === undefined) !== (news.templateId === undefined) ||
             (news.templateId !== undefined &&
               (olds.templateId !== news.templateId ||
-                olds.principal?.entityType !== news.principal?.entityType ||
-                olds.principal?.entityId !== news.principal?.entityId ||
-                olds.resource?.entityType !== news.resource?.entityType ||
-                olds.resource?.entityId !== news.resource?.entityId))
+                !sameValue(olds.principal?.entityType, news.principal?.entityType) ||
+                !sameValue(olds.principal?.entityId, news.principal?.entityId) ||
+                !sameValue(olds.resource?.entityType, news.resource?.entityType) ||
+                !sameValue(olds.resource?.entityId, news.resource?.entityId)))
           ) {
             return { action: "replace" } as const;
           }

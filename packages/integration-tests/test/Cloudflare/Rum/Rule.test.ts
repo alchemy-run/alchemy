@@ -101,7 +101,7 @@ const quotaExhausted = (stack: { destroy: () => Effect.Effect<void, any> }) =>
 // wedge on a site it doesn't recognise as its own.
 const cleanupLeftoverSites = (accountId: string, zoneTag: string) =>
   Effect.gen(function* () {
-    const sites = yield* rum.listSiteInfos({ accountId, perPage: 100 }).pipe(
+    const sites = yield* rum.listSiteInfo({ accountId, perPage: 100 }).pipe(
       Effect.retry({
         while: (e) => e._tag === "Forbidden",
         schedule: Schedule.exponential("500 millis"),

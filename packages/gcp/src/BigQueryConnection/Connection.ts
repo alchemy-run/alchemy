@@ -6,10 +6,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { reveal } from "../internal/SdkSecret.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -43,7 +43,7 @@ export type CloudSqlCredential = {
   /** Database username. */
   username?: string;
   /** Database password. Input-only — omitted from attributes. */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type CloudSqlProperties = {
@@ -114,7 +114,7 @@ export type AzureProperties = {
 
 export type ConnectorSecret = {
   /** Input-only plaintext secret. */
-  plaintext?: string;
+  plaintext?: Redacted.Redacted<string>;
 };
 
 export type ConnectorUsernamePassword = {
@@ -584,7 +584,7 @@ const toSecret = (
   secret: bigqueryconnection.ConnectorConfigurationSecret | undefined,
 ): ConnectorSecret | undefined => {
   if (secret === undefined) return undefined;
-  return secret.plaintext !== undefined ? { plaintext: reveal(secret.plaintext) } : undefined;
+  return secret.plaintext !== undefined ? { plaintext: secret.plaintext } : undefined;
 };
 
 const toParameterMap = (
@@ -735,6 +735,66 @@ const writableConfiguration = (configuration: ConnectorConfiguration | undefined
   };
 };
 
+const toApiCloudSql = (
+  cloudSql: CloudSqlProperties | undefined,
+): bigqueryconnection.CloudSqlProperties | undefined =>
+  cloudSql === undefined
+    ? undefined
+    : {
+        ...cloudSql,
+        credential:
+          cloudSql.credential === undefined
+            ? undefined
+            : {
+                ...cloudSql.credential,
+                password: cloudSql.credential.password,
+              },
+      };
+
+const toApiSecret = (
+  secret: ConnectorSecret | undefined,
+): bigqueryconnection.ConnectorConfigurationSecret | undefined =>
+  secret === undefined ? undefined : { plaintext: secret.plaintext };
+
+const toApiParameterMap = (
+  parameters: Record<string, ConnectorParameterValue | undefined> | undefined,
+): bigqueryconnection.ConnectorConfigurationParameterValueMap | undefined =>
+  parameters === undefined
+    ? undefined
+    : Object.fromEntries(
+        Object.entries(parameters).map(([key, value]) => [
+          key,
+          value === undefined
+            ? undefined
+            : { ...value, secretValue: toApiSecret(value.secretValue) },
+        ]),
+      );
+
+const toApiConfiguration = (
+  configuration: ConnectorConfiguration | undefined,
+): bigqueryconnection.ConnectorConfiguration | undefined =>
+  configuration === undefined
+    ? undefined
+    : {
+        ...configuration,
+        authentication:
+          configuration.authentication === undefined
+            ? undefined
+            : {
+                usernamePassword:
+                  configuration.authentication.usernamePassword === undefined
+                    ? undefined
+                    : {
+                        username: configuration.authentication.usernamePassword.username,
+                        password: toApiSecret(
+                          configuration.authentication.usernamePassword.password,
+                        ),
+                      },
+                parameters: toApiParameterMap(configuration.authentication.parameters),
+              },
+        parameters: toApiParameterMap(configuration.parameters),
+      };
+
 const toCreateBody = (
   news: ConnectionProps,
   ownership: Record<string, string>,
@@ -747,7 +807,7 @@ const toCreateBody = (
   };
   switch (kind) {
     case "cloudSql":
-      body.cloudSql = news.cloudSql;
+      body.cloudSql = toApiCloudSql(news.cloudSql);
       break;
     case "cloudSpanner":
       body.cloudSpanner = news.cloudSpanner;
@@ -765,7 +825,7 @@ const toCreateBody = (
       body.salesforceDataCloud = news.salesforceDataCloud;
       break;
     case "configuration":
-      body.configuration = news.configuration;
+      body.configuration = toApiConfiguration(news.configuration);
       break;
     default:
       body.cloudResource = {};
@@ -928,7 +988,7 @@ export const ConnectionProvider = () =>
         };
         if (!jsonEqual(observedSql, desiredSql)) {
           updateMask.push("cloudSql");
-          body.cloudSql = news.cloudSql;
+          body.cloudSql = toApiCloudSql(news.cloudSql);
         }
       }
       if (
@@ -985,7 +1045,7 @@ export const ConnectionProvider = () =>
         )
       ) {
         updateMask.push("configuration");
-        body.configuration = news.configuration;
+        body.configuration = toApiConfiguration(news.configuration);
       }
 
       if (updateMask.length > 0) {

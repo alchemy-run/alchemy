@@ -28,7 +28,7 @@ export interface LookupProps {
    * line per row. Every column is stored as a string. Changing the content
    * replaces every row.
    */
-  body: string | Redacted.Redacted<string>;
+  body: Redacted.Redacted<string>;
   /**
    * ARN of a customer managed KMS key that encrypts the table's content.
    * @default an AWS owned key
@@ -90,7 +90,7 @@ export interface LookupLookup {
  *
  * const owners = yield* CloudWatchOmni.Lookup("ServiceOwners", {
  *   description: "Which team owns each service",
- *   body: ["service,team", "checkout,payments", "search,discovery"].join("\n"),
+ *   body: Redacted.make(["service,team", "checkout,payments", "search,discovery"].join("\n")),
  * });
  * ```
  *
@@ -99,7 +99,7 @@ export interface LookupLookup {
  * const key = yield* AWS.KMS.Key("LookupKey", {});
  *
  * const owners = yield* CloudWatchOmni.Lookup("ServiceOwners", {
- *   body: "service,team\ncheckout,payments\n",
+ *   body: Redacted.make("service,team\ncheckout,payments\n"),
  *   kmsKeyArn: key.keyArn,
  * });
  * ```
@@ -127,9 +127,6 @@ export interface LookupLookup {
  * @resource
  */
 export const Lookup = Resource<Lookup>("AWS.CloudWatchOmni.Lookup");
-
-const text = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** Compare CSV content ignoring line-ending and trailing-newline differences. */
 const sameCsv = (a: string, b: string) =>
@@ -223,7 +220,6 @@ export const LookupProvider = () =>
           const lookupName = output?.lookupName ?? (yield* createLookupName(id, news));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...news.tags, ...internalTags };
-          const body = text(news.body);
 
           // 1. OBSERVE — `output` only caches the ARN; the table may be gone.
           let live = yield* observe(lookupName, output?.lookupArn);
@@ -235,7 +231,7 @@ export const LookupProvider = () =>
               .createLookup({
                 name: lookupName,
                 description: news.description,
-                body: Redacted.make(body),
+                body: news.body,
                 kmsKeyArn: news.kmsKeyArn,
                 tags: desiredTags,
               })
@@ -250,17 +246,18 @@ export const LookupProvider = () =>
 
           // 3. SYNC — description, key and content, each against observed
           //    state. UpdateLookup changes only the fields it is given.
+          // The CSV is compared after normalizing, so it is read as plain text.
           const observedBody = yield* omni
             .getLookupData({ identifier: idOf(live.arn) })
-            .pipe(Effect.map((data) => text(data.rows)));
-          const bodyChanged = !sameCsv(observedBody, body);
+            .pipe(Effect.map((data) => Redacted.value(data.rows)));
+          const bodyChanged = !sameCsv(observedBody, Redacted.value(news.body));
           const descriptionChanged = (live.description ?? "") !== (news.description ?? "");
           const keyChanged = news.kmsKeyArn !== undefined && live.kmsKeyArn !== news.kmsKeyArn;
           if (bodyChanged || descriptionChanged || keyChanged) {
             yield* omni.updateLookup({
               identifier: idOf(live.arn),
               description: descriptionChanged ? (news.description ?? "") : undefined,
-              body: bodyChanged ? Redacted.make(body) : undefined,
+              body: bodyChanged ? news.body : undefined,
               kmsKeyArn: keyChanged ? news.kmsKeyArn : undefined,
             });
             live = (yield* getLookup(live.arn)) ?? live;

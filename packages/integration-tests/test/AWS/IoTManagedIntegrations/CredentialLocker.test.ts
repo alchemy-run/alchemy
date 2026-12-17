@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as mi from "@distilled.cloud/aws/iot-managed-integrations";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -101,14 +102,16 @@ test.provider.skipIf(!process.env.AWS_TEST_IOT_MI)(
       const { locker: replaced } = yield* stack.deploy(
         Effect.gen(function* () {
           const locker = yield* CredentialLocker("Locker", {
-            name: "alchemy-iot-mi-locker-replacement",
+            name: Redacted.make("alchemy-iot-mi-locker-replacement"),
             tags: { fixture: "iot-mi-credential-locker" },
           });
           return { locker };
         }),
       );
       expect(replaced.credentialLockerId).not.toBe(locker.credentialLockerId);
-      expect(replaced.credentialLockerName).toBe("alchemy-iot-mi-locker-replacement");
+      expect(Redacted.value(replaced.credentialLockerName)).toBe(
+        "alchemy-iot-mi-locker-replacement",
+      );
       yield* assertLockerGone(locker.credentialLockerId);
 
       yield* stack.destroy();

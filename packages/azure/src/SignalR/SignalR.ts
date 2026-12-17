@@ -424,9 +424,6 @@ const NO_KEYS: Keys = {
   secondaryConnectionString: undefined,
 };
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const toAttrs = (
   resourceGroup: string,
   name: string,
@@ -468,10 +465,10 @@ const readKeys = Effect.fn(function* (
     resourceName,
   });
   return {
-    primaryKey: redact(keys.primaryKey),
-    secondaryKey: redact(keys.secondaryKey),
-    primaryConnectionString: redact(keys.primaryConnectionString),
-    secondaryConnectionString: redact(keys.secondaryConnectionString),
+    primaryKey: keys.primaryKey,
+    secondaryKey: keys.secondaryKey,
+    primaryConnectionString: keys.primaryConnectionString,
+    secondaryConnectionString: keys.secondaryConnectionString,
   } satisfies Keys;
 });
 

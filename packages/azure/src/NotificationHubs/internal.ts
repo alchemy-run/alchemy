@@ -52,14 +52,11 @@ export interface ConnectionSecrets {
   secondaryConnectionString: Redacted.Redacted<string> | undefined;
 }
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 export const toSecrets = (keys: notificationhubs.ResourceListKeys): ConnectionSecrets => ({
-  primaryKey: redact(keys.primaryKey),
-  secondaryKey: redact(keys.secondaryKey),
-  primaryConnectionString: redact(keys.primaryConnectionString),
-  secondaryConnectionString: redact(keys.secondaryConnectionString),
+  primaryKey: keys.primaryKey,
+  secondaryKey: keys.secondaryKey,
+  primaryConnectionString: keys.primaryConnectionString,
+  secondaryConnectionString: keys.secondaryConnectionString,
 });
 
 export const sameName = (a: string | undefined, b: string | undefined) =>

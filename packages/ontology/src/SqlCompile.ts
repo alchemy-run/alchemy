@@ -94,7 +94,15 @@ export interface Query {
  * that keeps the plans of the statements it has seen plans it once.
  */
 export interface Slots {
-  readonly values: Array<{ readonly value: string; readonly type: ValueType }>;
+  readonly values: Array<{
+    /** The value as text, or for `array` as a Postgres array of texts. */
+    readonly value: string;
+    readonly type: ValueType;
+    /** The value as it is written into a statement's text. */
+    readonly written: string;
+    /** Whether the value is many values of the type, sent as one. */
+    readonly array?: boolean;
+  }>;
   /** The slot of a value already kept, by its literal. */
   readonly known: Map<string, number>;
 }
@@ -107,9 +115,26 @@ const mark = "\u0001";
 const marked = /\u0001(\d+)\u0001/g;
 
 /**
- * A statement with a numbered parameter where each value was marked, and
- * the values in the order of their numbers. Every value is sent as text and
- * cast to its column's type, so none depends on how a driver writes it.
+ * Many values kept as one: a Postgres array, so a statement's text is the
+ * same however many it is given. Each is the mark of a value already kept.
+ */
+export const arrayOf = (kept: Slots, type: ValueType, marks: ReadonlyArray<string>): string => {
+  const elements = marks.map((one) => {
+    const { value } = kept.values[Number(one.slice(1, -1))]!;
+    return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+  });
+  kept.values.push({ type, value: `{${elements.join(",")}}`, written: "", array: true });
+  return `${mark}${kept.values.length - 1}${mark}`;
+};
+
+/** A statement with each marked value written into its text. */
+export const inline = (sql: string, kept: Slots): string =>
+  sql.replaceAll(marked, (_, digits: string) => kept.values[Number(digits)]!.written);
+
+/**
+ * A statement with a parameter where each value was marked, and the values
+ * in the order of the parameters. Every value is sent as text and cast to
+ * its column's type, so none depends on how a driver writes it.
  */
 export const bind = (
   sql: string,
@@ -120,13 +145,24 @@ export const bind = (
   const numbers = new Map<number, number>();
   const text = sql.replaceAll(marked, (_, digits: string) => {
     const slot = Number(digits);
-    const { value, type } = kept.values[slot]!;
+    const { value, type, array } = kept.values[slot]!;
+    if (dialect === "mysql") {
+      // MySQL's parameters have no numbers: a value used twice is sent twice.
+      params.push(value);
+      return type === "integer" || type === "boolean"
+        ? "CAST(? AS SIGNED)"
+        : type === "decimal"
+          ? "CAST(? AS DOUBLE)"
+          : "?";
+    }
     let number = numbers.get(slot);
     if (number === undefined) {
       params.push(value);
       numbers.set(slot, (number = params.length));
     }
-    return `CAST($${number} AS ${columnType(type, dialect)})`;
+    return dialect === "sqlite"
+      ? `CAST(?${number} AS ${columnType(type, dialect)})`
+      : `CAST($${number} AS ${columnType(type, dialect)}${array === true ? "[]" : ""})`;
   });
   return { text, params };
 };
@@ -176,6 +212,12 @@ export interface Compiled {
   readonly members: (expression: ClassExpression, slots?: Slots) => Query | undefined;
   /** Whether an individual is of a class, as one row of one column, `ok` (1 or 0). */
   readonly has: (expression: ClassExpression, individual: unknown, slots?: Slots) => Query;
+  /** Whether an individual is of each of several classes, as one row of a column a class: `ok0`, `ok1`, … */
+  readonly hasEach: (
+    expressions: ReadonlyArray<ClassExpression>,
+    individual: unknown,
+    slots?: Slots,
+  ) => Query;
   /** A property's pairs, as rows of `subject` and `value`. */
   readonly pairs: (property: PropertyExpression, slots?: Slots) => Query;
   /** A condition on a SQL expression that holds when it is of the class. */
@@ -505,14 +547,22 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     if (slot === undefined) {
       kept.values.push({
         type,
+        written,
         value:
           type === "json"
             ? (JSON.stringify(value) ?? "null")
             : typeof value === "string"
               ? value
-              : typeof value === "boolean" || typeof value === "number" || typeof value === "bigint"
-                ? String(value)
-                : (JSON.stringify(value) ?? "null"),
+              : typeof value === "boolean"
+                ? // SQLite and MySQL keep a boolean as a number.
+                  dialect === "postgres"
+                  ? String(value)
+                  : value
+                    ? "1"
+                    : "0"
+                : typeof value === "number" || typeof value === "bigint"
+                  ? String(value)
+                  : (JSON.stringify(value) ?? "null"),
       });
       kept.known.set(key, (slot = kept.values.length - 1));
     }
@@ -1174,6 +1224,17 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
         const of = literalOf(context, individual, typeOf(expression));
         return `SELECT CASE WHEN ${conditionOf(context, expression, of, new Set())} THEN 1 ELSE 0 END AS ok`;
       }, kept),
+    hasEach: (expressions, individual, kept) =>
+      query(
+        (context) =>
+          `SELECT ${expressions
+            .map(
+              (expression, index) =>
+                `CASE WHEN ${conditionOf(context, expression, literalOf(context, individual, typeOf(expression)), new Set())} THEN 1 ELSE 0 END AS ok${index}`,
+            )
+            .join(", ")}`,
+        kept,
+      ),
     pairs: (property, kept) => query((context) => pairsOf(context, property, new Set()), kept),
     condition: (expression, of) =>
       query((context) => conditionOf(context, expression, of, new Set())),

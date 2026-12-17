@@ -322,7 +322,7 @@ export const OrganizationProvider = () =>
             linkOrganization:
               news.linkOrganizationToken === undefined
                 ? undefined
-                : { token: Redacted.value(news.linkOrganizationToken) },
+                : { token: news.linkOrganizationToken },
           },
         });
       }

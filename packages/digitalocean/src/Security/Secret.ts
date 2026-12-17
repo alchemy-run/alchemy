@@ -20,7 +20,7 @@ export type SecretProps = {
   /** Region the secret is stored in. A change replaces the secret. @default "nyc3" */
   region?: string;
   /** Key-value pairs to store. A change writes a new version in place. */
-  values: Record<string, string | Redacted.Redacted<string>>;
+  values: Record<string, Redacted.Redacted<string>>;
 };
 
 export type Secret = Resource<
@@ -131,10 +131,13 @@ export const SecretProvider = () =>
       const region = news.region ?? "nyc3";
       const name = news.name ?? output?.name ?? (yield* physicalName(id));
       const desired = plainValues(news.values);
+      const values = Object.fromEntries(
+        Object.entries(news.values).map(([key, value]) => [key, value]),
+      );
 
       const observed = yield* observe(name, region);
       if (Option.isNone(observed)) {
-        yield* DO.createSecuritySecret({ name, region, values: desired }).pipe(
+        yield* DO.createSecuritySecret({ name, region, values }).pipe(
           // A secret pending deletion still holds the name: take it back.
           Effect.catchTag("SecretPendingDeletion", () =>
             DO.securityPostRestoreSecret({ secret: name, region }),
@@ -150,7 +153,7 @@ export const SecretProvider = () =>
           secret: name,
           region,
           version: current.version,
-          values: desired,
+          values,
         });
       }
       const final = yield* DO.getSecuritySecret({ secret: name, region });

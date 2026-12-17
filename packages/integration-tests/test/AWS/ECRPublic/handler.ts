@@ -136,9 +136,7 @@ export default EcrPublicTestFunction.make(
           const result = yield* getAuthorizationToken();
           const token = result.authorizationData?.authorizationToken;
           // The token is Redacted in the distilled response — never echo it.
-          const hasToken =
-            token !== undefined &&
-            (typeof token === "string" ? token.length > 0 : Redacted.value(token).length > 0);
+          const hasToken = token !== undefined && Redacted.value(token).length > 0;
           return yield* HttpServerResponse.json({ hasToken });
         }
 

@@ -426,9 +426,6 @@ const getWorkspace = (subscriptionId: string, resourceGroupName: string, workspa
     }),
   );
 
-const secret = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const toAttrs = (
   resourceGroup: string,
   name: string,
@@ -444,8 +441,8 @@ const toAttrs = (
   retentionInDays: workspace.properties?.retentionInDays ?? undefined,
   dailyQuotaGb: workspace.properties?.workspaceCapping?.dailyQuotaGb,
   principalId: workspace.identity?.principalId,
-  primarySharedKey: secret(keys?.primarySharedKey),
-  secondarySharedKey: secret(keys?.secondarySharedKey),
+  primarySharedKey: keys?.primarySharedKey,
+  secondarySharedKey: keys?.secondarySharedKey,
   tags: userTags(workspace.tags),
 });
 

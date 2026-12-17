@@ -762,7 +762,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
@@ -1088,7 +1088,7 @@ export const PostgresProvider = () =>
           environmentId,
           name,
           source: { image: sourceImage },
-          variables,
+          variables: Redacted.make(variables),
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }
