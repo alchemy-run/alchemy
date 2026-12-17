@@ -373,9 +373,6 @@ const getDeletedStore = (subscriptionId: string, location: string, configStoreNa
     }),
   );
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 /** Primary read-write and read-only connection strings of the store. */
 const listConnectionStrings = (
   subscriptionId: string,
@@ -397,8 +394,8 @@ const listConnectionStrings = (
             const readWrite = keys.find((k) => k.readOnly === false);
             const readOnly = keys.find((k) => k.readOnly === true);
             return {
-              readWrite: redact(readWrite?.connectionString),
-              readOnly: redact(readOnly?.connectionString),
+              readWrite: readWrite?.connectionString,
+              readOnly: readOnly?.connectionString,
             };
           }),
         );

@@ -1,6 +1,6 @@
 import * as cfAccounts from "@distilled.cloud/cloudflare/accounts";
 import * as CfCredentialsModule from "@distilled.cloud/cloudflare/Credentials";
-import * as cfMemberships from "@distilled.cloud/cloudflare/memberships";
+import * as user from "@distilled.cloud/cloudflare/user";
 import {
   AuthError,
   AuthProviderLayer,
@@ -15,12 +15,9 @@ import { CredentialsStore, displayRedacted } from "alchemy/Auth/Credentials";
 import { getEnvRedacted, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
 import { refreshAndSave } from "alchemy/Auth/Refresh";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -93,7 +90,7 @@ const withOAuthCredentials = <A, E, R>(
 const listVisibleAccounts = Effect.gen(function* () {
   // Both endpoints page at 20 by default; walk every page so users with more
   // accounts than that can pick any of them.
-  const membershipAccounts = yield* cfMemberships.listMemberships.items({ perPage: 50 }).pipe(
+  const membershipAccounts = yield* user.listMemberships.items({ perPage: 50 }).pipe(
     Stream.runCollect,
     Effect.map((memberships) =>
       Array.from(memberships).flatMap((membership) =>
@@ -734,10 +731,10 @@ export const CloudflareAuth = AuthProviderLayer<
       }
       return validateFieldValues(CLOUDFLARE_AUTH_PROVIDER_NAME, storedFields, input.values).pipe(
         Effect.flatMap((values) => {
-          const accountId = (storedValueText(values.accountId) ?? "").trim().toLowerCase();
+          const accountId = (reveal(values.accountId) ?? "").trim().toLowerCase();
           const apiToken = storedSecret(values.apiToken);
           const apiKey = storedSecret(values.apiKey);
-          const email = storedValueText(values.email);
+          const email = reveal(values.email);
           if (apiToken !== undefined && apiKey === undefined && email === undefined) {
             return persist({
               method: "stored",

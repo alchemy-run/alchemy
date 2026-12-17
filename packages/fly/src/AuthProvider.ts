@@ -3,9 +3,9 @@ import { getEnv, getEnvRedacted, getEnvRedactedRequired } from "alchemy/Auth/Env
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -49,7 +49,7 @@ const flyAuth = makeStoredAuthProvider<FlyResolvedCredentials>({
   toResolved: (values) => ({
     type: "token",
     apiKey: storedSecret(values.apiKey) ?? Redacted.make(""),
-    apiBaseUrl: normalizeApiBaseUrl(storedValueText(values.apiBaseUrl)),
+    apiBaseUrl: normalizeApiBaseUrl(reveal(values.apiBaseUrl)),
     spritesToken: storedSecret(values.spritesToken),
     source: { type: "stored" },
   }),

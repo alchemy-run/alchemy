@@ -2,7 +2,7 @@ import { Docker } from "@alchemy.run/docker/Docker";
 import { buildImageArchive, hashImageArchive } from "@alchemy.run/docker/ImageArchive";
 import * as Servers from "@distilled.cloud/hetzner/servers";
 import * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved, stripEffects } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -215,14 +215,9 @@ const ipv4Of = (value: unknown): string | undefined => {
   return typeof rec.ipv4 === "string" ? rec.ipv4 : undefined;
 };
 
-const unwrapKey = (value: Redacted.Redacted<string> | string | undefined): string | undefined => {
-  if (value === undefined) return undefined;
-  return typeof value === "string" ? value : Redacted.value(value);
-};
-
-const privateKeyOf = (value: unknown): string | undefined => {
+const privateKeyOf = (value: unknown): Redacted.Redacted<string> | undefined => {
   if (value === null || typeof value !== "object") return undefined;
-  return unwrapKey((value as { privateKey?: Redacted.Redacted<string> | string }).privateKey);
+  return (value as { privateKey?: Redacted.Redacted<string> }).privateKey;
 };
 
 const createUnitName = (id: string, existing?: string) =>
@@ -275,13 +270,7 @@ export const ServiceProvider = () =>
         nuke: { dependsOn: ["Hetzner.Server"] },
         list: () => Effect.succeed([]),
         diff: Effect.fn(function* ({ id, news: desired, output }) {
-          // `exports` is unevaluated at plan; the code hash below stands for it.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? (Object.assign({}, desired, {
-                  exports: stripEffects(desired.exports),
-                }) as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
           const nextServer = serverIdOf(news.server);
           if (output !== undefined && nextServer !== undefined && output.serverId !== nextServer) {

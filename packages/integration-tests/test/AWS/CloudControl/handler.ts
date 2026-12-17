@@ -19,13 +19,10 @@ const SSM_PARAMETER = "AWS::SSM::Parameter";
 export const FIXTURE_PARAM = "/alchemy-test/cloudcontrol/bindings/fixture";
 export const RUNTIME_PARAM = "/alchemy-test/cloudcontrol/bindings/runtime";
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const readValue = (
   description: cloudcontrol.ResourceDescription | undefined,
 ): string | undefined => {
-  const raw = plain(description?.Properties);
+  const raw = description?.Properties?.pipe(Redacted.value);
   if (raw === undefined) return undefined;
   return (JSON.parse(raw) as { Value?: string }).Value;
 };
@@ -221,11 +218,13 @@ export default CloudControlTestFunction.make(
           yield* cleanupRuntimeParam;
           const created = yield* createResource({
             TypeName: SSM_PARAMETER,
-            DesiredState: JSON.stringify({
-              Name: RUNTIME_PARAM,
-              Type: "String",
-              Value: body.value,
-            }),
+            DesiredState: Redacted.make(
+              JSON.stringify({
+                Name: RUNTIME_PARAM,
+                Type: "String",
+                Value: body.value,
+              }),
+            ),
           });
           const settled = yield* waitSettled(created.ProgressEvent!.RequestToken!);
           const result = yield* getResource({
@@ -243,7 +242,9 @@ export default CloudControlTestFunction.make(
           const updated = yield* updateResource({
             TypeName: SSM_PARAMETER,
             Identifier: RUNTIME_PARAM,
-            PatchDocument: JSON.stringify([{ op: "replace", path: "/Value", value: body.value }]),
+            PatchDocument: Redacted.make(
+              JSON.stringify([{ op: "replace", path: "/Value", value: body.value }]),
+            ),
           });
           const settled = yield* waitSettled(updated.ProgressEvent!.RequestToken!);
           const result = yield* getResource({

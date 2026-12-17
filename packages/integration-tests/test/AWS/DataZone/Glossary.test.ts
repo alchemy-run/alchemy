@@ -3,13 +3,11 @@ import { Domain, Glossary, GlossaryTerm, Project } from "@alchemy.run/aws/DataZo
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as datazone from "@distilled.cloud/aws/datazone";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
-
-const text = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || !Redacted.isRedacted(value) ? value : Redacted.value(value);
 
 // A term that is gone, or whose domain is, is reported as either.
 const findTerm = (domainId: string, termId: string) =>
@@ -40,19 +38,19 @@ test.provider(
           const glossary = yield* Glossary("Bank", {
             domainId: domain.domainId,
             projectId: project.projectId,
-            description: version.description,
+            description: Redacted.make(version.description),
           });
           const account = yield* GlossaryTerm("Account", {
             domainId: domain.domainId,
             glossaryId: glossary.glossaryId,
-            shortDescription: "Where a customer's money is kept.",
+            shortDescription: Redacted.make("Where a customer's money is kept."),
           });
           const overdrawn = yield* GlossaryTerm("Overdrawn", {
             domainId: domain.domainId,
             glossaryId: glossary.glossaryId,
-            name: version.overdrawn.name,
-            shortDescription: "An account whose balance is below zero.",
-            longDescription: version.overdrawn.long,
+            name: Redacted.make(version.overdrawn.name),
+            shortDescription: Redacted.make("An account whose balance is below zero."),
+            longDescription: Redacted.make(version.overdrawn.long),
             isA: [account.termId],
           });
           const savings = version.savings
@@ -81,16 +79,16 @@ test.provider(
         domainIdentifier: created.domainId,
         identifier: created.glossaryId,
       });
-      expect(text(glossary.name)).toEqual(created.glossaryName);
-      expect(text(glossary.description)).toEqual(v1.description);
+      expect(Redacted.value(glossary.name)).toEqual(created.glossaryName);
+      expect(glossary.description?.pipe(Redacted.value)).toEqual(v1.description);
       expect(glossary.status).toEqual("ENABLED");
       const term = yield* findTerm(created.domainId, created.overdrawnId);
-      expect(text(term?.name)).toEqual("Overdrawn");
-      expect(text(term?.longDescription)).toEqual(v1.overdrawn.long);
+      expect(term?.name?.pipe(Redacted.value)).toEqual("Overdrawn");
+      expect(term?.longDescription?.pipe(Redacted.value)).toEqual(v1.overdrawn.long);
       expect(term?.termRelations?.isA).toEqual([created.accountId]);
-      expect(text((yield* findTerm(created.domainId, created.savingsId!))?.name)).toEqual(
-        "SavingsAccount",
-      );
+      expect(
+        (yield* findTerm(created.domainId, created.savingsId!))?.name?.pipe(Redacted.value),
+      ).toEqual("SavingsAccount");
 
       // Nothing changed: nothing to do.
       const unchanged = yield* stack.plan(bank(v1));
@@ -108,17 +106,17 @@ test.provider(
       expect(updated.glossaryId).toEqual(created.glossaryId);
       expect(updated.overdrawnId).toEqual(created.overdrawnId);
       expect(
-        text(
-          (yield* datazone.getGlossary({
-            domainIdentifier: created.domainId,
-            identifier: created.glossaryId,
-          })).description,
-        ),
+        (yield* datazone.getGlossary({
+          domainIdentifier: created.domainId,
+          identifier: created.glossaryId,
+        })).description?.pipe(Redacted.value),
       ).toEqual(v2.description);
       const renamed = yield* findTerm(created.domainId, created.overdrawnId);
-      expect(text(renamed?.name)).toEqual("In the red");
+      expect(renamed?.name?.pipe(Redacted.value)).toEqual("In the red");
       // What was not asked to change is as it was.
-      expect(text(renamed?.shortDescription)).toEqual("An account whose balance is below zero.");
+      expect(renamed?.shortDescription?.pipe(Redacted.value)).toEqual(
+        "An account whose balance is below zero.",
+      );
       expect(renamed?.termRelations?.isA).toEqual([created.accountId]);
       expect(yield* findTerm(created.domainId, created.savingsId!)).toBeUndefined();
 

@@ -64,12 +64,7 @@ export const makeWriteR2HttpClient = (
                   contentDisposition: meta?.contentDisposition,
                   contentLanguage: meta?.contentLanguage,
                   cacheControl: meta?.cacheControl,
-                  contentLength:
-                    options?.contentLength != null
-                      ? String(options.contentLength)
-                      : contentLength != null
-                        ? String(contentLength)
-                        : undefined,
+                  contentLength: options?.contentLength ?? contentLength ?? undefined,
                   cfR2StorageClass: (options as { storageClass?: string } | undefined)
                     ?.storageClass,
                 }),
@@ -95,7 +90,7 @@ export const makeWriteR2HttpClient = (
         Effect.flatMap(({ accountId, bucketName, jurisdiction }) =>
           Array.isArray(keys)
             ? authorize(
-                r2.deleteObjects({
+                r2.bulkDeleteObjects({
                   accountId,
                   bucketName,
                   jurisdiction,

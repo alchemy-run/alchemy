@@ -68,6 +68,8 @@ export declare namespace Command {
   >;
   /** The services a command's middleware provides to `decide`. */
   export type ContextOf<C extends CommandModule.Any> = CommandModule.ContextOf<C>;
+  /** The services every one of these commands' middleware provides. */
+  export type SharedContextOf<C extends CommandModule.Any> = CommandModule.SharedContextOf<C>;
 }
 /** A request to change one aggregate. See {@link CommandModule.make}. */
 export const Command = CommandModule.make;

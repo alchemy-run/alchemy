@@ -283,7 +283,7 @@ export const decide = ({
   txId,
 }: DecideInput): Effect.Effect<DecisionResult> => {
   const attempt = Effect.gen(function* () {
-    const reads = yield* kit.reads(command);
+    const reads = yield* kit.reads(command, meta.context);
     const [own, ...rest] = reads;
     if (own === undefined) return yield* Effect.die(new Error(`${kit.name}: nothing to decide on`));
     const readAll = Effect.all(
@@ -388,7 +388,7 @@ export type CommitStrategy = (input: CommitInput) => Effect.Effect<DecisionResul
  */
 export const twoPhase: CommitStrategy = ({ kit, command, meta, primary }) =>
   Effect.gen(function* () {
-    const [first] = yield* kit.reads(command);
+    const [first] = yield* kit.reads(command, meta.context);
     if (first !== undefined) return yield* primary(first);
     // A command that reads nothing records nothing.
     const result = yield* kit.decide({

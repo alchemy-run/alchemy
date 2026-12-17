@@ -14,6 +14,7 @@ import {
   sanitizeKey,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -284,12 +285,7 @@ export const Functions = Object.assign(
   ) => ReturnType<typeof FunctionsResource>);
 
 const plain = (env: FunctionsProps["env"]) =>
-  Object.fromEntries(
-    Object.entries(env ?? {}).map(([name, value]) => [
-      name,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  Object.fromEntries(Object.entries(env ?? {}).map(([name, value]) => [name, reveal(value)]));
 
 const secretsOf = (env: FunctionsProps["env"]) =>
   Object.values(env ?? {}).flatMap((value) =>

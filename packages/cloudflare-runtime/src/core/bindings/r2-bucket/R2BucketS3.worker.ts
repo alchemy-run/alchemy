@@ -25,7 +25,8 @@
  * - SSE-C writes answer NotImplemented rather than storing plaintext; reads
  *   with SSE-C headers get R2's error for unencrypted objects.
  * - Non-default `x-amz-storage-class` values answer NotImplemented.
- * - Flexible checksums (`x-amz-checksum-*`) are ignored; `Content-MD5` IS
+ * - Of the flexible checksums, PutObject verifies and keeps
+ *   `x-amz-checksum-sha256`; the others are ignored. `Content-MD5` IS
  *   verified. `aws-chunked` bodies are not decoded.
  * - ListParts, ListMultipartUploads, `?partNumber` reads and the bucket
  *   configuration surfaces answer R2's templated "<name> not implemented".
@@ -1573,16 +1574,51 @@ const CONDITIONAL_HEADERS = [
   "If-Unmodified-Since",
 ];
 
-/** The request body, buffered only when Content-MD5 must be verified */
+/** The request body, buffered only when a digest must be verified */
 async function verifiedRequestBody(
   c: S3Context,
+  sha256?: Uint8Array,
 ): Promise<ReadableStream | ArrayBuffer | string | Response> {
-  if (c.req.header("Content-MD5") === undefined) {
+  if (c.req.header("Content-MD5") === undefined && sha256 === undefined) {
     return c.req.raw.body ?? "";
   }
   const buffered = await c.req.raw.arrayBuffer();
-  const digestError = await verifyContentMD5(c, buffered);
+  const digestError =
+    (await verifyContentMD5(c, buffered)) ?? (await verifyChecksumSHA256(sha256, buffered));
   return digestError ?? buffered;
+}
+
+/** The decoded `x-amz-checksum-sha256` header, or InvalidDigest */
+function parseChecksumSHA256(c: S3Context): Uint8Array | undefined | Response {
+  const header = c.req.header("x-amz-checksum-sha256");
+  if (header === undefined) return undefined;
+  try {
+    const decoded = Uint8Array.from(atob(header), (char) => char.charCodeAt(0));
+    if (decoded.length !== 32) throw new Error("bad length");
+    return decoded;
+  } catch {
+    return errorResponse(
+      400,
+      "InvalidDigest",
+      "The checksum or Content-MD5 you specified is not valid.",
+    );
+  }
+}
+
+async function verifyChecksumSHA256(
+  sha256: Uint8Array | undefined,
+  body: ArrayBuffer,
+): Promise<Response | undefined> {
+  if (sha256 === undefined) return undefined;
+  const computed = hex(await crypto.subtle.digest("SHA-256", body));
+  if (hex(sha256) !== computed) {
+    return errorResponse(
+      400,
+      "BadDigest",
+      `The SHA-256 checksum you specified did not match what we received.\nYou provided a SHA-256 checksum with value: ${hex(sha256)}\nActual SHA-256 was: ${computed}`,
+    );
+  }
+  return undefined;
 }
 
 async function verifyContentMD5(c: S3Context, body: ArrayBuffer): Promise<Response | undefined> {
@@ -1880,7 +1916,9 @@ const OBJECT_OPERATIONS: Record<
     async handle({ c, bucket, key }) {
       const storageClass = parseStorageClass(c);
       if (storageClass instanceof Response) return storageClass;
-      const body = await verifiedRequestBody(c);
+      const sha256 = parseChecksumSHA256(c);
+      if (sha256 instanceof Response) return sha256;
+      const body = await verifiedRequestBody(c, sha256);
       if (body instanceof Response) return body;
       const hasConditional = CONDITIONAL_HEADERS.some((name) => c.req.header(name) !== undefined);
       const object = await bucket.put(key, body, {
@@ -1888,6 +1926,7 @@ const OBJECT_OPERATIONS: Record<
         customMetadata: collectCustomMetadata(c),
         onlyIf: hasConditional ? c.req.raw.headers : undefined,
         storageClass,
+        sha256: sha256 === undefined ? undefined : hex(sha256),
       });
       if (object === null) return preconditionFailed();
       return new Response(null, { headers: { ETag: object.httpEtag } });

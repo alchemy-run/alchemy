@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as contentScanning from "@distilled.cloud/cloudflare/content-scanning";
+import * as contentScanning from "@distilled.cloud/cloudflare/content_scan";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -35,7 +35,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const listExpressions = (zoneId: string) =>
-  contentScanning.listPayloads({ zoneId }).pipe(
+  contentScanning.listExpressions({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -59,7 +59,7 @@ describe.sequential(
 
           // The standard testing zone has Content Scanning disabled (and lacks
           // the add-on entirely) — payload calls must fail with the typed tag.
-          const error = yield* contentScanning.listPayloads({ zoneId }).pipe(
+          const error = yield* contentScanning.listExpressions({ zoneId }).pipe(
             Effect.retry({
               while: (e) => e._tag === "Forbidden",
               schedule: forbiddenRetrySchedule,
@@ -134,7 +134,7 @@ describe.sequential(
 
           // The expression is gone; the singleton was restored to its
           // pre-management status by its own destroy.
-          const status = yield* contentScanning.getContentScanning({ zoneId });
+          const status = yield* contentScanning.getContentScan({ zoneId });
           if (status.value === "enabled") {
             // Zone was already enabled before the test — expressions must
             // still be cleaned up.

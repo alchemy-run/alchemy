@@ -19,7 +19,6 @@ import {
   syncSetting,
   type SecurityAlertPolicyFields,
   securityAlertProperties,
-  unwrapSecret,
 } from "./common.ts";
 
 /** The policy is a singleton named `Default`. */
@@ -135,7 +134,7 @@ const settingSync = (
   resourceGroup: string,
   workspace: string,
   desired: ReturnType<typeof securityAlertProperties> | { state: "Disabled" },
-  storageAccountAccessKey: string | undefined,
+  storageAccountAccessKey: Redacted.Redacted<string> | undefined,
 ) => ({
   label: `synapse workspace security alert policy on ${workspace}`,
   get: getPolicy(subscriptionId, resourceGroup, workspace),
@@ -198,7 +197,7 @@ export const WorkspaceSecurityAlertPolicyProvider = () =>
         resourceGroup,
         workspace,
         securityAlertProperties(news),
-        unwrapSecret(news.storageAccountAccessKey),
+        news.storageAccountAccessKey,
       );
       // The key is write-only: re-send the policy when it changed.
       const observed = yield* sync.get;
