@@ -345,6 +345,9 @@ struct Run<'m> {
     chain: Option<Chain>,
     /// Nothing is taken of a part that is not known: not that a count is no fewer than none.
     loose: bool,
+    /// The state being held to its schema is of an aggregate whose whole numbers are not
+    /// shown to stay exact: nothing is asked of them.
+    lax: bool,
     /// The class of the rejection a handler last failed with.
     rejected: Option<Sym>,
     /// The rows of the views a step is on, and what the step gave each projection.
@@ -2447,20 +2450,117 @@ impl<'m> Run<'m> {
     /// Ask whether every whole number of a state an aggregate is left in is one held
     /// exactly. A proof takes that it is: past there adding one gives the number back, and
     /// nothing said of whole numbers holds. This is how it is known where a proof leans on it.
-    fn exact(&self, aggregate: Sym, state: &S, ty: &Type, queries: &mut Vec<Query>) {
+    ///
+    /// Where a step does not keep them within that, it is asked whether it takes none
+    /// further than a stride past the largest the instance held before, for each of
+    /// `STRIDES`: an instance that starts small is then exact for as many events as go
+    /// with the stride, and the report says no instance records that many.
+    fn exact(&self, aggregate: Sym, before: &S, state: &S, ty: &Type, queries: &mut Vec<Query>) {
+        // It was asked, and they are not: what is proved of it is proved without them.
+        if loosed(self.model, aggregate) {
+            return;
+        }
         let mut goals = Vec::new();
         self.exactly(state, ty, &mut goals);
-        if !goals.is_empty() {
-            let held = Truth::Term(format!("(and true {})", goals.join(" ")));
-            self.ask(exact_of(self.model, aggregate), held, queries);
+        if goals.is_empty() {
+            return;
+        }
+        let held = Truth::Term(format!("(and true {})", goals.join(" ")));
+        self.ask(exact_of(self.model, aggregate), held, queries);
+        let (mut was, mut is) = (Vec::new(), Vec::new());
+        whole_numbers(before, &mut was);
+        self.exactly(state, ty, &mut is);
+        let size = |term: &str| format!("(ite (>= {term} 0) {term} (- {term}))");
+        let starts_small = self
+            .model
+            .aggregates
+            .iter()
+            .find(|one| one.name == aggregate)
+            .is_some_and(|one| small(&one.initial));
+        for (tier, (stride, _)) in STRIDES.iter().enumerate() {
+            let grown = if starts_small {
+                let each: Vec<String> = is
+                    .iter()
+                    // Each was written `(<= (- SAFE) term SAFE)`: the term is what is asked of.
+                    .filter_map(|goal| {
+                        goal.strip_prefix(&format!("(<= (- {SAFE}) "))?
+                            .strip_suffix(&format!(" {SAFE})"))
+                    })
+                    .filter(|term| !was.iter().any(|one| one == term))
+                    .map(|term| {
+                        let mut ways = vec![format!("(<= {} {stride})", size(term))];
+                        for one in &was {
+                            ways.push(format!("(<= {} (+ {} {stride}))", size(term), size(one)));
+                        }
+                        format!("(or {})", ways.join(" "))
+                    })
+                    .collect();
+                Truth::Term(format!("(and true {})", each.join(" ")))
+            } else {
+                Truth::Known(false)
+            };
+            self.ask(grown_of(self.model, aggregate, tier), grown, queries);
+        }
+    }
+
+    /// The state a step finds an instance in. Where the aggregate's whole numbers are not
+    /// shown to stay ones JavaScript holds exactly, each is any whole number at all: what a
+    /// schema says of one, and that it is exact, was true only of the number before it was
+    /// rounded.
+    fn found(&mut self, aggregate: Sym, state: S) -> S {
+        if loosed(self.model, aggregate) {
+            self.any_whole(&state, &[])
+        } else {
+            state
+        }
+    }
+
+    /// The state a step leaves an instance in. Where the aggregate's whole numbers are not
+    /// shown to stay exact, each one the step made is any whole number at all: what the real
+    /// code leaves is the sum rounded, and not the sum. One it left alone is as it was.
+    fn left(&mut self, aggregate: Sym, before: &S, after: S) -> S {
+        if loosed(self.model, aggregate) {
+            let mut was = Vec::new();
+            whole_numbers(before, &mut was);
+            self.any_whole(&after, &was)
+        } else {
+            after
+        }
+    }
+
+    /// A value with each whole number in it that is a name for one made a name for any
+    /// whole number, but for those in `kept`.
+    fn any_whole(&mut self, value: &S, kept: &[String]) -> S {
+        match value {
+            S::Num(term, true) if !kept.contains(term) => {
+                let name = self.name("rounded");
+                self.declared.push(format!("(declare-const {name} Int)"));
+                S::Num(name, true)
+            }
+            S::Obj(obj) => S::Obj(Arc::new(SObj {
+                class: obj.class,
+                fields: obj
+                    .fields
+                    .iter()
+                    .map(|(key, inner)| (*key, self.any_whole(inner, kept)))
+                    .collect(),
+            })),
+            S::Arr(items) => S::Arr(Arc::new(
+                items.iter().map(|item| self.any_whole(item, kept)).collect(),
+            )),
+            other => other.clone(),
         }
     }
 
     fn exactly(&self, value: &S, ty: &Type, goals: &mut Vec<String>) {
-        match (ty, value) {
-            (Type::Num { int: true, .. }, S::Num(term, _)) => {
-                goals.push(format!("(<= (- {SAFE}) {term} {SAFE})"));
+        let mut held = |term: &String| {
+            let goal = format!("(<= (- {SAFE}) {term} {SAFE})");
+            if !goals.contains(&goal) {
+                goals.push(goal);
             }
+        };
+        match (ty, value) {
+            (Type::Num { int: true, .. }, S::Num(term, _)) => held(term),
             (Type::Struct { fields, .. }, _) => {
                 for (key, inner) in fields {
                     if let Ok(field) = self.member(value, self.program.names.met(key)) {
@@ -2468,7 +2568,27 @@ impl<'m> Run<'m> {
                     }
                 }
             }
-            _ => {}
+            // A state of several kinds, or a list: which schema a part is held to is not
+            // looked for. Every whole number the value itself holds is asked of.
+            _ => match value {
+                S::Num(term, true) => held(term),
+                S::Obj(obj) => {
+                    for (_, inner) in &obj.fields {
+                        self.exactly(inner, &Type::Any, goals);
+                    }
+                }
+                S::Arr(items) => {
+                    for item in items.iter() {
+                        self.exactly(item, &Type::Any, goals);
+                    }
+                }
+                S::List(list) => {
+                    for item in &list.items {
+                        self.exactly(item, &Type::Any, goals);
+                    }
+                }
+                _ => {}
+            },
         }
     }
 
@@ -2578,6 +2698,10 @@ impl<'m> Run<'m> {
                         _ => no,
                     };
                 };
+                // A whole number that is not shown to stay exact is held to nothing.
+                if self.lax && *int {
+                    return yes;
+                }
                 // A number that is known is within its bounds or is not: nothing is asked.
                 if let S::Val(Value::Num(known)) = value {
                     let within = (!*int || known.fract() == 0.0)
@@ -2654,6 +2778,7 @@ impl<'m> Run<'m> {
         };
         // Any state its schema allows: that every command leaves one is asked below.
         let before = self.any(state_type, "state", true)?;
+        let before = self.found(aggregate.name, before);
         for at in assumed {
             let check = &self.model.checks[*at];
             let held = self.held(&check.rule, vec![before.clone()])?;
@@ -2719,13 +2844,17 @@ impl<'m> Run<'m> {
             }
         }
         // The state it leaves is one the schema allows: every proof here starts from one.
-        let fitted = match self.fits(&after, state_type)? {
+        let after = self.left(aggregate.name, &before, after);
+        self.lax = loosed(self.model, aggregate.name);
+        let fitted = self.fits(&after, state_type);
+        self.lax = false;
+        let fitted = match fitted? {
             Some(goals) if goals.is_empty() => Truth::Known(true),
             Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
             None => Truth::Known(false),
         };
         self.ask(schema_of(self.model, aggregate.name), fitted, queries);
-        self.exact(aggregate.name, &after, state_type, queries);
+        self.exact(aggregate.name, &before, &after, state_type, queries);
         let asked: Vec<usize> = (0..self.model.checks.len())
             .filter(|at| {
                 let check = &self.model.checks[*at];
@@ -2785,6 +2914,7 @@ impl<'m> Run<'m> {
         let defined = &model.aggregates[place];
         let trusted = self.given.provable.get(place).copied().unwrap_or(false);
         let state = self.any(defined.state.as_ref().ok_or_else(gave_up)?, "other", trusted)?;
+        let state = self.found(defined.name, state);
         if trusted {
             for at in self.given.assumed.clone() {
                 if model.checks[at].of != aggregate {
@@ -4454,6 +4584,7 @@ impl Run<'_> {
             let state = if existed & (1 << slot) != 0 {
                 let trusted = self.given.provable.get(place).copied().unwrap_or(false);
                 let state = self.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
+                let state = self.found(defined.name, state);
                 if trusted {
                     for at in self.given.assumed.clone() {
                         if model.checks[at].of != defined.name {
@@ -7935,6 +8066,7 @@ impl Run<'_> {
             return Err(gave_up());
         }
         let before = self.any(state_type, "state", true)?;
+        let before = self.found(aggregate.name, before);
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![before.clone()])?;
             match self.truth(&held) {
@@ -7966,13 +8098,17 @@ impl Run<'_> {
                     .map(|after| kept(aggregate.state.as_ref(), after, program))?;
             }
         }
-        let fitted = match self.fits(&after, state_type)? {
+        let after = self.left(aggregate.name, &before, after);
+        self.lax = loosed(self.model, aggregate.name);
+        let fitted = self.fits(&after, state_type);
+        self.lax = false;
+        let fitted = match fitted? {
             Some(goals) if goals.is_empty() => Truth::Known(true),
             Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
             None => Truth::Known(false),
         };
         self.ask(schema_of(model, aggregate.name), fitted, queries);
-        self.exact(aggregate.name, &after, state_type, queries);
+        self.exact(aggregate.name, &before, &after, state_type, queries);
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![after.clone()])?;
             let held = self.truth(&held);
@@ -8012,6 +8148,7 @@ impl Run<'_> {
         let model = self.model;
         let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
         let before = self.any(state_type, "state", true)?;
+        let before = self.found(aggregate.name, before);
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![before.clone()])?;
             match self.truth(&held) {
@@ -8026,13 +8163,17 @@ impl Run<'_> {
         } else {
             self.replaced(&before, state_type, changed)?
         };
-        let fitted = match self.fits(&after, state_type)? {
+        let after = self.left(aggregate.name, &before, after);
+        self.lax = loosed(self.model, aggregate.name);
+        let fitted = self.fits(&after, state_type);
+        self.lax = false;
+        let fitted = match fitted? {
             Some(goals) if goals.is_empty() => Truth::Known(true),
             Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
             None => Truth::Known(false),
         };
         self.ask(schema_of(model, aggregate.name), fitted, queries);
-        self.exact(aggregate.name, &after, state_type, queries);
+        self.exact(aggregate.name, &before, &after, state_type, queries);
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![after.clone()])?;
             let held = self.truth(&held);
@@ -8151,6 +8292,7 @@ impl Run<'_> {
             let place = model.aggregates.iter().position(|one| one.name == defined.name);
             let trusted = writer.is_some_and(|(provable, _)| place.is_some_and(|place| provable[place]));
             let state = self.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
+            let state = self.found(defined.name, state);
             if let (true, Some((_, assumed))) = (trusted, writer) {
                 for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
                     let held = self.held(&model.checks[*at].rule, vec![state.clone()])?;
@@ -8252,13 +8394,17 @@ impl Run<'_> {
                     continue;
                 }
                 let state_type = defined.state.as_ref().ok_or_else(gave_up)?;
-                let fitted = match self.fits(&after[slot].1, state_type)? {
+                after[slot].1 = self.left(defined.name, &before[slot].1, after[slot].1.clone());
+                self.lax = loosed(model, defined.name);
+                let fitted = self.fits(&after[slot].1, state_type);
+                self.lax = false;
+                let fitted = match fitted? {
                     Some(goals) if goals.is_empty() => Truth::Known(true),
                     Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
                     None => Truth::Known(false),
                 };
                 self.ask(schema_of(model, defined.name), fitted, queries);
-                self.exact(defined.name, &after[slot].1, state_type, queries);
+                self.exact(defined.name, &before[slot].1, &after[slot].1, state_type, queries);
                 for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
                     let held = self.held(&model.checks[*at].rule, vec![after[slot].1.clone()])?;
                     let held = self.truth(&held);
@@ -8372,6 +8518,7 @@ fn every(
         rebuilt: None,
         chain: None,
         loose: false,
+        lax: false,
         rejected: None,
         noted: None,
         reading: None,
@@ -8528,6 +8675,11 @@ enum Reason {
     },
 }
 
+/// Whether a proof may take whole numbers to stay ones held exactly where no step is shown
+/// to keep them so. It may not, unless the request says so: such a proof is of numbers the
+/// real code does not have.
+pub static LENIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The first reason found for each: what comes later was found with less assumed.
 static WHY: std::sync::Mutex<Vec<(Whom, Reason)>> = std::sync::Mutex::new(Vec::new());
 
@@ -8667,7 +8819,39 @@ pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>
                 .map(|(_, reason)| reason)
         })
         .collect();
-    reported(model, solver, found)
+    let mut all = reported(model, solver, found);
+    // A rule of an aggregate whose whole numbers are any at all says so, and what to do.
+    let loose = LOOSE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    for (at, said) in all.iter_mut().enumerate() {
+        let Some(said) = said else { continue };
+        let Some((_, by, _)) =
+            place(model.checks[at].of).and_then(|of| loose.iter().find(|(known, _, _)| *known == of))
+        else {
+            continue;
+        };
+        // The state the solver gave is of numbers that are any at all: it is no example of
+        // what the real code does, and is not said.
+        if let Some((first, _)) = said.split_once('\n') {
+            *said = first.to_string();
+        }
+        said.push_str(&rounds(model, model.checks[at].of, *by));
+    }
+    all
+}
+
+/// What is said with a rule left unproved of an aggregate whose whole numbers a step can
+/// take past the ones JavaScript holds exactly.
+fn rounds(model: &Model, aggregate: Sym, by: Option<Sym>) -> String {
+    let names = &model.program.names;
+    let by = by.map_or("a step".to_string(), |by| names.text(by).to_string());
+    let (stride, _) = STRIDES[STRIDES.len() - 1];
+    format!(
+        "\nthe whole numbers {} holds are taken to be any at all: {by} can take one more than {stride} past the largest the instance held, and nothing stops it short of {SAFE}, past which JavaScript rounds\nto have them exact, say the most {by} is given (`Schema.isLessThanOrEqualTo`, at most {stride}), or refuse in `decide` what would take one past a limit",
+        names.text(aggregate)
+    )
 }
 
 /// Why each of the model's own rules, and then each of its relations, is not proved, where
@@ -8769,26 +8953,7 @@ fn examples(solver: &str, questions: &[&str]) -> Vec<Option<String>> {
         script.push_str(question);
         script.push_str("(check-sat)\n(get-model)\n(pop)\n");
     }
-    let mut parts = solver.split('\t');
-    let Ok(mut child) = Process::new(parts.next().unwrap_or("z3"))
-        .args(parts)
-        .arg("-in")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return none;
-    };
-    let Some(mut stdin) = child.stdin.take() else {
-        return none;
-    };
-    let writer = std::thread::spawn(move || stdin.write_all(script.as_bytes()));
-    let Ok(output) = child.wait_with_output() else {
-        return none;
-    };
-    let _ = writer.join();
-    let Ok(said) = std::str::from_utf8(&output.stdout) else {
+    let Some(said) = solved(solver, script) else {
         return none;
     };
     let mut found = none;
@@ -8988,6 +9153,30 @@ fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool)>> {
         script.push_str(&query.text);
         script.push_str("(check-sat)\n(pop)\n");
     }
+    let said = solved(solver, script)?;
+    let lines: Vec<&str> = said.lines().collect();
+    // One answer for each question, or the solver said something this does not read.
+    if lines.len() != queries.len() {
+        return None;
+    }
+    Some(
+        lines
+            .iter()
+            .map(|line| (line.trim() == "unsat", matches!(line.trim(), "unsat" | "sat")))
+            .collect(),
+    )
+}
+
+/// What the solver says of a script: every question of it is asked here, and nowhere else.
+///
+/// The solver is the one built into this program where it was built with one (`linked`),
+/// unless the request names a program. Otherwise it is that program, started once for the
+/// script and given it to read.
+fn solved(solver: &str, script: String) -> Option<String> {
+    #[cfg(feature = "linked")]
+    if solver == LINKED {
+        return crate::linked::eval(&script);
+    }
     // The program, and what it is given before what it reads: each part after a tab.
     let mut parts = solver.split('\t');
     let mut child = Process::new(parts.next().unwrap_or("z3"))
@@ -9003,18 +9192,11 @@ fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool)>> {
     let writer = std::thread::spawn(move || stdin.write_all(script.as_bytes()));
     let output = child.wait_with_output().ok()?;
     writer.join().ok()?.ok()?;
-    let lines: Vec<&str> = std::str::from_utf8(&output.stdout).ok()?.lines().collect();
-    // One answer for each question, or the solver said something this does not read.
-    if lines.len() != queries.len() {
-        return None;
-    }
-    Some(
-        lines
-            .iter()
-            .map(|line| (line.trim() == "unsat", matches!(line.trim(), "unsat" | "sat")))
-            .collect(),
-    )
+    String::from_utf8(output.stdout).ok()
 }
+
+/// The name a request's solver has where it is the one built in.
+pub const LINKED: &str = "linked";
 
 /// For whoever is finding out why a rule is not proved: said only where asked for.
 fn note(what: &str) {
@@ -9033,9 +9215,73 @@ fn exact_of(model: &Model, aggregate: Sym) -> usize {
             .unwrap_or(0)
 }
 
+/// The place of the question of whether a step takes an aggregate's whole numbers no more
+/// than a stride past what the instance held.
+fn grown_of(model: &Model, aggregate: Sym, tier: usize) -> usize {
+    usize::MAX / 8
+        + tier * GROWN
+        + model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate)
+            .unwrap_or(0)
+}
+
+/// How far apart the places of `grown_of` are from one stride to the next: more than a
+/// model has aggregates.
+const GROWN: usize = 1 << 20;
+
+/// The furthest a step may take a whole number past the largest its instance held, and
+/// the events an instance that starts within the smallest stride is then exact for: a
+/// stride times its events is within `SAFE`. The smallest a step keeps to is the one said.
+const STRIDES: [(&str, &str); 2] = [("1048576", "4,294,967,296"), ("4294967296", "1,048,576")];
+
+/// Every whole number a value holds that is a name for one.
+fn whole_numbers(value: &S, found: &mut Vec<String>) {
+    match value {
+        S::Num(term, true) => {
+            if !found.contains(term) {
+                found.push(term.clone());
+            }
+        }
+        S::Obj(obj) => obj
+            .fields
+            .iter()
+            .for_each(|(_, inner)| whole_numbers(inner, found)),
+        S::Arr(items) => items.iter().for_each(|item| whole_numbers(item, found)),
+        S::List(list) => list.items.iter().for_each(|item| whole_numbers(item, found)),
+        _ => {}
+    }
+}
+
+/// Whether every number a value holds is within a stride of nothing.
+fn small(value: &Value) -> bool {
+    match value {
+        Value::Num(number) => number.abs() <= 1_048_576.0,
+        Value::Obj(obj) => obj.fields.iter().all(|(_, inner)| small(inner)),
+        Value::Arr(items) => items.iter().all(small),
+        _ => true,
+    }
+}
+
 /// Where a writer is not shown to leave whole numbers held exactly: the aggregate by its
 /// place, what was being run, and what the solver was asked. The first found for each.
 static INEXACT: std::sync::Mutex<Vec<(usize, Option<Sym>, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The aggregates whose whole numbers no step is shown to keep exact, each by its place:
+/// what was not shown, to say with every rule of it left unproved. A proof of one takes
+/// its whole numbers to be any at all.
+static LOOSE: std::sync::Mutex<Vec<(usize, Option<Sym>, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether an aggregate's whole numbers are taken to be any at all.
+fn loosed(model: &Model, aggregate: Sym) -> bool {
+    let all = LOOSE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    all.iter()
+        .any(|(at, _, _)| model.aggregates[*at].name == aggregate)
+}
+
+/// The smallest stride every step of an aggregate was last shown to keep to, by their places.
+static GROWS: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
 
 /// What the proofs had take for granted of whole numbers, where they lean on it: for each
 /// aggregate something is proved of, a writer not shown to keep its whole numbers ones
@@ -9048,11 +9294,12 @@ pub fn assumed(model: &Model, solver: &str, proved: &[bool]) -> Vec<String> {
         .iter()
         .filter(|(at, _, _)| {
             let aggregate = model.aggregates[*at].name;
-            model
-                .checks
-                .iter()
-                .zip(proved)
-                .any(|(check, proved)| *proved && check.of == aggregate)
+            !loosed(model, aggregate)
+                && model
+                    .checks
+                    .iter()
+                    .zip(proved)
+                    .any(|(check, proved)| *proved && check.of == aggregate)
         })
         .cloned()
         .collect();
@@ -9064,9 +9311,23 @@ pub fn assumed(model: &Model, solver: &str, proved: &[bool]) -> Vec<String> {
         .map(|((at, by, text), model_of)| {
             let aggregate = names.text(model.aggregates[*at].name);
             let by = by.map_or("a step".to_string(), |by| names.text(by).to_string());
-            let mut said = format!(
-                "the whole numbers {aggregate} holds stay ones JavaScript holds exactly, none past {SAFE}: {by} is not shown to keep them so"
-            );
+            let mut said = if LENIENT.load(std::sync::atomic::Ordering::Relaxed) {
+                format!(
+                    "the whole numbers {aggregate} holds stay ones JavaScript holds exactly, none past {SAFE}: {by} is not shown to keep them so"
+                )
+            } else {
+                // Proved all the same: no step takes one further than a stride.
+                let stride = GROWS
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .iter()
+                    .find(|(known, _)| known == at)
+                    .map_or(STRIDES.len() - 1, |(_, stride)| *stride);
+                let (stride, events) = STRIDES[stride];
+                return format!(
+                    "no instance of {aggregate} records {events} events: no step takes a whole number it holds more than {stride} past the largest it held, so until then each is one JavaScript holds exactly"
+                );
+            };
             if let Some(model_of) = model_of {
                 let (state, command) = example(text, &model_of);
                 let mut from = Vec::new();
@@ -9124,6 +9385,7 @@ fn unread(ty: &Type) -> Option<String> {
 /// a writer cannot be run for, or is not shown to leave in a state its schema allows, has
 /// nothing proved of it.
 fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>, Vec<usize>) {
+    let strict = !LENIENT.load(std::sync::atomic::Ordering::Relaxed);
     let program = &model.program;
     let blank = Run {
         model,
@@ -9146,6 +9408,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         rebuilt: None,
         chain: None,
         loose: false,
+        lax: false,
         rejected: None,
         noted: None,
         reading: None,
@@ -9560,6 +9823,21 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         .check
                         .checked_sub(usize::MAX / 4)
                         .filter(|at| *at < model.aggregates.len());
+                    // Said of the largest stride: a step that does not keep to that keeps to none.
+                    let grown = query
+                        .check
+                        .checked_sub(usize::MAX / 8 + (STRIDES.len() - 1) * GROWN)
+                        .filter(|at| *at < model.aggregates.len());
+                    // A step that keeps them exact outright has nothing to answer for.
+                    let grown = grown.filter(|at| !kept(exact_of(model, model.aggregates[*at].name)));
+                    if let (Some(at), true) = (grown, strict) {
+                        let mut all = LOOSE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if !all.iter().any(|(known, _, _)| *known == at) {
+                            all.push((at, query.by, query.text.clone()));
+                            // Everything is asked again, of whole numbers that are any at all.
+                            changed = true;
+                        }
+                    }
                     if let Some(at) = exact {
                         let mut all = INEXACT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         if !all.iter().any(|(known, _, _)| *known == at) {
@@ -9569,6 +9847,14 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 }
             }
             for (at, aggregate) in model.aggregates.iter().enumerate() {
+                let stride = (0..STRIDES.len()).find(|tier| kept(grown_of(model, aggregate.name, *tier)));
+                {
+                    let mut all = GROWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    all.retain(|(known, _)| *known != at);
+                    if let Some(stride) = stride {
+                        all.push((at, stride));
+                    }
+                }
                 if provable[at] && !kept(schema_of(model, aggregate.name)) {
                     provable[at] = false;
                     changed = true;
@@ -9661,6 +9947,109 @@ pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>
                 for at in held {
                     proved[at] = true;
                 }
+            }
+        }
+    }
+    // Whatever way a rule was proved, it was proved of whole numbers that are exact. A rule
+    // that reads an aggregate whose whole numbers no step is shown to keep so is not.
+    if !LENIENT.load(std::sync::atomic::Ordering::Relaxed) {
+        let inexact: Vec<Sym> = LOOSE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|(at, _, _)| model.aggregates[*at].name)
+            .collect();
+        // What each thing read is made from, down to the aggregates.
+        let from = |read: &[Sym]| {
+            let mut all = read.to_vec();
+            let mut at = 0;
+            while at < all.len() {
+                let more = model
+                    .views
+                    .iter()
+                    .filter(|view| view.name == all[at])
+                    .flat_map(|view| &view.from)
+                    .chain(
+                        model
+                            .projections
+                            .iter()
+                            .filter(|projection| projection.name == all[at])
+                            .flat_map(|projection| &projection.from),
+                    )
+                    .chain(
+                        model
+                            .decisions
+                            .iter()
+                            .filter(|decision| decision.name == all[at])
+                            .flat_map(|decision| decision.reads.iter().map(|(_, aggregate)| aggregate)),
+                    )
+                    .copied()
+                    .collect::<Vec<_>>();
+                for one in more {
+                    if !all.contains(&one) {
+                        all.push(one);
+                    }
+                }
+                at += 1;
+            }
+            all
+        };
+        let names = &model.program.names;
+        let leans = |read: Option<Vec<Sym>>| match read {
+            Some(read) => from(&read).into_iter().find(|one| inexact.contains(one)),
+            // It could read any of them.
+            None => inexact.first().copied(),
+        };
+        let loose = LOOSE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let said = |of: Sym| {
+            let by = loose
+                .iter()
+                .find(|(at, _, _)| model.aggregates[*at].name == of)
+                .and_then(|(_, by, _)| *by);
+            Reason::Said(format!(
+                "it reads {}, and is proved only of whole numbers that are exact{}",
+                names.text(of),
+                rounds(model, of, by)
+            ))
+        };
+        let rules: Vec<&(String, Value)> = model
+            .rules
+            .iter()
+            .chain(&model.eventually)
+            .chain(&model.sometimes)
+            .collect();
+        whole.retain(
+            |at| match rules.get(*at).and_then(|(_, rule)| leans(lists_read(rule))) {
+                Some(of) => {
+                    why(Whom::Rule(*at), said(of));
+                    false
+                }
+                None => true,
+            },
+        );
+        related.retain(|at| {
+            let over = model.relations[*at].over.iter().map(|(_, of)| *of).collect();
+            match leans(Some(over)) {
+                Some(of) => {
+                    why(Whom::Relation(*at), said(of));
+                    false
+                }
+                None => true,
+            }
+        });
+        // A rule of a decision is proved by a way of its own, of states that are any at all
+        // but for their kind: it is of whole numbers too.
+        for (at, held) in proved.iter_mut().enumerate() {
+            let of = model.checks[at].of;
+            if !*held || !model.decisions.iter().any(|decision| decision.name == of) {
+                continue;
+            }
+            if let Some(of) = leans(Some(vec![of])) {
+                why(Whom::Check(at), said(of));
+                *held = false;
             }
         }
     }

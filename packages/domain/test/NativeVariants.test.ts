@@ -123,6 +123,10 @@ it.effect(
                     // is held against the search already had.
                     limit: passes === undefined ? LIMIT : 1,
                     proofs,
+                    // Whole numbers are taken as exact: most fixtures take any whole number,
+                    // and no way of proving would be tried on them otherwise. What is not
+                    // proved without that is held to in NativeCorpus, which does not say this.
+                    exact: true,
                     ...(passes === undefined ? {} : { passes }),
                   }).pipe(
                     Effect.catchTag("NativeError", (error) =>

@@ -6,6 +6,8 @@
 mod engine;
 mod eval;
 mod ir;
+#[cfg(feature = "linked")]
+mod linked;
 mod lower;
 mod model;
 mod prove;
@@ -98,13 +100,11 @@ fn main() {
     let mut assumed = Vec::new();
     if request.proofs {
         // What the program is given goes with it, each part after a tab.
-        let solver = std::iter::once(request.solver.clone().unwrap_or_else(|| "z3".to_string()))
-            .chain(request.solver_args.iter().cloned())
-            .collect::<Vec<_>>()
-            .join("\t");
+        let solver = solver_of_request(&request);
         if let Some(directory) = &request.cache {
             prove::remember(directory);
         }
+        prove::LENIENT.store(request.exact, std::sync::atomic::Ordering::Relaxed);
         let (checks, relations, whole) = prove::prove(&model, &solver, request.passes.as_deref());
         solver_of = Some(solver.clone());
         assumed = prove::assumed(&model, &solver, &checks);
@@ -306,4 +306,32 @@ const SECOND_LOOK: usize = 2_000;
 fn fail(reason: &str) -> ! {
     println!("{}", serde_json::json!({ "failed": reason }));
     std::process::exit(2);
+}
+
+/// The solver a request's proofs ask, as `prove` is given it: a program and what it is
+/// started with, each part after a tab, or the name of the one built in.
+///
+/// The one the request names comes first. Then the one built into this program, which
+/// needs nothing installed. Then `z3` where it is on the path, and last the program the
+/// request says to fall back on, which is the solver built for WebAssembly.
+fn solver_of_request(request: &model::Request) -> String {
+    let joined = |program: &str, args: &[String]| {
+        std::iter::once(program.to_string())
+            .chain(args.iter().cloned())
+            .collect::<Vec<_>>()
+            .join("\t")
+    };
+    if let Some(named) = &request.solver {
+        return joined(named, &request.solver_args);
+    }
+    if cfg!(feature = "linked") {
+        return prove::LINKED.to_string();
+    }
+    let installed = std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| dir.join("z3").is_file() || dir.join("z3.exe").is_file())
+    });
+    match request.fallback.split_first() {
+        Some((program, args)) if !installed => joined(program, args),
+        _ => "z3".to_string(),
+    }
 }

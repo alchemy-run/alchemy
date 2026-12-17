@@ -30,6 +30,9 @@ it.effect(
         source: fixture("Basket.model.ts"),
         apis: [BasketsApi],
         proofs: true,
+        // The basket's schema says its items are any whole numbers, so what a half of
+        // them comes to is not shown to be one JavaScript holds exactly.
+        exact: true,
       });
       expect(report.unread ?? []).toEqual([]);
       expect(report.refuted ?? []).toEqual([]);

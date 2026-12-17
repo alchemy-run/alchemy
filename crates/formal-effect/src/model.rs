@@ -78,13 +78,23 @@ pub struct Request {
     /// The ways of proving to try, each by its name in `prove::PASSES`: all of them, left
     /// out. For holding each to what it proves by itself.
     pub passes: Option<Vec<String>>,
-    /// The solver's program: `z3` on the path, left out.
+    /// Take whole numbers to stay ones JavaScript holds exactly where no step is shown to
+    /// keep them so. Left out, a rule of an aggregate whose numbers are not shown to stay
+    /// exact is not proved: the proof would be of numbers the real code does not have.
+    #[serde(default)]
+    pub exact: bool,
+    /// The solver's program. Left out, it is the one this program carries, then `z3` on
+    /// the path, then `fallback`.
     pub solver: Option<String>,
     /// A directory the solver's answers are kept in from one run to the next: none, left out.
     pub cache: Option<String>,
     /// What the solver's program is given before `-in`: the script, where the program runs one.
     #[serde(default, rename = "solverArgs")]
     pub solver_args: Vec<String>,
+    /// A solver to ask where the request names none, this program carries none, and no
+    /// `z3` is on the path: its program, and what that is given before `-in`.
+    #[serde(default)]
+    pub fallback: Vec<String>,
     /// The program of a checker an engine hands the model to: `warpspec` on the path, left out.
     pub checker: Option<String>,
     /// The request names no values to try: they are made from the shapes it gives.

@@ -90,23 +90,42 @@ interface Miles {
 }
 
 it.effect(
-  "a proof says where it leans on whole numbers being held exactly",
+  "a rule is not proved of whole numbers a step can take past the ones held exactly",
   () =>
     Effect.gen(function* () {
       const garage = new URL("./fixtures/Odometer.model.ts", import.meta.url);
+      // A drive is of any whole number of miles: two long ones take the odometer past what
+      // JavaScript holds exactly, where the rule is false. So the rule is not proved, and
+      // says which command and from where. The meter that stops at a thousand is.
+      const strict = yield* Native.check(Garage, {
+        source: garage,
+        apis: [GarageApi],
+        proofs: true,
+      });
+      expect(strict.unread ?? []).toEqual([]);
+      expect(strict.rules.map((rule) => [rule.name, rule.standing])).toEqual([
+        ["Odometer.ADriveMoves", "checked"],
+        ["Trip.AHopMoves", "proved"],
+      ]);
+      expect(strict.assumed ?? []).toEqual([]);
+      expect(strict.rules[0]!.unproved!.split("\n")).toEqual([
+        "Drive is not shown to keep it",
+        "the whole numbers Odometer holds are taken to be any at all: Drive can take one more than 4294967296 past the largest the instance held, and nothing stops it short of 9007199254740991, past which JavaScript rounds",
+        "to have them exact, say the most Drive is given (`Schema.isLessThanOrEqualTo`, at most 4294967296), or refuse in `decide` what would take one past a limit",
+      ]);
+
+      // Told to take whole numbers as exact, it is proved, and says what that leans on.
       const report = yield* Native.check(Garage, {
         source: garage,
         apis: [GarageApi],
         proofs: true,
+        exact: true,
       });
       expect(report.unread ?? []).toEqual([]);
       expect(report.rules.map((rule) => [rule.name, rule.standing])).toEqual([
         ["Odometer.ADriveMoves", "proved"],
         ["Trip.AHopMoves", "proved"],
       ]);
-      // The meter that stops at a thousand needs nothing taken for granted. The odometer
-      // does: a drive is not shown to leave a number held exactly, and here is one that
-      // does not.
       expect(report.assumed).toHaveLength(1);
       const said = report.assumed![0]!;
       expect(said).toMatch(
@@ -138,7 +157,7 @@ it.effect(
 
       // A verification lists it with what it assumes.
       const rendered = Verify.render(
-        yield* Verify.report(Garage, { source: garage, apis: [GarageApi] }),
+        yield* Verify.report(Garage, { source: garage, apis: [GarageApi], exact: true }),
       );
       expect(rendered.slice(rendered.indexOf("Assumed"))).toContain(`  - ${said}`);
     }).pipe(Effect.provide(NodeServices.layer)),

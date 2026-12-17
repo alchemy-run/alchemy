@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 /**
  * Checks a model with the native engine in `crates/formal-effect`.
@@ -199,9 +199,20 @@ export interface Options {
    */
   readonly passes?: ReadonlyArray<string>;
   /**
-   * The solver's program. Left out, it is `z3` where that is on the path,
-   * and otherwise the solver `@alchemy.run/formal-effect` depends on, built
-   * for WebAssembly: nothing has to be installed.
+   * Take whole numbers to stay ones JavaScript holds exactly, none past
+   * `Number.MAX_SAFE_INTEGER`, where no step is shown to keep them so. Left
+   * out, a rule of an aggregate whose whole numbers a command can take past
+   * there is not proved, and says which command: past it `n + 1 === n`, and
+   * a proof of whole numbers says nothing of the real code. A handler that
+   * refuses what would take a number past a limit of its own is shown to.
+   * @default false
+   */
+  readonly exact?: boolean;
+  /**
+   * The solver's program. Left out, it is the one the engine carries where
+   * it was built with one, then `z3` where that is on the path, and
+   * otherwise the solver `@alchemy.run/formal-effect` depends on, built for
+   * WebAssembly: nothing has to be installed.
    */
   readonly solver?: string;
   /**
@@ -725,12 +736,6 @@ export const binary = (): string | undefined => {
   return shipped !== undefined && existsSync(shipped) ? shipped : undefined;
 };
 
-/** Whether a program is on the path. */
-const onPath = (program: string): boolean =>
-  (process.env.PATH ?? "")
-    .split(delimiter)
-    .some((dir) => dir !== "" && existsSync(join(dir, program)));
-
 /** Where the solver's answers are kept from one run to the next: see `Options.cache`. */
 const cacheOf = (given: string | false | undefined): string | undefined => {
   if (given === false) return undefined;
@@ -742,17 +747,19 @@ const cacheOf = (given: string | false | undefined): string | undefined => {
 };
 
 /**
- * The solver a proof asks: `z3` where it is installed. Where it is not, the
- * one `@alchemy.run/formal-effect` depends on, built for WebAssembly and run
- * under Node: it answers the same, about twice as slowly.
+ * The solver to ask where the engine carries none and no `z3` is installed:
+ * the one `@alchemy.run/formal-effect` depends on, built for WebAssembly and
+ * run under Node. It answers the same, about twice as slowly. The engine
+ * chooses: one built into it comes first, then `z3` on the path, then this.
  */
-export const solver = (): { readonly solver?: string; readonly solverArgs?: Array<string> } => {
-  if (onPath("z3")) return {};
+export const fallback = (): { readonly fallback?: Array<string> } => {
   const home = packaged();
   if (home === undefined) return {};
   return {
-    solver: process.versions.bun === undefined ? process.execPath : "node",
-    solverArgs: [join(home, "bin", "z3.mjs")],
+    fallback: [
+      process.versions.bun === undefined ? process.execPath : "node",
+      join(home, "bin", "z3.mjs"),
+    ],
   };
 };
 
@@ -945,7 +952,8 @@ export const request = (model: Model.Any, options: Options) => {
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.passes === undefined ? {} : { passes: options.passes }),
-    ...(options.solver === undefined ? solver() : { solver: options.solver }),
+    ...(options.exact === true ? { exact: true } : {}),
+    ...(options.solver === undefined ? fallback() : { solver: options.solver }),
     ...(cacheOf(options.cache) === undefined ? {} : { cache: cacheOf(options.cache) }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),
     decisions: definitions.definitions.decisions.map((decision) => ({

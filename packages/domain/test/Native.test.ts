@@ -63,11 +63,16 @@ import {
 
 const scope = { ids: ["a", "b"], numbers: [1, 2, 60] };
 
+// Every check here takes whole numbers as exact (`exact: true`): these models take any
+// whole number, and what is held to here is each way of proving. What is not proved
+// without it is held to in NativeUnproved and NativeCorpus.
+
 it.effect(
   "the native engine reaches every model three commands leave, and breaks no rule that holds",
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Kitty, {
+        exact: true,
         source: new URL("./fixtures/Kitty.model.ts", import.meta.url),
         apis: [KittyApi],
         depth: 3,
@@ -94,6 +99,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Rush, {
+        exact: true,
         source: new URL("./fixtures/Rush.model.ts", import.meta.url),
         apis: [RushApi],
         depth: 3,
@@ -126,6 +132,7 @@ it.effect(
     Effect.gen(function* () {
       // The depot has to be opened, the order asked, and then hurried.
       const report = yield* Native.check(Rush, {
+        exact: true,
         source: new URL("./fixtures/Rush.model.ts", import.meta.url),
         apis: [RushApi],
         depth: 2,
@@ -142,6 +149,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const failed = yield* Native.check(Kitty, {
+        exact: true,
         source: new URL("./fixtures/Kitty.model.ts", import.meta.url),
         apis: [KittyApi],
         engine: "abacus",
@@ -156,6 +164,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Split, {
+        exact: true,
         source: new URL("./fixtures/Split.model.ts", import.meta.url),
         apis: [SplitApi],
         depth: 2,
@@ -225,6 +234,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Pantry, {
+        exact: true,
         source: new URL("./fixtures/Jar.model.ts", import.meta.url),
         apis: [PantryApi],
         depth: 2,
@@ -264,6 +274,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Fleet, {
+        exact: true,
         source: new URL("./fixtures/Fleet.model.ts", import.meta.url),
         apis: [FleetApi],
         depth: 3,
@@ -289,6 +300,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Mall, {
+        exact: true,
         source: new URL("./fixtures/Mall.model.ts", import.meta.url),
         apis: [MallApi],
         depth: 3,
@@ -313,6 +325,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Shop, {
+        exact: true,
         source: new URL("./fixtures/Shop.model.ts", import.meta.url),
         apis: [ShopApi],
         externals: [Risk],
@@ -340,6 +353,7 @@ it.effect(
 
 const faulty = (model: Model.Any, api: Api.Any, file: string, faults: boolean) =>
   Native.check(model, {
+    exact: true,
     source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
     apis: [api],
     externals: [Numbers],
@@ -373,6 +387,7 @@ it.effect(
     Effect.gen(function* () {
       // One number to hand out: the second ticket is the first, which took its command.
       const report = yield* Native.check(Tickets, {
+        exact: true,
         source: new URL("./fixtures/Ticket.model.ts", import.meta.url),
         apis: [TicketsApi],
         externals: [Numbers],
@@ -430,6 +445,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Theatre, {
+        exact: true,
         source: new URL("./fixtures/Usher.model.ts", import.meta.url),
         apis: [TheatreApi],
         depth: 2,
@@ -454,6 +470,7 @@ it.effect(
 
 const metered = (times: ReadonlyArray<Duration.Input> | undefined) =>
   Native.check(Meters, {
+    exact: true,
     source: new URL("./fixtures/Meter.model.ts", import.meta.url),
     apis: [MetersApi],
     depth: 2,
@@ -492,6 +509,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const club = yield* Native.check(Club, {
+        exact: true,
         source: new URL("./fixtures/Club.model.ts", import.meta.url),
         apis: [ClubApi],
         depth: 3,
@@ -504,6 +522,7 @@ it.effect(
       ]);
       // A seat is cleared and its member is not told: the member is seated in a free seat.
       const careless = yield* Native.check(Careless, {
+        exact: true,
         source: new URL("./fixtures/Club.model.ts", import.meta.url),
         apis: [CarelessApi],
         depth: 3,
@@ -520,6 +539,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const kiosk = yield* Native.check(Kiosk, {
+        exact: true,
         source: new URL("./fixtures/Kiosk.model.ts", import.meta.url),
         apis: [KioskApi],
         depth: 2,
@@ -533,6 +553,7 @@ it.effect(
       expect(steps(kiosk, "SomethingIsSold")).toEqual(["Stock", "Sell"]);
       // One command is too few to stock a shelf and sell from it.
       const short = yield* Native.check(Kiosk, {
+        exact: true,
         source: new URL("./fixtures/Kiosk.model.ts", import.meta.url),
         apis: [KioskApi],
         depth: 1,
@@ -541,6 +562,7 @@ it.effect(
       expect(standings(short).SomethingIsSold).toBe("unreached");
       // A kiosk that never sells reaches it in no number of commands.
       const shut = yield* Native.check(Shut, {
+        exact: true,
         source: new URL("./fixtures/Kiosk.model.ts", import.meta.url),
         apis: [ShutApi],
         depth: 3,
@@ -561,10 +583,11 @@ it.effect(
         scope: { ids: ["a"], numbers: [1] },
       };
       // Four fills of one overfill the jar: three commands do not get there.
-      const every = yield* Native.check(Pantry, { ...jar, depth: 3 });
+      const every = yield* Native.check(Pantry, { exact: true, ...jar, depth: 3 });
       expect(every.engine).toBe("explicit");
       expect(standings(every)["Jar.NeverOverThree"]).toBe("checked");
       const walked = yield* Native.check(Pantry, {
+        exact: true,
         ...jar,
         engine: "walk",
         depth: 12,
@@ -580,6 +603,7 @@ it.effect(
       expect(standings(walked)["Jar.NeverBelowNothing"]).toBe("checked");
       // The same seed picks the same sequences.
       const again = yield* Native.check(Pantry, {
+        exact: true,
         ...jar,
         engine: "walk",
         depth: 12,
@@ -597,6 +621,7 @@ it.effect(
       // Two members and two seats run out of new models: the relations hold however many
       // commands callers send.
       const club = yield* Native.check(Club, {
+        exact: true,
         source: new URL("./fixtures/Club.model.ts", import.meta.url),
         apis: [ClubApi],
         depth: "any",
@@ -611,6 +636,7 @@ it.effect(
       });
       // A jar that is filled for ever never runs out: the search stops at the most it holds.
       const jar = yield* Native.check(Pantry, {
+        exact: true,
         source: new URL("./fixtures/Jar.model.ts", import.meta.url),
         apis: [PantryApi],
         depth: "any",
@@ -631,6 +657,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const vault = yield* Native.check(Vault, {
+        exact: true,
         source: new URL("./fixtures/Vault.model.ts", import.meta.url),
         apis: [VaultApi],
         depth: 1,
@@ -642,6 +669,7 @@ it.effect(
       // With no solver, and no answers kept from a run that had one, nothing is proved: each
       // rule stands as the search left it.
       const without = yield* Native.check(Vault, {
+        exact: true,
         source: new URL("./fixtures/Vault.model.ts", import.meta.url),
         apis: [VaultApi],
         depth: 1,
@@ -651,6 +679,7 @@ it.effect(
       });
       expect(standings(without)["Coffer.NeverOverdrawn"]).toBe("checked");
       const off = yield* Native.check(Vault, {
+        exact: true,
         source: new URL("./fixtures/Vault.model.ts", import.meta.url),
         apis: [VaultApi],
         depth: 1,
@@ -669,6 +698,7 @@ it.effect(
       // Filled by one or two, a jar never goes below nothing, and the search says so. An
       // amount is any number: filled by less than nothing it does, and no proof is had.
       const report = yield* Native.check(Pantry, {
+        exact: true,
         source: new URL("./fixtures/Jar.model.ts", import.meta.url),
         apis: [PantryApi],
         depth: 2,
@@ -687,6 +717,7 @@ it.effect(
     Effect.gen(function* () {
       // One command breaks neither: it takes a trip and then a pull to go below nothing.
       const report = yield* Native.check(Levers, {
+        exact: true,
         source: new URL("./fixtures/Lever.model.ts", import.meta.url),
         apis: [LeversApi],
         depth: 1,
@@ -701,6 +732,7 @@ it.effect(
         "Lever.WhatWasRaisedStays": "proved",
       });
       const further = yield* Native.check(Levers, {
+        exact: true,
         source: new URL("./fixtures/Lever.model.ts", import.meta.url),
         apis: [LeversApi],
         depth: 2,
@@ -723,6 +755,7 @@ it.effect(
       // On weights of one and two the right pan is never loaded, and the search says so.
       // A weight is any whole number above nothing: over fifty it is, and no proof is had.
       const light = yield* Native.check(Scale, {
+        exact: true,
         ...scale,
         scope: { ids: ["a"], numbers: [1, 2] },
       });
@@ -734,7 +767,11 @@ it.effect(
         "Loading.TheWholeWeightGoesOn": "proved",
         "Loading.TheRightPanIsLeftAlone": "checked",
       });
-      const heavy = yield* Native.check(Scale, { ...scale, scope: { ids: ["a"], numbers: [60] } });
+      const heavy = yield* Native.check(Scale, {
+        exact: true,
+        ...scale,
+        scope: { ids: ["a"], numbers: [60] },
+      });
       expect(standings(heavy)).toEqual({
         ThePansHoldWhatWasLoaded: "proved",
         TheRightPansHoldNothing: "broken",
@@ -750,6 +787,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Board, {
+        exact: true,
         source: new URL("./fixtures/Board.model.ts", import.meta.url),
         apis: [BoardApi],
         depth: 2,
@@ -766,6 +804,7 @@ it.effect(
       expect(steps(report, "Card.ACardKeepsItsAuthor")).toEqual(["WriteCard", "WriteCard"]);
       // One command does not write over anything, and still nothing is proved of the card.
       const one = yield* Native.check(Board, {
+        exact: true,
         source: new URL("./fixtures/Board.model.ts", import.meta.url),
         apis: [BoardApi],
         depth: 1,
@@ -781,6 +820,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const kitty = yield* Native.check(Kitty, {
+        exact: true,
         source: new URL("./fixtures/Kitty.model.ts", import.meta.url),
         apis: [KittyApi],
         depth: 1,
@@ -800,6 +840,7 @@ it.effect(
       });
       // It says one thing of every state, and a command breaks it: found, and not proved.
       const split = yield* Native.check(Split, {
+        exact: true,
         source: new URL("./fixtures/Split.model.ts", import.meta.url),
         apis: [SplitApi],
         depth: 2,
@@ -809,6 +850,7 @@ it.effect(
       expect(standings(split).PurseNeverOverdrawn).toBe("proved");
       // One and sixty are the amounts tried: no purse comes to hold two, and none is proved not to.
       const unseen = yield* Native.check(Split, {
+        exact: true,
         source: new URL("./fixtures/Split.model.ts", import.meta.url),
         apis: [SplitApi],
         depth: 1,
@@ -825,6 +867,7 @@ it.effect(
     Effect.gen(function* () {
       const club = (model: Model.Any, api: Api.Any) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Club.model.ts", import.meta.url),
           apis: [api],
           depth: 1,
@@ -853,6 +896,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* Native.check(Meters, {
+        exact: true,
         source: new URL("./fixtures/Meter.model.ts", import.meta.url),
         apis: [MetersApi],
         depth: 1,
@@ -871,6 +915,7 @@ it.effect(
     Effect.gen(function* () {
       const coffer = (model: Model.Any, api: Api.Any) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Vault.model.ts", import.meta.url),
           apis: [api],
           depth: 1,
@@ -904,6 +949,7 @@ it.effect(
       // found by the search, and no proof is had of it at any depth.
       const rush = (depth: number) =>
         Native.check(Rush, {
+          exact: true,
           source: new URL("./fixtures/Rush.model.ts", import.meta.url),
           apis: [RushApi],
           depth,
@@ -923,6 +969,7 @@ it.effect(
     Effect.gen(function* () {
       const coffer = (model: Model.Any) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Safe.model.ts", import.meta.url),
           apis: [SafeApi],
           depth: 1,
@@ -949,6 +996,7 @@ it.effect(
       // A done ticket asked for something because an asked one did, and nobody wrote that
       // down: the same rule, said of an asked ticket, is tried beside it and kept.
       const report = yield* Native.check(Redo, {
+        exact: true,
         source: new URL("./fixtures/Redo.model.ts", import.meta.url),
         apis: [RedoApi],
         depth: 1,
@@ -980,6 +1028,7 @@ it.effect(
     Effect.gen(function* () {
       // A state with a field that can be null is not written out: every rule stands skipped.
       const theatre = yield* Native.check(Theatre, {
+        exact: true,
         source: new URL("./fixtures/Usher.model.ts", import.meta.url),
         apis: [TheatreApi],
         engine: "tla",
@@ -991,6 +1040,7 @@ it.effect(
       expect(theatre.unread).toEqual(["Guest holds a state the tla engine does not write out"]);
       // With no checker to hand the model to, nothing is checked, and it says so.
       const jar = yield* Native.check(Pantry, {
+        exact: true,
         source: new URL("./fixtures/Jar.model.ts", import.meta.url),
         apis: [PantryApi],
         engine: "tla",
@@ -1010,6 +1060,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
     Effect.gen(function* () {
       const checked = (engine: "tla" | "explicit", model: Model.Any, api: Api.Any, file: string) =>
         Native.check(model, {
+          exact: true,
           source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
           apis: [api],
           engine,
@@ -1063,6 +1114,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       ] as const) {
         const club = (engine: "tla" | "explicit") =>
           Native.check(model, {
+            exact: true,
             source: new URL("./fixtures/Club.model.ts", import.meta.url),
             apis: [api],
             engine,
@@ -1082,6 +1134,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
         }
       }
       const careless = yield* Native.check(Careless, {
+        exact: true,
         source: new URL("./fixtures/Club.model.ts", import.meta.url),
         apis: [CarelessApi],
         engine: "tla",
@@ -1105,6 +1158,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       ] as const) {
         const viewed = (engine: "tla" | "explicit") =>
           Native.check(model, {
+            exact: true,
             source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
             apis: [api],
             engine,
@@ -1126,6 +1180,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
         }
       }
       const smudged = yield* Native.check(Pantries.Smudged, {
+        exact: true,
         source: new URL("./fixtures/Pantry.model.ts", import.meta.url),
         apis: [Pantries.SmudgedApi],
         engine: "tla",
@@ -1149,6 +1204,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       // four steps the built-in search takes.
       const foyer = (engine: "tla" | "explicit") =>
         Native.check(Foyer, {
+          exact: true,
           source: new URL("./fixtures/Foyer.model.ts", import.meta.url),
           apis: [FoyerApi],
           engine,
@@ -1189,6 +1245,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       ] as const) {
         const remit = (engine: "tla" | "explicit") =>
           Native.check(model, {
+            exact: true,
             source: new URL("./fixtures/Remit.model.ts", import.meta.url),
             apis: [api],
             engine,
@@ -1212,6 +1269,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       ] as const) {
         const noted = (engine: "tla" | "explicit") =>
           Native.check(model, {
+            exact: true,
             source: new URL("./fixtures/Pantry.model.ts", import.meta.url),
             apis: [api],
             engine,
@@ -1233,6 +1291,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
       // lands between any two; and a rule of the model is asked where none waits.
       const reacting = (model: Model.Any, api: Api.Any) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Errands.model.ts", import.meta.url),
           apis: [api],
           engine: "tla",
@@ -1265,6 +1324,7 @@ it.effect(
     Effect.gen(function* () {
       const pantry = (model: Model.Any, api: Api.Any, depth: number) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Pantry.model.ts", import.meta.url),
           apis: [api],
           depth,
@@ -1323,6 +1383,7 @@ it.effect(
         ids: ReadonlyArray<string> = ["a"],
       ) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Remit.model.ts", import.meta.url),
           apis: [api],
           depth,
@@ -1396,6 +1457,7 @@ it.effect(
     Effect.gen(function* () {
       const coffers = (model: Model.Any, api: Api.Any) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Strongroom.model.ts", import.meta.url),
           apis: [api],
           depth: 3,
@@ -1421,6 +1483,7 @@ it.effect(
       // Where a projection is given the events, a rewrite is run all the same: what the
       // projection was given is what the events left would give it.
       const read = yield* Native.check(Tampering, {
+        exact: true,
         source: new URL("./fixtures/Vault.model.ts", import.meta.url),
         apis: [TamperingApi],
         depth: 3,
@@ -1435,6 +1498,7 @@ it.effect(
       // doubled, or dropped, and what its owner reads of it still say the same, and so do
       // the reserves, which fold every coffer into one key.
       const mirrored = yield* Native.check(Mirrored, {
+        exact: true,
         source: new URL("./fixtures/Safe.model.ts", import.meta.url),
         apis: [MirroredApi],
         depth: 4,
@@ -1455,6 +1519,7 @@ it.effect(
     Effect.gen(function* () {
       const errands = (model: Model.Any, api: Api.Any, searched: boolean) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Errands.model.ts", import.meta.url),
           apis: [api],
           depth: 2,
@@ -1478,6 +1543,7 @@ it.effect(
       expect(yield* errands(Handed, HandedApi, true)).toEqual({ NoErrandLeftAsked: "proved" });
       // A ticket that can be asked again once dropped is asked with no run left to end it.
       const redo = yield* Native.check(Redo, {
+        exact: true,
         source: new URL("./fixtures/Redo.model.ts", import.meta.url),
         apis: [RedoApi],
         depth: 2,
@@ -1494,6 +1560,7 @@ it.effect(
     Effect.gen(function* () {
       const emptied = (rewrites: boolean) =>
         Native.check(Emptied, {
+          exact: true,
           source: new URL("./fixtures/Emptied.model.ts", import.meta.url),
           apis: [EmptiedApi],
           depth: 3,
@@ -1527,6 +1594,7 @@ it.effect(
     Effect.gen(function* () {
       const tally = (api: Api.Any, depth: number, proofs: boolean) =>
         Native.check(Slips, {
+          exact: true,
           source: new URL("./fixtures/Slips.model.ts", import.meta.url),
           apis: [api],
           depth,
@@ -1551,6 +1619,7 @@ it.effect(
     Effect.gen(function* () {
       const vault = (model: Model.Any, api: Api.Any) =>
         Native.check(model, {
+          exact: true,
           source: new URL("./fixtures/Vault.model.ts", import.meta.url),
           apis: [api],
           depth: 1,
@@ -1574,7 +1643,7 @@ it.effect(
 it.effect("with no scope, a search is run with values the engine makes", () =>
   Effect.gen(function* () {
     const source = new URL("./fixtures/Depot.model.ts", import.meta.url);
-    const report = yield* Native.check(Depots, { source, apis: [DepotsApi] });
+    const report = yield* Native.check(Depots, { exact: true, source, apis: [DepotsApi] });
     const standing = (found: Native.Report) =>
       Object.fromEntries(found.rules.map((rule) => [rule.name, rule.standing]));
     // Nothing says how far to go: it goes on until nothing is left to find.
@@ -1607,6 +1676,7 @@ it.effect("with no scope, a search is run with values the engine makes", () =>
     // A field named values keeps them, and the rest are still made: two loads of 400 go
     // past the limit, on the crate the policy made.
     const pinned = yield* Native.check(Depots, {
+      exact: true,
       source,
       apis: [DepotsApi],
       values: { weight: [400] },
@@ -1623,7 +1693,13 @@ it.effect("with no scope, a search is run with values the engine makes", () =>
     ]);
     // The values a scope names by default reach none of it: none is a sign its schema
     // allows, so no depot is opened at all.
-    const scoped = yield* Native.check(Depots, { source, apis: [DepotsApi], scope: {}, depth: 3 });
+    const scoped = yield* Native.check(Depots, {
+      exact: true,
+      source,
+      apis: [DepotsApi],
+      scope: {},
+      depth: 3,
+    });
     expect(standing(scoped)).toEqual({
       ACrateIsLoaded: "unreached",
       AColdDepotOpens: "unreached",
@@ -1646,33 +1722,28 @@ it.effect(
         Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
       const installed = yield* Native.check(Rush, options);
       expect(Object.values(standing(installed))).toContain("proved");
-      // A path with nothing on it: the engine is given Node and the solver built for
-      // WebAssembly, and a rule proved with one is proved with the other.
+      // The engine is always told of the solver built for WebAssembly, and Node to run it
+      // with: it asks that one where it carries no solver and finds no `z3` on the path.
+      const sent = Native.request(Rush, options) as {
+        readonly solver?: string;
+        readonly fallback?: ReadonlyArray<string>;
+      };
+      expect(sent.solver).toBeUndefined();
+      expect(sent.fallback?.[0]).toBe(process.execPath);
+      expect(sent.fallback?.[1]).toMatch(/formal-effect\/bin\/z3\.mjs$/);
+      // A path with nothing on it: a rule proved with one solver is proved with the other.
       const path = process.env.PATH;
       const without = yield* Effect.acquireUseRelease(
         Effect.sync(() => {
           process.env.PATH = "/nowhere";
         }),
-        () =>
-          Effect.gen(function* () {
-            const sent = Native.request(Rush, options) as {
-              readonly solver?: string;
-              readonly solverArgs?: ReadonlyArray<string>;
-            };
-            expect(sent.solver).toBe(process.execPath);
-            expect(sent.solverArgs?.[0]).toMatch(/formal-effect\/bin\/z3\.mjs$/);
-            return yield* Native.check(Rush, options);
-          }),
+        () => Native.check(Rush, options),
         () =>
           Effect.sync(() => {
             process.env.PATH = path;
           }),
       );
       expect(standing(without)).toEqual(standing(installed));
-      // Where z3 is installed it is the one asked: nothing is said of a solver.
-      expect(
-        (Native.request(Rush, options) as { readonly solver?: string }).solver,
-      ).toBeUndefined();
     }),
   120_000,
 );
@@ -1688,6 +1759,7 @@ it.effect("the engine's program is the one named, and a missing one says so", ()
         Effect.gen(function* () {
           expect(Native.binary()).toBe("/nowhere/formal-effect");
           const failed = yield* Native.check(Depots, {
+            exact: true,
             source: new URL("./fixtures/Depot.model.ts", import.meta.url),
             apis: [DepotsApi],
           }).pipe(Effect.flip);
@@ -1715,6 +1787,7 @@ it.effect(
       // A ticket's id is the number an external system hands out: it answers with more
       // than one, and the event delivered again is given another.
       const tickets = yield* Native.check(Tickets, {
+        exact: true,
         source: new URL("./fixtures/Ticket.model.ts", import.meta.url),
         apis: [TicketsApi],
         externals: [Numbers],
@@ -1722,6 +1795,7 @@ it.effect(
       expect(broken(tickets)).toEqual(["OneTicketPerSeat"]);
       // A saga's step run again asks again, and is answered with another.
       const booking = yield* Native.check(Booking, {
+        exact: true,
         source: new URL("./fixtures/Booking.model.ts", import.meta.url),
         apis: [BookingApi],
         externals: [Numbers],
@@ -1732,6 +1806,7 @@ it.effect(
       // is in a schema, and both are found by running the code on a number that stands
       // for the field.
       const shop = yield* Native.check(Shop, {
+        exact: true,
         source: new URL("./fixtures/Shop.model.ts", import.meta.url),
         apis: [ShopApi],
         externals: [Risk],

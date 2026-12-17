@@ -1,15 +1,12 @@
 {
   "Basket.Baskets": {
-    "Basket.CountIsNotBelowNothing": "proved",
+    "Basket.CountIsNotBelowNothing": "checked: Add is not shown to keep it",
     "Basket.EveryItemIsAbove": "proved",
-    "Basket.CountIsHowMany": "proved",
-    "Basket.TotalIsTheSum": "proved",
+    "Basket.CountIsHowMany": "checked: Add is not shown to keep it",
+    "Basket.TotalIsTheSum": "checked: Add is not shown to keep it",
     "Basket.NoItemIsThree": "broken",
     "Basket.HoldsAtMostOne": "broken",
-    "Basket.TheFirstIsAbove": "checked: the proof is not followed through the rule: line 43, a value read by its place, `list[i]` is something only a search runs",
-    "taken for granted": [
-      "the whole numbers Basket holds stay ones JavaScript holds exactly, none past 9007199254740991: Add is not shown to keep them so"
-    ]
+    "Basket.TheFirstIsAbove": "checked: the proof is not followed through the rule: line 43, a value read by its place, `list[i]` is something only a search runs"
   },
   "Board.Board": {
     "Card.ACardKeepsItsAuthor": "broken",
@@ -51,14 +48,14 @@
     "models reached": 19
   },
   "Courier.Courier": {
-    "VatNeverOverdrawn": "proved",
+    "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
     "VatClosedEmpty": "broken",
-    "VatHoldsWhatCameIn": "proved",
-    "VatClosedCount": "proved",
+    "VatHoldsWhatCameIn": "checked: it reads Vat, and is proved only of whole numbers that are exact",
+    "VatClosedCount": "checked: it reads Vat, and is proved only of whole numbers that are exact",
     "NoTicketLeftAsked": "proved",
     "TicketDoneAsksSomething": "proved",
-    "TicketDoneWasDrawn": "proved",
-    "TicketDoneIsWhatWasDrawn": "proved",
+    "TicketDoneWasDrawn": "checked: FinishTicket is not shown to keep it",
+    "TicketDoneIsWhatWasDrawn": "checked: DrawVat is not shown to keep it",
     "TicketEndsOnce": "proved",
     "TicketAskedOfAStore": "checked: FinishTicket is not shown to keep it"
   },
@@ -151,15 +148,14 @@
   },
   "Funnel.Funnel": {
     "PurseNeverOverdrawn": "broken",
-    "PurseHoldsWhatCameIn": "proved",
+    "PurseHoldsWhatCameIn": "checked: it reads Purse, and is proved only of whole numbers that are exact",
     "PurseDrawsNoMoreThanFills": "broken",
-    "CrateNeverOverdrawn": "proved",
+    "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
     "CrateClosedEmpty": "broken",
-    "CrateHoldsWhatCameIn": "proved",
-    "CrateClosedCount": "proved",
-    "CrateDrawsNoMoreThanFills": "proved",
-    "CrateFilledNoMoreThanPurseDrawn": "proved",
-    "models reached": 560
+    "CrateHoldsWhatCameIn": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateClosedCount": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateDrawsNoMoreThanFills": "checked: DrawCrate is not shown to keep it",
+    "CrateFilledNoMoreThanPurseDrawn": "checked: FillCrate is not shown to keep it"
   },
   "Gate.Gates": {
     "NoGateFires": "checked: the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
@@ -171,7 +167,7 @@
     "Coil.WoundFurther": "proved",
     "Pair.BothAreWoundFurther": "proved",
     "taken for granted": [
-      "the whole numbers Coil holds stay ones JavaScript holds exactly, none past 9007199254740991: a step is not shown to keep them so"
+      "no instance of Coil records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
   "Jar.Pantry": {
@@ -189,7 +185,7 @@
       "what compacts Note is not run in a search: a view or a projection is built from its events"
     ],
     "taken for granted": [
-      "the whole numbers Note holds stay ones JavaScript holds exactly, none past 9007199254740991: Write is not shown to keep them so"
+      "no instance of Note records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
   "Judge.Race": {
@@ -201,23 +197,22 @@
     "Shelf.NeverBelowZero": "proved",
     "models reached": 16,
     "taken for granted": [
-      "the whole numbers Shelf holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so"
+      "no instance of Shelf records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
   "Kiosk.Shut": {
     "SomethingIsSold": "unreached",
     "Bare.NeverBelowZero": "proved",
     "taken for granted": [
-      "the whole numbers Bare holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so"
+      "no instance of Bare records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
   "Kitty.Kitty": {
-    "PurseNeverOverdrawn": "proved",
+    "PurseNeverOverdrawn": "checked: OpenPurse is not shown to keep it",
     "PurseClosedEmpty": "proved",
-    "PurseHoldsWhatCameIn": "proved",
-    "PurseClosedCount": "proved",
-    "PurseDrawsNoMoreThanFills": "proved",
-    "models reached": 1
+    "PurseHoldsWhatCameIn": "checked: it reads Purse, and is proved only of whole numbers that are exact",
+    "PurseClosedCount": "checked: it reads Purse, and is proved only of whole numbers that are exact",
+    "PurseDrawsNoMoreThanFills": "checked: DrawPurse is not shown to keep it"
   },
   "Label.Shelf": {
     "NoLabelSaysMoreThanTwo": "broken",
@@ -329,12 +324,8 @@
   "Lever.Levers": {
     "Lever.NeverTripped": "broken",
     "Lever.NeverBelowNothing": "broken",
-    "Lever.NeverRaisedByLessThanNothing": "proved",
-    "Lever.WhatWasRaisedStays": "proved",
-    "models reached": 54,
-    "taken for granted": [
-      "the whole numbers Lever holds stay ones JavaScript holds exactly, none past 9007199254740991: Raise is not shown to keep them so"
-    ]
+    "Lever.NeverRaisedByLessThanNothing": "checked: Raise is not shown to keep it",
+    "Lever.WhatWasRaisedStays": "checked: Raise is not shown to keep it"
   },
   "Mall.Mall": {
     "TakingsAreTheSales": "checked: the proof is not followed through Sell: line 109, `.reduce(…)` is something only a search runs",
@@ -451,21 +442,16 @@
     "models reached": 4
   },
   "Odometer.Garage": {
-    "Odometer.ADriveMoves": "proved",
-    "Trip.AHopMoves": "proved",
-    "models reached": 1,
-    "taken for granted": [
-      "the whole numbers Odometer holds stay ones JavaScript holds exactly, none past 9007199254740991: Drive is not shown to keep them so"
-    ]
+    "Odometer.ADriveMoves": "checked: Drive is not shown to keep it",
+    "Trip.AHopMoves": "proved"
   },
   "Outlet.Outlet": {
     "models reached": 1
   },
   "Pantry.Pantries": {
-    "ALabelSaysWhatItsTinHolds": "proved",
-    "NoLabelIsBelowNothing": "proved",
-    "TheStockroomHoldsEveryTin": "proved",
-    "models reached": 1
+    "ALabelSaysWhatItsTinHolds": "checked: it reads Tin, and is proved only of whole numbers that are exact",
+    "NoLabelIsBelowNothing": "checked: it reads Tin, and is proved only of whole numbers that are exact",
+    "TheStockroomHoldsEveryTin": "checked: it reads Tin, and is proved only of whole numbers that are exact"
   },
   "Pantry.Smudged": {
     "ALabelSaysWhatItsTinHolds": "broken",
@@ -473,8 +459,7 @@
     "models reached": 180
   },
   "Pantry.Noted": {
-    "ASlipForEveryChange": "proved",
-    "models reached": 1
+    "ASlipForEveryChange": "checked: it reads Tin, and is proved only of whole numbers that are exact"
   },
   "Pantry.Unnoted": {
     "ASlipForEveryChange": "broken",
@@ -504,14 +489,14 @@
     "models reached": 77
   },
   "Redo.Redo": {
-    "VatNeverOverdrawn": "proved",
+    "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
     "VatClosedEmpty": "broken",
-    "VatHoldsWhatCameIn": "proved",
-    "VatClosedCount": "proved",
+    "VatHoldsWhatCameIn": "checked: it reads Vat, and is proved only of whole numbers that are exact",
+    "VatClosedCount": "checked: it reads Vat, and is proved only of whole numbers that are exact",
     "NoTicketLeftAsked": "broken",
     "TicketDoneAsksSomething": "proved",
-    "TicketDoneWasDrawn": "proved",
-    "TicketDoneIsWhatWasDrawn": "proved",
+    "TicketDoneWasDrawn": "checked: FinishTicket is not shown to keep it",
+    "TicketDoneIsWhatWasDrawn": "checked: DrawVat is not shown to keep it",
     "TicketEndsOnce": "proved",
     "TicketAskedOfAStore": "checked: FinishTicket is not shown to keep it"
   },
@@ -528,10 +513,9 @@
     "models reached": 91
   },
   "Remit.Remit": {
-    "NothingIsLost": "proved",
+    "NothingIsLost": "checked: Draw is not shown to keep it",
     "NoRemittanceLeftMoving": "proved",
-    "EveryRemittanceEnds": "proved",
-    "models reached": 1
+    "EveryRemittanceEnds": "proved"
   },
   "Remit.Bare": {
     "NothingIsLost": "broken",
@@ -565,9 +549,8 @@
     "models reached": 810
   },
   "Remit.Forgetful": {
-    "NothingIsLost": "proved",
-    "NoRemittanceLeftMoving": "broken",
-    "models reached": 333
+    "NothingIsLost": "checked: Draw is not shown to keep it",
+    "NoRemittanceLeftMoving": "broken"
   },
   "Rope.Ropes": {
     "AnEarlySlackIsNeverPulledTaut": "broken",
@@ -586,31 +569,26 @@
     "TheLastIsGivenNoMoreThanTheFirst": "checked: GiveLoft is not shown to keep it"
   },
   "Rush.Rush": {
-    "CrateNeverOverdrawn": "proved",
-    "CrateHoldsWhatCameIn": "proved",
-    "DepotNeverOverdrawn": "proved",
+    "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
+    "CrateHoldsWhatCameIn": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "DepotNeverOverdrawn": "checked: OpenDepot is not shown to keep it",
     "DepotClosedEmpty": "proved",
-    "DepotHoldsWhatCameIn": "proved",
-    "DepotClosedCount": "proved",
-    "DepotDrawsNoMoreThanFills": "proved",
+    "DepotHoldsWhatCameIn": "checked: it reads Depot, and is proved only of whole numbers that are exact",
+    "DepotClosedCount": "checked: it reads Depot, and is proved only of whole numbers that are exact",
+    "DepotDrawsNoMoreThanFills": "checked: DrawDepot is not shown to keep it",
     "NoOrderLeftAsked": "proved",
     "OrderDoneAsksSomething": "proved",
     "OrderDoneWasDrawn": "broken",
     "NoOrderDoneInAHurry": "broken",
     "OrderDoneIsWhatWasDrawn": "broken",
     "OrderEndsOnce": "proved",
-    "OrderAskedOfAStore": "broken",
-    "models reached": 13790
+    "OrderAskedOfAStore": "broken"
   },
   "Safe.Safe": {
-    "Coffer.NeverOverdrawn": "proved",
-    "Coffer.CountsItsDeposits": "proved",
-    "models reached": 1,
+    "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
     "not run": [
       "what compacts Coffer is not run in a search: a view or a projection is built from its events"
-    ],
-    "taken for granted": [
-      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
     ]
   },
   "Safe.Mirrored": {
@@ -620,11 +598,10 @@
     "Coffer.CountsItsDeposits": "checked: a step is not shown to leave a state its schema allows"
   },
   "Scale.Scale": {
-    "ThePansHoldWhatWasLoaded": "proved",
+    "ThePansHoldWhatWasLoaded": "checked: it reads Pan2, and is proved only of whole numbers that are exact",
     "TheRightPansHoldNothing": "broken",
-    "Loading.TheWholeWeightGoesOn": "proved",
-    "Loading.TheRightPanIsLeftAlone": "broken",
-    "models reached": 57
+    "Loading.TheWholeWeightGoesOn": "checked: it reads Pan2, and is proved only of whole numbers that are exact",
+    "Loading.TheRightPanIsLeftAlone": "broken"
   },
   "Shop.Shop": {
     "OnlyBigOrdersAreHeld": "checked: Hold is not shown to keep it",
@@ -640,32 +617,30 @@
   "Sieve.Sieve": {
     "PurseNeverOverdrawn": "broken",
     "PurseUnderItsCap": "broken",
-    "PurseHoldsWhatCameIn": "proved",
-    "PurseDrawsNoMoreThanFills": "broken",
-    "models reached": 192
+    "PurseHoldsWhatCameIn": "checked: it reads Purse, and is proved only of whole numbers that are exact",
+    "PurseDrawsNoMoreThanFills": "broken"
   },
   "Slips.Slips": {
     "PaidIsWhatWasDrawn": "broken",
     "models reached": 69391
   },
   "Split.Split": {
-    "PurseNeverOverdrawn": "proved",
+    "PurseNeverOverdrawn": "checked: OpenPurse is not shown to keep it",
     "NoPurseHoldsTwo": "broken",
     "CountedWithALoop": "skipped",
-    "models reached": 25,
     "not run": [
       "CountedWithALoop is a rule the engine does not run: Split.model.ts:15: a statement the engine does not run: TryStatement"
     ]
   },
   "Spout.Spout": {
     "PurseNeverOverdrawn": "broken",
-    "PurseHoldsWhatCameIn": "proved",
+    "PurseHoldsWhatCameIn": "checked: it reads Purse, and is proved only of whole numbers that are exact",
     "PurseDrawsNoMoreThanFills": "broken",
-    "CrateNeverOverdrawn": "proved",
+    "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
     "CrateClosedEmpty": "broken",
-    "CrateHoldsWhatCameIn": "proved",
-    "CrateClosedCount": "proved",
-    "CrateDrawsNoMoreThanFills": "proved",
+    "CrateHoldsWhatCameIn": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateClosedCount": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateDrawsNoMoreThanFills": "checked: DrawCrate is not shown to keep it",
     "CrateFilledNoMoreThanPurseDrawn": "checked: FillCrate is not shown to keep it"
   },
   "Stalls.Stalls": {
@@ -679,16 +654,12 @@
     "Stride.NeverBehind": "proved",
     "Tag.NeverLong": "checked: the proof is not followed through the rule: line 43, `.length` is something only a search runs",
     "taken for granted": [
-      "the whole numbers Stride holds stay ones JavaScript holds exactly, none past 9007199254740991: Step is not shown to keep them so"
+      "no instance of Stride records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
   "Strongroom.Strongroom": {
-    "Coffer.NeverOverdrawn": "proved",
-    "Coffer.CountsItsDeposits": "proved",
-    "models reached": 1,
-    "taken for granted": [
-      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
-    ]
+    "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it"
   },
   "Strongroom.Burgled": {
     "Coffer.NeverOverdrawn": "broken",
@@ -720,24 +691,16 @@
     "models reached": 111
   },
   "Vault.Vault": {
-    "ASlipForEveryDeposit": "proved",
-    "HoldsWhatWasPaidIn": "proved",
-    "Coffer.NeverOverdrawn": "proved",
-    "Coffer.CountsItsDeposits": "proved",
-    "models reached": 1,
-    "taken for granted": [
-      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
-    ]
+    "ASlipForEveryDeposit": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
+    "HoldsWhatWasPaidIn": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
+    "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it"
   },
   "Vault.Forgetting": {
-    "ASlipForEveryDeposit": "proved",
-    "HoldsWhatWasPaidIn": "proved",
-    "Coffer.NeverOverdrawn": "proved",
-    "Coffer.CountsItsDeposits": "proved",
-    "models reached": 1,
-    "taken for granted": [
-      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
-    ]
+    "ASlipForEveryDeposit": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
+    "HoldsWhatWasPaidIn": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
+    "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it"
   },
   "Vote.Election": {
     "CastBallotsAreCounted": "proved",
@@ -759,12 +722,8 @@
     "not run": ["Wary.model.ts:19: Duration.millis, which the engine has no model for"]
   },
   "Wire.Wires": {
-    "NoMoneyIsLostInFlight": "proved",
+    "NoMoneyIsLostInFlight": "checked: it reads Purse, and is proved only of whole numbers that are exact",
     "ThePursesHoldWhatWasPutIn": "broken",
-    "Purse.NeverNegative": "proved",
-    "models reached": 167,
-    "taken for granted": [
-      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: Fund is not shown to keep them so"
-    ]
+    "Purse.NeverNegative": "checked: Fund is not shown to keep it"
   }
 }
