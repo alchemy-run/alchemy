@@ -254,6 +254,14 @@ export interface Key<Name extends string> {
 }
 
 /**
+ * Options for {@link Client.receipt}.
+ */
+export interface ReceiptOptions {
+  /** The id the command was sent with. */
+  readonly commandId: string;
+}
+
+/**
  * Options for {@link Client.send}.
  */
 export interface SendOptions {
@@ -508,6 +516,22 @@ export interface Client<Def extends AnyDefinition> {
    */
   readonly get: (target: Target<Def>) => Effect.Effect<Def["state"]["Type"]>;
   /**
+   * The receipt `send` answered for this command under `commandId`, without
+   * sending it: nothing is decided and nothing commits. Succeeds with
+   * `undefined` when the instance accepted nothing under that id (never
+   * sent, rejected, or its receipt aged out), and fails with
+   * `CommandIdReused` when the id was accepted for another command. It
+   * reads the instance's receipt the way a resend does, so a caller can
+   * learn whether a request already took effect before deciding to retry it.
+   */
+  readonly receipt: <Cmd extends InstanceOf<Def["commands"][number]>>(
+    command: Cmd,
+    options: ReceiptOptions,
+  ) => Effect.Effect<
+    Receipt<InstanceOf<Def["events"][number]>, ReplyOf<CommandClassOf<Def, Cmd>>> | undefined,
+    Command.CommandIdReused
+  >;
+  /**
    * Run a `Domain.Rewrite` on one instance: change the events it has
    * recorded, and its state with them. No command commits to the instance
    * while it runs. Succeeds once the instance's own history is rewritten;
@@ -575,6 +599,10 @@ export interface ClientImpl {
     options: ImportOptions,
   ) => Effect.Effect<Receipt, UnexpectedVersion | ImportOutOfOrder>;
   readonly get: (target: unknown) => Effect.Effect<unknown>;
+  readonly receipt: (
+    command: { readonly _tag: string },
+    options: ReceiptOptions,
+  ) => Effect.Effect<Receipt | undefined, Command.CommandIdReused>;
   readonly rewrite: (
     target: unknown,
     rewrite: { readonly _tag: string },

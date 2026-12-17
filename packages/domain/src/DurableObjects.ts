@@ -110,6 +110,9 @@ import {
   type RewriteStatus,
   type SeedResult,
   type SendResult,
+  type ReceiptLookup,
+  receiptResult,
+  type ReceiptResult,
   reusedBy,
   sendResultOf,
   stampRevisions,
@@ -2614,6 +2617,12 @@ const aggregateObject = Effect.fn(function* (
     importEvents: (id: string, events: ReadonlyArray<Json>, meta: ImportMeta) =>
       whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
     state: () => reportDefects(currentMeta),
+    receipt: (id: string, lookup: ReceiptLookup) =>
+      reportDefects(
+        Effect.flatMap(receiptOf(lookup.commandId), (stored) =>
+          receiptResult(stored, lookup, (found) => resent(id, found)),
+        ),
+      ),
     after: (after: number) => reportDefects(eventsAfter(after)),
     eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
     rewrite: (id: string, input: RewriteInput) => reportDefects(rewrite(id, input)),
@@ -4470,6 +4479,10 @@ export const makePlatform = <R>(
                           namespace.getByName(id).importEvents(id, events, meta),
                         ),
                       ),
+                    ),
+                  receipt: (id, lookup) =>
+                    unwrapDefects<ReceiptResult | undefined>(
+                      namespace.getByName(id).receipt(id, lookup),
                     ),
                   state: (id) =>
                     announce.pipe(

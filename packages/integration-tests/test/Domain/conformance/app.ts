@@ -6,6 +6,9 @@
  * - `/increment/:id?by=n` sends `Increment`; `{ accepted: total }` or `{ rejected: tag }`;
  *   `&command=c` sends it under the command id `c`
  * - `/again/:id?by=n` sends `Increment` twice under one command id
+ * - `/receipt/:id?by=n&command=c` reads the receipt of `Increment` under the command id `c`
+ *   without sending it; `{ accepted: total, version, events }`, `{ receipt: null }` or
+ *   `{ rejected: "CommandIdReused" }`
  * - `/give/:from?to=id&by=n&id=commandId` sends `Give`, decided across both counters;
  * - `/give-own/:from?to=id&by=n` sends `GiveOwn` as `from`, with no session: the sender
  *   provides whose counter it is;
@@ -387,6 +390,27 @@ export const app = Effect.gen(function* () {
       case "increment":
         return yield* HttpServerResponse.json(
           yield* increment(url.searchParams.get("command") ?? undefined),
+        );
+      case "receipt":
+        return yield* HttpServerResponse.json(
+          yield* counters
+            .receipt(new Increment({ id, by }), {
+              commandId: url.searchParams.get("command") ?? "",
+            })
+            .pipe(
+              Effect.map((receipt) =>
+                receipt === undefined
+                  ? { receipt: null }
+                  : {
+                      accepted: receipt.reply.total,
+                      version: receipt.version,
+                      events: receipt.events.length,
+                    },
+              ),
+              Effect.catchTag("CommandIdReused", (reused) =>
+                Effect.succeed({ rejected: reused._tag }),
+              ),
+            ),
         );
       case "again": {
         const first = yield* increment(`again-${id}`);
