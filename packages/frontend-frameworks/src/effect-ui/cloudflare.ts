@@ -194,6 +194,7 @@ export const makeEffectUICloudflareTarget = (
     vitePlugins: ({ root }) => {
       // Before Vite loads the app's config, so a config guarding its own
       // `cloudflare()` on this flag skips it, as with `Website.Vite`.
+      // oxlint-disable-next-line node/no-process-env -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
       process.env[ALCHEMY_CLOUDFLARE_VITE_INJECTED] = "1";
       // A fresh options object per build or dev server: the dev plugin
       // fills in its asset defaults on it.
