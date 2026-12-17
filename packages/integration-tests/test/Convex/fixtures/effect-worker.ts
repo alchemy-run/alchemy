@@ -7,6 +7,8 @@ import * as Layer from "effect/Layer";
 import {
   AddMessage,
   AddThenFail,
+  CallPath,
+  Secret,
   GetMessage,
   ListMessages,
   Summarize,
@@ -65,6 +67,10 @@ export default class ConvexEffectWorker extends Cloudflare.Worker<ConvexEffectWo
             );
           case "/summarize":
             return yield* tagged(action(Summarize, { channel: param("channel") }));
+          case "/call-path":
+            return yield* tagged(query(CallPath, {}));
+          case "/secret":
+            return yield* tagged(mutation(Secret, {}));
           case "/whoami":
             return yield* tagged(query(WhoAmI, {}));
           default:

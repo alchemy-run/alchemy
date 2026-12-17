@@ -3,8 +3,11 @@ import { MessagesLive } from "../src/messages.live.ts";
 import {
   AddMessage,
   AddThenFail,
+  CallPath,
+  Secret,
   GetMessage,
   ListMessages,
+  Logged,
   MarkDelivered,
   Summarize,
   WhoAmI,
@@ -17,3 +20,6 @@ export const addThenFail = Convex.serve(AddThenFail, MessagesLive);
 export const markDelivered = Convex.serve(MarkDelivered, MessagesLive);
 export const summarize = Convex.serve(Summarize, MessagesLive);
 export const whoami = Convex.serve(WhoAmI, MessagesLive);
+export const logged = Convex.serve(Logged, MessagesLive);
+export const callPath = Convex.serve(CallPath, MessagesLive);
+export const secret = Convex.serve(Secret, MessagesLive);

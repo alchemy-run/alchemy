@@ -2,7 +2,9 @@
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { ListMessages, MarkDelivered, Messages } from "./messages.ts";
+import { CountMessages } from "./middleware.ts";
 
 // A query can't write.
 export const QueryWrites = Layer.succeed(
@@ -29,3 +31,10 @@ export const MissingIndex = Messages.query((q) =>
   // @ts-expect-error by_body is not an index of messages
   q.withIndex("by_body", (r) => r.eq("body", "x")),
 );
+
+// A query can't list middleware that writes.
+export class QueryWithWriter extends Convex.Query<QueryWithWriter>()("messages:x", {
+  args: Schema.Struct({}),
+  // @ts-expect-error CountMessages requires Convex.Writer, which a query doesn't have
+  middleware: [CountMessages],
+}) {}

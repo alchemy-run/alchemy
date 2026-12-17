@@ -9,10 +9,15 @@
  * ```
  */
 export * from "./Action.ts";
+export * from "./Crons.ts";
 export * from "./Function.ts";
+export * from "./Http.ts";
+export * as Meta from "./Meta.ts";
+export * from "./Middleware.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
 export * from "./Serve.ts";
+export * as Storage from "./Storage.ts";
 export * from "./Table.ts";
 export {
   Bytes,

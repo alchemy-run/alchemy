@@ -1,6 +1,8 @@
 import type {
   GenericTableInfo,
   OrderedQuery,
+  VectorIndexNames,
+  VectorSearchQuery,
   PaginationOptions,
   Query as ConvexQuery,
   QueryInitializer,
@@ -10,7 +12,8 @@ import type { GenericId } from "convex/values";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Reader, Writer } from "./Function.ts";
+import * as Stream from "effect/Stream";
+import { Reader, VectorSearch, Writer } from "./Function.ts";
 import { Id, validator, type ValidatorOf } from "./Value.ts";
 
 /** An object schema whose fields Convex can store. */
@@ -52,6 +55,11 @@ export interface TableQuery<Doc> {
   readonly unique: Effect.Effect<Option.Option<Doc>, never, Reader>;
   /** The first `n` matches. */
   readonly take: (n: number) => Effect.Effect<ReadonlyArray<Doc>, never, Reader>;
+  /**
+   * Every match, read as you pull it. Stop early, with `Stream.take` or
+   * `Stream.takeWhile`, and Convex reads no further.
+   */
+  readonly stream: Stream.Stream<Doc, never, Reader>;
   /** One page of matches and the cursor for the next. */
   readonly paginate: (options: PaginationOptions) => Effect.Effect<
     {
@@ -91,6 +99,19 @@ export interface Table<
       q: QueryInitializer<TableInfo<Name, Definition>>,
     ) => ConvexQuery<TableInfo<Name, Definition>> | OrderedQuery<TableInfo<Name, Definition>>,
   ) => TableQuery<Document<Name, S>>;
+  /**
+   * The documents nearest a vector, by one of the table's vector indexes,
+   * with their similarity scores. Only an action can search: read the
+   * documents with a query afterwards.
+   */
+  readonly vectorSearch: <Index extends VectorIndexNames<TableInfo<Name, Definition>>>(
+    index: Index,
+    query: VectorSearchQuery<TableInfo<Name, Definition>, Index>,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly _id: GenericId<Name>; readonly _score: number }>,
+    never,
+    VectorSearch
+  >;
   /** Store a document and return its ID. */
   readonly insert: (value: S["Type"]) => Effect.Effect<GenericId<Name>, Schema.SchemaError, Writer>;
   /** Change some fields. A field set to `undefined` is removed. */
@@ -202,6 +223,16 @@ export function Table(
       first: one((q) => q.first()),
       unique: one((q) => q.unique()),
       take: (n: number) => read((db) => make(db).take(n)).pipe(Effect.flatMap(decodeAll)),
+      stream: Stream.unwrap(
+        Reader.use((db) =>
+          Effect.succeed(
+            Stream.fromAsyncIterable(make(db) as AsyncIterable<unknown>, (error) => error).pipe(
+              Stream.orDie,
+              Stream.mapEffect(decode),
+            ),
+          ),
+        ),
+      ),
       paginate: (options: PaginationOptions) =>
         read((db) => make(db).paginate(options)).pipe(
           Effect.flatMap((result) =>
@@ -228,6 +259,8 @@ export function Table(
         ),
       ),
     query,
+    vectorSearch: (index, query) =>
+      VectorSearch.use((search) => Effect.promise(() => search(name, index, query))),
     insert: (value) =>
       encode(value).pipe(Effect.flatMap((encoded) => write((db) => db.insert(name, encoded)))),
     patch: (documentId, value) =>
