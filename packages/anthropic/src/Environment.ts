@@ -312,12 +312,24 @@ export const EnvironmentProvider = () =>
           return toAttributes(environment);
         }),
         delete: Effect.fn(function* ({ output }) {
+          // A self-hosted environment with work no worker took refuses a
+          // plain delete. The stack owns the environment, so its queue goes
+          // with it: sessions still queued there never started.
           yield* environments
             .deleteEnvironment({
               environment_id: output.environmentId,
               anthropicBeta: MANAGED_AGENTS_BETA,
             })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+            .pipe(
+              Effect.catchTag("WorkQueueNotEmpty", () =>
+                environments.deleteEnvironment({
+                  environment_id: output.environmentId,
+                  force: true,
+                  anthropicBeta: MANAGED_AGENTS_BETA,
+                }),
+              ),
+              Effect.catchTag("NotFound", () => Effect.void),
+            );
         }),
         list: Effect.fn(function* () {
           const all = yield* Stream.runCollect(

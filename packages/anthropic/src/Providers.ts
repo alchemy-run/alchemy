@@ -11,6 +11,7 @@ import { Environment, EnvironmentProvider } from "./Environment.ts";
 import { Memory, MemoryProvider } from "./Memory.ts";
 import { MemoryStore, MemoryStoreProvider } from "./MemoryStore.ts";
 import { Skill, SkillProvider } from "./Skill.ts";
+import { UserProfile, UserProfileProvider } from "./UserProfile.ts";
 import { Vault, VaultProvider } from "./Vault.ts";
 import { VaultCredential, VaultCredentialProvider } from "./VaultCredential.ts";
 
@@ -35,6 +36,7 @@ export const providers = () =>
       Memory,
       MemoryStore,
       Skill,
+      UserProfile,
       Vault,
       VaultCredential,
     ]),
@@ -47,6 +49,7 @@ export const providers = () =>
         MemoryProvider(),
         MemoryStoreProvider(),
         SkillProvider(),
+        UserProfileProvider(),
         VaultProvider(),
         VaultCredentialProvider(),
       ),

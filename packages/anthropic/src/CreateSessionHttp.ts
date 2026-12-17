@@ -86,6 +86,100 @@ export const CreateSessionHttp = Layer.succeed(
             anthropicBeta: MANAGED_AGENTS_BETA,
           }),
         ),
+      update: (sessionId, options) =>
+        auth.authorize(
+          sessions.updateSession({
+            ...options,
+            session_id: sessionId,
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      threads: (sessionId) =>
+        auth.authorizeStream(
+          sessions.listSessionThreads.items({
+            session_id: sessionId,
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      thread: (sessionId, threadId) =>
+        auth
+          .authorize(
+            sessions.getSessionThread({
+              session_id: sessionId,
+              thread_id: threadId,
+              anthropicBeta: MANAGED_AGENTS_BETA,
+            }),
+          )
+          .pipe(
+            Effect.map((thread): sessions.BetaManagedAgentsSessionThread | undefined => thread),
+            Effect.catchTag("NotFound", () => Effect.undefined),
+          ),
+      threadEvents: (sessionId, threadId) =>
+        auth.authorizeStream(
+          sessions.listSessionThreadEvents.items({
+            session_id: sessionId,
+            thread_id: threadId,
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      archiveThread: (sessionId, threadId) =>
+        auth.authorize(
+          sessions.archiveSessionThread({
+            session_id: sessionId,
+            thread_id: threadId,
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      resources: (sessionId) =>
+        auth.authorizeStream(
+          sessions.listSessionResources.items({
+            session_id: sessionId,
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      addResource: (sessionId, resource) =>
+        auth.authorize(
+          sessions.addSessionResource({
+            session_id: sessionId,
+            body: resource,
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      resource: (sessionId, resourceId) =>
+        auth
+          .authorize(
+            sessions.getSessionResource({
+              session_id: sessionId,
+              resource_id: resourceId,
+              anthropicBeta: MANAGED_AGENTS_BETA,
+            }),
+          )
+          .pipe(
+            Effect.map((resource): sessions.GetSessionResourceResponse | undefined => resource),
+            Effect.catchTag("NotFound", () => Effect.undefined),
+          ),
+      rotateResourceToken: (sessionId, resourceId, token) =>
+        auth.authorize(
+          sessions.updateSessionResource({
+            session_id: sessionId,
+            resource_id: resourceId,
+            authorization_token: token,
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      removeResource: (sessionId, resourceId) =>
+        auth
+          .authorize(
+            sessions.deleteSessionResource({
+              session_id: sessionId,
+              resource_id: resourceId,
+              anthropicBeta: MANAGED_AGENTS_BETA,
+            }),
+          )
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag("NotFound", () => Effect.void),
+          ),
       list: () =>
         Stream.unwrap(
           Effect.gen(function* () {

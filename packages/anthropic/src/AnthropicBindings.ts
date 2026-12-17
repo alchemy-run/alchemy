@@ -29,6 +29,7 @@ import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
+import type * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -136,4 +137,53 @@ export const bindOwnerTags = Effect.gen(function* () {
   }
   const bound = yield* Output.named(output(tags), "ALCHEMY_ANTHROPIC_OWNER_TAGS").asEffect();
   return Effect.map(bound, parseOwnerTags);
+});
+
+/**
+ * Binds a bearer token (a self-hosted environment's key) into the host
+ * under `name`, and returns a runner that sends it in place of the API key.
+ * `token` is read at deploy only, so it can be a `Config` the running host
+ * has no value for. Without one the runner changes nothing.
+ */
+export const bindAuthToken = Effect.fn(function* (
+  name: string,
+  token: Redacted.Redacted<string> | Config.Config<Redacted.Redacted<string>> | undefined,
+) {
+  let value: Output.Output<Redacted.Redacted<string>, never> = output(Redacted.make(""));
+  if (!globalThis.__ALCHEMY_RUNTIME__ && token !== undefined) {
+    // A key the deploy was told to read and cannot is a deploy that must stop.
+    const read = Effect.gen(function* () {
+      if (Redacted.isRedacted(token)) return token;
+      return yield* token;
+    });
+    value = output(yield* Effect.orDie(read));
+  }
+  const bound = yield* Output.named(value, name).asEffect();
+  /** The ambient credentials with the token added, or `undefined` without one. */
+  const withToken = Effect.gen(function* () {
+    const authToken = yield* bound;
+    if (Redacted.value(authToken) === "") return undefined;
+    const base = yield* Effect.flatten(Credentials);
+    return Effect.succeed({ ...base, authToken });
+  });
+  return {
+    effect: <A, E>(
+      effect: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
+    ): Effect.Effect<A, E, Credentials | HttpClient.HttpClient> =>
+      Effect.flatMap(withToken, (credentials) =>
+        credentials === undefined
+          ? effect
+          : effect.pipe(Effect.provideService(Credentials, credentials)),
+      ),
+    stream: <A, E>(
+      stream: Stream.Stream<A, E, Credentials | HttpClient.HttpClient>,
+    ): Stream.Stream<A, E, Credentials | HttpClient.HttpClient> =>
+      Stream.unwrap(
+        Effect.map(withToken, (credentials) =>
+          credentials === undefined
+            ? stream
+            : stream.pipe(Stream.provideService(Credentials, credentials)),
+        ),
+      ),
+  };
 });

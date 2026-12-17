@@ -38,6 +38,30 @@ export interface ReadMemoryStoreClient {
   list(
     pathPrefix?: string,
   ): Stream.Stream<MemoryDocument, memoryStores.ListMemoriesError, RuntimeContext>;
+  /**
+   * The store's history, newest first: every write, rename and delete, with
+   * who made it. Each version carries the document's content at that point.
+   */
+  versions(
+    options?: ListMemoryVersionsOptions,
+  ): Stream.Stream<MemoryVersion, memoryStores.ListMemoryVersionsError, RuntimeContext>;
+  /** One version by id (`memver_…`), or `undefined`. */
+  version(
+    versionId: string,
+  ): Effect.Effect<MemoryVersion | undefined, memoryStores.GetMemoryVersionError, RuntimeContext>;
+}
+
+/** One past state of a document: the write, rename or delete that produced it. */
+export type MemoryVersion = memoryStores.BetaManagedAgentsMemoryVersion;
+
+/** Which versions to list. */
+export interface ListMemoryVersionsOptions {
+  /** Only versions of this memory (`mem_…`). */
+  memoryId?: string;
+  /** Only versions a session wrote. */
+  sessionId?: string;
+  /** Only `created`, `modified` or `deleted` versions. */
+  operation?: "created" | "modified" | "deleted";
 }
 
 /** Write the documents in a memory store. */
@@ -49,6 +73,14 @@ export interface WriteMemoryStoreClient {
   ): Effect.Effect<MemoryDocument, memoryStores.CreateMemoryError, RuntimeContext>;
   /** Deletes the document at a path. Deleting one that is gone succeeds. */
   delete(path: string): Effect.Effect<void, memoryStores.DeleteMemoryError, RuntimeContext>;
+  /**
+   * Erases the content of one past version, keeping the record that it
+   * existed: for a secret or personal data that was written by mistake.
+   * The version a document currently has cannot be redacted.
+   */
+  redactVersion(
+    versionId: string,
+  ): Effect.Effect<MemoryVersion, memoryStores.RedactMemoryVersionError, RuntimeContext>;
 }
 
 const toDocument = (memory: memoryStores.BetaManagedAgentsMemory): MemoryDocument => ({
@@ -94,6 +126,37 @@ export const makeReadMemoryStoreClient = (
       Effect.map((memory) => (memory === undefined ? undefined : toDocument(memory))),
     ),
   list: (pathPrefix = "/") => memoriesUnder(auth, storeId, pathPrefix).pipe(Stream.map(toDocument)),
+  versions: (options) =>
+    Stream.unwrap(
+      Effect.map(storeId, (memory_store_id) =>
+        auth.authorizeStream(
+          memoryStores.listMemoryVersions.items({
+            memory_store_id,
+            memory_id: options?.memoryId,
+            session_id: options?.sessionId,
+            operation: options?.operation,
+            view: "full",
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      ),
+    ),
+  version: (versionId) =>
+    Effect.flatMap(storeId, (memory_store_id) =>
+      auth
+        .authorize(
+          memoryStores.getMemoryVersion({
+            memory_store_id,
+            memory_version_id: versionId,
+            view: "full",
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        )
+        .pipe(
+          Effect.map((version): MemoryVersion | undefined => version),
+          Effect.catchTag("NotFound", () => Effect.undefined),
+        ),
+    ),
 });
 
 export const makeWriteMemoryStoreClient = (
@@ -160,5 +223,15 @@ export const makeWriteMemoryStoreClient = (
         )
         .pipe(Effect.catchTag("NotFound", () => Effect.void));
     }),
+    redactVersion: (versionId) =>
+      Effect.flatMap(storeId, (memory_store_id) =>
+        auth.authorize(
+          memoryStores.redactMemoryVersion({
+            memory_store_id,
+            memory_version_id: versionId,
+            anthropicBeta: MANAGED_AGENTS_BETA,
+          }),
+        ),
+      ),
   };
 };

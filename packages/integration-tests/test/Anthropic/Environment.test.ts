@@ -2,7 +2,9 @@ import * as Anthropic from "@alchemy.run/anthropic";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as environments from "@distilled.cloud/anthropic/unstable/beta_environments";
+import * as sessions from "@distilled.cloud/anthropic/unstable/beta_sessions";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: Anthropic.providers() });
 
@@ -83,6 +85,54 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* environmentExists(replaced.environmentId)).toBe(false);
+    }),
+  { tags: ["provider:anthropic", "provider:anthropic:environment", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "deletes a self-hosted environment whose work queue holds a session",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const agent = yield* Anthropic.Agent("Queued", { model: "claude-haiku-4-5" });
+          const fleet = yield* Anthropic.Environment("Fleet", { type: "self_hosted" });
+          return { agentId: agent.agentId, environmentId: fleet.environmentId };
+        }),
+      );
+      // No worker polls this environment, so the session's work stays queued.
+      const session = yield* sessions.createSession({
+        agent: deployed.agentId,
+        environment_id: deployed.environmentId,
+        initial_events: [{ type: "user.message", content: [{ type: "text", text: "Say pong." }] }],
+        anthropicBeta,
+      });
+      const stats = yield* environments
+        .getEnvironmentStats({ environment_id: deployed.environmentId, anthropicBeta })
+        .pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            until: (queue) => queue.depth > 0,
+            times: 10,
+          }),
+        );
+      expect(stats.depth).toBe(1);
+      // The API refuses to delete it as it is.
+      const refused = yield* environments
+        .deleteEnvironment({ environment_id: deployed.environmentId, anthropicBeta })
+        .pipe(
+          Effect.as("deleted"),
+          Effect.catchTag("WorkQueueNotEmpty", (error) => Effect.succeed(error._tag)),
+        );
+      expect(refused).toBe("WorkQueueNotEmpty");
+
+      yield* stack.destroy();
+      expect(yield* environmentExists(deployed.environmentId)).toBe(false);
+      yield* sessions
+        .deleteSession({ session_id: session.id, anthropicBeta })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
     }),
   { tags: ["provider:anthropic", "provider:anthropic:environment", "live"], timeout: 120_000 },
 );

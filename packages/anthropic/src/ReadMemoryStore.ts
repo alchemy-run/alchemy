@@ -3,7 +3,12 @@ import type * as Effect from "effect/Effect";
 import type { ReadMemoryStoreClient } from "./internal/MemoryStoreClient.ts";
 import type { MemoryStore } from "./MemoryStore.ts";
 
-export type { MemoryDocument, ReadMemoryStoreClient } from "./internal/MemoryStoreClient.ts";
+export type {
+  ListMemoryVersionsOptions,
+  MemoryDocument,
+  MemoryVersion,
+  ReadMemoryStoreClient,
+} from "./internal/MemoryStoreClient.ts";
 
 /**
  * Read the documents in a {@link MemoryStore} from your own code: show a
@@ -23,6 +28,12 @@ export type { MemoryDocument, ReadMemoryStoreClient } from "./internal/MemorySto
  * **Example:** List a directory
  * ```typescript
  * const notes = yield* memory.list("/notes/").pipe(Stream.runCollect);
+ * ```
+ *
+ * ### Reading a store's history
+ * **Example:** What a session changed
+ * ```typescript
+ * const changes = yield* memory.versions({ sessionId }).pipe(Stream.runCollect);
  * ```
  *
  * @binding

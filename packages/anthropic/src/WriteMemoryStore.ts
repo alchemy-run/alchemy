@@ -25,6 +25,12 @@ export type { WriteMemoryStoreClient } from "./internal/MemoryStoreClient.ts";
  * yield* memory.delete("/preferences/units.md");
  * ```
  *
+ * ### Erasing a past version
+ * **Example:** Redact a version that held a secret
+ * ```typescript
+ * yield* memory.redactVersion(versionId);
+ * ```
+ *
  * @binding
  * @product Memory Store
  */
