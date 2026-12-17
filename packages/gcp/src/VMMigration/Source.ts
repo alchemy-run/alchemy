@@ -149,8 +149,8 @@ export interface SourceLookup {
  *   aws: {
  *     awsRegion: "us-east-1",
  *     accessKeyCreds: {
- *       accessKeyId: process.env.AWS_ACCESS_KEY_ID,
- *       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+ *       accessKeyId: yield* Config.redacted("AWS_ACCESS_KEY_ID"),
+ *       secretAccessKey: yield* Config.redacted("AWS_SECRET_ACCESS_KEY"),
  *     },
  *   },
  *   labels: { env: "test" },
@@ -163,7 +163,7 @@ export interface SourceLookup {
  *   vmware: {
  *     vcenterIp: "10.0.0.4",
  *     username: "admin",
- *     password: process.env.VCENTER_PASSWORD,
+ *     password: yield* Config.redacted("VCENTER_PASSWORD"),
  *     thumbprint: process.env.VCENTER_THUMBPRINT,
  *   },
  * });

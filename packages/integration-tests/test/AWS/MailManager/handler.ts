@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -72,12 +73,12 @@ export default MailManagerTestFunction.make(
         // so the route reports booleans and counts, never the values.
         if (request.method === "POST" && pathname === "/members/roundtrip") {
           const address = "blocked@example.com";
-          yield* registerMember({ Address: address });
-          const member = yield* getMember({ Address: address });
+          yield* registerMember({ Address: Redacted.make(address) });
+          const member = yield* getMember({ Address: Redacted.make(address) });
           const { Addresses } = yield* listMembers({});
-          yield* deregisterMember({ Address: address });
+          yield* deregisterMember({ Address: Redacted.make(address) });
           const goneAfterDeregister = yield* getMember({
-            Address: address,
+            Address: Redacted.make(address),
           }).pipe(
             Effect.map(() => false),
             Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(true)),

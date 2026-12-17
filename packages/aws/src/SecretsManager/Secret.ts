@@ -303,17 +303,16 @@ export const SecretProvider = () =>
             ...request
           } = props.generateSecretString;
           const password = yield* secretsmanager.getRandomPassword(request);
-          const generated = password.RandomPassword
-            ? typeof password.RandomPassword === "string"
-              ? password.RandomPassword
-              : Redacted.value(password.RandomPassword)
-            : "";
+          // The password goes into the template's JSON, so it is read plain here.
+          const generated = password.RandomPassword ? Redacted.value(password.RandomPassword) : "";
           const template = JSON.parse(secretStringTemplate) as Record<string, unknown>;
           return {
-            SecretString: JSON.stringify({
-              ...template,
-              [generateStringKey]: generated,
-            }),
+            SecretString: Redacted.make(
+              JSON.stringify({
+                ...template,
+                [generateStringKey]: generated,
+              }),
+            ),
           } as const;
         }
 

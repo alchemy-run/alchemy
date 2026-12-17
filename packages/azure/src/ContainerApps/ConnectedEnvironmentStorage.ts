@@ -20,7 +20,6 @@ import {
   isConnectedEnvironmentOwnedByStack,
   lower,
   matchesDesired,
-  reveal,
 } from "./common.ts";
 import type { EnvironmentStorageAzureFile } from "./EnvironmentStorage.ts";
 
@@ -121,7 +120,7 @@ const toProperties = (
 ): app.ConnectedEnvironmentStoragePropertiesInput => ({
   azureFile: {
     accountName: props.azureFile.accountName,
-    accountKey: reveal(props.azureFile.accountKey),
+    accountKey: props.azureFile.accountKey,
     shareName: props.azureFile.shareName,
     accessMode: props.azureFile.accessMode ?? "ReadWrite",
   },

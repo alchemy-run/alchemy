@@ -6,6 +6,7 @@ import * as networkmanager from "@distilled.cloud/aws/networkmanager";
 import * as ssm from "@distilled.cloud/aws/ssm";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -150,7 +151,7 @@ test.provider.skipIf(!process.env.AWS_TEST_SSE_CONNECT)(
             tags: { env: "test" },
           });
           const found = yield* AWS.SSM.Parameter("found-sse-connect", {
-            value: SseConnect.lookup({ sseVendor: "cisco" }).sseConnectId,
+            value: Redacted.make(SseConnect.lookup({ sseVendor: "cisco" }).sseConnectId),
           });
           return { sse, found };
         }),

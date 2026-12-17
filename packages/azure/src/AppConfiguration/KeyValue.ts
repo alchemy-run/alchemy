@@ -43,7 +43,7 @@ export interface KeyValueProps {
    * state attributes.
    * @default ""
    */
-  value?: string | Redacted.Redacted<string>;
+  value?: Redacted.Redacted<string>;
   /**
    * Content type of the value, e.g. `application/json` or
    * `application/vnd.microsoft.appconfig.keyvaultref+json;charset=utf-8`
@@ -224,9 +224,6 @@ const getKeyValue = (
     }),
   );
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? "" : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const toAttrs = (
   resourceGroup: string,
   configurationStore: string,
@@ -295,7 +292,8 @@ export const KeyValueProvider = () =>
       const { resourceGroup, configurationStore, key } = news;
       const label = news.label || undefined;
       const name = keyValueName(key, label);
-      const value = reveal(news.value);
+      // The API takes the value as a plain string; "" when unset.
+      const value = news.value === undefined ? "" : Redacted.value(news.value);
       const contentType = news.contentType ?? "";
       const tags = yield* desiredTags(id, news.tags);
 

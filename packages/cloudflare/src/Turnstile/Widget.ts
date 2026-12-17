@@ -8,7 +8,6 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Turnstile.Widget" as const;
@@ -477,7 +476,7 @@ const toAttributes = (
   secretVersion: number,
 ): WidgetAttributes => ({
   sitekey: widget.sitekey,
-  secret: toRedacted(widget.secret),
+  secret: widget.secret,
   accountId,
   name: widget.name,
   // Distilled widens generated string enums to open unions (`string & {}`).

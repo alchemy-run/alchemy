@@ -195,7 +195,7 @@ export type InstanceProps = {
   /**
    * Password of `migrationsUser`.
    */
-  migrationsPassword?: string | Redacted.Redacted<string>;
+  migrationsPassword?: Redacted.Redacted<string>;
 };
 
 export type Instance = Resource<
@@ -340,7 +340,7 @@ export interface InstanceLookup {
  * ```typescript
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * const primary = yield* GCP.AlloyDB.Instance("Primary", {
  *   cluster: cluster.name,
@@ -348,7 +348,7 @@ export interface InstanceLookup {
  *   dataApiAccess: "ENABLED",
  *   migrations: "./migrations",
  *   migrationsUser: "postgres",
- *   migrationsPassword: "change-me",
+ *   migrationsPassword: Redacted.make("change-me"),
  * });
  * ```
  *

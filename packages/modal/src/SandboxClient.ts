@@ -21,7 +21,7 @@ import * as Stream from "effect/Stream";
 import { buildImage, gpuConfig, ImageBuildOps, type ImageBuildSpec } from "./ImageBuild.ts";
 import { environmentOf, type ErrorOf, operations, seconds } from "./internal.ts";
 import { connectTcp } from "./internal/TcpConnect.ts";
-import { streamRouter, withRouter } from "./ModalBindings.ts";
+import { type RouterAccess, streamRouter, withRouter } from "./ModalBindings.ts";
 import { type ModalMounts, modalMountsOf, type SandboxMount } from "./Mounts.ts";
 
 /** A sandbox ended (or never became ready) before the call could finish. */
@@ -756,7 +756,7 @@ export const sandboxHandle = (
   });
 
   const viaRouter = <Op, A, E>(
-    resolve: (access: { readonly url: string; readonly jwt: string }) => Effect.Effect<Op>,
+    resolve: (access: RouterAccess) => Effect.Effect<Op>,
     f: (op: Op, taskId: string) => Effect.Effect<A, E>,
   ) =>
     Effect.gen(function* () {

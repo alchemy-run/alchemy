@@ -256,9 +256,9 @@ const pollForLayers = (
 const liveExports = (scriptName: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const { deployments } = yield* workers.listScriptDeployments({ accountId, scriptName });
+    const { deployments } = yield* workers.listDeployments({ accountId, scriptName });
     const versionId = deployments[0]!.versions[0]!.versionId;
-    const version = yield* workers.getScriptVersion({ accountId, scriptName, versionId });
+    const version = yield* workers.getLegacyScriptVersion({ accountId, scriptName, versionId });
     return version.resources?.scriptRuntime?.exports ?? {};
   });
 
@@ -337,7 +337,7 @@ test.provider(
 const versionExports = (scriptName: string, versionId: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const version = yield* workers.getScriptVersion({ accountId, scriptName, versionId });
+    const version = yield* workers.getLegacyScriptVersion({ accountId, scriptName, versionId });
     return version.resources?.scriptRuntime?.exports ?? {};
   });
 
@@ -361,7 +361,7 @@ test.provider(
       expect(gradual.versionId).toBeDefined();
 
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const { deployments } = yield* workers.listScriptDeployments({
+      const { deployments } = yield* workers.listDeployments({
         accountId,
         scriptName: base.workerName,
       });
