@@ -26,12 +26,10 @@ export type Reference = string | { zoneId: string; name?: string };
  * fields like `developmentMode` (a seconds counter) and `modifiedOn` change
  * while the zone stays the same.
  */
-export const zoneReferenceKey = <Z>(zone: Z): Z | string =>
-  typeof zone === "object" &&
-  zone !== null &&
-  typeof (zone as { zoneId?: unknown }).zoneId === "string"
-    ? (zone as { zoneId: string }).zoneId
-    : zone;
+export const zoneReferenceKey = <Z>(zone: Z): Z | string => {
+  const zoneId = (zone as { zoneId?: unknown } | null | undefined)?.zoneId;
+  return typeof zoneId === "string" ? zoneId : zone;
+};
 
 export const isId = (zone: string): boolean => /^[a-f0-9]{32}$/i.test(zone);
 
