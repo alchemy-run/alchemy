@@ -223,7 +223,8 @@ export const detachQueueConsumersOfScript = Effect.fn(function* (
         queue.queueId &&
         consumer.type === "worker" &&
         consumer.consumerId &&
-        consumerScriptName(consumer) === scriptName
+        "scriptName" in consumer &&
+        consumer.scriptName === scriptName
           ? [{ queueId: queue.queueId, consumerId: consumer.consumerId }]
           : [],
       ),
@@ -302,7 +303,7 @@ export const ConsumerProviderLive = () =>
                     {
                       consumerId: c.consumerId,
                       queueId,
-                      scriptName: consumerScriptName(c) ?? "",
+                      scriptName: c.scriptName ?? "",
                       accountId,
                       deadLetterQueue: c.deadLetterQueue ?? undefined,
                       settings: s
@@ -680,23 +681,13 @@ export const ConsumerProviderLive = () =>
 
 type ObservedConsumer = { consumerId: string; scriptName: string | undefined };
 
-/**
- * A worker consumer's script. createConsumer and replaceConsumer return it as
- * `script_name`, getConsumer and listConsumers as `script`.
- */
-const consumerScriptName = (c: {
-  scriptName?: string | null;
-  script?: string | null;
-}): string | undefined => c.scriptName ?? c.script ?? undefined;
-
 const toObserved = (c: {
   consumerId?: string | null;
   scriptName?: string | null;
-  script?: string | null;
   type?: "worker" | "http_pull" | null;
 }): ObservedConsumer | undefined =>
   c.consumerId && c.type === "worker"
-    ? { consumerId: c.consumerId, scriptName: consumerScriptName(c) }
+    ? { consumerId: c.consumerId, scriptName: c.scriptName ?? undefined }
     : undefined;
 
 // ~60s budget — Worker reconcile uploads typically land in 2–10s,
