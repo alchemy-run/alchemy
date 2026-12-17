@@ -213,13 +213,6 @@ const getComponent = (subscriptionId: string, resourceGroupName: string, resourc
     applicationinsights.GetComponent({ subscriptionId, resourceGroupName, resourceName }),
   );
 
-const secret = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined
-    ? Redacted.make("")
-    : Redacted.isRedacted(value)
-      ? value
-      : Redacted.make(value);
-
 const toAttrs = (
   resourceGroup: string,
   name: string,
@@ -232,7 +225,7 @@ const toAttrs = (
   location: component.location,
   workspace: component.properties?.WorkspaceResourceId ?? "",
   instrumentationKey: component.properties?.InstrumentationKey ?? "",
-  connectionString: secret(component.properties?.ConnectionString),
+  connectionString: component.properties?.ConnectionString ?? Redacted.make(""),
   tags: userTags(component.tags),
 });
 

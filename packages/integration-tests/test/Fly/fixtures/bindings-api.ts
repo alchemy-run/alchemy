@@ -103,7 +103,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
           return yield* HttpServerResponse.json({
             ok: true,
             name: got.name,
-            hasValue: typeof got.value === "string" && got.value.length > 0,
+            hasValue: got.value !== undefined && Redacted.value(got.value).length > 0,
           });
         }
 
@@ -135,7 +135,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
         if (path === "/encrypt" && request.method === "POST") {
           const body = (yield* request.json) as { text?: string };
           return yield* encrypt({
-            plaintext: new TextEncoder().encode(body.text ?? ""),
+            plaintext: Redacted.make(new TextEncoder().encode(body.text ?? "")),
           }).pipe(
             Effect.flatMap((enc) =>
               HttpServerResponse.json({
@@ -163,7 +163,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
         if (path === "/sign" && request.method === "POST") {
           const body = (yield* request.json) as { text?: string };
           return yield* sign({
-            plaintext: new TextEncoder().encode(body.text ?? ""),
+            plaintext: Redacted.make(new TextEncoder().encode(body.text ?? "")),
           }).pipe(
             Effect.flatMap((signed) =>
               HttpServerResponse.json({
@@ -180,7 +180,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
             signature?: string;
           };
           return yield* verify({
-            plaintext: new TextEncoder().encode(body.text ?? ""),
+            plaintext: Redacted.make(new TextEncoder().encode(body.text ?? "")),
             signature: b64ToBytes(body.signature ?? ""),
           }).pipe(
             Effect.flatMap((checked) => HttpServerResponse.json({ valid: checked.valid })),

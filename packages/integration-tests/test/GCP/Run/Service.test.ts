@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { expectFound } from "../lookup.ts";
 import { DataBucket, Tweets } from "./fixtures/bound-resources.ts";
 import Worker from "./fixtures/container-worker.ts";
@@ -824,4 +825,20 @@ test.provider(
       expect(yield* waitUntilGone(out.name)).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 420_000 },
+);
+
+test.provider(
+  "Effect-native Container updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-container", import.meta.url),
+        resource: "SourceChangeContainer",
+      });
+      expect(updated.name).toBe(created.name);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
 );

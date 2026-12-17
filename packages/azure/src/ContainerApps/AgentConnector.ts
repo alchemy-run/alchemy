@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -38,7 +39,7 @@ export interface AgentConnectorProps {
    * Data source connection string or endpoint. A Kusto data source is the
    * cluster URL plus the database, e.g. `https://c.kusto.windows.net/db`.
    */
-  dataSource?: string;
+  dataSource?: Redacted.Redacted<string>;
   /** Endpoint of the connector. */
   endpoint?: string;
   /** Identity used to access the data source (`system` or a user identity ARM ID). */

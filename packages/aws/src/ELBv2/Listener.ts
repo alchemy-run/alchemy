@@ -67,7 +67,16 @@ export interface ListenerProps {
    * {@link certificates} as the default certificate.
    */
   certificateArn?: string;
-  /** The security policy that defines supported protocols and ciphers (HTTPS/TLS). */
+  /**
+   * Security policy for HTTPS (ALB) and TLS (NLB). When enabling encryption,
+   * Alchemy defaults to `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` for TLS 1.3,
+   * TLS 1.2 and hybrid post-quantum key exchange. Existing encrypted listeners
+   * keep their policy unless you set this explicitly.
+   *
+   * For FIPS, use `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09`.
+   * For CNSA 2.0 on ALBs only, use
+   * `ELBSecurityPolicy-TLS13-1-2-CNSA2-INTEROP2-FIPS-PQ-2026-07`.
+   */
   sslPolicy?: string;
   /** The ALPN policy for TLS listeners (e.g. `HTTP2Optional`). */
   alpnPolicy?: string[];
@@ -170,7 +179,7 @@ export type ListenerLookup =
  *   port: 443,
  *   protocol: "HTTPS",
  *   certificates: [primaryCertArn, sniCertArn],
- *   sslPolicy: "ELBSecurityPolicy-TLS13-1-2-2021-06",
+ *   sslPolicy: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09",
  * });
  * ```
  *
@@ -484,6 +493,12 @@ export const ListenerProvider = () =>
         listener = listed?.Listeners?.find((l) => l.Port === news.port);
       }
 
+      const sslPolicy =
+        news.sslPolicy ??
+        ((desiredProtocol === "HTTPS" || desiredProtocol === "TLS") && !listener?.SslPolicy
+          ? "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+          : undefined);
+
       // Ensure — create if missing. The first certificate is the default.
       if (!listener?.ListenerArn) {
         const created = yield* elbv2.createListener({
@@ -491,7 +506,7 @@ export const ListenerProvider = () =>
           Port: news.port,
           Protocol: desiredProtocol,
           Certificates: certs.length > 0 ? [{ CertificateArn: certs[0] }] : undefined,
-          SslPolicy: news.sslPolicy,
+          SslPolicy: sslPolicy,
           AlpnPolicy: news.alpnPolicy,
           MutualAuthentication: mutualAuthentication,
           DefaultActions: defaultActions,
@@ -507,7 +522,7 @@ export const ListenerProvider = () =>
           Port: news.port,
           Protocol: desiredProtocol,
           Certificates: certs.length > 0 ? [{ CertificateArn: certs[0] }] : undefined,
-          SslPolicy: news.sslPolicy,
+          SslPolicy: sslPolicy,
           AlpnPolicy: news.alpnPolicy,
           MutualAuthentication: mutualAuthentication,
           DefaultActions: defaultActions,

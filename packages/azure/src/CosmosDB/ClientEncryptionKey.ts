@@ -4,10 +4,11 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { isOwnedChild, waitForChild, whileAccountBusy } from "./Shared.ts";
@@ -50,7 +51,7 @@ export interface ClientEncryptionKeyProps {
    * Base64 data encryption key, wrapped by the key encryption key in
    * `keyWrapMetadata`. Updated in place (rewrap).
    */
-  wrappedDataEncryptionKey: string;
+  wrappedDataEncryptionKey: Redacted.Redacted<string>;
   /** Key encryption key that wraps the data encryption key. Updated in place. */
   keyWrapMetadata: ClientEncryptionKeyWrapMetadata;
 }
@@ -99,7 +100,7 @@ export interface ClientEncryptionKey extends Resource<
  * const cek = yield* Azure.CosmosDB.ClientEncryptionKey("ssn-key", {
  *   account: account.accountName,
  *   database: database.databaseName,
- *   wrappedDataEncryptionKey: wrappedKeyBase64,
+ *   wrappedDataEncryptionKey: Redacted.make(wrappedKeyBase64),
  *   keyWrapMetadata: {
  *     name: "cmk",
  *     value: "https://my-vault.vault.azure.net/keys/cmk/0123456789abcdef",
@@ -214,7 +215,7 @@ export const ClientEncryptionKeyProvider = () =>
       const converged = (key: ObservedKey) => {
         const resource = key.properties?.resource;
         return (
-          reveal(resource?.wrappedDataEncryptionKey) === reveal(news.wrappedDataEncryptionKey) &&
+          sameValue(resource?.wrappedDataEncryptionKey, news.wrappedDataEncryptionKey) &&
           resource?.keyWrapMetadata?.name === keyWrapMetadata.name &&
           resource?.keyWrapMetadata?.type === keyWrapMetadata.type &&
           resource?.keyWrapMetadata?.value === keyWrapMetadata.value &&

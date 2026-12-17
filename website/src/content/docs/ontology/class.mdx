@@ -1,0 +1,155 @@
+---
+title: Class
+description: A class is a kind of thing. Name one, say what it is a kind of, define it with an expression over properties, or state rules every member must keep.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+A **class** is a kind of thing, and its **members** are the individuals of that kind. A class gets its members in one of two ways: something says an individual is of it, or an expression computes them from the facts.
+
+## Use an aggregate as a class
+
+An aggregate of a [Domain](/domain) model is already a class. Its members are its instances, each named by its id, and an individual becomes a member as soon as a fact is stated of it.
+
+```typescript title="src/Overdrawn.class.ts"
+Ontology.and(Account, Ontology.some(Balance, Negative));
+```
+
+You pass the aggregate wherever a class goes. Nothing wraps it.
+
+## Name a class
+
+`Ontology.Class` names a class that isn't an aggregate. Declare it as a `class`, so it has a name you can import and a type the compiler checks:
+
+```typescript title="src/CheckingAccount.class.ts"
+export class CheckingAccount extends Ontology.Class("CheckingAccount").pipe(
+  Ontology.subClassOf(Account),
+) {}
+```
+
+`subClassOf` says every checking account is an account. A class like this has the members something declares:
+
+```typescript title="src/open.ts"
+const store = yield* BankOntology.Store;
+yield* store.declare(CheckingAccount, accountId);
+```
+
+## Define a class with an expression
+
+`equivalentTo` gives a class exactly the members of an expression. Nothing declares them; they follow from the facts.
+
+```typescript title="src/Overdrawn.class.ts"
+export const Negative = Cents.check(Schema.isLessThan(0));
+
+export class Overdrawn extends Ontology.Class("Overdrawn").pipe(
+  Ontology.equivalentTo(Ontology.and(Account, Ontology.some(Balance, Negative))),
+) {}
+```
+
+<DAG
+  nodes={[
+    { id: "account", label: "Account", type: "a-1, a-2, a-3", layer: 0 },
+    { id: "some", label: "Balance some < 0", type: "a-1", layer: 0 },
+    { id: "and", label: "Overdrawn", type: "a-1", layer: 1, tone: "accent" },
+  ]}
+  edges={[
+    { from: "account", to: "and", label: "and" },
+    { from: "some", to: "and" },
+  ]}
+  caption="An expression is a set built from other sets. Overdrawn is the accounts that are also among the things with a negative balance."
+/>
+
+Its members are computed, so a SQL or lake store refuses to `declare` one.
+
+## Combine classes
+
+`and`, `or` and `not` are intersection, union and complement.
+
+```typescript title="src/expressions.ts"
+Ontology.and(Account, Overdrawn);
+Ontology.or(SavingsAccount, CheckingAccount);
+Ontology.and(Account, Ontology.not(Overdrawn));
+```
+
+`not` is evaluated over what is known: an account nothing makes overdrawn is not overdrawn. On its own it names no individuals, so it can't be listed; intersect it with a class that can be, as above.
+
+`oneOf` is a class of exactly the individuals you list:
+
+```typescript title="src/expressions.ts"
+Ontology.oneOf(account("a-1"), account("a-2"));
+```
+
+## Restrict by a property's values
+
+A restriction is the class of individuals whose values of a property meet a condition.
+
+`some` asks for at least one value in a class, and `value` for one particular value:
+
+```typescript title="src/expressions.ts"
+Ontology.some(Balance, Negative);         // a balance below zero
+Ontology.some(HeldBy, PremiumCustomer);   // held by a premium customer
+Ontology.value(HeldBy, customer("sam"));  // held by sam
+```
+
+`only` asks that every value is in a class. An individual with no value at all passes:
+
+```typescript title="src/expressions.ts"
+Ontology.only(Balance, NonNegative);
+```
+
+`min`, `max` and `exactly` count values, within a class when you give one:
+
+```typescript title="src/expressions.ts"
+Ontology.min(Ontology.inverse(HeldBy), 3, Account); // holds at least three accounts
+Ontology.exactly(HeldBy, 1, Customer);              // held by exactly one customer
+```
+
+## Let the compiler check it
+
+A property knows its domain and range, so an expression that can't mean anything is a type error:
+
+```typescript title="src/expressions.ts"
+Ontology.some(Balance, Customer); // type error: Balance ranges over cents
+```
+
+## Write it either way round
+
+Every combinator takes its subject first, or last through `pipe`. These are the same expression:
+
+```typescript title="src/expressions.ts"
+Ontology.and(Account, Ontology.some(Balance, Negative));
+Ontology.toClass(Account).pipe(Ontology.and(Balance.pipe(Ontology.some(Negative))));
+```
+
+## State rules every member must keep
+
+`subClassOf` with a restriction is a rule: it must hold of each member. `disjointWith` says two classes share no member.
+
+```typescript title="src/SavingsAccount.class.ts"
+export class SavingsAccount extends Ontology.Class("SavingsAccount").pipe(
+  Ontology.subClassOf(Account),
+  Ontology.subClassOf(Ontology.exactly(HeldBy, 1, Customer)),
+  Ontology.subClassOf(Ontology.only(Balance, NonNegative)),
+  Ontology.disjointWith(CheckingAccount),
+) {}
+```
+
+A store reports the members a rule doesn't hold of. See [Store](/ontology/store#find-what-breaks-the-rules).
+
+## Describe it
+
+A description says what the class means, in a sentence. It is shown to people in a catalog and to a model in a tool's description.
+
+```typescript title="src/Overdrawn.class.ts"
+export class Overdrawn extends Ontology.Class("Overdrawn", {
+  description: "An account whose balance is below zero.",
+}).pipe(Ontology.equivalentTo(Ontology.and(Account, Ontology.some(Balance, Negative)))) {}
+```
+
+`Ontology.describe` prints the definition itself:
+
+```typescript title="src/describe.ts"
+Ontology.describe(Overdrawn);
+// Class: Overdrawn
+//     EquivalentTo: Account and (Balance some integer[< 0])
+```

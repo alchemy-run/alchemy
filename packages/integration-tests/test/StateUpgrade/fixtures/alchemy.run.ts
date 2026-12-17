@@ -83,7 +83,7 @@ const state = Layer.unwrap(
             name,
             ...(kmsKey === ""
               ? {}
-              : { encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: kmsKey } }),
+              : { encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: Redacted.make(kmsKey) } }),
           }) as StateLayer;
         case "gcs":
           return GCP.state({

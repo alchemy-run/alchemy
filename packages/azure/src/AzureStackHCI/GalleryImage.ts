@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -60,7 +61,7 @@ export interface GalleryImageProps {
    * storage blob URL. Changing it replaces the image.
    * @default not set
    */
-  imagePath?: string;
+  imagePath?: Redacted.Redacted<string>;
   /**
    * ARM ID of the storage container that stores the image. Changing it
    * replaces the image.

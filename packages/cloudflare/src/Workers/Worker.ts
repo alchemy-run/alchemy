@@ -77,20 +77,11 @@ export interface AssetsWithHash extends AssetsProps {
   hash: string;
 }
 
-export interface WorkerObservability extends Exclude<
-  workers.PutScriptRequest["metadata"]["observability"],
-  undefined
-> {}
+export interface WorkerObservability extends workers.PutScriptMetadataObservability {}
 
-export interface WorkerLimits extends Exclude<
-  workers.PutScriptRequest["metadata"]["limits"],
-  undefined
-> {}
+export interface WorkerLimits extends workers.PutScriptMetadataLimits {}
 
-export interface WorkerCache extends Exclude<
-  workers.PutScriptRequest["metadata"]["cacheOptions"],
-  undefined
-> {}
+export interface WorkerCache extends workers.PutScriptMetadataCache {}
 
 /**
  * Per-entrypoint settings for one of a Worker's exports, keyed in
@@ -108,7 +99,7 @@ export interface WorkerEntrypointSettings {
   };
 }
 
-export type WorkerPlacement = Exclude<workers.PutScriptRequest["metadata"]["placement"], undefined>;
+export type WorkerPlacement = workers.PutScriptMetadataPlacement;
 
 /**
  * How a deploy rolls new code out to the Worker's running Durable Objects.
@@ -965,7 +956,8 @@ export interface WorkerProps<
      * Alchemy's defaults.
      *
      * For all other Workers, supplied flags extend Alchemy's defaults:
-     * - `new_module_registry` is added unless `legacy_module_registry` is set.
+     * - `new_module_registry` is added for dates before `2026-11-17` unless
+     *   `legacy_module_registry` is set. From that date it is on by default.
      * - `nodejs_compat` is added for dates before `2026-08-04` unless
      *   `no_nodejs_compat` is set. External Workers also require a date on or
      *   after `2024-09-23` for this default.
@@ -1162,7 +1154,9 @@ export interface WorkerProps<
    * `input` and `output` overrides. Input plugins run before Alchemy's
    * plugins; `input.resolve.alias` takes precedence over Node compatibility
    * shims. The entry remains {@link main}. Ignored when {@link bundle} is
-   * `false`. See {@link WorkerBuildOptions}.
+   * `false`. In `alchemy dev`, a `build` holding functions or RegExps
+   * (plugins, filters) is bundled in the CLI process, so plugins run there
+   * as they do on deploy. See {@link WorkerBuildOptions}.
    *
    * By default the bundle is minified and its source maps are uploaded with
    * it, so exception stack traces in Workers Logs and tails point at the
@@ -2076,10 +2070,8 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  * **Example:** Entrypoint props
  *
  * The options form attaches properties the target entrypoint reads from
- * `this.ctx.props`. `Output` values resolve at deploy time. `alchemy dev`
- * delivers `props` to the local workerd; the deploy API's binding schema
- * does not carry the field yet, so `props` are dropped at upload while the
- * binding itself deploys correctly.
+ * `this.ctx.props`. `Output` values resolve at deploy time. The binding
+ * fixes these props for every call made through it.
  * ```typescript
  * env: {
  *   VENDOR: Cloudflare.WorkerEntrypoint(vendorWorker, {
@@ -2161,6 +2153,27 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  *         const value = yield* kv.get("key");
  *         return HttpServerResponse.text(value ?? "not found");
  *       }),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
+ * Besides `fetch`, the returned object can hold workerd's event handlers
+ * (`scheduled`, `email`, `queue`, `tail`, `trace`, `tailStream`, `test`),
+ * which run on those events next to any listener registered for the same
+ * event, such as `Cloudflare.Workers.cron()`. Every other method is an RPC
+ * method other Workers call through `Cloudflare.Workers.bindWorker`.
+ *
+ * **Example:** Scheduled handler on the Worker
+ * ```typescript
+ * export default class MyWorker extends Cloudflare.Worker<MyWorker>()(
+ *   "MyWorker",
+ *   { main: import.meta.url, crons: ["0 * * * *"] },
+ *   Effect.gen(function* () {
+ *     return {
+ *       fetch: Effect.succeed(HttpServerResponse.text("ok")),
+ *       scheduled: (controller: ScheduledController) =>
+ *         Effect.log(`cron fired at ${controller.scheduledTime}`),
  *     };
  *   }),
  * ) {}
