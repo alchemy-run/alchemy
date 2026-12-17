@@ -92,8 +92,6 @@ export interface MySQLBranchAttributes extends BaseBranchAttributes {}
  * const branch = yield* Planetscale.MySQLBranch("Staging", {
  *   database: db,
  *   parentBranch: "main",
- *   isProduction: true,
- *   clusterSize: "PS_10",
  *   deletionProtection: true,
  * });
  * ```
@@ -127,8 +125,6 @@ export interface MySQLBranchLookup {
  * const branch = yield* Planetscale.MySQLBranch("Staging", {
  *   database: db,
  *   parentBranch: "main",
- *   isProduction: true,
- *   clusterSize: "PS_10",
  *   deletionProtection: true,
  * });
  * ```
