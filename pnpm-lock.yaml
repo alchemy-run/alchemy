@@ -12766,6 +12766,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261117.1
         version: 5.20261117.1
+      '@convex-dev/sharded-counter':
+        specifier: 0.2.4
+        version: 0.2.4(convex@1.51.2(react@19.3.1))
       '@distilled.cloud/acme':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/acme
@@ -13009,6 +13012,9 @@ importers:
       aws4fetch:
         specifier: 'catalog:'
         version: 1.0.20
+      camelcase:
+        specifier: 10.0.0
+        version: 10.0.0
       convex:
         specifier: 1.51.2
         version: 1.51.2(react@19.3.1)
@@ -13144,18 +13150,6 @@ importers:
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
-
-  packages/integration-tests/test/Convex/fixtures/effect-modules:
-    dependencies:
-      '@convex-dev/sharded-counter':
-        specifier: 0.2.4
-        version: 0.2.4(convex@1.51.2(react@19.3.1))
-      camelcase:
-        specifier: 10.0.0
-        version: 10.0.0
-      convex:
-        specifier: 1.51.2
-        version: 1.51.2(react@19.3.1)
 
   packages/kubernetes:
     dependencies:

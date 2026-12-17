@@ -300,7 +300,7 @@ const handWrittenSchema = Effect.gen(function* () {
   const rootDir = `${MODULES_DIR}/.alchemy/hand-written-schema`;
   yield* fs.remove(rootDir, { recursive: true, force: true });
   yield* fs.makeDirectory(`${rootDir}/convex`, { recursive: true });
-  yield* fs.copyFile(`${MODULES_DIR}/package.json`, `${rootDir}/package.json`);
+  yield* fs.writeFileString(`${rootDir}/package.json`, '{"dependencies":{"convex":"1.51.2"}}');
   yield* fs.writeFileString(
     `${rootDir}/convex/schema.ts`,
     [

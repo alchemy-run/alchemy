@@ -124,7 +124,8 @@ been dedicated to the public domain. See <https://www.sqlite.org/copyright.html>
 
 Parts of `packages/convex/src/internal/bundle` and
 `packages/convex/src/internal/schemaChecks.ts` are ports of the
-bundler and CLI of the `convex` npm package v1.48.0, rewritten with Effect.
+bundler and CLI of the `convex` npm package v1.48.0, with later changes up to
+v1.51.2, rewritten with Effect.
 The source comments identify the corresponding upstream files.
 
 Copyright 2026 Convex, Inc.
