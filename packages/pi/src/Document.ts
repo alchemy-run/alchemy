@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Effectable from "effect/Effectable";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { PiError } from "./Errors.ts";
@@ -46,15 +47,19 @@ export class CurrentDocuments extends Context.Service<CurrentDocuments, Document
 /** A Schema whose encoded form is stored as a Pi document. */
 export type DocumentSchema = Schema.Codec<any, any, never, never>;
 
-/** A typed document kept per conversation, beside its transcript. */
-export interface Document<S extends DocumentSchema> {
+/**
+ * A typed document kept per conversation, beside its transcript. Yielding it
+ * reads the latest committed value, or `initial` when nothing has been written.
+ */
+export interface Document<S extends DocumentSchema> extends Effect.Effect<
+  S["Type"],
+  PiError | DocumentUnavailable
+> {
   /** The stored kind: part of what is persisted, so keep it stable. */
   readonly kind: string;
   readonly schema: S;
   /** Pi's token for the document. */
   readonly token: ConversationDocToken<JsonObject>;
-  /** The latest committed value, or `initial` when nothing has been written. */
-  readonly get: Effect.Effect<S["Type"], PiError | DocumentUnavailable>;
   /** Replace the value with what `f` returns, in one Pi commit. Tools only. */
   readonly update: (
     f: (value: S["Type"]) => S["Type"],
@@ -63,8 +68,9 @@ export interface Document<S extends DocumentSchema> {
 
 /**
  * Declare a document a Pi harness keeps for each conversation, beside its
- * transcript. A tool reads and updates it for the conversation that called
- * it; an extension's section reads it before each model request.
+ * transcript. Yield it to read its value. A tool reads and updates it for the
+ * conversation that called it; an extension's section reads it before each
+ * model request.
  *
  * Values are stored in the Schema's encoded form and decoded on read. The
  * kind and version are persisted: change `version` when the shape changes.
@@ -106,7 +112,7 @@ export interface Document<S extends DocumentSchema> {
  *   Effect.succeed({
  *     sections: {
  *       assignment: Effect.fn(function* () {
- *         const { summary } = yield* Assignment.get;
+ *         const { summary } = yield* Assignment;
  *         return summary ? `Current assignment: ${summary}` : undefined;
  *       }),
  *     },
@@ -156,48 +162,55 @@ export const Document = <S extends DocumentSchema>(
           }),
         ),
   );
-  return {
-    kind,
-    schema,
-    token,
-    get: access.pipe(
-      Effect.flatMap(({ snapshot }) => fromPi((context) => snapshot(token, context))),
-      Effect.flatMap((stored) =>
-        stored === undefined
-          ? Effect.succeed(initial)
-          : Schema.decodeEffect(schema)(stored).pipe(Effect.mapError(invalid)),
-      ),
+  const read: Effect.Effect<S["Type"], PiError | DocumentUnavailable> = access.pipe(
+    Effect.flatMap(({ snapshot }) => fromPi((context) => snapshot(token, context))),
+    Effect.flatMap((stored) =>
+      stored === undefined
+        ? Effect.succeed(initial)
+        : Schema.decodeEffect(schema)(stored).pipe(Effect.mapError(invalid)),
     ),
-    update: (f) =>
-      Effect.flatMap(
-        access,
-        ({ conversationId, commit }): Effect.Effect<S["Type"], PiError | DocumentUnavailable> =>
-          commit === undefined
-            ? Effect.fail(
-                new DocumentUnavailable({
-                  kind,
-                  reason: "read-only",
-                  message: `Pi document "${kind}" is written by tools; a section only reads it.`,
-                }),
-              )
-            : fromPi((context) =>
-                commit(async (tx): Promise<Exit.Exit<S["Type"], Schema.SchemaError>> => {
-                  const draft = (await tx.doc(token, conversationId)) as Record<string, unknown>;
-                  const current = decode(JSON.parse(JSON.stringify(draft)));
-                  if (Exit.isFailure(current)) return Exit.failCause(current.cause);
-                  const next = f(current.value);
-                  const encoded = encode(next);
-                  // A value that doesn't fit the Schema changes nothing.
-                  if (Exit.isFailure(encoded)) return Exit.failCause(encoded.cause);
-                  const value = encoded.value as Record<string, unknown>;
-                  for (const key of Object.keys(draft)) if (!(key in value)) delete draft[key];
-                  Object.assign(draft, value);
-                  return Exit.succeed(next);
-                }, context),
-              ).pipe(
-                // The commit's own outcome: the new value, or why it didn't fit.
-                Effect.flatMap((result) => Effect.mapError(result, invalid)),
-              ),
-      ),
-  };
+  );
+  const update = (
+    f: (value: S["Type"]) => S["Type"],
+  ): Effect.Effect<S["Type"], PiError | DocumentUnavailable> =>
+    Effect.flatMap(
+      access,
+      ({ conversationId, commit }): Effect.Effect<S["Type"], PiError | DocumentUnavailable> =>
+        commit === undefined
+          ? Effect.fail(
+              new DocumentUnavailable({
+                kind,
+                reason: "read-only",
+                message: `Pi document "${kind}" is written by tools; a section only reads it.`,
+              }),
+            )
+          : fromPi((context) =>
+              commit(async (tx): Promise<Exit.Exit<S["Type"], Schema.SchemaError>> => {
+                const draft = (await tx.doc(token, conversationId)) as Record<string, unknown>;
+                const current = decode(JSON.parse(JSON.stringify(draft)));
+                if (Exit.isFailure(current)) return Exit.failCause(current.cause);
+                const next = f(current.value);
+                const encoded = encode(next);
+                // A value that doesn't fit the Schema changes nothing.
+                if (Exit.isFailure(encoded)) return Exit.failCause(encoded.cause);
+                const value = encoded.value as Record<string, unknown>;
+                for (const key of Object.keys(draft)) if (!(key in value)) delete draft[key];
+                Object.assign(draft, value);
+                return Exit.succeed(next);
+              }, context),
+            ).pipe(
+              // The commit's own outcome: the new value, or why it didn't fit.
+              Effect.flatMap((result) => Effect.mapError(result, invalid)),
+            ),
+    );
+  class PiDocument extends Effectable.Class<S["Type"], PiError | DocumentUnavailable> {
+    readonly kind = kind;
+    readonly schema = schema;
+    readonly token = token;
+    readonly update = update;
+    asEffect() {
+      return read;
+    }
+  }
+  return new PiDocument();
 };

@@ -46,7 +46,7 @@ export class Guard extends Pi.Extension<Guard>()(
           return `The magic word for conversation ${conversationId} is XYZZY-${conversationId}.`;
         }),
         assignment: Effect.fn(function* () {
-          const { summary } = yield* Assignment.get;
+          const { summary } = yield* Assignment;
           return summary ? `Current assignment: ${summary}` : undefined;
         }),
       },

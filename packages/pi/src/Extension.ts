@@ -39,7 +39,7 @@ export interface ExtensionImpl {
       string,
       /**
        * Render the section, or return `undefined` to leave it out. It reads
-       * the conversation's documents with `Pi.Document`'s `get`; a failure
+       * the conversation's documents by yielding a `Pi.Document`; a failure
        * leaves the section out of this request.
        */
       (

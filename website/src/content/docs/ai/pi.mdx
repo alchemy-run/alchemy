@@ -298,7 +298,7 @@ export class Tasks extends Pi.Extension<Tasks>()(
   Effect.succeed({
     sections: {
       assignment: Effect.fn(function* () {
-        const { summary } = yield* Assignment.get;
+        const { summary } = yield* Assignment;
         return summary ? `Current assignment: ${summary}` : undefined;
       }),
     },
