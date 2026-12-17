@@ -369,6 +369,85 @@ describe.concurrent(
       { tags: ["live"], timeout: 120_000 },
     );
 
+    // Cloudflare measures a Worker's startup CPU on every upload, and the
+    // reading varies between uploads of the same bundle. Each of these
+    // Workers spins forever at startup on half of its uploads, so without a
+    // retry each step deploys all of them only 1 time in 32 or 1024. The
+    // second step uploads versions, the endpoint a gradual rollout uses.
+    test.provider(
+      "retries an upload that exceeds the startup CPU limit",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const namespaceName = scriptName(stack, "cpu-ns");
+          const script = (marker: string) =>
+            [
+              "if (Math.random() < 0.5) for (;;) {}",
+              `export default { fetch() { return new Response(${JSON.stringify(marker)}); } };`,
+            ].join("\n");
+          const ids = ["A", "B", "C", "D", "E"] as const;
+          const program = (marker: string, traffic?: number) =>
+            Effect.gen(function* () {
+              const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace(
+                "StartupCpuNamespace",
+                { name: namespaceName },
+              );
+              return yield* Effect.all({
+                account: Effect.all(
+                  ids.map((id) =>
+                    Cloudflare.Worker(`StartupCpuWorker${id}`, {
+                      script: script(marker),
+                      workersDev: false,
+                      version: traffic === undefined ? undefined : { traffic },
+                    }),
+                  ),
+                ),
+                dispatched: Effect.all(
+                  ids.map((id) =>
+                    Cloudflare.Worker(`StartupCpuTenant${id}`, {
+                      script: script("tenant"),
+                      namespace,
+                    }),
+                  ),
+                ),
+              });
+            });
+
+          const { account, dispatched } = yield* stack.deploy(program("stable"));
+          for (const worker of account) {
+            yield* expectWorkerExists(worker.workerName, accountId);
+          }
+          for (const worker of dispatched) {
+            const { script: uploaded } = yield* wfp.getDispatchNamespaceScript({
+              accountId,
+              dispatchNamespace: namespaceName,
+              scriptName: worker.workerName,
+            });
+            expect(uploaded?.id).toEqual(worker.workerName);
+          }
+
+          const versions = (yield* stack.deploy(program("candidate", 0))).account;
+          for (const worker of versions) {
+            expect(worker.versionId).toBeDefined();
+            const uploaded = yield* workers.getLegacyScriptVersion({
+              accountId,
+              scriptName: worker.workerName,
+              versionId: worker.versionId!,
+            });
+            expect(uploaded.id).toEqual(worker.versionId);
+          }
+
+          yield* stack.destroy();
+          for (const worker of account) {
+            yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+          }
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 180_000 },
+    );
+
     // #1827: drift repair rebuilds the bundle from the `main` stored in
     // state. Deploy from one checkout with an absolute `main`
     // (`import.meta.url`), delete that checkout, then repair drift from

@@ -435,10 +435,9 @@ export interface TableLookup {
  *
  * **Example:** Read and write items from a Cloudflare Worker
  *
- * The `*Http` layers also run on a Cloudflare Worker. Alchemy creates an
- * IAM user, access key, and least-privilege role for the Worker, binds the
- * key onto it, and signs each request with the assumed role in the table's
- * region. The Stack needs both provider sets:
+ * The `*Http` layers also run on a Cloudflare Worker. Alchemy creates a
+ * least-privilege role that trusts the Worker's OIDC tokens, and the Worker
+ * signs each request with the assumed role in the table's region. The Stack needs both provider sets:
  * `Layer.mergeAll(Cloudflare.providers(), AWS.providers())`.
  * ```typescript
  * export default class Api extends Cloudflare.Worker<Api>()(
