@@ -69,7 +69,7 @@ const DirectLive = Layer.unwrap(Effect.gen(function* () {
 
 Use `AI.DefaultModel(Direct).pipe(Layer.provideMerge(DirectLive))` in the process layer. API keys are attached at dispatch to the matching provider origin. For a gateway, supply your own `dispatch` and `endpoint` in place of `apiKey`. Your dispatcher controls authentication and where credentials may be sent.
 
-A native session keeps the backend and model ID it started with. Choose a new session key to change either one. Sessions backed by Effect language models can switch models between messages.
+A native session keeps the Alchemy model tag, backend and model ID it started with. Choose a new session key to change any of them, including switching to an alias for the same model. Keep the existing model registration available until its queue drains. Sessions backed by Effect language models can switch models between messages.
 
 Bun and Node include all four backends. On Cloudflare, `DurableObjectStorage()` uses the smaller Claude module. Import `codex` or `full` from `@alchemy.run/nanocode/Cloudflare/Modules` and pass it to `DurableObjectStorage(codex)` or `DurableObjectStorage(full)` for the Codex or multi-backend build. Check the compressed Worker size against your plan.
 
