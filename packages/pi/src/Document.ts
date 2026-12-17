@@ -6,12 +6,14 @@ import {
   type JsonObject,
   type Tx,
 } from "@earendil-works/pi-durable";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
-import type { PiError } from "./Errors.ts";
-import { fromPi } from "./internal/promise.ts";
+import { PiError } from "./Errors.ts";
+import { fromPi, messageOf } from "./internal/promise.ts";
 
 /**
  * A document was used where it can't be: outside a tool call or a section
@@ -125,15 +127,21 @@ export const Document = <S extends DocumentSchema>(
   },
 ): Document<S> => {
   const { schema, initial } = options;
-  const encode = Schema.encodeSync(schema);
-  const decode = Schema.decodeUnknownSync(schema);
+  const encode = Schema.encodeExit(schema);
+  const decode = Schema.decodeUnknownExit(schema);
+  const invalid = (error: unknown) =>
+    new PiError({ message: `Pi document "${kind}": ${messageOf(error)}`, cause: error });
+  // A declaration whose own starting value doesn't fit its Schema can never work.
+  const start = encode(initial);
+  if (Exit.isFailure(start)) throw invalid(start.cause.pipe(Cause.squash));
+  const encodedInitial = start.value as JsonObject;
   const token = defineDoc<JsonObject>({
     scope: "conversation",
     history: "latest",
     fork: "current",
     kind,
     version: options.version ?? 1,
-    initial: () => encode(initial) as JsonObject,
+    initial: () => structuredClone(encodedInitial),
     // Store a full value now and then, so a read replays few deltas.
     checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 31,
   });
@@ -152,11 +160,13 @@ export const Document = <S extends DocumentSchema>(
     kind,
     schema,
     token,
-    get: Effect.flatMap(access, ({ snapshot }) =>
-      fromPi(async (context) => {
-        const stored = await snapshot(token, context);
-        return stored === undefined ? initial : decode(stored);
-      }),
+    get: access.pipe(
+      Effect.flatMap(({ snapshot }) => fromPi((context) => snapshot(token, context))),
+      Effect.flatMap((stored) =>
+        stored === undefined
+          ? Effect.succeed(initial)
+          : Schema.decodeEffect(schema)(stored).pipe(Effect.mapError(invalid)),
+      ),
     ),
     update: (f) =>
       Effect.flatMap(
@@ -171,14 +181,22 @@ export const Document = <S extends DocumentSchema>(
                 }),
               )
             : fromPi((context) =>
-                commit(async (tx) => {
+                commit(async (tx): Promise<Exit.Exit<S["Type"], Schema.SchemaError>> => {
                   const draft = (await tx.doc(token, conversationId)) as Record<string, unknown>;
-                  const next = f(decode(JSON.parse(JSON.stringify(draft))));
-                  const encoded = encode(next) as Record<string, unknown>;
-                  for (const key of Object.keys(draft)) if (!(key in encoded)) delete draft[key];
-                  Object.assign(draft, encoded);
-                  return next;
+                  const current = decode(JSON.parse(JSON.stringify(draft)));
+                  if (Exit.isFailure(current)) return Exit.failCause(current.cause);
+                  const next = f(current.value);
+                  const encoded = encode(next);
+                  // A value that doesn't fit the Schema changes nothing.
+                  if (Exit.isFailure(encoded)) return Exit.failCause(encoded.cause);
+                  const value = encoded.value as Record<string, unknown>;
+                  for (const key of Object.keys(draft)) if (!(key in value)) delete draft[key];
+                  Object.assign(draft, value);
+                  return Exit.succeed(next);
                 }, context),
+              ).pipe(
+                // The commit's own outcome: the new value, or why it didn't fit.
+                Effect.flatMap((result) => Effect.mapError(result, invalid)),
               ),
       ),
   };
