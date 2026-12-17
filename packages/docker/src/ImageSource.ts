@@ -32,7 +32,7 @@ import {
   resolveContainerRuntime,
   SANDBOX_AGENT_RUNTIME,
 } from "./ContainerRuntime.ts";
-import { Docker, type RegistryCredentials } from "./Docker.ts";
+import { Docker, DockerEnvironment, type RegistryCredentials } from "./Docker.ts";
 import { isInlineDockerfile, type InlineDockerfile } from "./Dockerfile.ts";
 
 /** Context subdirectory a bundled image's extra files are copied through. */
@@ -859,9 +859,8 @@ export const makeContainerImageSource = Effect.gen(function* () {
   });
 
   /**
-   * Build (or mirror) and push an image to `target`, pushing with the
-   * target's credentials or — when it has none — the build machine's own
-   * Docker login.
+   * Push an image in the local image store to `target`, with the target's
+   * credentials or — when it has none — the build machine's own Docker login.
    */
   const push = (
     imageUri: string,
@@ -887,6 +886,14 @@ export const makeContainerImageSource = Effect.gen(function* () {
       }),
     );
 
+  /**
+   * Build an image and publish it to `target`. A builder that runs outside
+   * the engine (the `docker-container`, `kubernetes` and `remote` Buildx
+   * drivers) keeps its result out of the local image store, so the image is
+   * never assumed to be there: with the target's credentials the build
+   * publishes it itself, and without them the build loads it before the push
+   * that uses the build machine's own Docker login.
+   */
   const buildAndPush = Effect.fnUntraced(function* <E, R>(
     target: { readonly credentials: Effect.Effect<RegistryCredentials | undefined, E, R> },
     options: {
@@ -898,23 +905,37 @@ export const makeContainerImageSource = Effect.gen(function* () {
     },
   ) {
     const credentials = yield* target.credentials;
-    yield* docker.image.build(
-      {
-        tag: options.imageUri,
-        context: options.context,
-        file: options.dockerfile,
-        platform: options.platform,
-        "build-arg": options.build?.args,
-        secrets: options.build?.secrets,
-        ...imageBuildCacheOptions(options.build, options.imageUri, credentials),
-      },
-      undefined,
-      credentials,
-    );
-    // With credentials the build publishes the image itself, as Cloudflare containers do; a remote builder keeps no local copy to push.
+    const build = {
+      tag: options.imageUri,
+      context: options.context,
+      file: options.dockerfile,
+      platform: options.platform,
+      "build-arg": options.build?.args,
+      secrets: options.build?.secrets,
+      ...imageBuildCacheOptions(options.build, options.imageUri, credentials),
+    };
     if (credentials === undefined) {
-      yield* push(options.imageUri, credentials, options.platform);
+      yield* docker.image.build({ ...build, load: true });
+      yield* push(options.imageUri, undefined, options.platform);
+      return options.imageUri;
     }
+    yield* docker.image.build(build, undefined, credentials).pipe(
+      // BuildKit attaches a provenance attestation by default, which would
+      // publish the tag as an image index. Keep it the single manifest a
+      // platform-pinned push sends, which every consumer accepts.
+      Effect.provideService(DockerEnvironment, {
+        BUILDX_NO_DEFAULT_ATTESTATIONS: "1",
+        ...(yield* DockerEnvironment),
+      }),
+      // The registry dropping an upload resolves on a re-attempt, which
+      // reuses the build cache. A failing build is not retried.
+      Effect.retry({
+        while: (error) =>
+          error._tag === "DockerRegistryBlobUnknown" || error._tag === "DockerRegistryUnavailable",
+        schedule: Schedule.exponential("2 seconds"),
+        times: 3,
+      }),
+    );
     return options.imageUri;
   });
 
