@@ -57,11 +57,16 @@ export const GlobLive = AI.Glob.make(
 );
 
 /** The `codemode` section of the system prompt a conversation was last sent, if it has one. */
-export const codemodeSection = (messages: unknown): string | undefined => {
+export const codemodeSection = (messages: unknown): string | undefined =>
+  promptSection(messages, "codemode");
+
+/** The last text of the system prompt section `key` in a conversation's messages. */
+export const promptSection = (messages: unknown, key: string): string | undefined => {
+  const pattern = new RegExp(`<${key}>\\n([\\s\\S]*?)\\n</${key}>`);
   const found: string[] = [];
   const visit = (value: unknown): void => {
     if (typeof value === "string") {
-      const match = /<codemode>\n([\s\S]*?)\n<\/codemode>/.exec(value);
+      const match = pattern.exec(value);
       if (match) found.push(match[1]!);
     } else if (Array.isArray(value)) value.forEach(visit);
     else if (value !== null && typeof value === "object") Object.values(value).forEach(visit);

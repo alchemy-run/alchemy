@@ -122,12 +122,13 @@ export const ensureSecret = Effect.fn(function* (input: {
   readonly knownHash?: string | undefined;
 }) {
   const valueHash = yield* hashSecretValue(input.value);
+  const value = Redacted.isRedacted(input.value) ? input.value : Redacted.make(input.value);
   const existing = input.existing ?? (yield* findSecretByName(input.name));
   if (existing === undefined) {
     const created = yield* secrets
       .createSecret({
         name: input.name,
-        value: input.value,
+        value,
         description: input.description,
         hosts: input.hosts,
       })
@@ -148,7 +149,7 @@ export const ensureSecret = Effect.fn(function* (input: {
     return toSecretAttributes(current, valueHash);
   const updated = yield* secrets.updateSecret({
     secretId: current.id,
-    value: valueChanged ? input.value : undefined,
+    value: valueChanged ? value : undefined,
     description: descriptionChanged ? input.description : undefined,
     hosts: hostsChanged ? input.hosts : undefined,
   });

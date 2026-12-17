@@ -159,7 +159,7 @@ for (const dev of [true, false]) {
           yield* destroy(Stack);
           if (dev || Exit.isFailure(deployed)) return;
           const deleted = yield* workers
-            .getScript({
+            .getLegacyScript({
               accountId: deployed.value.accountId,
               scriptName: deployed.value.workerName,
             })

@@ -164,9 +164,7 @@ describe.concurrent("Neon.Role", { tags }, () => {
 
         const adopted = yield* stack.deploy(program(true));
         const foreignPassword = foreign.role.password!;
-        expect(Redacted.value(adopted.password!)).toBe(
-          Redacted.isRedacted(foreignPassword) ? Redacted.value(foreignPassword) : foreignPassword,
-        );
+        expect(Redacted.value(adopted.password!)).toBe(Redacted.value(foreignPassword));
         expect(yield* currentUser(project.origin, "foreign_role", adopted.password!)).toBe(
           "foreign_role",
         );
