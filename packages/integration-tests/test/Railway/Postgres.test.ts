@@ -30,6 +30,7 @@ import {
   readRow,
   writeLegacyRow,
 } from "./redactedState.ts";
+import { serviceVolumes } from "./serviceVolumes.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -345,10 +346,21 @@ test.provider(
 );
 
 test.provider(
-  "a postgres another environment created gets its instance in this one",
+  "a postgres another environment created gets its instance in this one, and of its volume",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
+
+      // Production first: one volume, with an instance in its environment.
+      const first = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Postgres("DbProd", { project, environment, public: false });
+        }),
+      );
+      expect(yield* serviceVolumes(first.projectId, first.serviceId)).toEqual([
+        { volumeId: first.volumeId, environmentIds: [first.environmentId] },
+      ]);
 
       // Railway doesn't fan an existing service out to other environments:
       // the second Postgres attaches to the first's service, which has no
@@ -367,6 +379,18 @@ test.provider(
       });
       const created = yield* stack.deploy(both);
       expect(created.stage.serviceId).toEqual(created.prod.serviceId);
+      expect(created.prod.volumeId).toEqual(first.volumeId);
+
+      // Staging gets an instance of production's volume, not a volume of its
+      // own: Railway caps a project at 100 volumes.
+      expect(created.stage.volumeId).toEqual(created.prod.volumeId);
+      expect(created.stage.volumeInstanceId).not.toEqual(created.prod.volumeInstanceId);
+      expect(yield* serviceVolumes(created.prod.projectId, created.prod.serviceId)).toEqual([
+        {
+          volumeId: created.prod.volumeId,
+          environmentIds: [created.prod.environmentId, created.stage.environmentId].sort(),
+        },
+      ]);
 
       // Without public networking the public URI is empty, still Redacted.
       for (const [fqn, db] of [
@@ -415,6 +439,10 @@ test.provider(
       const prodVolume = yield* readVolumeInstance(created.prod.volumeInstanceId);
       expect(prodVolume.serviceId).toEqual(created.prod.serviceId);
       expect(prodVolume.deletedAt).toBeNull();
+      // Only staging's instance of the shared volume went with it.
+      expect(yield* serviceVolumes(created.prod.projectId, created.prod.serviceId)).toEqual([
+        { volumeId: created.prod.volumeId, environmentIds: [created.prod.environmentId] },
+      ]);
 
       yield* stack.destroy();
       expect(yield* waitUntilServiceGone(created.prod.serviceId)).toEqual("gone");
@@ -428,7 +456,7 @@ test.provider(
       "provider:railway:projectenvironment",
       "live",
     ],
-    timeout: 300_000,
+    timeout: 420_000,
   },
 );
 

@@ -24,10 +24,13 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
   addServiceInstance,
+  addVolumeInstance,
+  deleteVolumeInEnvironment,
   environmentServiceInstances,
   environmentVolumes,
   projectServices,
-  sharedWithOtherEnvironments,
+  sharedServiceVolume,
+  volumeSharedElsewhere,
   waitUntilDeleted,
 } from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
@@ -406,6 +409,25 @@ const MongoResource = Resource<Mongo>("Railway.Mongo");
  * const db = yield* Railway.mongo("Db", {
  *   project: site,
  *   image: "mongo:7",
+ * });
+ * ```
+ *
+ * ### Several environments
+ * Declare the database in each environment with the same `name`. The
+ * environments share one Railway service and one volume, and each gets an
+ * instance of its own: an empty disk, never another environment's data.
+ * Railway caps a project at 100 volumes, so a new environment doesn't
+ * create another. Deleting the database from one environment removes only
+ * that environment's instances.
+ *
+ * **Example:** Production and staging
+ * ```typescript
+ * const staging = yield* Railway.Environment("Staging", { project: site });
+ * const db = yield* Railway.Mongo("Db", { project: site, name: "db" });
+ * const stagingDb = yield* Railway.Mongo("StagingDb", {
+ *   project: site,
+ *   environment: staging,
+ *   name: "db",
  * });
  * ```
  *
@@ -1186,6 +1208,32 @@ export const MongoProvider = () =>
         );
       }
       if (volume === undefined) {
+        // Another environment's volume for this service gets an instance here
+        // rather than a new volume: Railway caps a project at 100 volumes.
+        const shared = yield* sharedServiceVolume({
+          projectId,
+          environmentId,
+          serviceId: current.id,
+          mountPath: MONGO_MOUNT_PATH,
+        });
+        if (shared !== undefined) {
+          yield* addVolumeInstance({
+            environmentId,
+            serviceId: current.id,
+            volumeId: shared,
+            mountPath: MONGO_MOUNT_PATH,
+          });
+          volume = yield* waitForVolume(environmentId, projectId, shared);
+          if (volume === undefined || isGoneVolume(volume)) {
+            return yield* new MongoVolumeNotCreated({
+              resourceName: volumeName,
+              serviceId: current.id,
+            });
+          }
+          needsDeploy = true;
+        }
+      }
+      if (volume === undefined) {
         const created = yield* volumeCreate({
           input: {
             projectId,
@@ -1206,7 +1254,10 @@ export const MongoProvider = () =>
           serviceId: current.id,
         });
       }
-      if (volume.volume.name !== volumeName) {
+      if (
+        volume.volume.name !== volumeName &&
+        !(yield* volumeSharedElsewhere({ projectId, environmentId, volumeId: volume.volumeId }))
+      ) {
         yield* stampVolumeName(volume.volumeId, volumeName);
       }
       const observedMount = volume.mountPath;
@@ -1327,11 +1378,6 @@ export const MongoProvider = () =>
             : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
         );
       }
-      // The volume is shared too: delete it only once no environment uses it.
-      const shared =
-        scoped &&
-        serviceId.length > 0 &&
-        (yield* sharedWithOtherEnvironments(serviceId, environmentId));
       // Proxies usually disappear with the service; wait for the cascade
       // instead of fighting the teardown's lock, then force-delete any
       // survivor (which no-ops on NotFound).
@@ -1352,10 +1398,17 @@ export const MongoProvider = () =>
       } else if (output.tcpProxyId !== undefined && output.tcpProxyId.length > 0) {
         yield* deleteProxy(output.tcpProxyId);
       }
-      if (output.volumeId.length > 0 && !shared) {
-        yield* volumeDelete({ volumeId: output.volumeId }).pipe(
+      if (output.volumeId.length > 0) {
+        const deleteVolume = volumeDelete({ volumeId: output.volumeId }).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
+        // Other environments can hold instances of the volume too.
+        yield* scoped
+          ? deleteVolumeInEnvironment(
+              { projectId: output.projectId, environmentId, volumeId: output.volumeId },
+              deleteVolume,
+            )
+          : deleteVolume;
         const check =
           output.volumeInstanceId.length > 0
             ? getVolumeByInstanceId(output.volumeInstanceId).pipe(
