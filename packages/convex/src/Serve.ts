@@ -40,6 +40,7 @@ import * as Predicate from "effect/Predicate";
 import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import type { ModulesOf } from "./Api.ts";
 import {
   Auth,
   type FunctionDeclaration,
@@ -52,6 +53,7 @@ import {
   type ServicesOf,
   Writer,
 } from "./Function.ts";
+import { splitPath } from "./internal/layers/glue.ts";
 import { actionServices, deploymentVariables, runtimeContext } from "./internal/runtime.ts";
 import { fields, validator } from "./Value.ts";
 
@@ -200,6 +202,30 @@ const isConvexFunction = (value: unknown): value is ConvexFunction =>
 
 const kindOf = (fn: ConvexFunction): FunctionKind =>
   "isQuery" in fn ? "query" : "isMutation" in fn ? "mutation" : "action";
+
+/**
+ * The functions of a list by module and export name, as the files of a
+ * `convex/` folder export them. A test library that loads modules takes it.
+ *
+ * **Example:** Test with `convex-test`
+ * ```typescript
+ * const app = defineTestApp({ schema: Convex.schema(Messages) });
+ * const { api, internal, createTest } = app.defineModules(Convex.modules(functions));
+ *
+ * const t = createTest();
+ * await t.mutation(api.messages.add, { channel: "general", body: "hello" });
+ * ```
+ */
+export const modules = <const Fns extends ReadonlyArray<ServedFunction>>(
+  functions: Fns,
+): ModulesOf<Fns> => {
+  const byModule: Record<string, Record<string, ServedFunction>> = {};
+  for (const served of functions) {
+    const { module, name } = splitPath(served[FunctionSource].fn.path);
+    (byModule[module] ??= {})[name] = served;
+  }
+  return byModule as ModulesOf<Fns>;
+};
 
 /** @internal */
 export const isServedFunction = (value: unknown): value is ServedFunction =>

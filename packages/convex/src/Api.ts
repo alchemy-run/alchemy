@@ -16,13 +16,16 @@ type NameOf<Path extends string, Module extends string> = Path extends `${Module
   ? Name
   : never;
 
+/** The functions of `Fns` by module and export name, as the files of a `convex/` folder export them. */
+export type ModulesOf<Fns extends ReadonlyArray<ServedFunction>> = {
+  [Module in ModuleOf<PathOf<Fns>>]: {
+    [Name in NameOf<PathOf<Fns>, Module>]: RegisteredAt<Fns[number], `${Module}:${Name}`>;
+  };
+};
+
 /** The public functions of `Fns`, as `api` of `convex/_generated/api` types them. */
 export type ApiFromFunctions<Fns extends ReadonlyArray<ServedFunction>> = FilterApi<
-  ApiFromModules<{
-    [Module in ModuleOf<PathOf<Fns>>]: {
-      [Name in NameOf<PathOf<Fns>, Module>]: RegisteredAt<Fns[number], `${Module}:${Name}`>;
-    };
-  }>,
+  ApiFromModules<ModulesOf<Fns>>,
   FunctionReference<any, "public">
 >;
 

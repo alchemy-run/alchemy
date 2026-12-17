@@ -32,14 +32,26 @@ export type FieldPathsOf<T, D extends ReadonlyArray<unknown> = Depth> = [T] exte
     : never;
 
 /**
+ * `T` as Convex types a stored value: its arrays and objects can be changed.
+ * An Effect schema has them read-only, which Convex's `Value` does not accept.
+ */
+export type Stored<T> = T extends ArrayBuffer
+  ? T
+  : T extends ReadonlyArray<infer Element>
+    ? Array<Stored<Element>>
+    : T extends object
+      ? { -readonly [K in keyof T]: Stored<T[K]> }
+      : T;
+
+/**
  * The Convex validator type for a value of type `T`: an object keeps its
  * field paths, so Convex can type indexes over them.
  */
 export type ValidatorOf<T> = [T] extends [Leaf]
-  ? VAny<T, "required", never>
+  ? VAny<Stored<T>, "required", never>
   : [T] extends [Record<string, unknown>]
-    ? VObject<T, Record<string, GenericValidator>, "required", FieldPathsOf<T>>
-    : VAny<T, "required", never>;
+    ? VObject<Stored<T>, Record<string, GenericValidator>, "required", FieldPathsOf<T>>
+    : VAny<Stored<T>, "required", never>;
 
 /**
  * A document ID in `table`, the Effect Schema form of `v.id(table)`.

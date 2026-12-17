@@ -59,6 +59,7 @@ export {
   type Served,
   type ServedFunction,
   type ServeOptions,
+  modules,
   serve,
 } from "./Serve.ts";
 export * from "./Table.ts";

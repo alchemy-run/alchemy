@@ -3,9 +3,17 @@ import { PushOutcomeUnknown } from "@alchemy.run/convex/internal/push";
 import { runPush } from "@alchemy.run/convex/internal/runPush";
 import * as Convex from "@alchemy.run/convex/Server";
 import { expect, it } from "@alchemy.run/test";
+import {
+  type DataModelFromSchemaDefinition,
+  type FunctionReference,
+  type GenericDataModel,
+  getFunctionName,
+  queryGeneric,
+} from "convex/server";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -239,6 +247,58 @@ it.effect(
         expect(result).toBe(unknown);
         expect(calls).toBe(failFirst ? 1 : 2);
       }
+    }),
+  { tags },
+);
+
+it(
+  "the data model of a table with a list is one that Convex's own tools accept",
+  () => {
+    const Posts = Convex.Table(
+      "posts",
+      Schema.Struct({
+        tags: Schema.Array(Schema.String),
+        author: Schema.Struct({ name: Schema.String }),
+      }),
+      (table) => table.index("by_author", ["author.name"]),
+    );
+    const schema = Convex.schema(Posts);
+    type Model = DataModelFromSchemaDefinition<typeof schema>;
+    const accepted = <M extends GenericDataModel>(model?: M) => model;
+    accepted<Model>();
+    const stored: Model["posts"]["document"]["tags"] = [];
+    stored.push("first");
+    expect(stored).toEqual(["first"]);
+  },
+  { tags },
+);
+
+it.effect(
+  "a list of functions becomes the modules a convex folder would export, with a typed reference to each",
+  () =>
+    Effect.gen(function* () {
+      const here = { main: import.meta.url };
+      class Add extends Convex.Mutation<Add>()("notes/write:add", {
+        args: Schema.Struct({ body: Schema.String }),
+        returns: Schema.Number,
+        internal: true,
+      }) {}
+      const add = Convex.serve(
+        Add,
+        Layer.succeed(Add, ({ body }) => Effect.succeed(body.length)),
+        here,
+      );
+      const plain = Convex.serve("notes:count", queryGeneric({ args: {}, handler: () => 0 }), here);
+
+      const modules = Convex.modules([add, plain]);
+      expect(modules).toEqual({ "notes/write": { add }, notes: { count: plain } });
+      expect(modules["notes/write"].add.isInternal).toBe(true);
+
+      const reference = Convex.reference(Add);
+      expect(getFunctionName(reference)).toBe("notes/write:add");
+      reference satisfies FunctionReference<"mutation", "internal", { body: string }, number>;
+      // @ts-expect-error -- the function is internal
+      reference satisfies FunctionReference<"mutation", "public">;
     }),
   { tags },
 );

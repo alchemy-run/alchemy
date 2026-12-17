@@ -164,6 +164,26 @@ export const Channel = () => {
 
 Internal functions are left out. The types are the encoded ones that Convex sends, so a date stored as a number is a number here.
 
+## Test the functions
+
+[`convex-test`](https://docs.convex.dev/testing/convex-test) runs the functions in memory. `Convex.modules` gives it your list of functions the way the files of a `convex/` folder would export them. It returns `api` and `internal` with the types of your declarations.
+
+```typescript title="test/messages.test.ts"
+import * as Convex from "@alchemy.run/convex/Server";
+import { defineTestApp } from "convex-test";
+import { functions } from "../src/functions.ts";
+import { Messages } from "../src/tables.ts";
+
+const app = defineTestApp({ schema: Convex.schema(Messages) });
+const { api, createTest } = app.defineModules(Convex.modules(functions));
+
+test("adds a message", async () => {
+  const t = createTest();
+  await t.mutation(api.messages.add, { channel: "general", body: "hello" });
+  expect(await t.query(api.messages.list, { channel: "general" })).toHaveLength(1);
+});
+```
+
 ## HTTP routes and authentication
 
 Effect matches each route inside a Convex HTTP action. Convex registers one catch-all path per method, so the dashboard shows `/*`. The request supplies the Convex context. Here `Convex.run` uses its `runQuery` to call `messages:list` with the declared argument and result types.
