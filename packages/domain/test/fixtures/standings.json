@@ -182,6 +182,16 @@
     "Jar.SealedOnce": "broken",
     "models reached": 132
   },
+  "Journal.Journal": {
+    "EveryNoteIsLogged": "checked: the proof is not followed through Write: line 78, `.some(…)` is something only a search runs",
+    "Note.EditsAreCounted": "proved",
+    "not run": [
+      "what compacts Note is not run in a search: a view or a projection is built from its events"
+    ],
+    "taken for granted": [
+      "the whole numbers Note holds stay ones JavaScript holds exactly, none past 9007199254740991: Write is not shown to keep them so"
+    ]
+  },
   "Judge.Race": {
     "NobodyFinishesSecond": "broken",
     "models reached": 239
