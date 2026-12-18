@@ -182,13 +182,15 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
     );
   });
   test.live(
-    "late input cannot revert a running tool and each turn starts with fresh offsets",
+    "late input cannot revert a running tool and offsets reset across model calls and turns",
     () => {
       const delta = logged(0, "assistant.delta", { item_id: "0", text: "hi", offset: 0 });
       const frames = [
         delta,
         logged(150, "tool.call", { tool: "read", call_id: "t", arguments: { path: "file" } }),
         logged(0, "tool.input.delta", { call_id: "t", text: "late", offset: 0 }),
+        logged(155, "model.call.started"),
+        delta,
         logged(160, "run.completed"),
         { ...logged(170, "run.started"), request_id: "turn/b" },
         { ...delta, request_id: "turn/b" },
@@ -197,7 +199,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         const session = (yield* Notes).get("one");
         const events = yield* session.events({ after: 1 }).pipe(
           Stream.filter((event) => event.type === "live"),
-          Stream.take(5),
+          Stream.take(7),
           Stream.runCollect,
           Effect.timeout("5 seconds"),
         );
@@ -205,6 +207,8 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           { text: "" },
           { text: "hi" },
           { tools: [{ status: "in_progress", input: { path: "file" } }] },
+          { text: "", tools: [] },
+          { text: "hi", tools: [] },
           { text: "", tools: [] },
           { text: "hi", tools: [] },
         ]);

@@ -455,19 +455,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               schedule: Schedule.spaced("500 millis"),
               while: (error) =>
                 error instanceof Remote.ServiceUnavailable ||
-                (error instanceof Remote.Conflict &&
-                  (error.message.includes("runner lease moved") ||
-                    error.message.includes('"code":"lease_moved"'))),
+                error instanceof Remote.RunnerLeaseMoved,
               times: 4,
             }),
-            Effect.catchTag("Conflict", (error) =>
-              steer &&
-              error.message ===
-                JSON.stringify({
-                  error: "no running turn takes steering; submit the message as a turn",
-                })
-                ? send({ ...body, steer: false })
-                : Effect.fail(error),
+            Effect.catchTag("SteeringUnavailable", (error) =>
+              steer ? send({ ...body, steer: false }) : Effect.fail(error),
             ),
             Effect.mapError(remoteFailure),
           );

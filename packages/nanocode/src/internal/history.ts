@@ -83,7 +83,12 @@ export async function transcript(
   return items;
 }
 
-export const publishedProgress = ["tool.call", "tool.notification", "tool.result"];
+export const publishedProgress = [
+  "model.call.started",
+  "tool.call",
+  "tool.notification",
+  "tool.result",
+];
 
 // The SDK's animated Transcript queues rendering on timers. Both the Durable
 // Object index and the live harness need the next SessionLive synchronously.

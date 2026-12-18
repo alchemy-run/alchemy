@@ -1,7 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareApiLive } from "@alchemy.run/cloudflare/Providers";
-import { Api } from "@alchemy.run/nanocode";
-import { Remote, Models, subagents } from "@alchemy.run/nanocode";
+import { Api, Remote, Models, subagents } from "@alchemy.run/nanocode";
 import { create, socket, type SocketFrame } from "@alchemy.run/nanocode/Client";
 import { Agent } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
@@ -206,10 +205,18 @@ test(
       }).pipe(Effect.timeout("10 seconds"));
     const hand = yield* Effect.promise(() => transport.hand());
     expect(yield* attach(hand!)).toBe(Remote.handAccepted);
-    yield* Api.createHand({ session: "one/two" }).pipe(
+    const rotated = yield* Api.createHand({ session: "one/two" }).pipe(
       Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })),
     );
     expect(yield* attach(hand!)).toBe(1008);
+    const accepted = yield* Api.attachHand({ session: "one/two" }, (request) => {
+      expect(Remote.negotiateWireRequest(request)).toBe(Remote.wireProtocol);
+      return attach({
+        url: request.url.replace(/^http/, "ws"),
+        token: Remote.bearerToken(request)!,
+      });
+    }).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token: rotated.token })));
+    expect(accepted).toBe(Remote.handAccepted);
     const files = yield* r2
       .listObjects({ accountId, bucketName })
       .pipe(Effect.provide(CloudflareApiLive()));
