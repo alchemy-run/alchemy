@@ -131,7 +131,7 @@ const sourceOf = (source: CustomModelSource) =>
         source_ref: {
           repo_id: source.huggingFace,
           commit_sha: source.commitSha,
-          hf_token: source.token === undefined ? undefined : Redacted.value(source.token),
+          hf_token: source.token,
         },
         accept_hf_token_storage: source.token !== undefined ? true : undefined,
       }

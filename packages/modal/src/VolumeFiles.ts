@@ -4,6 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Stream from "effect/Stream";
 import { operations } from "./internal.ts";
 
 /** A block upload or download to a URL Modal handed out failed. */
@@ -86,11 +87,13 @@ export const listVolumeFiles = Effect.fn(function* (
   path: string,
   options: { readonly recursive?: boolean } = {},
 ) {
-  const { items } = yield* ops.listFiles({
-    volumeId,
-    path,
-    recursive: options.recursive ?? false,
-  });
+  const items = yield* Stream.runCollect(
+    ops.listFiles({
+      volumeId,
+      path,
+      recursive: options.recursive ?? false,
+    }),
+  );
   return items.flatMap((batch) =>
     (batch.entries ?? []).map((entry): VolumeFileEntry => ({
       path: entry.path ?? "",

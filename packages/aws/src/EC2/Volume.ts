@@ -153,9 +153,9 @@ export interface Volume extends Resource<
     multiAttachEnabled: boolean;
 
     /**
-     * The current state of the volume.
+     * The tags on the volume, including alchemy's ownership tags.
      */
-    state: ec2.VolumeState;
+    tags: Record<string, string>;
   },
   never,
   Providers,
@@ -527,7 +527,7 @@ const toVolumeAttributes = (
     kmsKeyId: volume.KmsKeyId,
     snapshotId: volume.SnapshotId && volume.SnapshotId.length > 0 ? volume.SnapshotId : undefined,
     multiAttachEnabled: volume.MultiAttachEnabled ?? false,
-    state: volume.State ?? "creating",
+    tags: Object.fromEntries((volume.Tags ?? []).map((tag) => [tag.Key!, tag.Value!])),
   };
 };
 

@@ -10,6 +10,7 @@ import * as s3 from "@distilled.cloud/aws/s3";
 import * as sqs from "@distilled.cloud/aws/sqs";
 import { TelemetryDebug } from "@distilled.cloud/core/telemetry-debug";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import { StateStoreError, type ResourceState, type StateService } from "alchemy/State";
 import { SEALED_PREFIX } from "alchemy/State/StateEncryption";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,12 @@ import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import {
+  READ_ONLY_STACK,
+  ReadOnlyRole,
+  readStateKey,
+  runAsReadOnlyRole,
+} from "./fixtures/read-only-cli.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -32,9 +39,7 @@ const expectDefaultEncryption = (rule: s3.ServerSideEncryptionRule) =>
   Effect.gen(function* () {
     const keyId = rule.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
     expect(rule.ApplyServerSideEncryptionByDefault?.SSEAlgorithm).toBe("aws:kms");
-    expect(Redacted.isRedacted(keyId) ? Redacted.value(keyId) : keyId).toBe(
-      yield* defaultStateKeyArn,
-    );
+    expect(keyId?.pipe(Redacted.value)).toBe(yield* defaultStateKeyArn);
     expect(rule.BucketKeyEnabled).toBe(true);
     expect(rule.BlockedEncryptionTypes?.EncryptionType).toEqual(["NONE"]);
   });
@@ -55,7 +60,7 @@ test.provider(
           const bucket = yield* AWS.S3.Bucket("IdentityStateBucket", {
             encryption: {
               sseAlgorithm: "aws:kms",
-              kmsMasterKeyId: first.keyArn,
+              kmsMasterKeyId: Redacted.make(first.keyArn),
             },
           });
           return { bucket, first, second };
@@ -68,7 +73,7 @@ test.provider(
             prefix: "pr1587",
             encryption: {
               sseAlgorithm: "aws:kms",
-              kmsMasterKeyId: key,
+              kmsMasterKeyId: Redacted.make(key),
               bucketKeyEnabled,
             },
           });
@@ -82,7 +87,7 @@ test.provider(
         observed.ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
           .KMSMasterKeyID;
       expect(Redacted.isRedacted(decoded)).toBe(true);
-      expect(Redacted.isRedacted(decoded) ? Redacted.value(decoded) : decoded).toBe(first.keyArn);
+      expect(decoded?.pipe(Redacted.value)).toBe(first.keyArn);
       const write = s3.putBucketEncryption({
         Bucket: bucket.bucketName,
         ServerSideEncryptionConfiguration: observed.ServerSideEncryptionConfiguration!,
@@ -135,7 +140,7 @@ test.provider(
         Bucket: bucket.bucketName,
       })).ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
         .KMSMasterKeyID;
-      expect(Redacted.isRedacted(changed) ? Redacted.value(changed) : changed).toBe(second.keyArn);
+      expect(changed?.pipe(Redacted.value)).toBe(second.keyArn);
       yield* initialize(second.keyArn, true);
       expect(
         (yield* s3.getBucketEncryption({ Bucket: bucket.bucketName }))
@@ -487,7 +492,7 @@ test.provider(
           const id =
             result.ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault
               ?.KMSMasterKeyID;
-          return Redacted.isRedacted(id) ? Redacted.value(id) : id;
+          return id?.pipe(Redacted.value);
         }),
         Effect.repeat({
           until: (id) => id === key.keyArn,
@@ -959,6 +964,72 @@ test.provider(
   {
     tags: ["provider:aws", "provider:aws:s3", "provider:aws:statestore", "live"],
     timeout: 120_000,
+  },
+);
+
+// #2751: `alchemy plan` and `alchemy drift` only read state. They need only
+// read access to the bucket, and a deploy holding the stage's lease does not
+// block them.
+test.provider(
+  "plan and drift read S3 state as a read-only role while a deploy holds the lease",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { bucket, role } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const bucket = yield* AWS.S3.Bucket("StateBucket", { forceDestroy: true });
+          const role = yield* ReadOnlyRole([
+            readStateKey,
+            { Effect: "Allow", Action: ["s3:ListBucket"], Resource: bucket.bucketArn },
+            {
+              Effect: "Allow",
+              Action: ["s3:GetObject"],
+              Resource: Output.interpolate`${bucket.bucketArn}/*`,
+            },
+          ]);
+          return { bucket, role };
+        }),
+      );
+      const stage = stack.stage;
+      const leaseToken = s3
+        .getObject({
+          Bucket: bucket.bucketName,
+          Key: `read-only/${READ_ONLY_STACK}/${stage}/__lease__.json`,
+        })
+        .pipe(
+          Effect.flatMap((object) => Stream.mkString(Stream.decodeText(object.Body!))),
+          Effect.map((text) => (JSON.parse(text) as { token: string }).token),
+        );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          // A deploy of the stage, holding its lease.
+          const deploy = yield* makeS3State({ bucketName: bucket.bucketName, prefix: "read-only" });
+          yield* deploy.setOutput({ stack: READ_ONLY_STACK, stage, value: {} });
+          const held = yield* leaseToken;
+
+          for (const command of ["plan", "drift"] as const) {
+            const { exitCode, output } = yield* runAsReadOnlyRole(role.roleArn, command, stage, {
+              READ_ONLY_STATE_BUCKET: bucket.bucketName,
+            });
+            // A failure shows the CLI's output.
+            expect({ command, exitCode, output: exitCode === 0 ? "" : output }).toEqual({
+              command,
+              exitCode: 0,
+              output: "",
+            });
+          }
+          // The deploy still holds its lease and can keep writing.
+          expect(yield* leaseToken).toBe(held);
+          yield* deploy.setOutput({ stack: READ_ONLY_STACK, stage, value: { done: true } });
+          yield* deploy.deleteStack({ stack: READ_ONLY_STACK, stage });
+        }),
+      );
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:s3", "provider:aws:statestore", "live"],
+    timeout: 180_000,
   },
 );
 

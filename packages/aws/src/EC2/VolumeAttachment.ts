@@ -135,6 +135,27 @@ export const VolumeAttachmentProvider = () =>
           }
         }),
 
+        // Attachments are embedded in the volume: observe the one for this
+        // instance, as reconcile reports it once attached.
+        read: Effect.fn(function* ({ olds, output }) {
+          const volumeId = output?.volumeId ?? olds?.volumeId;
+          const instanceId = output?.instanceId ?? olds?.instanceId;
+          if (volumeId === undefined || instanceId === undefined) return undefined;
+          const lookup = yield* ec2
+            .describeVolumes({ VolumeIds: [volumeId] })
+            .pipe(Effect.catchTag("InvalidVolume.NotFound", () => Effect.succeed({ Volumes: [] })));
+          const attachment = lookup.Volumes?.[0]?.Attachments?.find(
+            (a) => a.InstanceId === instanceId && a.State !== "detaching" && a.State !== "detached",
+          );
+          if (attachment === undefined) return undefined;
+          return {
+            volumeId,
+            instanceId,
+            device: attachment.Device ?? output?.device ?? olds!.device,
+            state: attachment.State!,
+          };
+        }),
+
         reconcile: Effect.fn(function* ({ news, session }) {
           // 1. OBSERVE — attachments are embedded in the volume; find one for
           //    this instance.

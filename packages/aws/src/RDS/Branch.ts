@@ -53,7 +53,8 @@ export interface BranchProps {
   cluster: DBCluster | string;
   /**
    * Branch name, unique within the cluster: 1–63 letters, digits and
-   * hyphens, starting with a letter. If omitted, Alchemy generates one.
+   * hyphens, starting with a letter, with no trailing or consecutive
+   * hyphens. If omitted, Alchemy generates one.
    * Changing it replaces the branch.
    */
   name?: string;
@@ -325,7 +326,9 @@ export interface BranchLookup {
 export const Branch = Resource<Branch>("AWS.RDS.Branch");
 
 const DEFAULT_TTL: Duration.Input = "90 days";
-const BRANCH_NAME_REGEX = /^[A-Za-z][A-Za-z0-9-]{0,62}$/;
+// A letter, then letters and digits with single hyphens between them.
+const BRANCH_NAME_REGEX = /^[A-Za-z](?:-?[A-Za-z0-9])*$/;
+const MAX_BRANCH_NAME_LENGTH = 63;
 const MIN_TTL_SECONDS = 3_600;
 const MAX_TTL_SECONDS = 7_776_000;
 const MIN_MAX_CAPACITY = 1;
@@ -340,9 +343,12 @@ const MAX_AUTO_PAUSE_SECONDS = 86_400;
 const validateBranchProps = (
   news: Pick<BranchProps, "name" | "parentBranch" | "ttl" | "maxCapacity" | "autoPause">,
 ): RDSBranchInvalidProps | undefined => {
-  if (news.name !== undefined && !BRANCH_NAME_REGEX.test(news.name)) {
+  if (
+    news.name !== undefined &&
+    (news.name.length > MAX_BRANCH_NAME_LENGTH || !BRANCH_NAME_REGEX.test(news.name))
+  ) {
     return new RDSBranchInvalidProps({
-      message: `\`name\` must be 1–63 letters, digits, or hyphens starting with a letter (got ${JSON.stringify(news.name)})`,
+      message: `\`name\` must be 1–63 letters, digits, or hyphens, starting with a letter, with no trailing or consecutive hyphens (got ${JSON.stringify(news.name)})`,
     });
   }
   const parentBranch = branchNameOf(news.parentBranch);
@@ -472,7 +478,8 @@ export const BranchProvider = () =>
           .describeBranches({ DBClusterIdentifier: dbClusterIdentifier, BranchName: branchName })
           .pipe(
             Effect.catchTag(
-              ["BranchNotFoundFault", "DBClusterNotFoundFault"],
+              // No branch can have a malformed name.
+              ["BranchNotFoundFault", "DBClusterNotFoundFault", "InvalidBranchName"],
               () => Effect.undefined,
             ),
           );

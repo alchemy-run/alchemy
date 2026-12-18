@@ -19,6 +19,7 @@ import {
   runProcess,
   stackFromEnv,
 } from "alchemy/Runtime/Bootstrap";
+import { readEnvString } from "alchemy/RuntimeContext";
 import {
   ClusterCron,
   ClusterSchema,
@@ -51,15 +52,23 @@ import { GATEWAY_PORT, RUNNER_PORT, gatewayLayer } from "./Gateway.ts";
 import { HasNoPool, type HostedRuntimeContext } from "./HostedRuntime.ts";
 import { loadSecretEnv } from "./SecretEnv.ts";
 
-const env = (name: string) => process.env[name];
+/**
+ * A variable from the process environment, read fresh: the secret loader
+ * fills the environment after the runner starts.
+ */
+const env = (name: string) => readEnvString(name);
+
+/** ECS and Kubernetes give a stopping container 30 seconds by default. */
+const SHUTDOWN_BUDGET_MS = 30_000;
 
 /**
  * The runner's client to the cluster's database: `CLUSTER_DATABASE_URL`,
  * holding at most the pool's `databaseConnections`.
  */
 const clusterDatabase = Layer.unwrap(
-  Effect.map(databaseMaxConnections, (maxConnections) =>
-    PgClient.layer({ url: Redacted.make(env("CLUSTER_DATABASE_URL")!), maxConnections }),
+  Effect.map(
+    Effect.all([databaseMaxConnections, env("CLUSTER_DATABASE_URL")]),
+    ([maxConnections, url]) => PgClient.layer({ url: Redacted.make(url!), maxConnections }),
   ),
 );
 
@@ -81,7 +90,7 @@ const inIpv4Range = (address: string, range: string) => {
  * else the first non-internal IPv4 address.
  */
 const runnerHost = Effect.gen(function* () {
-  const explicit = env("CLUSTER_RUNNER_HOST");
+  const explicit = yield* env("CLUSTER_RUNNER_HOST");
   if (explicit) return explicit;
   const local = Object.values(networkInterfaces())
     .flat()
@@ -90,17 +99,17 @@ const runnerHost = Effect.gen(function* () {
     // Link-local addresses (an agent's, a metadata endpoint's) aren't reachable.
     .filter((address) => !address.startsWith("169.254.") && !address.startsWith("fe80:"));
   // On a private network with a known range, the address in it.
-  const range = env("CLUSTER_RUNNER_NETWORK");
+  const range = yield* env("CLUSTER_RUNNER_NETWORK");
   if (range) {
     const inRange = local.find((address) => inIpv4Range(address, range));
     if (inRange) return inRange;
   }
   // On Fly, the Machine's name on the App's private network.
-  const flyMachine = env("FLY_MACHINE_ID");
-  const flyApp = env("FLY_APP_NAME");
+  const flyMachine = yield* env("FLY_MACHINE_ID");
+  const flyApp = yield* env("FLY_APP_NAME");
   if (flyMachine && flyApp) return `${flyMachine}.vm.${flyApp}.internal`;
   // On ECS, the task's own address in its VPC.
-  const ecsMetadata = env("ECS_CONTAINER_METADATA_URI_V4");
+  const ecsMetadata = yield* env("ECS_CONTAINER_METADATA_URI_V4");
   if (ecsMetadata) {
     const address = yield* HttpClient.get(ecsMetadata).pipe(
       Effect.flatMap((response) => response.json),
@@ -116,11 +125,11 @@ const runnerHost = Effect.gen(function* () {
   // On Railway, the replica's address on the project's private network: an
   // IPv6 unique local address (`fd12:…`). Its other addresses don't reach
   // the other replicas.
-  if (env("RAILWAY_PRIVATE_DOMAIN")) {
+  if (yield* env("RAILWAY_PRIVATE_DOMAIN")) {
     const privateAddress = local.find((address) => /^fd[0-9a-f]{2}:/i.test(address));
     if (privateAddress) return privateAddress;
   }
-  const peers = env("CLUSTER_PEERS");
+  const peers = yield* env("CLUSTER_PEERS");
   if (peers) {
     const resolved = yield* Effect.tryPromise(() => lookup(peers, { all: true })).pipe(
       Effect.map((addresses) => addresses.map((address) => address.address)),
@@ -157,13 +166,14 @@ export const runExternal = (
       const programFile = path.join(programDir, "program.mjs");
       yield* fs.writeFileString(programFile, programSource);
       const programEnv = {
+        // oxlint-disable-next-line node/no-process-env -- the program a runner spawns gets its whole environment, which Config can't list
         ...process.env,
         HOST: host,
         PORT: String(RUNNER_PORT),
-        LISTEN_HOST: env("CLUSTER_LISTEN_HOST") ?? "0.0.0.0",
-        DATABASE_URL: env("DATABASE_URL") ?? env("CLUSTER_DATABASE_URL"),
-        ASSIGNED_SHARD_GROUPS: env("CLUSTER_SHARD_GROUPS"),
-        AVAILABLE_SHARD_GROUPS: env("CLUSTER_AVAILABLE_SHARD_GROUPS"),
+        LISTEN_HOST: (yield* env("CLUSTER_LISTEN_HOST")) ?? "0.0.0.0",
+        DATABASE_URL: (yield* env("DATABASE_URL")) ?? (yield* env("CLUSTER_DATABASE_URL")),
+        ASSIGNED_SHARD_GROUPS: yield* env("CLUSTER_SHARD_GROUPS"),
+        AVAILABLE_SHARD_GROUPS: yield* env("CLUSTER_AVAILABLE_SHARD_GROUPS"),
       };
       yield* Effect.logInfo(`Effect Cluster runner ${host}:${RUNNER_PORT}: external program`);
       // The program owns this runner: if it stops, so does the runner.
@@ -186,9 +196,9 @@ export const runExternal = (
         transport: "http",
         storage: "sql",
         clientOnly: true,
-        shardingConfig: shardGroupsConfig(),
+        shardingConfig: yield* shardGroupsConfig,
       }).pipe(Layer.provide(clusterDatabase));
-      const gateway = gatewayLayer(entities, env("CLUSTER_GATEWAY_TOKEN") ?? "").pipe(
+      const gateway = gatewayLayer(entities, (yield* env("CLUSTER_GATEWAY_TOKEN")) ?? "").pipe(
         Layer.provide(NodeHttpServer.layer(createServer, { port: GATEWAY_PORT })),
       );
       return yield* Effect.raceFirst(Layer.launch(gateway.pipe(Layer.provide(cluster))), exited);
@@ -204,19 +214,19 @@ export class ExternalProgramExited extends Data.TaggedError("Cluster.ExternalPro
 }> {}
 
 /** The shard groups this pool serves, and every group in the cluster. */
-const shardGroupsConfig = () => {
-  const list = (name: string) =>
-    (env(name) ?? "")
+const shardGroupsConfig = Effect.gen(function* () {
+  const list = (value: string | undefined) =>
+    (value ?? "")
       .split(",")
       .map((group) => group.trim())
       .filter((group) => group.length > 0);
-  const assigned = list("CLUSTER_SHARD_GROUPS");
-  const available = list("CLUSTER_AVAILABLE_SHARD_GROUPS");
+  const assigned = list(yield* env("CLUSTER_SHARD_GROUPS"));
+  const available = list(yield* env("CLUSTER_AVAILABLE_SHARD_GROUPS"));
   return {
     ...(assigned.length > 0 ? { assignedShardGroups: assigned } : {}),
     ...(available.length > 0 ? { availableShardGroups: available } : {}),
   };
-};
+});
 
 /** Build each class's Construction phase, then run the runner until it is stopped. */
 export const bootstrap = (
@@ -275,7 +285,7 @@ export const bootstrap = (
     const launched = yield* Ref.get(launchedRef);
 
     const host = yield* runnerHost;
-    const group = env("CLUSTER_SHARD_GROUPS") ?? "default";
+    const group = (yield* env("CLUSTER_SHARD_GROUPS")) ?? "default";
     // Every hosted entity lives in this pool's own shard group.
     const placed = hosted
       .filter((entry): entry is HostedEntity => entry.kind === "entity")
@@ -317,11 +327,13 @@ export const bootstrap = (
         runnerAddress: Option.some(RunnerAddress.make(host, RUNNER_PORT)),
         // Fly's private network is IPv6 only.
         runnerListenAddress: Option.some(
-          RunnerAddress.make(env("CLUSTER_LISTEN_HOST") ?? "0.0.0.0", RUNNER_PORT),
+          RunnerAddress.make((yield* env("CLUSTER_LISTEN_HOST")) ?? "0.0.0.0", RUNNER_PORT),
         ),
-        ...shardGroupsConfig(),
+        ...(yield* shardGroupsConfig),
       },
-    }).pipe(Layer.provide(clusterDatabase));
+      // Its client is what is launched beside the entities' too: an object
+      // host keeps its instances' storage through it.
+    }).pipe(Layer.provideMerge(clusterDatabase));
     // Singletons and crons run in this pool's shard group too, each with
     // the services its Construction phase had.
     const scheduled = hosted.flatMap((entry) =>
@@ -345,7 +357,7 @@ export const bootstrap = (
     );
     const gateway = gatewayLayer(
       placed.map((entry) => entry.entity),
-      env("CLUSTER_GATEWAY_TOKEN") ?? "",
+      (yield* env("CLUSTER_GATEWAY_TOKEN")) ?? "",
       new Map(workflows.map((entry) => [entry.workflow._tag, entry.workflow])),
     ).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: GATEWAY_PORT })));
 
@@ -379,5 +391,6 @@ export const bootstrap = (
   return runProcess(
     "Effect Cluster runner",
     Effect.andThen(Effect.sync(loadSecretEnv), program) as Effect.Effect<never, unknown, never>,
+    { managedHttpShutdownTimeoutMs: SHUTDOWN_BUDGET_MS },
   );
 };

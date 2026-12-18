@@ -15,6 +15,7 @@ contract):
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@alchemy.run/frontend-frameworks/nuxt` (`src/nuxt/Nuxt.ts`, `src/nuxt/index.ts`)  | **Framework half.** Drives the PROJECT's `@nuxt/kit` programmatically (loaded via the universally-resolvable `nuxt/kit` subpath): `loadNuxt` for build and dev, hook registration, nitro output mapping onto framework-core's `BuildOutput`, and the `Framework` service implementation. Target-agnostic — zero Cloudflare imports. |
 | `@alchemy.run/frontend-frameworks/nuxt/cloudflare` (`src/nuxt/cloudflare.ts`) | **Target half.** The Cloudflare Workers `NuxtTarget`: nitro's `cloudflare_module` preset, the wrangler-free nitro config enforcement (`deployConfig: false`, `nodeCompat: true`), the user-entry seam (`main` → nitro's entry), and the proxy-backed dev platform (`src/nuxt/dev/host.ts`).                                              |
+| `@alchemy.run/frontend-frameworks/nuxt/azure` (`src/nuxt/azure.ts`) | **Target half.** The Azure Functions `NuxtTarget` used by `Azure.Website.Nuxt`: nitro's `node` preset with `serveStatic: false`, built in a child process, plus `.output/server/serve-azure.mjs`, a Fetch module over nitro's Node handler that `Azure.Functions.Function` bundles. Front Door serves `.output/public` from Blob Storage. |
 | `@alchemy.run/frontend-frameworks/nuxt/source` (`src/nuxt/source.ts`)         | Alchemy Worker **source provider** (structural `WorkerSourceModule` contract): maps the Nuxt build onto alchemy's bundle/assets/hash slots, plus a rebuild-free memo hash and nitro-dev `dev()`. Cloudflare-specific by nature; it passes the cloudflare target factory to the framework directly.                                  |
 | `src/nuxt/dev/{host,plugin,shared}.ts`                        | The **dev transport**: host half opens cloudflare-runtime's platform proxy and injects connect info; worker half is a dev-only nitro plugin that reconstructs `event.context.cloudflare` inside nitro's dev SSR worker thread.                                                                                                      |
 
@@ -256,9 +257,17 @@ the Worker's binding hooks (`ctx.worker.bindings`) serve on
 
 ## Limitations & known constraints
 
-- **Pinned upstream surfaces.** nuxt `4.5.x`, nitropack `2.13.x` (see
-  `packages/frontend-frameworks/fixtures/nuxt`); treat version bumps as deliberate migrations. Note the
-  repo's `minimumReleaseAge` install gate (3 days) when bumping.
+- **Pinned upstream surfaces.** Built and tested against nuxt `4.7.x` and
+  nitropack `2.14.x` (see `packages/frontend-frameworks/fixtures/nuxt`); the
+  peer floor stays `nuxt >=4.5.0` (nitropack `2.13.x`), and nothing here
+  depends on a 4.7-only API. Treat version bumps as deliberate migrations.
+  Note the repo's `minimumReleaseAge` install gate (3 days) when bumping.
+- **Nitro v2 (nitropack) only.** Nuxt 4.7 builds with Nitro v3
+  (`@nuxt/nitro-v3-server`) when the project, or a workspace root that
+  doesn't also declare `nitropack`, declares the `nitro` package. That path
+  isn't mirrored or tested here: the dev bridge plugin, the handler
+  specifier in `cloudflare.ts`, and the output mapping all target nitropack.
+  Projects on the default nitropack builder are unaffected.
 - **`isr` route rule ignored.** Nitro implements `isr` only in the Vercel
   and Netlify presets — on `cloudflare_module` it is silently dropped at
   build time and the route renders on demand like any other SSR route. Use
@@ -306,6 +315,20 @@ the Worker's binding hooks (`ctx.worker.bindings`) serve on
 
 ## Upstream references
 
-- Nuxt: [`17119f8ee6f753faf2e61564bba3211871e16e2c`](https://github.com/nuxt/nuxt/tree/17119f8ee6f753faf2e61564bba3211871e16e2c)
-- Nitro: [`52abde8aa9d85215bc0e8dc3b007f29fc6112ac3`](https://github.com/nitrojs/nitro/tree/52abde8aa9d85215bc0e8dc3b007f29fc6112ac3)
-- Nitro Cloudflare dev: [`a22a83b7151b314d70a01089c352ca6007161051`](https://github.com/nitrojs/nitro-cloudflare-dev/tree/a22a83b7151b314d70a01089c352ca6007161051)
+- Nuxt: [`da381c44540ad418531867068abdc872d22f0b78`](https://github.com/nuxt/nuxt/tree/da381c44540ad418531867068abdc872d22f0b78) (`v4.7.1`)
+- Nitro v2 (nitropack, the line this integration mirrors; maintained in
+  `nitrojs/nitro-v2` since 2.13.6): [`ba32ed774a24537014258a494ebdca5381f07fd2`](https://github.com/nitrojs/nitro-v2/tree/ba32ed774a24537014258a494ebdca5381f07fd2) (`v2.14.0`)
+- Nitro v3 (reviewed, not mirrored): [`0e6ee9e8d49b43e364727e9f9fbb8bef57f0a3c8`](https://github.com/nitrojs/nitro/tree/0e6ee9e8d49b43e364727e9f9fbb8bef57f0a3c8) (`v3.0.261211-rc`)
+- Nitro Cloudflare dev: [`a22a83b7151b314d70a01089c352ca6007161051`](https://github.com/nitrojs/nitro-cloudflare-dev/tree/a22a83b7151b314d70a01089c352ca6007161051) (unchanged upstream)
+
+Deliberately not ported from the last sync:
+
+- nitropack 2.14.0's `cloudflare_module` changes are all wrangler config
+  output (static builds omit `main` from the generated `wrangler.json` and
+  the `wrangler` preview/deploy commands; `wrangler.jsonc` accepts trailing
+  commas). This target sets `deployConfig: false` and never writes or reads
+  a wrangler config. The cloudflare runtime entries are unchanged.
+- Nitro v3's cloudflare work (Durable Objects, Workflows and RPC service
+  bindings in dev, `cloudflare:*` stubs during prerendering, the
+  `cloudflare_durable` merge into `cloudflare_module`) applies only to Nitro
+  v3, which this integration doesn't build with (see Limitations).

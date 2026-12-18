@@ -1,8 +1,7 @@
 import * as cloudfunctions from "@distilled.cloud/gcp/cloudfunctions_v2";
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import { Unowned } from "alchemy/AdoptPolicy";
-import type * as Bundle from "alchemy/Bundle/Bundle";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -51,6 +50,7 @@ import {
   DEFAULT_NODE_RUNTIME,
   FUNCTION_ENTRY_POINT,
   makeFunctionSource,
+  type FunctionBuildConfig,
 } from "./FunctionSource.ts";
 
 const DEFAULT_ENVIRONMENT = "GEN_2";
@@ -262,7 +262,7 @@ export type FunctionProps = PlatformProps & {
    * Region (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the function. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -311,8 +311,11 @@ export type FunctionProps = PlatformProps & {
    * variable.
    */
   env?: Record<string, any>;
-  /** Bundler configuration for `main`. */
-  build?: Bundle.BundleConfig;
+  /**
+   * Bundler configuration for `main`. `install` lists packages to leave
+   * out of the bundle and install at deploy (see {@link FunctionBuildConfig}).
+   */
+  build?: FunctionBuildConfig;
 };
 
 export type Function = Resource<
@@ -524,6 +527,17 @@ export type FunctionShape = Main<FunctionServices>;
  * default), uploads it, and serves it through the Functions Framework;
  * `buildConfig.source` and `entryPoint` are managed for you. The runtime
  * authenticates to GCP as the function's service account.
+ *
+ * **Example:** Install a package that can't be bundled
+ * ```typescript
+ * // firebase-admin's gRPC layer loads .proto files from disk, so it ships
+ * // unbundled: the buildpack installs it at the lockfile's version.
+ * export class Api extends GCP.CloudFunctions.Function<Api>()(
+ *   "Api",
+ *   { main: import.meta.url, build: { install: ["firebase-admin"] } },
+ *   impl,
+ * ) {}
+ * ```
  *
  * ### Looking up an existing function
  * `Function.lookup` references a function Alchemy doesn't manage (created
@@ -866,7 +880,8 @@ export const FunctionProvider = () =>
   Provider.succeed(Function, {
     stables: ["name", "functionId", "project", "location", "environment", "createTime"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
+    diff: Effect.fn(function* ({ news: desired, olds, output }) {
+      const news = stripExportEffects(desired);
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
 
@@ -1025,6 +1040,8 @@ export const FunctionProvider = () =>
           serviceAccount: output.serviceAccountEmail,
         },
         grants: secretEnv.grants,
+        // Cloud Functions deploys through Cloud Run, so both agents act as it.
+        actAs: ["serverless-robot-prod", "gcf-admin-robot"],
       });
       const serviceAccount = identity.serviceAccount;
       const serviceConfig = {

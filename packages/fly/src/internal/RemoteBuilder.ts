@@ -95,9 +95,7 @@ const depot = Effect.fn(function* <A>(
 });
 
 const basicAuth = ({ username, password }: RegistryCredentials) =>
-  Base64.encode(
-    `${username}:${Redacted.isRedacted(password) ? Redacted.value(password) : password}`,
-  );
+  Base64.encode(`${username}:${Redacted.value(password)}`);
 
 const platformOf = (platform: string) =>
   /arm|aarch/.test(platform) ? "BUILDER_PLATFORM_ARM64" : "BUILDER_PLATFORM_AMD64";

@@ -6,11 +6,13 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
   type WebsiteNotFoundHandling,
 } from "alchemy/Website/assets";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import { packSiteExtraFiles } from "alchemy/Website/packExtraFiles";
 import { Server as FrameworkServer, type ServerDevProps } from "alchemy/Website/Server";
 import * as Data from "effect/Data";
@@ -241,12 +243,7 @@ const envRecord = (
     | undefined,
 ): Record<string, string | Output.Output<string | undefined>> | undefined => {
   if (env === undefined) return undefined;
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 };
 
 /**
@@ -344,12 +341,15 @@ const runFrameworkSite = Effect.fn("Railway.Website.FrameworkSite")(function* (
     ? yield* props.environment
     : (props.environment ?? project);
   const service = yield* Service("Service", {
+    // Run the site's own entrypoint: clear a start command the service had
+    // before the site took it over, which Railway would otherwise keep.
+    startCommand: null,
     project,
     environment,
     name: props.name,
     main: main as unknown as string,
     port: WEBSITE_PORT,
-    healthcheck: "/health",
+    healthcheck: WEBSITE_HEALTH_PATH,
     isExternal: true,
     env: envRecord(props.env),
     extraFiles: extraFiles as unknown as ExtraFile[] | undefined,

@@ -23,11 +23,11 @@ import type { Connection } from "@alchemy.run/kubernetes/Connection";
  * providers through the connection's `auth.kind`.
  */
 import * as DO from "@distilled.cloud/digitalocean";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 
 export class KubernetesCredentialsUnavailable extends Data.TaggedError(
   "DigitalOcean.Kubernetes.CredentialsUnavailable",
@@ -123,9 +123,7 @@ export const DoksKubernetesAdapter = () =>
                       }),
                     )
                   : Effect.succeed({
-                      Authorization: `Bearer ${
-                        typeof creds.token === "string" ? creds.token : Redacted.value(creds.token)
-                      }`,
+                      Authorization: `Bearer ${reveal(creds.token)}`,
                     }),
               ),
               withDigitalOcean,

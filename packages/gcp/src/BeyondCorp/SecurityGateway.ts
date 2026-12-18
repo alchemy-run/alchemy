@@ -100,7 +100,7 @@ export type SecurityGatewayProps = {
   displayName?: string;
   /**
    * Regional hubs keyed by GCP region. Defaults to an internet-gateway
-   * hub in the stack's GCP region (`GCP.Region`, else the profile region,
+   * hub in the stack's GCP region (`GCP.region`, else the profile region,
    * else `us-central1`); once created, an unset value keeps the current hubs.
    */
   hubs?: Record<string, SecurityGatewayHub>;

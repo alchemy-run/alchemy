@@ -1,4 +1,4 @@
-import * as hostnames from "@distilled.cloud/cloudflare/hostnames";
+import * as zonesSdk from "@distilled.cloud/cloudflare/zones";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -169,11 +169,11 @@ export const HostnameTlsSettingProvider = () =>
           Effect.forEach(
             settingIds,
             (settingId) =>
-              hostnames
-                .listSettingsTls({ zoneId: zone.id, settingId })
+              zonesSdk
+                .getHostnameSettingsTls({ zoneId: zone.id, settingId })
                 .pipe(
                   Effect.map((settings) =>
-                    settings.flatMap((setting) =>
+                    settings.result.flatMap((setting) =>
                       setting.hostname == null
                         ? []
                         : [toAttributes(zone.id, settingId, setting.hostname, setting)],
@@ -238,7 +238,7 @@ export const HostnameTlsSettingProvider = () =>
       if (observed !== undefined && valueEquals(observed.value, news.value)) {
         return toAttributes(zoneId, settingId, hostname, observed);
       }
-      const updated = yield* hostnames.putSettingTls({
+      const updated = yield* zonesSdk.updateHostnameSettingsTls({
         zoneId,
         settingId,
         hostname,
@@ -255,7 +255,7 @@ export const HostnameTlsSettingProvider = () =>
       // error (idempotent re-delete after a crashed run).
       const observed = yield* findSetting(zoneId, settingId, hostname);
       if (observed === undefined) return;
-      yield* hostnames.deleteSettingTls({ zoneId, settingId, hostname }).pipe(
+      yield* zonesSdk.deleteHostnameSettingsTls({ zoneId, settingId, hostname }).pipe(
         // Lost a race with an out-of-band delete — already converged.
         Effect.catchTag("HostnameTlsSettingNotFound", () => Effect.void),
       );
@@ -266,12 +266,14 @@ export const HostnameTlsSettingProvider = () =>
 // API helpers
 // ---------------------------------------------------------------------------
 
-type ObservedSetting = hostnames.ListSettingsTlsResponse[number];
+type ObservedSetting = zonesSdk.HostnameTlsSetting;
 
 const findSetting = (zoneId: string, settingId: string, hostname: string) =>
-  hostnames
-    .listSettingsTls({ zoneId, settingId })
-    .pipe(Effect.map((settings) => settings.find((setting) => setting.hostname === hostname)));
+  zonesSdk
+    .getHostnameSettingsTls({ zoneId, settingId })
+    .pipe(
+      Effect.map((settings) => settings.result.find((setting) => setting.hostname === hostname)),
+    );
 
 /**
  * Structural equality for setting values — scalar versions/toggles compare
@@ -290,7 +292,7 @@ const toAttributes = (
   zoneId: string,
   settingId: string,
   hostname: string,
-  setting: ObservedSetting | hostnames.PutSettingTlsResponse,
+  setting: ObservedSetting | zonesSdk.UpdateHostnameSettingsTlsResponse,
 ): Attributes => ({
   zoneId,
   settingId,
@@ -304,8 +306,16 @@ const toAttributes = (
 /**
  * Distilled types the echoed value as nullable and cipher arrays as
  * `readonly string[]` — normalize to the props-facing shape. A persisted
- * override always carries a value; fall back to `"off"` purely to satisfy
- * the type.
+ * override always carries a documented value; fall back to `"off"` purely to
+ * satisfy the type.
  */
-const normalizeValue = (value: ObservedSetting["value"]): Value =>
-  value === null || value === undefined ? "off" : Array.isArray(value) ? [...value] : value;
+const normalizeValue = (
+  value: zonesSdk.TlsCertificatesAndHostnamesValue | null | undefined,
+): Value =>
+  value === null || value === undefined
+    ? "off"
+    : Array.isArray(value)
+      ? [...value]
+      : (SCALAR_VALUES.find((known) => known === value) ?? "off");
+
+const SCALAR_VALUES = ["1.0", "1.1", "1.2", "1.3", "on", "off"] as const;
