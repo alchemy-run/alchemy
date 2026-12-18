@@ -24,7 +24,7 @@ import { logChildOutput } from "../core/ChildOutput.ts";
  *
  * - **`build`** runs the project's `next build` in a disposable child
  *   (cwd = project root), then writes the shared Node serve entry
- *   (`GET /health`, listens on `PORT`, default 3000) around
+ *   (`GET /__alchemy/health`, listens on `PORT`, default 3000) around
  *   {@link NEXT_PRODUCTION_APP_SOURCE}: `next({ dev: false }).prepare()`
  *   over the resolved build config + `getRequestHandler()`.
  * - **`dev`** runs the real `next dev` CLI (plain Node), scoped.

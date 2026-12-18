@@ -57,7 +57,7 @@ export type MetadataFeedProps = {
   metadataFeedId?: string;
   /**
    * Region. Immutable — changing it replaces the feed.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
