@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { CredentialsFromAmbientOrEnv } from "./Credentials.ts";
 import { Encrypt, type EncryptRequest } from "./Encrypt.ts";
 import { base64ToBytes, bytesToBase64, makeHttpSecretKeyBinding } from "./SecretKeyHttp.ts";
 
@@ -47,4 +46,4 @@ export const EncryptHttp = Layer.effect(
         }),
     }),
   ),
-).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(CredentialsFromAmbientOrEnv));
+).pipe(Layer.provide(FetchHttpClient.layer));

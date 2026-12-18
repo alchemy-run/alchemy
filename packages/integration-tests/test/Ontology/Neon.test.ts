@@ -5,7 +5,6 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { PgClient } from "@effect/sql-pg";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { runCases } from "./relational.ts";
 
 const { test } = Test.make({ providers: providers() });
@@ -22,9 +21,7 @@ test.provider(
         }),
       );
       const failed = yield* runCases.pipe(
-        Effect.provide(
-          PgClient.layer({ url: Redacted.make(branch.connectionUri), maxConnections: 2 }),
-        ),
+        Effect.provide(PgClient.layer({ url: branch.connectionUri, maxConnections: 2 })),
       );
       expect(failed).toEqual([]);
       yield* stack.destroy();
