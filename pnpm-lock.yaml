@@ -13911,9 +13911,6 @@ importers:
       '@alchemy.run/daytona':
         specifier: workspace:*
         version: link:../packages/daytona
-      '@alchemy.run/discord':
-        specifier: workspace:*
-        version: link:../packages/discord
       '@alchemy.run/e2b':
         specifier: workspace:*
         version: link:../packages/e2b
