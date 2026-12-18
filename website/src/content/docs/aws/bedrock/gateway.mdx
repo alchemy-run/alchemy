@@ -1,11 +1,11 @@
 ---
-title: Gateway and policies
+title: Gateway and Policies
 description: Share tools between agents over MCP with an AgentCore Gateway, check every call against Cedar policies, and route and rate-limit its requests.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-A tool a process mentions runs in your program, and only that process's sessions can call it. When many agents should share a tool (your processes, an AgentCore harness's own configuration, agents other teams write), put it behind a Gateway instead.
+A tool a process mentions runs in your program, and only that process's sessions can call it. When many agents should share a tool (your processes, an AgentCore Harness's own configuration, agents other teams write), put it behind a Gateway instead.
 
 An **AgentCore Gateway** is an MCP endpoint that gives agents their tools. Each **target** behind it is a Lambda Function, an HTTP API (an OpenAPI or Smithy model), or another MCP server, and each operation of a target becomes a tool named `<target>___<tool>`. The gateway calls targets as its own role, and adds any key a target needs from [AgentCore Identity](/aws/bedrock/identity), so the agent never holds one.
 
@@ -23,7 +23,7 @@ A **policy engine** attached to the gateway checks every call against Cedar poli
   caption="MyAgent calls Tickets___search_tickets and Refunds___process_refund through one gateway. The gateway checks each call against the Rules engine, then calls the target."
 />
 
-## Declare a gateway
+## Declare a Gateway
 
 A gateway assumes a role to call its targets, and authorizes its callers by IAM or by a JWT:
 
@@ -34,7 +34,7 @@ const gateway = yield* AWS.BedrockAgentCore.Gateway("MyTools", {
 });
 ```
 
-## Add a target
+## Add a Target
 
 A Lambda Function target lists the tools it answers, each with its input schema:
 
@@ -62,7 +62,7 @@ const target = yield* AWS.BedrockAgentCore.GatewayTarget("Tickets", {
 
 An MCP server target is `{ mcp: { mcpServer: { endpoint } } }`, with `credentialProviderConfigurations` naming the key the gateway signs in with.
 
-## Check calls with Cedar policies
+## Check calls with Cedar Policies
 
 An engine in `ENFORCE` mode refuses every call no policy permits, so give it policies before attaching it:
 
@@ -98,9 +98,9 @@ yield* AWS.BedrockAgentCore.GatewayRateLimit("PerTarget", {
 
 See `AWS.BedrockAgentCore.GatewayRule` in the [API reference](/providers/aws/bedrockagentcore#gatewayrule).
 
-## Give a gateway's tools to an AgentCore harness
+## Give a Gateway's Tools to an AgentCore Harness
 
-An [AgentCore harness](/aws/bedrock/agentcore-harness) lists a gateway among its tools, and AWS's loop calls them through it:
+An [AgentCore Harness](/aws/bedrock/agentcore-harness) lists a gateway among its tools, and AWS's loop calls them through it:
 
 ```typescript
 const agent = yield* AWS.BedrockAgentCore.Harness("MyAgent", {
@@ -142,4 +142,4 @@ export const Catalog = Effect.gen(function* () {
 
 Agent Registry is enabled account by account: an account without it answers every registry call with `AccessDeniedException`.
 
-Next, give a process your documents with a [knowledge base](/aws/bedrock/knowledge-bases).
+Next, give a process your documents with a [Knowledge Base](/aws/bedrock/knowledge-bases).

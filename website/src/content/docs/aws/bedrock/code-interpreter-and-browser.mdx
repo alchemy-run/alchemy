@@ -25,7 +25,7 @@ A process reaches them through [tools](/ai/tools) of yours, which start a sessio
   caption="Tools in Api start a session on each service as Api's role. The browser session begins from the Support profile, so it starts signed in."
 />
 
-## Run code from a tool
+## Run code from a Tool
 
 The tool starts a session, runs the model's code, and stops it, so each call starts clean:
 
@@ -81,7 +81,7 @@ Mention it in a process like any tool: `Work out the totals with ${RunPython}.` 
 
 A custom interpreter sets its network mode and execution role. Its settings are fixed when it's created: changing them replaces it.
 
-## Start a browser from a tool
+## Start a Browser from a Tool
 
 `AWS.BedrockAgentCore.StartBrowserSession` starts a browser, which a tool drives over its automation stream and stops when it's done:
 

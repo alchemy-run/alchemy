@@ -1,11 +1,11 @@
 ---
-title: AgentCore harness
-description: Run an AI process's sessions on an AgentCore harness, AWS's own agent loop declared as configuration, with each session in a microVM and your tools answered by your program.
+title: AgentCore Harness
+description: Run an AI process's sessions on an AgentCore Harness, AWS's own agent loop declared as configuration, with each session in a microVM and your tools answered by your program.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-An **AgentCore harness** is an agent declared as configuration: a model, instructions, tools and memory. AWS runs the agent loop, each session in a microVM of its own with a file system and a shell. There's no agent code and no image to build, and the model can be any one Bedrock hosts.
+An **AgentCore Harness** is an agent declared as configuration: a model, instructions, tools and memory. AWS runs the agent loop, each session in a microVM of its own with a file system and a shell. There's no agent code and no image to build, and the model can be any one Bedrock hosts.
 
 The word means two things here. AWS's harness is the agent itself, the resource `AWS.BedrockAgentCore.Harness`. An Alchemy [harness](/ai/harnesses) is whatever drives a process's turns. `AIAWS.AgentCoreHarness` is the second kind, driving the first: each turn of a process runs on AWS's agent, with that process's prose, model and tools.
 
@@ -15,7 +15,7 @@ The word means two things here. AWS's harness is the agent itself, the resource 
     { id: "api", label: "Api", type: "Lambda Function · your app", parent: "account", icon: "square-function", areas: ["driver", "tool"] },
     { id: "driver", label: "AgentCoreHarness", type: "AI.Harness", parent: "api", icon: "sparkles" },
     { id: "tool", label: "count_lines", type: "your tool", parent: "api", icon: "wrench" },
-    { id: "harness", label: "MyAgent", type: "AgentCore harness", parent: "account", tone: "accent", icon: "bot", specs: [["model", "us.anthropic.claude-sonnet-5-5"]], areas: ["s1 s2"] },
+    { id: "harness", label: "MyAgent", type: "AgentCore Harness", parent: "account", tone: "accent", icon: "bot", specs: [["model", "us.anthropic.claude-sonnet-5-5"]], areas: ["s1 s2"] },
     { id: "s1", label: "pr-142", type: "microVM", parent: "harness", dashed: true, icon: "cpu" },
     { id: "s2", label: "pr-157", type: "microVM", parent: "harness", dashed: true, icon: "cpu" },
   ]}
@@ -26,7 +26,7 @@ The word means two things here. AWS's harness is the agent itself, the resource 
   caption="Each session Api invokes gets a microVM of its own, where AWS's loop runs the turn with the shell and files there. When the model calls count_lines, the turn stops and the harness runs the tool in the Function."
 />
 
-## Declare the agent
+## Declare the Agent
 
 The agent runs as an execution role, which may call its model, read and write the memory the service makes for it, and write logs:
 
@@ -83,7 +83,7 @@ export const Agent = Effect.gen(function* () {
 
 `maxIterations` and `timeoutSeconds` bound a turn. Leave out `systemPrompt`: each turn sends the process's prose instead.
 
-## Run the process on it
+## Run the Process on it
 
 The process is the same one any harness runs:
 
@@ -123,7 +123,7 @@ export const Live = EngineerLive.pipe(
 
 Provide `Live` to the Function that serves your app, and reach a session by its key, as [Claude Managed Agents](/aws/bedrock/managed-agents#talk-to-a-session) shows.
 
-## Where each tool runs
+## Where each Tool runs
 
 `AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write` are the agent's own `shell`, `read`, `edit` and `write`, in the session's microVM. It has no search tool: the model searches with `shell`. A turn allows only the tools its process mentions.
 
@@ -159,7 +159,7 @@ Layer.mergeAll(AIAWS.AgentCoreCodingTools, AIAWS.TableStorage(Sessions), CountLi
 
 A session runs like any [AgentCore Runtime](/aws/bedrock/agentcore-runtime) session: it stops when idle and resumes on the next call, and its microVM's files go with it.
 
-## Without a process
+## Without a Process
 
 `AWS.BedrockAgentCore.InvokeHarness` grants the caller's role the invocation, and streams what the agent says and does:
 

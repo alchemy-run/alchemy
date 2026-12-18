@@ -1,6 +1,6 @@
 ---
 title: AWS
-description: Run AI processes on AWS. Pick a Bedrock model, a harness (Claude Managed Agents, an AgentCore harness or Claude Code), a host, sandboxes and workspaces, each a Layer that signs with an IAM role.
+description: Run AI processes on AWS. Pick a Bedrock model, a harness (Claude Managed Agents, an AgentCore Harness or Claude Code), a host, sandboxes and workspaces, each a Layer that signs with an IAM role.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -54,7 +54,7 @@ export default AIAWS.AgentCoreSessions(
 
 Your app provides `Sessions` and reaches a session by its key: `engineer.get("pr-142").prompt(...)`. [AgentCore Runtime](/aws/bedrock/agentcore-runtime) walks through it, and each part below can be swapped on its own.
 
-## The model
+## The Model
 
 `AIAWS.Model` backs a model class with one Bedrock hosts, and grants the host's role that model alone. Every harness on this page needs one.
 
@@ -64,7 +64,7 @@ export const SmartLive = AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet
 
 See [Models](/aws/bedrock/models).
 
-## The harness
+## The Harness
 
 Three harnesses run the agent loop on Bedrock, from the least you run to the most:
 
@@ -79,15 +79,15 @@ ClaudeCode.Harness();
 
 The first two keep your program, and your tools, on any host with an IAM role, such as a Lambda Function. Each maps the coding tools onto the agent's own with a Layer (`AIAWS.ManagedAgentsCodingTools`, `AIAWS.AgentCoreCodingTools`), and keeps transcripts in a table with `AIAWS.TableStorage`.
 
-See [Claude Managed Agents](/aws/bedrock/managed-agents) and [AgentCore harness](/aws/bedrock/agentcore-harness).
+See [Claude Managed Agents](/aws/bedrock/managed-agents) and [AgentCore Harness](/aws/bedrock/agentcore-harness).
 
-## The host
+## The Host
 
 `AIAWS.AgentCoreSessions` hosts every process in a Layer on an AgentCore Runtime, each session in a microVM of its own, with your program and its harness inside. Without it, the program runs where you provide the Layer, such as a Lambda Function, and a session lives as long as the harness keeps it.
 
 See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#host-the-processes-on-the-runtime) and [Where sessions run](/ai/hosting).
 
-## The sandboxes
+## The Sandboxes
 
 On a Runtime, `AI.LocalSandboxes` makes the session's own microVM its sandbox. From any other host, `AIAWS.Sandboxes` gives each sandbox a session of a Runtime:
 
@@ -98,7 +98,7 @@ AIAWS.Sandboxes(MyBase); // a Runtime session per sandbox, from any host
 
 See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes), or [Sandboxes](/ai/sandboxes) for other platforms' sandboxes.
 
-## The workspaces
+## The Workspaces
 
 A workspaces Layer says where each session's files live, and mounts that storage on the Runtime:
 
@@ -111,8 +111,8 @@ AIAWS.BucketWorkspaces(Outputs); // a bucket folder per session, for what it pro
 
 See [Workspaces](/aws/bedrock/workspaces), and [Workspaces](/ai/workspaces) for the concept.
 
-## What the tools reach
+## What the Tools reach
 
 A tool of yours runs in your program, with its bindings, whichever harness calls it. On AWS that's where a process reaches the rest of Bedrock: keys kept in AgentCore Identity, documents in a knowledge base, code run in the Code Interpreter, and what it remembers in AgentCore Memory.
 
-See [Identity and keys](/aws/bedrock/identity), [Knowledge bases](/aws/bedrock/knowledge-bases), [Code Interpreter and Browser](/aws/bedrock/code-interpreter-and-browser) and [Memory](/aws/bedrock/memory). Start from [What is Bedrock?](/aws/bedrock/what-is-bedrock) to learn the services themselves.
+See [Identity and Keys](/aws/bedrock/identity), [Knowledge Bases](/aws/bedrock/knowledge-bases), [Code Interpreter and Browser](/aws/bedrock/code-interpreter-and-browser) and [Memory](/aws/bedrock/memory). Start from [What is Bedrock?](/aws/bedrock/what-is-bedrock) to learn the services themselves.

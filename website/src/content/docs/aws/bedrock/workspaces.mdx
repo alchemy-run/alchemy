@@ -28,7 +28,7 @@ AgentCore mounts four kinds, and they differ in what the files survive. **Sessio
   caption="One session's files over two events. All three survive its microVM stopping. Only EFS and the bucket folder survive the deploy that makes version 2."
 />
 
-## Give the sandboxes a workspace
+## Give the Sandboxes a Workspace
 
 Each kind is a workspaces Layer you provide to the sandboxes. It mounts the storage on the Runtime your program deploys to, grants the Runtime's role the mount, and gives each session the directory `/mnt/workspaces/<key>`:
 
@@ -56,7 +56,7 @@ export const Live = EngineerLive.pipe(
 
 The Runtime switches to platform version `V2`, which mounts need, unless you set another. Swap the workspaces Layer to move every session's files; the process, its harness and its tools stay as they are.
 
-## Session storage: scratch that's cheap to rebuild
+## Session Storage: scratch that's cheap to rebuild
 
 `AIAWS.AgentCoreWorkspaces` keeps each session's files on a disk nothing else sees, and needs no grant. Use it for a checkout, installed packages and build output.
 
@@ -105,7 +105,7 @@ AI.LocalSandboxes().pipe(Layer.provide(AIAWS.S3FilesWorkspaces(Root))); // Root:
 
 Like EFS, it mounts through the regional endpoint in `PUBLIC` mode, and every session sees the same file system.
 
-## A bucket folder: what a session produces
+## A Bucket folder: what a session produces
 
 `AIAWS.BucketWorkspaces` mounts a folder of a Bucket in each session, under `workspaces/<session id>/`, and that session sees only its own folder:
 
@@ -121,7 +121,7 @@ A Bucket isn't a disk. A file can be written whole, replaced and deleted, but no
 
 A mount that fails makes every call to the session fail with HTTP 424 within about 30 seconds, and AgentCore mounts everything before your program runs. Missing grants, a root access point user and a deleted access point are the usual causes; the Runtime's logs in CloudWatch say which.
 
-## Without a process
+## Without a Process
 
 Each Layer is built on a mount binding, which a Runtime's program can use directly. Each returns the path it mounted:
 
@@ -138,4 +138,4 @@ const outputs = yield* AWS.S3.MountBucket(Outputs, {
 
 A tool runner takes session storage as a prop, `filesystemConfigurations: [{ sessionStorage: { mountPath } }]`, as [AgentCore Runtime](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes) shows.
 
-Next, keep the keys a session's tools use out of the microVM with [Identity and keys](/aws/bedrock/identity).
+Next, keep the keys a session's tools use out of the microVM with [Identity and Keys](/aws/bedrock/identity).

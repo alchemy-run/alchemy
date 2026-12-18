@@ -1,5 +1,5 @@
 ---
-title: Identity and keys
+title: Identity and Keys
 description: Keep the API keys and OAuth clients an AI process's tools need in AgentCore Identity, keep every key out of the session's sandbox, and name agents in IAM.
 ---
 
@@ -25,7 +25,7 @@ A process's [tools](/ai/tools) often call another company's API, and that API wa
   caption="Api's role may act as the MyTickets identity, and MyTickets may read MyTicketsKey. The key is fetched for the call and never stored with the code."
 />
 
-## Give a tool an API key
+## Give a Tool an API Key
 
 The tool stores the key in a credential provider, and reads it as a workload identity when the model calls it:
 
@@ -72,9 +72,9 @@ export const SearchTicketsLive = SearchTickets.make(
 
 The key comes from the deploy's configuration, so it can come from `.env` or a [secret provider](/environments/secret-providers). The host's role is granted that identity's token and that one provider's key, and nothing else in the vault.
 
-Mention the tool in a process and provide `SearchTicketsLive` with the harness's Layers. On [Claude Managed Agents](/aws/bedrock/managed-agents) and an [AgentCore harness](/aws/bedrock/agentcore-harness) the tool runs in your Function, outside the session's microVM. On an [AgentCore Runtime](/aws/bedrock/agentcore-runtime) your program runs in the microVM, so the tool runs there as the Runtime's role.
+Mention the tool in a process and provide `SearchTicketsLive` with the harness's Layers. On [Claude Managed Agents](/aws/bedrock/managed-agents) and an [AgentCore Harness](/aws/bedrock/agentcore-harness) the tool runs in your Function, outside the session's microVM. On an [AgentCore Runtime](/aws/bedrock/agentcore-runtime) your program runs in the microVM, so the tool runs there as the Runtime's role.
 
-## Give a tool an OAuth2 token
+## Give a Tool an OAuth2 Token
 
 An OAuth2 credential provider keeps a client id and secret. AgentCore does the token exchange, so the tool gets a short-lived token for the scopes it asks for, and never the client secret:
 
@@ -95,7 +95,7 @@ const getToken = yield* AWS.BedrockAgentCore.GetResourceOauth2Token(tickets, {
 });
 ```
 
-## Let the sandbox push to GitHub
+## Let the Sandbox push to GitHub
 
 Some keys the sandbox's own programs need: `git push` needs a GitHub token. Mention `GitHub.PushRepository` in the process, and its sessions' commands may clone and push that repository:
 
@@ -133,7 +133,7 @@ export const Live = EngineerLive.pipe(
 
 `Gateway.only` sends only `GitHub.PushRepository` to the gateway; the model, the sandboxes and your tools keep their bindings on the host. A command gets the gateway's URL and a token for that repository that expires after 15 minutes, never the GitHub token.
 
-With Claude Code, the agent runs `git push` itself. On Claude Managed Agents and an AgentCore harness, AWS runs the agent's shell and gives it nothing, so push from a tool of yours, which runs `git` in the session's sandbox with the remote the binding gives it:
+With Claude Code, the agent runs `git push` itself. On Claude Managed Agents and an AgentCore Harness, AWS runs the agent's shell and gives it nothing, so push from a tool of yours, which runs `git` in the session's sandbox with the remote the binding gives it:
 
 ```typescript title="src/Push.tool.ts"
 import * as AI from "@alchemy.run/ai";

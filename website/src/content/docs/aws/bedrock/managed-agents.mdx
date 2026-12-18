@@ -48,7 +48,7 @@ Take one small app: an `Api` Lambda Function with an `Engineer` process and a se
 
 Add `AWS.providers()` to your Stack and sign in with your profile, as [Setup](/aws/setup) shows. Building the tool runner's image needs Docker on the machine that deploys.
 
-## Declare a tool runner
+## Declare a Tool Runner
 
 `AWS.Bedrock.ToolRunner` builds its image from the bundle AWS publishes, with the packages you list, and creates the role its containers run as:
 
@@ -64,7 +64,7 @@ That role may pull the image, write logs and connect to its sessions, and nothin
 
 In the default public network mode, a command can reach any host on the internet. Use VPC mode, with egress you control, for agents that read content you don't trust.
 
-## Run the process on it
+## Run the Process on it
 
 A process is prose that mentions what it uses. This one uses Claude's coding tools:
 
@@ -100,7 +100,7 @@ export const Live = EngineerLive.pipe(
 );
 ```
 
-## Talk to a session
+## Talk to a Session
 
 Provide the Layer to a Lambda Function and reach a session by its key:
 
@@ -134,13 +134,13 @@ export default class Api extends AWS.Lambda.Function<Api>()(
 
 The host must run as an IAM role, as a Lambda Function or an ECS Task does: the service refuses a user's access key.
 
-## Where each tool runs
+## Where each Tool runs
 
 A coding tool the process mentions, `AI.Bash` or `AI.Edit`, is Claude's own, and runs in the session's container. A tool of yours, an [MCP server](/ai/mcp-servers)'s tools and [code mode](/ai/code-mode) programs run in your program, with its bindings, when the model calls them. A tool's `AI.Sandbox` is the session's container, so it sees the files Claude's tools wrote.
 
 A container is replaced after `idleTimeout` seconds without use (900 by default), and its files go with it. Mount session storage on the runner to keep a session's working directory; see [Workspaces](/aws/bedrock/workspaces).
 
-## Keep sessions across restarts
+## Keep Sessions across restarts
 
 The service keeps each session's transcript and its turn. The harness remembers only which of the service's sessions each of yours is, and which messages it has sent. Without storage it keeps that in memory, so give it a DynamoDB table wherever a host can restart:
 
@@ -175,7 +175,7 @@ A session's model is fixed by its first message, and a session keeps the prose a
 
 The service counts every message and every tool result against 60 sends a minute for the account. Reach tools that are called often from [code mode](/ai/code-mode), where one program answers many calls.
 
-## Name each session in IAM
+## Name each Session in IAM
 
 Every session shares the tool runner's role. An IAM workload identity template gives each one a name of its own on that role, which a policy can match and CloudTrail records:
 
@@ -197,9 +197,9 @@ export const Tools = Effect.gen(function* () {
 });
 ```
 
-An account's providers each need a trust domain of their own. The feature is in preview at AWS. See [Identity and keys](/aws/bedrock/identity#name-agents-in-iam).
+An account's providers each need a trust domain of their own. The feature is in preview at AWS. See [Identity and Keys](/aws/bedrock/identity#name-agents-in-iam).
 
-## Without a process
+## Without a Process
 
 `AWS.Bedrock.CreateAgentSession` binds the tool runner and returns the service's own client, for agents and sessions you manage yourself:
 
@@ -221,4 +221,4 @@ yield* sessions.send(session, [
 
 `sessions.follow(session)` streams the session's events as they happen.
 
-Next, an [AgentCore harness](/aws/bedrock/agentcore-harness) runs AWS's own loop instead of Claude's, with any model Bedrock hosts.
+Next, an [AgentCore Harness](/aws/bedrock/agentcore-harness) runs AWS's own loop instead of Claude's, with any model Bedrock hosts.

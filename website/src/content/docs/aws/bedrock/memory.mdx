@@ -19,7 +19,7 @@ A session's transcript is its own: a new session starts without it. What a proce
   caption="The remember tool records what user-42 said. The facts strategy extracts what lasts into user-42's namespace, which the recall tool searches in later sessions."
 />
 
-## Declare a memory
+## Declare a Memory
 
 ```typescript title="src/Memory.ts"
 import * as AWS from "@alchemy.run/aws";
@@ -34,7 +34,7 @@ export const Memory = AWS.BedrockAgentCore.Memory("MyMemory", {
 
 A memory takes two or three minutes to become active. Its strategies are fixed when it's created: changing them replaces it.
 
-## Know whom a session works for
+## Know whom a Session works for
 
 Memories are about a person, so the tools need to know whom the session works for, and the model must not be able to name someone else. A request context and a middleware say it, as [Delegation](/ai/delegation) sets up:
 
@@ -118,7 +118,7 @@ export const RecallLive = Recall.make(
 );
 ```
 
-## Mention them in a process
+## Mention them in a Process
 
 ```typescript title="src/Support.process.ts"
 import * as AI from "@alchemy.run/ai";

@@ -371,14 +371,14 @@ A linear five-part walkthrough from zero to a tested, CI-deployed AWS project. E
 
 ## AWS — Bedrock
 
-- [AgentCore harness](https://alchemy.run/aws/bedrock/agentcore-harness) — Run an AI process's sessions on an AgentCore harness, AWS's own agent loop declared as configuration, with each session in a microVM and your tools answered by your program.
+- [AgentCore Harness](https://alchemy.run/aws/bedrock/agentcore-harness) — Run an AI process's sessions on an AgentCore Harness, AWS's own agent loop declared as configuration, with each session in a microVM and your tools answered by your program.
 - [AgentCore Runtime](https://alchemy.run/aws/bedrock/agentcore-runtime) — Host an AI process on AgentCore Runtime with a microVM for each session, run Claude Code in it, or use a Runtime's sessions as any harness's sandboxes.
 - [Claude Managed Agents](https://alchemy.run/aws/bedrock/managed-agents) — Run an AI process's sessions on Claude Managed Agents, where Bedrock runs Claude's own agent loop and Claude's commands run in a tool runner you own.
 - [Code Interpreter and Browser](https://alchemy.run/aws/bedrock/code-interpreter-and-browser) — Give an AI process tools that run code in an AgentCore Code Interpreter sandbox and browse in a cloud browser that can keep a signed-in profile.
 - [Evaluations](https://alchemy.run/aws/bedrock/evaluations) — Judge what your agents did from their traces with AgentCore evaluators, on a sample of live sessions or a dataset of cases.
-- [Gateway and policies](https://alchemy.run/aws/bedrock/gateway) — Share tools between agents over MCP with an AgentCore Gateway, check every call against Cedar policies, and route and rate-limit its requests.
-- [Identity and keys](https://alchemy.run/aws/bedrock/identity) — Keep the API keys and OAuth clients an AI process's tools need in AgentCore Identity, keep every key out of the session's sandbox, and name agents in IAM.
-- [Knowledge bases](https://alchemy.run/aws/bedrock/knowledge-bases) — Give an AI process your documents with a Bedrock knowledge base, fed from S3 and searched by a tool the process mentions.
+- [Gateway and Policies](https://alchemy.run/aws/bedrock/gateway) — Share tools between agents over MCP with an AgentCore Gateway, check every call against Cedar policies, and route and rate-limit its requests.
+- [Identity and Keys](https://alchemy.run/aws/bedrock/identity) — Keep the API keys and OAuth clients an AI process's tools need in AgentCore Identity, keep every key out of the session's sandbox, and name agents in IAM.
+- [Knowledge Bases](https://alchemy.run/aws/bedrock/knowledge-bases) — Give an AI process your documents with a Bedrock knowledge base, fed from S3 and searched by a tool the process mentions.
 - [Memory](https://alchemy.run/aws/bedrock/memory) — Let an AI process remember what it learns about a person across sessions with AgentCore Memory, through tools that record events and search the facts extracted from them.
 - [Models](https://alchemy.run/aws/bedrock/models) — Back an AI process's model with one Amazon Bedrock hosts, signed with the host's IAM role, or call a Bedrock model directly through Effect AI's LanguageModel.
 - [What is Bedrock?](https://alchemy.run/aws/bedrock/what-is-bedrock) — Amazon Bedrock's models, Claude Managed Agents and AgentCore, and where each fits when you run AI processes on AWS with Alchemy AI.
@@ -1055,7 +1055,7 @@ Work described as processes that run on any agent harness: prose that mentions t
 - [Where sessions run](https://alchemy.run/ai/hosting) — Give a process's Layer to a host and each of its sessions runs in an object of its own. Policies, sagas and Workers hold a session by its key, send it work, and read where it stands and its transcript.
 - [Workspaces](https://alchemy.run/ai/workspaces) — AI.Workspaces says where each session's sandbox keeps its files, so a session's checkout and transcript outlive its machine and every deploy.
 - [Cloudflare](https://alchemy.run/ai/cloudflare) — Host a process on Cloudflare Durable Objects. Each session is one Durable Object of the Worker that provides the Layer, with its own storage and alarm.
-- [AWS](https://alchemy.run/ai/aws) — Run AI processes on AWS. Pick a Bedrock model, a harness (Claude Managed Agents, an AgentCore harness or Claude Code), a host, sandboxes and workspaces, each a Layer that signs with an IAM role.
+- [AWS](https://alchemy.run/ai/aws) — Run AI processes on AWS. Pick a Bedrock model, a harness (Claude Managed Agents, an AgentCore Harness or Claude Code), a host, sandboxes and workspaces, each a Layer that signs with an IAM role.
 - [Rivet](https://alchemy.run/ai/rivet) — Host a process on Rivet Durable Objects. Each session is an actor with its own SQLite, on nodes in the pool you give it.
 - [Effect Cluster](https://alchemy.run/ai/effect-cluster) — Host a process on Effect Cluster entities. Each session is an entity id, with its state in the cluster's Postgres, on runners in the pool you give it.
 - [In memory](https://alchemy.run/ai/in-memory) — Host a process in one program's memory with AI.MemorySessions, and play it with AI.scripted in place of a model, for tests and single-process apps.

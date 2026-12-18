@@ -18,7 +18,7 @@ A **foundation model** is an LLM Bedrock runs for you, like Anthropic's Claude, 
   caption="Api calls the inference profile as its own role. The profile sends each request to a US region with capacity, so one id serves the whole geography."
 />
 
-## Back a process's model
+## Back a Process's Model
 
 An [AI process](/ai/processes) names its [model](/ai/models) by a class, and a Layer says which LLM answers. `AIAWS.Model` backs it with one Bedrock hosts:
 
@@ -54,9 +54,9 @@ export const Live = EngineerLive.pipe(
 );
 ```
 
-Any harness can use it. The Bedrock harnesses in the next chapters, [Claude Managed Agents](/aws/bedrock/managed-agents), an [AgentCore harness](/aws/bedrock/agentcore-harness) and Claude Code on [AgentCore Runtime](/aws/bedrock/agentcore-runtime), take only a model Bedrock hosts.
+Any harness can use it. The Bedrock harnesses in the next chapters, [Claude Managed Agents](/aws/bedrock/managed-agents), an [AgentCore Harness](/aws/bedrock/agentcore-harness) and Claude Code on [AgentCore Runtime](/aws/bedrock/agentcore-runtime), take only a model Bedrock hosts.
 
-## Enable the model first
+## Enable the Model first
 
 A model must be enabled for the account in the Bedrock console (Model access), or its calls fail with `AccessDeniedException`. Most newer models answer only to their inference profile, so name the profile (`us.`, `eu.`, `global.`), not the bare model id.
 
@@ -71,7 +71,7 @@ export const FastLive = AIAWS.Model(Fast, {
 });
 ```
 
-## Meter and check a turn
+## Meter and check a Turn
 
 A model's [middleware](/ai/models#run-every-round-through-middleware) runs as whoever the session acts as, so it can count a person's spend or refuse a turn:
 
@@ -83,9 +83,9 @@ export const SmartLive = AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet
 );
 ```
 
-On a harness your program runs, middleware wraps every round. On the Bedrock harnesses, AWS or Claude Code calls the model instead, so it runs once around what your program hands over: a message on Claude Managed Agents, a request on an AgentCore harness (one for the message and one after each of your tools answers), and a run of Claude Code. A refusal stops the turn before the model is asked.
+On a harness your program runs, middleware wraps every round. On the Bedrock harnesses, AWS or Claude Code calls the model instead, so it runs once around what your program hands over: a message on Claude Managed Agents, a request on an AgentCore Harness (one for the message and one after each of your tools answers), and a run of Claude Code. A refusal stops the turn before the model is asked.
 
-## Call a model without a process
+## Call a Model without a Process
 
 `AWS.Bedrock.LanguageModel` is the Layer under `AIAWS.Model`: Effect AI's `LanguageModel`, over Bedrock's Converse API. Use it to call a model directly from a Function:
 

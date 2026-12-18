@@ -42,7 +42,7 @@ See [Models](/aws/bedrock/models).
 
 A [harness](/ai/harnesses) runs a process's turns: it asks the model, runs the tools it picks, and asks again. Bedrock can run that loop three ways, from the least you manage to the most.
 
-**Claude Managed Agents** runs Claude's own loop as a service, and runs Claude's commands in containers of a **tool runner** you own. **An AgentCore harness** is AWS's own loop, declared as configuration: a model, instructions and tools. **AgentCore Runtime** runs a loop of your own, such as Claude Code, in a microVM for each session.
+**Claude Managed Agents** runs Claude's own loop as a service, and runs Claude's commands in containers of a **tool runner** you own. **An AgentCore Harness** is AWS's own loop, declared as configuration: a model, instructions and tools. **AgentCore Runtime** runs a loop of your own, such as Claude Code, in a microVM for each session.
 
 ```typescript
 AIAWS.ManagedAgentsHarness({ tools: MyTools }); // Claude's loop, in Bedrock
@@ -50,9 +50,9 @@ AIAWS.AgentCoreHarness({ agent: MyAgent }); // AWS's loop, your configuration
 ClaudeCode.Harness(); // your loop, hosted by AIAWS.AgentCoreSessions
 ```
 
-See [Claude Managed Agents](/aws/bedrock/managed-agents), [AgentCore harness](/aws/bedrock/agentcore-harness) and [AgentCore Runtime](/aws/bedrock/agentcore-runtime).
+See [Claude Managed Agents](/aws/bedrock/managed-agents), [AgentCore Harness](/aws/bedrock/agentcore-harness) and [AgentCore Runtime](/aws/bedrock/agentcore-runtime).
 
-## Where sessions run
+## Where Sessions run
 
 An **AgentCore Runtime** hosts a program and starts it in a microVM for each **session**. The first call with a new session id starts one, later calls reach it, and nothing in one session can see another. A session left idle stops, and its next call resumes it in a fresh microVM. Every deploy that changes the program makes a new **version**.
 
@@ -74,7 +74,7 @@ See [Workspaces](/aws/bedrock/workspaces).
 
 **AgentCore Identity** keeps the API keys and OAuth clients a process's tools need, so a key is in no environment variable and never in a sandbox. A **Gateway** serves tools over MCP to every agent that may use them, and checks each call against **Cedar policies**. **Knowledge bases** answer a query with passages of your documents. The **Code Interpreter** runs a snippet in a sandbox, and the **Browser** drives a browser in the cloud.
 
-See [Identity and keys](/aws/bedrock/identity), [Gateway and policies](/aws/bedrock/gateway), [Knowledge bases](/aws/bedrock/knowledge-bases) and [Code Interpreter and Browser](/aws/bedrock/code-interpreter-and-browser).
+See [Identity and Keys](/aws/bedrock/identity), [Gateway and Policies](/aws/bedrock/gateway), [Knowledge Bases](/aws/bedrock/knowledge-bases) and [Code Interpreter and Browser](/aws/bedrock/code-interpreter-and-browser).
 
 ## What it remembers, and how it did
 

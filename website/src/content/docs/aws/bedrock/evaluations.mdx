@@ -21,7 +21,7 @@ A process's answers vary from run to run, so a test that passed once proves litt
   caption="The agent writes a trace of every session. Live reads one session in ten, judges it with each evaluator, and writes the scores back to CloudWatch."
 />
 
-## A custom evaluator
+## A custom Evaluator
 
 ```typescript
 const refunds = yield* AWS.BedrockAgentCore.Evaluator("RefundPolicy", {
@@ -45,7 +45,7 @@ const refunds = yield* AWS.BedrockAgentCore.Evaluator("RefundPolicy", {
 
 AgentCore treats the instructions as sensitive, so they're `Redacted`.
 
-## Evaluate live sessions
+## Evaluate live Sessions
 
 ```typescript
 const live = yield* AWS.BedrockAgentCore.OnlineEvaluationConfig("Live", {

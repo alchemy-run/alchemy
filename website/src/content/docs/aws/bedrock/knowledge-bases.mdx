@@ -1,5 +1,5 @@
 ---
-title: Knowledge bases
+title: Knowledge Bases
 description: Give an AI process your documents with a Bedrock knowledge base, fed from S3 and searched by a tool the process mentions.
 ---
 
@@ -23,7 +23,7 @@ A process reaches it through a [tool](/ai/tools): the model asks a question, the
   caption="An ingestion job reads the Bucket into the knowledge base. The search_docs tool queries it as Api's role, and gets back the closest passages."
 />
 
-## Declare a knowledge base
+## Declare a Knowledge Base
 
 The knowledge base names its embedding model and its vector store, which must already exist, and a role Bedrock uses to read both:
 
@@ -61,7 +61,7 @@ export const Docs = Effect.gen(function* () {
 
 An `AWS.Bedrock.DataSource` attaches a Bucket to it, and `AWS.Bedrock.StartIngestionJob` reads the Bucket in again after its documents change.
 
-## Search it from a tool
+## Search it from a Tool
 
 `AWS.Bedrock.Retrieve` returns the passages closest to a query, and grants the host's role `bedrock:Retrieve` on this knowledge base only:
 
@@ -92,7 +92,7 @@ export const SearchDocsLive = SearchDocs.make(
 );
 ```
 
-## Mention it in a process
+## Mention it in a Process
 
 The prose says when to look things up:
 
@@ -112,7 +112,7 @@ export const SupportLive = Support.toLayer({
 
 Provide `SearchDocsLive` beside the harness's Layers. The tool runs in your program on every harness, so the knowledge base is granted to your host's role, never to a sandbox.
 
-## Without a process
+## Without a Process
 
 `AWS.Bedrock.RetrieveAndGenerate` does the retrieval and a model's answer in one call, and `RetrieveAndGenerateStream` streams the answer. Use them from a Function that answers questions without an agent loop. See the [API reference](/providers/aws/bedrock#knowledgebase) for every option.
 

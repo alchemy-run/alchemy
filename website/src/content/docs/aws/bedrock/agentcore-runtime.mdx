@@ -9,7 +9,7 @@ An **AgentCore Runtime** hosts a program in a container image and runs it in a m
 
 That makes a Runtime two things for an [AI process](/ai/processes). It can be the process's [host](/ai/hosting): every session of the process lives in a microVM of its own, with a harness like Claude Code running beside your program. Or it can be the process's [sandboxes](/ai/sandboxes): the harness runs elsewhere, and each sandbox is a session of the Runtime.
 
-## How a session runs
+## How a Session runs
 
 A session is **active** while it answers a call, and **idle** between calls. After 15 minutes idle, or 8 hours in all, AgentCore stops its microVM. The session isn't gone: the next call with its id starts a fresh microVM and carries on. What the old microVM held in memory or on its own disk is lost.
 
@@ -37,7 +37,7 @@ A session is **active** while it answers a call, and **idle** between calls. Aft
 
 A session's files outlive its microVM only on mounted storage; see [Workspaces](/aws/bedrock/workspaces).
 
-## Run Claude Code in each session
+## Run Claude Code in each Session
 
 `ClaudeCode.Harness` runs the Claude Code CLI itself, headless. `AI.LocalSandboxes` makes the machine your program runs on its sandbox, which on a Runtime is the session's own microVM, so Claude Code runs beside your program:
 
@@ -65,7 +65,7 @@ export const Live = EngineerLive.pipe(
 
 `AIAWS.Model` grants the model to the role of the host that provides it: here the Runtime's role, which Claude Code calls Bedrock with, so no key enters the microVM. `AIAWS.AgentCoreWorkspaces` mounts session storage and gives each session a directory on it, where Claude Code works and keeps its transcript.
 
-## Host the processes on the Runtime
+## Host the Processes on the Runtime
 
 `AIAWS.AgentCoreSessions` declares the Runtime and hosts every process in the Layer on it. Give it the Runtime's name and props, with Claude Code installed in its image:
 
@@ -88,7 +88,7 @@ export default AIAWS.AgentCoreSessions(
 
 The image is built for ARM64, so the machine that deploys needs Docker's emulation (Docker Desktop has it).
 
-## Reach a session from your app
+## Reach a Session from your app
 
 Whatever serves your app provides `Sessions`, and holds a session by its key. Each call is an `InvokeAgentRuntime` to that session's microVM, made as the caller's role, so the caller holds none of the session's grants:
 
@@ -116,11 +116,11 @@ export default class Api extends Lambda.Function<Api>()(
 ) {}
 ```
 
-## Your tools run in the microVM
+## Your Tools run in the microVM
 
-A [tool](/ai/tools) of yours, an [MCP server](/ai/mcp-servers)'s tools and [code mode](/ai/code-mode) programs run in your program, and here your program is in the session's microVM. Claude Code sees your tools as one MCP server. A tool runs as the Runtime's role, with the bindings your program made, so a binding that holds a secret fails the deploy unless it runs in a [gateway](/ai/sandbox-gateway); see [Identity and keys](/aws/bedrock/identity).
+A [tool](/ai/tools) of yours, an [MCP server](/ai/mcp-servers)'s tools and [code mode](/ai/code-mode) programs run in your program, and here your program is in the session's microVM. Claude Code sees your tools as one MCP server. A tool runs as the Runtime's role, with the bindings your program made, so a binding that holds a secret fails the deploy unless it runs in a [gateway](/ai/sandbox-gateway); see [Identity and Keys](/aws/bedrock/identity).
 
-## Use a Runtime as another harness's sandboxes
+## Use a Runtime as another Harness's Sandboxes
 
 To keep your program on a Lambda Function, give its harness sandboxes on a Runtime instead. `AIAWS.Sandboxes` makes each sandbox one session of the Runtime, a microVM started from its image the first time it is used:
 
@@ -154,7 +154,7 @@ const Base = AWS.Bedrock.ToolRunner("MyBase", {
 
 `suspend` then stops the session, which stops paying for it, and its files are there when it is opened again. `remove` empties the directory before it stops the session.
 
-## Versions and endpoints
+## Versions and Endpoints
 
 A Runtime is immutable once deployed. Each deploy that changes the program, its bindings or a setting makes a new **version**, and new sessions start on it. A **Runtime endpoint** stays on the version it names, for callers you move by hand:
 
@@ -169,7 +169,7 @@ const stable = yield* AWS.BedrockAgentCore.RuntimeEndpoint("Stable", {
 
 `lifecycleConfiguration` changes the idle timeout and the maximum lifetime, in seconds. `networkConfiguration` is `PUBLIC` by default, which lets a session reach the internet; `VPC` mode puts sessions in your subnets. `platformVersion: "V2"` starts each microVM from a snapshot, and is what mounts need; a Runtime with mounts uses it unless told otherwise.
 
-## Without a process
+## Without a Process
 
 A Runtime with a `main` hosts any program. Each invocation reaches its `fetch` as `POST /invocations`, and what it binds lands on the Runtime's role, like a Lambda Function's:
 
