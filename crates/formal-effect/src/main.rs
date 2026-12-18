@@ -96,6 +96,9 @@ fn main() {
     // What a proof settles is settled for every model, not only the ones reached: it is
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];
+    // What is proved only of whole numbers that are exact, where a step can take one past
+    // the ones that are: see where it is searched for.
+    let mut rounds = vec![false; first + declared];
     let mut solver_of = None;
     let mut assumed = Vec::new();
     if request.proofs {
@@ -105,27 +108,45 @@ fn main() {
             prove::remember(directory);
         }
         prove::LENIENT.store(request.exact, std::sync::atomic::Ordering::Relaxed);
-        let (checks, relations, whole) = prove::prove(&model, &solver, request.passes.as_deref());
+        // Each rule proved, by its place in a report.
+        let placed = |found: (Vec<bool>, Vec<usize>, Vec<usize>), into: &mut Vec<bool>| {
+            let (checks, relations, whole) = found;
+            for at in whole {
+                into[at] = true;
+            }
+            for at in relations {
+                into[before + at] = true;
+            }
+            for (at, held) in checks.into_iter().enumerate() {
+                if model.checks[at].helper || !held {
+                    continue;
+                }
+                // A rule of the model proved of each instance is the model's rule, proved.
+                let place = match model.checks[at].lifted {
+                    Some(of) => of,
+                    None => first + at,
+                };
+                if let Some(slot) = into.get_mut(place) {
+                    *slot = true;
+                }
+            }
+        };
+        let found = prove::prove(&model, &solver, request.passes.as_deref());
         solver_of = Some(solver.clone());
-        assumed = prove::assumed(&model, &solver, &checks);
-        for at in whole {
-            proved[at] = true;
-        }
-        for at in relations {
-            proved[before + at] = true;
-        }
-        for (at, held) in checks.into_iter().enumerate() {
-            if model.checks[at].helper || !held {
-                continue;
+        assumed = prove::assumed(&model, &solver, &found.0);
+        placed(found, &mut proved);
+        // A rule left unproved only because a step can take a whole number past the ones
+        // JavaScript holds exactly is one nothing but such a number breaks. Which those are
+        // is what is proved with whole numbers taken as exact, and not without.
+        if !request.exact && prove::any_inexact() {
+            prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
+            let found = prove::prove(&model, &solver, request.passes.as_deref());
+            prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
+            placed(found, &mut rounds);
+            for (at, held) in proved.iter().enumerate() {
+                rounds[at] &= !*held;
             }
-            // A rule of the model proved of each instance is the model's rule, proved.
-            let place = match model.checks[at].lifted {
-                Some(of) => of,
-                None => first + at,
-            };
-            if let Some(slot) = proved.get_mut(place) {
-                *slot = true;
-            }
+            lap("proved again, of exact numbers");
         }
     }
     if said {
@@ -144,8 +165,14 @@ fn main() {
         try_what_proofs_found(&mut model, &mut tried, found);
         lap("examples had");
     }
-    model.settled = proved.clone();
-    let open: Vec<usize> = (0..proved.len()).filter(|at| !proved[*at]).collect();
+    // What only a number past the exact ones breaks is not looked for among small ones.
+    let settled: Vec<bool> = proved
+        .iter()
+        .zip(&rounds)
+        .map(|(held, round)| *held || *round)
+        .collect();
+    model.settled = settled.clone();
+    let open: Vec<usize> = (0..settled.len()).filter(|at| !settled[*at]).collect();
     let mut report = match (model.open, &request.leads) {
         // Each rule still open is searched for by itself, with only what can come to what
         // it reads: rules that read the same are searched for together. First with only
@@ -153,7 +180,7 @@ fn main() {
         // models; then, for what that left open, with everything that could come to it.
         (true, Some(leads)) if !open.is_empty() => {
             // With nothing left to look for nothing is sent: a report to fill in.
-            model.settled = vec![true; proved.len()];
+            model.settled = vec![true; settled.len()];
             let mut whole = engine.check(&model);
             (whole.millis, whole.states, whole.settled, whole.transitions) = (0, 0, 0, 0);
             let mut left = open.clone();
@@ -178,7 +205,7 @@ fn main() {
                         );
                     }
                     model.relevant = relevant;
-                    model.settled = (0..proved.len()).map(|at| !rules.contains(&at)).collect();
+                    model.settled = (0..settled.len()).map(|at| !rules.contains(&at)).collect();
                     let found = engine.check(&model);
                     lap("searched");
                     for at in rules {
@@ -211,6 +238,44 @@ fn main() {
         }
         _ => engine.check(&model),
     };
+    // What only a number past the exact ones breaks is searched for with such numbers: each
+    // field of a command that takes a whole number is tried with the most JavaScript holds
+    // exactly, for three commands. Two take a sum past it, and a third adds one more.
+    // A rule that breaks is broken, by commands the real code rounds on as well. One that
+    // does not stands checked, and says which command to give a most.
+    if model.open && rounds.iter().any(|round| *round) {
+        let (depth, limit) = (model.depth, model.limit);
+        let added = try_the_most(&mut model);
+        model.settled = rounds.iter().map(|round| !*round).collect();
+        model.relevant = None;
+        model.depth = model.depth.min(ROUNDING_DEPTH);
+        model.limit = model.limit.min(ROUNDING_LIMIT);
+        let found = engine::named(None).map(|explicit| explicit.check(&model)).ok();
+        lap("searched for what rounds");
+        for (at, found) in found.iter().flat_map(|found| found.rules.iter().enumerate()) {
+            if !rounds.get(at).copied().unwrap_or(false) || found.standing != "broken" {
+                continue;
+            }
+            if let Some(rule) = report.rules.get_mut(at) {
+                rule.standing = "broken";
+                rule.trace = found.trace.clone();
+            }
+        }
+        // The numbers are taken back: nothing else is searched for with them.
+        let commands = model
+            .aggregates
+            .iter_mut()
+            .flat_map(|aggregate| aggregate.commands.iter_mut())
+            .chain(model.decisions.iter_mut().map(|decision| &mut decision.command));
+        for command in commands {
+            for (name, values) in command.fields.iter_mut() {
+                if added.contains(&(command.class, *name)) {
+                    values.retain(|value| !matches!(value, ir::Value::Num(known) if *known == MOST_EXACT));
+                }
+            }
+        }
+        (model.depth, model.limit) = (depth, limit);
+    }
     // A proof is looked at again. A short search of its own is run for the rules a proof
     // settled, which the search above was told not to look for: a proof that is right loses
     // nothing by it, and one that is wrong is said to be, with the commands that break the
@@ -442,4 +507,50 @@ fn try_what_proofs_found(
             fields.push(written);
         }
     }
+}
+
+/// The most a whole number is and is still held exactly: `Number.MAX_SAFE_INTEGER`.
+const MOST_EXACT: f64 = 9_007_199_254_740_991.0;
+/// How far a search for what only rounding breaks goes: two commands take a sum past the
+/// most that is exact, and a third adds one more to it.
+const ROUNDING_DEPTH: u32 = 3;
+const ROUNDING_LIMIT: usize = 100_000;
+
+/// Give every field of a command a caller sends that takes a whole number the most that
+/// is exact, where its schema lets that through and it is not tried already: each command
+/// and field it was given to.
+fn try_the_most(model: &mut model::Model) -> Vec<(ir::Sym, ir::Sym)> {
+    let mut added = Vec::new();
+    let names = &model.program.names;
+    let commands = model
+        .aggregates
+        .iter_mut()
+        .flat_map(|aggregate| aggregate.commands.iter_mut())
+        .chain(model.decisions.iter_mut().map(|decision| &mut decision.command));
+    for command in commands {
+        if !command.caller {
+            continue;
+        }
+        let Some(model::Type::Struct { fields: types, .. }) = &command.input else {
+            continue;
+        };
+        for (name, values) in command.fields.iter_mut() {
+            let Some(model::Type::Num {
+                int: true, max, xmax, ..
+            }) = types.get(names.text(*name))
+            else {
+                continue;
+            };
+            let fits =
+                max.is_none_or(|bound| MOST_EXACT <= bound) && xmax.is_none_or(|bound| MOST_EXACT < bound);
+            let known = values
+                .iter()
+                .any(|one| matches!(one, ir::Value::Num(known) if *known == MOST_EXACT));
+            if fits && !known {
+                values.push(ir::Value::Num(MOST_EXACT));
+                added.push((command.class, *name));
+            }
+        }
+    }
+    added
 }

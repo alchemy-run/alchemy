@@ -9576,11 +9576,23 @@ static INEXACT: std::sync::Mutex<Vec<(usize, Option<Sym>, String)>> = std::sync:
 /// its whole numbers to be any at all.
 static LOOSE: std::sync::Mutex<Vec<(usize, Option<Sym>, String)>> = std::sync::Mutex::new(Vec::new());
 
-/// Whether an aggregate's whole numbers are taken to be any at all.
+/// Whether an aggregate's whole numbers are taken to be any at all. Told to take whole
+/// numbers as exact, none is.
 fn loosed(model: &Model, aggregate: Sym) -> bool {
+    if LENIENT.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
     let all = LOOSE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     all.iter()
         .any(|(at, _, _)| model.aggregates[*at].name == aggregate)
+}
+
+/// Whether some aggregate's whole numbers are not shown to stay exact.
+pub fn any_inexact() -> bool {
+    !LOOSE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_empty()
 }
 
 /// The smallest stride every step of an aggregate was last shown to keep to, by their places.

@@ -411,7 +411,16 @@ JavaScript holds a whole number exactly up to `Number.MAX_SAFE_INTEGER`, 9007199
 export const Amount = Schema.Int.check(Schema.isGreaterThan(0));
 ```
 
-A deposit of any `Amount` can take a balance past the limit in two commands. Every rule that reads the balance drops to **Checked**, and says which command and what to do:
+A deposit of any `Amount` can take a balance past the limit in two commands. The search tries that amount, and a rule the rounding breaks is **Broken**, by the commands that break it:
+
+```text
+  ✗ Odometer.ADriveMoves: broken by
+      Drive {"_tag":"Drive","by":1,"id":"odometer-1"}
+      Drive {"_tag":"Drive","by":9007199254740991,"id":"odometer-1"}
+      Drive {"_tag":"Drive","by":1,"id":"odometer-1"}
+```
+
+A rule that reads the balance and survives the rounding drops to **Checked**, and says which command and what to do:
 
 ```text
   ✓ Account.NeverOverdrawn: checked: it held in every model the search reached

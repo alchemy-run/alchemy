@@ -102,25 +102,35 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const garage = new URL("./fixtures/Odometer.model.ts", import.meta.url);
-      // A drive is of any whole number of miles: two long ones take the odometer past what
-      // JavaScript holds exactly, where the rule is false. So the rule is not proved, and
-      // says which command and from where. The meter that stops at a thousand is.
+      // A drive is of any whole number of miles, so drives take the odometer past what
+      // JavaScript holds exactly, where one more mile does not move it. No proof is had of
+      // such a number, and the search is given the most that is exact: it breaks the rule,
+      // by commands the real code rounds on too. The meter that stops at a thousand is proved.
       const strict = yield* Native.check(Garage, {
         source: garage,
         apis: [GarageApi],
         proofs: true,
       });
       expect(strict.unread ?? []).toEqual([]);
+      expect(strict.refuted ?? []).toEqual([]);
       expect(strict.rules.map((rule) => [rule.name, rule.standing])).toEqual([
-        ["Odometer.ADriveMoves", "checked"],
+        ["Odometer.ADriveMoves", "broken"],
         ["Trip.AHopMoves", "proved"],
       ]);
-      expect(strict.assumed ?? []).toEqual([]);
-      expect(strict.rules[0]!.unproved!.split("\n")).toEqual([
-        "Drive is not shown to keep it",
-        "the whole numbers Odometer holds are taken to be any at all: Drive can take one more than 4294967296 past the largest the instance held, and nothing stops it short of 9007199254740991, past which JavaScript rounds",
-        "to have them exact, say the most Drive is given (`Schema.isLessThanOrEqualTo`, at most 4294967296), or refuse in `decide` what would take one past a limit",
-      ]);
+      const drives = strict.rules[0]!.trace!.map(
+        (step) => (JSON.parse(step.slice(step.indexOf("{"))) as { readonly by: number }).by,
+      );
+      expect(drives).toContain(Number.MAX_SAFE_INTEGER);
+      // The real code, on the same drives: the last one leaves the odometer where it was.
+      const meter = (Odometer as unknown as { readonly definition: Miles }).definition;
+      let driven = { miles: 0 };
+      const moved: Array<boolean> = [];
+      for (const drive of drives) {
+        const after = meter.evolve.Drove!(driven, { by: drive });
+        moved.push(meter.transitions.ADriveMoves!({ before: driven, after }));
+        driven = after;
+      }
+      expect(moved.at(-1)).toBe(false);
 
       // Told to take whole numbers as exact, it is proved, and says what that leans on.
       const report = yield* Native.check(Garage, {

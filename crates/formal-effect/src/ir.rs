@@ -590,7 +590,8 @@ impl Value {
             Value::Undef | Value::Null => serde_json::Value::Null,
             Value::Bool(value) => serde_json::Value::Bool(*value),
             Value::Num(value) => {
-                if value.fract() == 0.0 && value.abs() < 9.0e15 {
+                // A whole number is written as one, up to the last JavaScript holds exactly.
+                if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0 {
                     serde_json::Value::from(*value as i64)
                 } else if value.is_finite() {
                     serde_json::Value::from(*value)

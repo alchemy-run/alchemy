@@ -54,7 +54,7 @@
   "Courier.Courier": {
     "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
     "VatClosedEmpty": "broken",
-    "VatHoldsWhatCameIn": "checked: it reads Vat, and is proved only of whole numbers that are exact",
+    "VatHoldsWhatCameIn": "broken",
     "VatClosedCount": "checked: it reads Vat, and is proved only of whole numbers that are exact",
     "NoTicketLeftAsked": "proved",
     "TicketDoneAsksSomething": "proved",
@@ -151,11 +151,11 @@
   },
   "Funnel.Funnel": {
     "PurseNeverOverdrawn": "broken",
-    "PurseHoldsWhatCameIn": "checked: it reads Purse, and is proved only of whole numbers that are exact",
+    "PurseHoldsWhatCameIn": "broken",
     "PurseDrawsNoMoreThanFills": "broken",
     "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
     "CrateClosedEmpty": "broken",
-    "CrateHoldsWhatCameIn": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateHoldsWhatCameIn": "broken",
     "CrateClosedCount": "checked: it reads Crate, and is proved only of whole numbers that are exact",
     "CrateDrawsNoMoreThanFills": "checked: DrawCrate is not shown to keep it",
     "CrateFilledNoMoreThanPurseDrawn": "checked: FillCrate is not shown to keep it"
@@ -223,7 +223,7 @@
   "Kitty.Kitty": {
     "PurseNeverOverdrawn": "checked: OpenPurse is not shown to keep it",
     "PurseClosedEmpty": "proved",
-    "PurseHoldsWhatCameIn": "checked: it reads Purse, and is proved only of whole numbers that are exact",
+    "PurseHoldsWhatCameIn": "broken",
     "PurseClosedCount": "checked: it reads Purse, and is proved only of whole numbers that are exact",
     "PurseDrawsNoMoreThanFills": "checked: DrawPurse is not shown to keep it"
   },
@@ -346,7 +346,8 @@
     "Lever.NeverTripped": "broken",
     "Lever.NeverBelowNothing": "broken",
     "Lever.NeverRaisedByLessThanNothing": "checked: Raise is not shown to keep it",
-    "Lever.WhatWasRaisedStays": "checked: Raise is not shown to keep it"
+    "Lever.WhatWasRaisedStays": "checked: Raise is not shown to keep it",
+    "models reached": 54
   },
   "Loops.Loops": {
     "Meter.FeesAreNeverBelowNothing": "proved",
@@ -468,8 +469,9 @@
     "models reached": 4
   },
   "Odometer.Garage": {
-    "Odometer.ADriveMoves": "checked: Drive is not shown to keep it",
-    "Trip.AHopMoves": "proved"
+    "Odometer.ADriveMoves": "broken",
+    "Trip.AHopMoves": "proved",
+    "models reached": 1
   },
   "Outlet.Outlet": {
     "models reached": 1
@@ -477,7 +479,8 @@
   "Pantry.Pantries": {
     "ALabelSaysWhatItsTinHolds": "checked: it reads Tin, and is proved only of whole numbers that are exact",
     "NoLabelIsBelowNothing": "checked: it reads Tin, and is proved only of whole numbers that are exact",
-    "TheStockroomHoldsEveryTin": "checked: it reads Tin, and is proved only of whole numbers that are exact"
+    "TheStockroomHoldsEveryTin": "checked: it reads Tin, and is proved only of whole numbers that are exact",
+    "models reached": 1
   },
   "Pantry.Smudged": {
     "ALabelSaysWhatItsTinHolds": "broken",
@@ -485,7 +488,8 @@
     "models reached": 180
   },
   "Pantry.Noted": {
-    "ASlipForEveryChange": "checked: it reads Tin, and is proved only of whole numbers that are exact"
+    "ASlipForEveryChange": "checked: it reads Tin, and is proved only of whole numbers that are exact",
+    "models reached": 1
   },
   "Pantry.Unnoted": {
     "ASlipForEveryChange": "broken",
@@ -517,7 +521,7 @@
   "Redo.Redo": {
     "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
     "VatClosedEmpty": "broken",
-    "VatHoldsWhatCameIn": "checked: it reads Vat, and is proved only of whole numbers that are exact",
+    "VatHoldsWhatCameIn": "broken",
     "VatClosedCount": "checked: it reads Vat, and is proved only of whole numbers that are exact",
     "NoTicketLeftAsked": "broken",
     "TicketDoneAsksSomething": "proved",
@@ -541,7 +545,8 @@
   "Remit.Remit": {
     "NothingIsLost": "checked: Draw is not shown to keep it",
     "NoRemittanceLeftMoving": "proved",
-    "EveryRemittanceEnds": "proved"
+    "EveryRemittanceEnds": "proved",
+    "models reached": 1
   },
   "Remit.Bare": {
     "NothingIsLost": "broken",
@@ -576,7 +581,8 @@
   },
   "Remit.Forgetful": {
     "NothingIsLost": "checked: Draw is not shown to keep it",
-    "NoRemittanceLeftMoving": "broken"
+    "NoRemittanceLeftMoving": "broken",
+    "models reached": 333
   },
   "Rope.Ropes": {
     "AnEarlySlackIsNeverPulledTaut": "broken",
@@ -596,10 +602,10 @@
   },
   "Rush.Rush": {
     "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
-    "CrateHoldsWhatCameIn": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateHoldsWhatCameIn": "broken",
     "DepotNeverOverdrawn": "checked: OpenDepot is not shown to keep it",
     "DepotClosedEmpty": "proved",
-    "DepotHoldsWhatCameIn": "checked: it reads Depot, and is proved only of whole numbers that are exact",
+    "DepotHoldsWhatCameIn": "broken",
     "DepotClosedCount": "checked: it reads Depot, and is proved only of whole numbers that are exact",
     "DepotDrawsNoMoreThanFills": "checked: DrawDepot is not shown to keep it",
     "NoOrderLeftAsked": "proved",
@@ -613,6 +619,7 @@
   "Safe.Safe": {
     "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
     "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
+    "models reached": 1,
     "not run": [
       "what compacts Coffer is not run in a search: a view or a projection is built from its events"
     ]
@@ -626,8 +633,9 @@
   "Scale.Scale": {
     "ThePansHoldWhatWasLoaded": "checked: it reads Pan2, and is proved only of whole numbers that are exact",
     "TheRightPansHoldNothing": "broken",
-    "Loading.TheWholeWeightGoesOn": "checked: it reads Pan2, and is proved only of whole numbers that are exact",
-    "Loading.TheRightPanIsLeftAlone": "broken"
+    "Loading.TheWholeWeightGoesOn": "broken",
+    "Loading.TheRightPanIsLeftAlone": "broken",
+    "models reached": 57
   },
   "Shop.Shop": {
     "OnlyBigOrdersAreHeld": "checked: Hold is not shown to keep it",
@@ -643,8 +651,9 @@
   "Sieve.Sieve": {
     "PurseNeverOverdrawn": "broken",
     "PurseUnderItsCap": "broken",
-    "PurseHoldsWhatCameIn": "checked: it reads Purse, and is proved only of whole numbers that are exact",
-    "PurseDrawsNoMoreThanFills": "broken"
+    "PurseHoldsWhatCameIn": "broken",
+    "PurseDrawsNoMoreThanFills": "broken",
+    "models reached": 192
   },
   "Slips.Slips": {
     "PaidIsWhatWasDrawn": "broken",
@@ -654,17 +663,18 @@
     "PurseNeverOverdrawn": "checked: OpenPurse is not shown to keep it",
     "NoPurseHoldsTwo": "broken",
     "CountedWithALoop": "skipped",
+    "models reached": 25,
     "not run": [
       "CountedWithALoop is a rule the engine does not run: Split.model.ts:15: a statement the engine does not run: TryStatement"
     ]
   },
   "Spout.Spout": {
     "PurseNeverOverdrawn": "broken",
-    "PurseHoldsWhatCameIn": "checked: it reads Purse, and is proved only of whole numbers that are exact",
+    "PurseHoldsWhatCameIn": "broken",
     "PurseDrawsNoMoreThanFills": "broken",
     "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
     "CrateClosedEmpty": "broken",
-    "CrateHoldsWhatCameIn": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateHoldsWhatCameIn": "broken",
     "CrateClosedCount": "checked: it reads Crate, and is proved only of whole numbers that are exact",
     "CrateDrawsNoMoreThanFills": "checked: DrawCrate is not shown to keep it",
     "CrateFilledNoMoreThanPurseDrawn": "checked: FillCrate is not shown to keep it"
@@ -685,7 +695,8 @@
   },
   "Strongroom.Strongroom": {
     "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
-    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it"
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
+    "models reached": 1
   },
   "Strongroom.Burgled": {
     "Coffer.NeverOverdrawn": "broken",
@@ -718,15 +729,17 @@
   },
   "Vault.Vault": {
     "ASlipForEveryDeposit": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
-    "HoldsWhatWasPaidIn": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
+    "HoldsWhatWasPaidIn": "broken",
     "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
-    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it"
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
+    "models reached": 1
   },
   "Vault.Forgetting": {
     "ASlipForEveryDeposit": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
-    "HoldsWhatWasPaidIn": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
+    "HoldsWhatWasPaidIn": "broken",
     "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
-    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it"
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
+    "models reached": 1
   },
   "Vote.Election": {
     "CastBallotsAreCounted": "proved",
@@ -748,8 +761,9 @@
     "not run": ["Wary.model.ts:19: Duration.millis, which the engine has no model for"]
   },
   "Wire.Wires": {
-    "NoMoneyIsLostInFlight": "checked: it reads Purse, and is proved only of whole numbers that are exact",
+    "NoMoneyIsLostInFlight": "broken",
     "ThePursesHoldWhatWasPutIn": "broken",
-    "Purse.NeverNegative": "checked: Fund is not shown to keep it"
+    "Purse.NeverNegative": "checked: Fund is not shown to keep it",
+    "models reached": 167
   }
 }
