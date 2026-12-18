@@ -29,7 +29,7 @@ export type BucketProps = {
   /**
    * Location of the bucket (`US`, `EU`, `US-CENTRAL1`, …). Immutable —
    * changing it replaces the bucket.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

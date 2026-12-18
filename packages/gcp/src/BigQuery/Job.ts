@@ -38,7 +38,7 @@ export type JobProps = {
   /**
    * Geographic location (`US`, `EU`, `US-CENTRAL1`, `us-central1`, …).
    * Immutable — changing it replaces the job.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
