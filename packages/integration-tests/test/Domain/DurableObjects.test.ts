@@ -198,12 +198,11 @@ const milestonesOnSimHost = (stats: Stats, disk: Disk) =>
   );
 
 /** Rows `read` takes from storage. */
-const rowsReadBy = <A, E, R>(stats: Stats, read: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    const before = stats.rowsRead;
-    const result = yield* read;
-    return { result, rows: stats.rowsRead - before };
-  });
+const rowsReadBy = Effect.fn(function* <A, E, R>(stats: Stats, read: Effect.Effect<A, E, R>) {
+  const before = stats.rowsRead;
+  const result = yield* read;
+  return { result, rows: stats.rowsRead - before };
+});
 
 // ---------------------------------------------------------------- importing a ledger's history
 
@@ -306,36 +305,33 @@ const ledgerRows = (disk: Disk) => keysIn(disk, "LedgerAggregate/main", ["receip
 const marks = (disk: Disk) => keysIn(disk, "", ["seen:"]);
 
 /** Book one line on the ledger under `commandId`, and wait for the policy to note it. */
-const bookAs = (commandId: string) =>
-  Effect.gen(function* () {
-    const receipt = yield* (yield* Ledger).send(new BookMany({ id: "main", count: 1 }), {
-      commandId,
-    });
-    const audits = yield* Audit;
-    yield* Effect.gen(function* () {
-      while (!(yield* audits.get("main")).seen.includes(receipt.version))
-        yield* Effect.sleep("20 millis");
-    }).pipe(Effect.timeout("15 seconds"));
-    return receipt;
+const bookAs = Effect.fn(function* (commandId: string) {
+  const receipt = yield* (yield* Ledger).send(new BookMany({ id: "main", count: 1 }), {
+    commandId,
   });
+  const audits = yield* Audit;
+  yield* Effect.gen(function* () {
+    while (!(yield* audits.get("main")).seen.includes(receipt.version))
+      yield* Effect.sleep("20 millis");
+  }).pipe(Effect.timeout("15 seconds"));
+  return receipt;
+});
 
 /** Arm the command `name` on the ledger, an hour out, and cancel it. */
-const cancelled = (name: string) =>
-  Effect.gen(function* () {
-    const ledgers = yield* Ledger;
-    yield* ledgers.schedule(new BookMany({ id: "main", count: 1 }), {
-      after: "1 hour",
-      commandId: name,
-    });
-    yield* ledgers.unschedule("main", name);
+const cancelled = Effect.fn(function* (name: string) {
+  const ledgers = yield* Ledger;
+  yield* ledgers.schedule(new BookMany({ id: "main", count: 1 }), {
+    after: "1 hour",
+    commandId: name,
   });
+  yield* ledgers.unschedule("main", name);
+});
 
 /** What cancelling `name` again answers. */
-const cancelledAgain = (name: string) =>
-  Effect.gen(function* () {
-    const ledgers = yield* Ledger;
-    return yield* Effect.flip(ledgers.unschedule("main", name));
-  });
+const cancelledAgain = Effect.fn(function* (name: string) {
+  const ledgers = yield* Ledger;
+  return yield* Effect.flip(ledgers.unschedule("main", name));
+});
 
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
   it.live(

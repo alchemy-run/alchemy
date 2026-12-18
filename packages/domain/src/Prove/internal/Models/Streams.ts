@@ -317,8 +317,8 @@ export const make = (
   };
 
   const zipWith = (left: Stream, right: Stream, combine: (a: V, b: V) => Eval<V>): Stream =>
-    opened(() =>
-      Effect.gen(function* () {
+    opened(
+      Effect.fn(function* () {
         const pullLeft = yield* left.open;
         const pullRight = yield* right.open;
         let a: Chunk = [];
@@ -501,27 +501,26 @@ export const make = (
             ),
           )
         : wrongArguments(site, "Stream.unwrap"),
-    "effect/Stream:range": ([min, max, size], site) =>
-      Effect.gen(function* () {
-        const from = yield* counted("Stream.range", min, site);
-        const to = yield* counted("Stream.range", max, site);
-        if (size !== undefined && size._tag !== "Undef")
-          return yield* wrongArguments(site, "Stream.range");
-        if (to - from > MAX_PULLS * CHUNK) return yield* wrongArguments(site, "Stream.range");
-        return opened(() =>
-          Effect.sync(() => {
-            let start = from;
-            return Effect.sync(() => {
-              if (start > to) return undefined;
-              const end = Math.min(to, start + CHUNK - 1);
-              const chunk: Array<V> = [];
-              for (let n = start; n <= end; n++) chunk.push(Value.num(n));
-              start = end + 1;
-              return chunk;
-            });
-          }),
-        );
-      }),
+    "effect/Stream:range": Effect.fn(function* ([min, max, size], site) {
+      const from = yield* counted("Stream.range", min, site);
+      const to = yield* counted("Stream.range", max, site);
+      if (size !== undefined && size._tag !== "Undef")
+        return yield* wrongArguments(site, "Stream.range");
+      if (to - from > MAX_PULLS * CHUNK) return yield* wrongArguments(site, "Stream.range");
+      return opened(() =>
+        Effect.sync(() => {
+          let start = from;
+          return Effect.sync(() => {
+            if (start > to) return undefined;
+            const end = Math.min(to, start + CHUNK - 1);
+            const chunk: Array<V> = [];
+            for (let n = start; n <= end; n++) chunk.push(Value.num(n));
+            start = end + 1;
+            return chunk;
+          });
+        }),
+      );
+    }),
     "effect/Stream:iterate": ([value, next], site) =>
       value && next
         ? Effect.succeed(
@@ -610,46 +609,40 @@ export const make = (
     ),
     "effect/Stream:filter": over("Stream.filter", (self, [predicate], site) =>
       Effect.map(fnOf("Stream.filter", predicate, site), (fn) =>
-        chunked(
-          self,
-          () => (chunk) =>
-            Effect.gen(function* () {
-              const kept: Array<V> = [];
-              for (const item of chunk) if (yield* kit.holds(fn, [item], site)) kept.push(item);
-              return kept;
-            }),
+        chunked(self, () =>
+          Effect.fn(function* (chunk) {
+            const kept: Array<V> = [];
+            for (const item of chunk) if (yield* kit.holds(fn, [item], site)) kept.push(item);
+            return kept;
+          }),
         ),
       ),
     ),
     "effect/Stream:filterMap": over("Stream.filterMap", (self, [f], site) =>
       Effect.map(fnOf("Stream.filterMap", f, site), (fn) =>
-        chunked(
-          self,
-          () => (chunk) =>
-            Effect.gen(function* () {
-              const kept: Array<V> = [];
-              for (const item of chunk) {
-                const made = Brands.resultOf(yield* host.call(fn, [item], site));
-                if (!made) return yield* wrongArguments(site, "Stream.filterMap");
-                if (made._tag === "Success") kept.push(made.success);
-              }
-              return kept;
-            }),
+        chunked(self, () =>
+          Effect.fn(function* (chunk) {
+            const kept: Array<V> = [];
+            for (const item of chunk) {
+              const made = Brands.resultOf(yield* host.call(fn, [item], site));
+              if (!made) return yield* wrongArguments(site, "Stream.filterMap");
+              if (made._tag === "Success") kept.push(made.success);
+            }
+            return kept;
+          }),
         ),
       ),
     ),
     // The effect is run for every item of a chunk before any of them goes on.
     "effect/Stream:filterEffect": over("Stream.filterEffect", (self, [predicate], site) =>
       Effect.map(fnOf("Stream.filterEffect", predicate, site), (fn) =>
-        chunked(
-          self,
-          () => (chunk) =>
-            Effect.gen(function* () {
-              const kept: Array<V> = [];
-              for (const item of chunk)
-                if (yield* host.decide(yield* ran(fn, [item], site), site)) kept.push(item);
-              return kept;
-            }),
+        chunked(self, () =>
+          Effect.fn(function* (chunk) {
+            const kept: Array<V> = [];
+            for (const item of chunk)
+              if (yield* host.decide(yield* ran(fn, [item], site), site)) kept.push(item);
+            return kept;
+          }),
         ),
       ),
     ),
@@ -725,16 +718,15 @@ export const make = (
       Effect.map(fnOf("Stream.takeWhile", predicate, site), (fn) =>
         chunked(self, () => {
           let index = 0;
-          return (chunk) =>
-            Effect.gen(function* () {
-              const out: Array<V> = [];
-              for (const item of chunk) {
-                // The first item it does not hold of ends the stream: nothing more is pulled.
-                if (!(yield* kit.holds(fn, [item, Value.num(index++)], site))) return { last: out };
-                out.push(item);
-              }
-              return out;
-            });
+          return Effect.fn(function* (chunk) {
+            const out: Array<V> = [];
+            for (const item of chunk) {
+              // The first item it does not hold of ends the stream: nothing more is pulled.
+              if (!(yield* kit.holds(fn, [item, Value.num(index++)], site))) return { last: out };
+              out.push(item);
+            }
+            return out;
+          });
         }),
       ),
     ),
@@ -757,16 +749,15 @@ export const make = (
         chunked(self, () => {
           let dropping = true;
           let index = 0;
-          return (chunk) =>
-            Effect.gen(function* () {
-              if (!dropping) return chunk;
-              for (const [at, item] of chunk.entries())
-                if (!(yield* kit.holds(fn, [item, Value.num(index++)], site))) {
-                  dropping = false;
-                  return chunk.slice(at);
-                }
-              return [];
-            });
+          return Effect.fn(function* (chunk) {
+            if (!dropping) return chunk;
+            for (const [at, item] of chunk.entries())
+              if (!(yield* kit.holds(fn, [item, Value.num(index++)], site))) {
+                dropping = false;
+                return chunk.slice(at);
+              }
+            return [];
+          });
         }),
       ),
     ),
@@ -832,22 +823,21 @@ export const make = (
                   (seed) =>
                     chunked(self, () => {
                       let state = seed;
-                      return (chunk) =>
-                        Effect.gen(function* () {
-                          const out: Array<V> = [];
-                          for (const item of chunk) {
-                            const [after, values] = yield* pairOf(
-                              "Stream.mapAccum",
-                              yield* host.call(f, [state, item], site),
-                              site,
-                            );
-                            const made = kit.itemsOf(values);
-                            if (!made) return yield* wrongArguments(site, "Stream.mapAccum");
-                            state = after;
-                            out.push(...made);
-                          }
-                          return out;
-                        });
+                      return Effect.fn(function* (chunk) {
+                        const out: Array<V> = [];
+                        for (const item of chunk) {
+                          const [after, values] = yield* pairOf(
+                            "Stream.mapAccum",
+                            yield* host.call(f, [state, item], site),
+                            site,
+                          );
+                          const made = kit.itemsOf(values);
+                          if (!made) return yield* wrongArguments(site, "Stream.mapAccum");
+                          state = after;
+                          out.push(...made);
+                        }
+                        return out;
+                      });
                     }).open,
                 ),
               ),
@@ -868,20 +858,19 @@ export const make = (
       Effect.succeed(
         chunked(self, () => {
           let last: V | undefined;
-          return (chunk) =>
-            Effect.gen(function* () {
-              const out: Array<V> = [];
-              for (const item of chunk) {
-                if (
-                  last !== undefined &&
-                  (yield* host.decide(yield* kit.equals(item, last, site), site))
-                )
-                  continue;
-                last = item;
-                out.push(item);
-              }
-              return out;
-            });
+          return Effect.fn(function* (chunk) {
+            const out: Array<V> = [];
+            for (const item of chunk) {
+              if (
+                last !== undefined &&
+                (yield* host.decide(yield* kit.equals(item, last, site), site))
+              )
+                continue;
+              last = item;
+              out.push(item);
+            }
+            return out;
+          });
         }),
       ),
     ),
@@ -889,16 +878,15 @@ export const make = (
       Effect.map(fnOf("Stream.changesWith", same, site), (fn) =>
         chunked(self, () => {
           let last: V | undefined;
-          return (chunk) =>
-            Effect.gen(function* () {
-              const out: Array<V> = [];
-              for (const item of chunk) {
-                if (last !== undefined && (yield* kit.holds(fn, [item, last], site))) continue;
-                last = item;
-                out.push(item);
-              }
-              return out;
-            });
+          return Effect.fn(function* (chunk) {
+            const out: Array<V> = [];
+            for (const item of chunk) {
+              if (last !== undefined && (yield* kit.holds(fn, [item, last], site))) continue;
+              last = item;
+              out.push(item);
+            }
+            return out;
+          });
         }),
       ),
     ),
@@ -998,16 +986,15 @@ export const make = (
     "effect/Stream:runFold": over("Stream.runFold", (self, [initial, f], site) =>
       initial && f
         ? Effect.succeed(
-            lazy(() =>
-              Effect.gen(function* () {
+            lazy(
+              Effect.fn(function* () {
                 let total = yield* host.call(initial, [], site);
                 yield* consume(
                   self,
-                  (chunk) =>
-                    Effect.gen(function* () {
-                      for (const item of chunk) total = yield* host.call(f, [total, item], site);
-                      return true;
-                    }),
+                  Effect.fn(function* (chunk) {
+                    for (const item of chunk) total = yield* host.call(f, [total, item], site);
+                    return true;
+                  }),
                   site,
                 );
                 return total;
@@ -1019,16 +1006,15 @@ export const make = (
     "effect/Stream:runFoldEffect": over("Stream.runFoldEffect", (self, [initial, f], site) =>
       initial && f
         ? Effect.succeed(
-            lazy(() =>
-              Effect.gen(function* () {
+            lazy(
+              Effect.fn(function* () {
                 let total = yield* host.call(initial, [], site);
                 yield* consume(
                   self,
-                  (chunk) =>
-                    Effect.gen(function* () {
-                      for (const item of chunk) total = yield* ran(f, [total, item], site);
-                      return true;
-                    }),
+                  Effect.fn(function* (chunk) {
+                    for (const item of chunk) total = yield* ran(f, [total, item], site);
+                    return true;
+                  }),
                   site,
                 );
                 return total;
@@ -1044,11 +1030,10 @@ export const make = (
               Effect.as(
                 consume(
                   self,
-                  (chunk) =>
-                    Effect.gen(function* () {
-                      for (const item of chunk) yield* ran(f, [item], site);
-                      return true;
-                    }),
+                  Effect.fn(function* (chunk) {
+                    for (const item of chunk) yield* ran(f, [item], site);
+                    return true;
+                  }),
                   site,
                 ),
                 Value.undef,
@@ -1064,12 +1049,11 @@ export const make = (
               Effect.as(
                 consume(
                   self,
-                  (chunk) =>
-                    Effect.gen(function* () {
-                      for (const item of chunk)
-                        if (!(yield* host.decide(yield* ran(f, [item], site), site))) return false;
-                      return true;
-                    }),
+                  Effect.fn(function* (chunk) {
+                    for (const item of chunk)
+                      if (!(yield* host.decide(yield* ran(f, [item], site), site))) return false;
+                    return true;
+                  }),
                   site,
                 ),
                 Value.undef,
@@ -1135,16 +1119,15 @@ export const make = (
     ),
     "effect/Stream:runSum": over("Stream.runSum", (self, _, site) =>
       Effect.succeed(
-        lazy(() =>
-          Effect.gen(function* () {
+        lazy(
+          Effect.fn(function* () {
             let total: V = Value.num(0);
             yield* consume(
               self,
-              (chunk) =>
-                Effect.gen(function* () {
-                  for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
-                  return true;
-                }),
+              Effect.fn(function* (chunk) {
+                for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
+                return true;
+              }),
               site,
             );
             return total;
@@ -1154,16 +1137,15 @@ export const make = (
     ),
     "effect/Stream:mkString": over("Stream.mkString", (self, _, site) =>
       Effect.succeed(
-        lazy(() =>
-          Effect.gen(function* () {
+        lazy(
+          Effect.fn(function* () {
             let total: V = Value.str("");
             yield* consume(
               self,
-              (chunk) =>
-                Effect.gen(function* () {
-                  for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
-                  return true;
-                }),
+              Effect.fn(function* (chunk) {
+                for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
+                return true;
+              }),
               site,
             );
             return total;
@@ -1198,8 +1180,9 @@ export const make = (
     initial: (site: Site) => Eval<V>,
     step: (state: V, chunk: Chunk, site: Site) => Eval<V>,
   ): V =>
-    sink(name, (pull, site) =>
-      Effect.gen(function* () {
+    sink(
+      name,
+      Effect.fn(function* (pull, site) {
         let state = yield* initial(site);
         for (;;) {
           yield* tick(site);
@@ -1221,8 +1204,9 @@ export const make = (
     goesOn: (state: V, site: Site) => Eval<boolean>,
     step: (state: V, item: V, site: Site) => Eval<V>,
   ): V =>
-    sink(name, (pull, site) =>
-      Effect.gen(function* () {
+    sink(
+      name,
+      Effect.fn(function* (pull, site) {
         let state = yield* initial(site);
         if (first && !(yield* goesOn(state, site))) return state;
         for (;;) {
@@ -1282,12 +1266,11 @@ export const make = (
             reducing(
               "Sink.reduce",
               (at) => host.call(initial, [], at),
-              (state, chunk, at) =>
-                Effect.gen(function* () {
-                  let next = state;
-                  for (const item of chunk) next = yield* host.call(f, [next, item], at);
-                  return next;
-                }),
+              Effect.fn(function* (state, chunk, at) {
+                let next = state;
+                for (const item of chunk) next = yield* host.call(f, [next, item], at);
+                return next;
+              }),
             ),
           )
         : wrongArguments(site, "Sink.reduce"),
@@ -1347,8 +1330,10 @@ export const make = (
     "effect/Sink:forEach": ([f], site) =>
       f
         ? Effect.succeed(
-            reducing("Sink.forEach", given(Value.undef), (_, chunk, at) =>
-              Effect.gen(function* () {
+            reducing(
+              "Sink.forEach",
+              given(Value.undef),
+              Effect.fn(function* (_, chunk, at) {
                 for (const item of chunk) yield* ran(f, [item], at);
                 return Value.undef;
               }),
@@ -1379,8 +1364,10 @@ export const make = (
     "effect/Sink:count": reducing("Sink.count", given(Value.num(0)), (state, chunk, site) =>
       host.arithmetic("+", state, Value.num(chunk.length), site),
     ),
-    "effect/Sink:sum": reducing("Sink.sum", given(Value.num(0)), (state, chunk, site) =>
-      Effect.gen(function* () {
+    "effect/Sink:sum": reducing(
+      "Sink.sum",
+      given(Value.num(0)),
+      Effect.fn(function* (state, chunk, site) {
         let total = state;
         for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
         return total;

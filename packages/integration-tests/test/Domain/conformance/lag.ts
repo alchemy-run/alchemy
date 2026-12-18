@@ -65,70 +65,68 @@ const BUDGET_SECONDS = 60;
 const Sent = Schema.Struct({ sendMs: Schema.Number });
 const Samples = Schema.Struct({ samples: Schema.Array(Schema.Number) });
 
-const get = <S extends Schema.Top>(schema: S, base: string, path: string) =>
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.get(`${base}${path}`);
-    if (response.status !== 200) {
-      return yield* Effect.fail(
-        new Error(`${path} answered ${response.status}: ${yield* response.text}`),
-      );
-    }
-    return yield* Schema.decodeUnknownEffect(schema)(yield* response.json);
-  });
+const get = Effect.fn(function* <S extends Schema.Top>(schema: S, base: string, path: string) {
+  const client = yield* HttpClient.HttpClient;
+  const response = yield* client.get(`${base}${path}`);
+  if (response.status !== 200) {
+    return yield* Effect.fail(
+      new Error(`${path} answered ${response.status}: ${yield* response.text}`),
+    );
+  }
+  return yield* Schema.decodeUnknownEffect(schema)(yield* response.json);
+});
 
 export const lag = ({ test, kind, label, url, ceiling = 30_000 }: LagOptions) => {
   const ceilingOf = (cell: LagCell) =>
     typeof ceiling === "number" ? ceiling : (ceiling[cell] ?? 30_000);
 
   /** Load the instances, lane by lane, then collect and report every sample. */
-  const run = (
+  const run = Effect.fn(function* (
     cell: LagCell,
     name: string,
     lanes: ReadonlyArray<{ readonly id: string; readonly query: string; readonly n: number }>,
-  ) =>
-    Effect.gen(function* () {
-      const base = yield* url;
-      // A just-deployed Worker can answer its platform's 404 page for a while.
-      // Wait it out with a read, which sends nothing: retrying `/lag` would
-      // send a lane's commands twice.
-      yield* get(Samples, base, `/lagged/${lanes[0]!.id}-ready?n=0&budget=1`).pipe(
-        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+  ) {
+    const base = yield* url;
+    // A just-deployed Worker can answer its platform's 404 page for a while.
+    // Wait it out with a read, which sends nothing: retrying `/lag` would
+    // send a lane's commands twice.
+    yield* get(Samples, base, `/lagged/${lanes[0]!.id}-ready?n=0&budget=1`).pipe(
+      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+    );
+    const lagged = (lane: (typeof lanes)[number], n: number) =>
+      get(Samples, base, `/lagged/${lane.id}?n=${n}&budget=${BUDGET_SECONDS}`).pipe(
+        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }),
       );
-      const lagged = (lane: (typeof lanes)[number], n: number) =>
-        get(Samples, base, `/lagged/${lane.id}?n=${n}&budget=${BUDGET_SECONDS}`).pipe(
-          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }),
-        );
-      // Start every instance, and its projection's, with one event.
-      yield* Effect.forEach(lanes, (lane) => get(Sent, base, `/lag/${lane.id}?n=1&rate=1`), {
-        concurrency: "unbounded",
-      });
-      const cold = yield* Effect.forEach(lanes, (lane) => lagged(lane, 1), { concurrency: 8 });
-      const sent = yield* Effect.forEach(
-        lanes,
-        (lane) => get(Sent, base, `/lag/${lane.id}?${lane.query}`),
-        { concurrency: "unbounded" },
-      );
-      const read = yield* Effect.forEach(lanes, (lane) => lagged(lane, lane.n + 1), {
-        concurrency: 8,
-      });
-      const samples = read.flatMap((lane) => lane.samples.slice(1));
-      const starts = summarize(cold.flatMap((lane) => lane.samples.slice(0, 1)));
-      const events = lanes.reduce((sum, lane) => sum + lane.n, 0);
-      const sendMs = Math.max(...sent.map((lane) => lane.sendMs));
-      const row = {
-        platform: label,
-        cell: name,
-        events,
-        instances: lanes.length,
-        rate: Math.round((events / sendMs) * 1000),
-        ...summarize(samples),
-        cold: { p50: starts.p50, max: starts.max },
-      };
-      console.log(`BENCH ${JSON.stringify(row)}`);
-      expect(samples.length).toBe(events);
-      expect(row.p99).toBeLessThanOrEqual(ceilingOf(cell));
+    // Start every instance, and its projection's, with one event.
+    yield* Effect.forEach(lanes, (lane) => get(Sent, base, `/lag/${lane.id}?n=1&rate=1`), {
+      concurrency: "unbounded",
     });
+    const cold = yield* Effect.forEach(lanes, (lane) => lagged(lane, 1), { concurrency: 8 });
+    const sent = yield* Effect.forEach(
+      lanes,
+      (lane) => get(Sent, base, `/lag/${lane.id}?${lane.query}`),
+      { concurrency: "unbounded" },
+    );
+    const read = yield* Effect.forEach(lanes, (lane) => lagged(lane, lane.n + 1), {
+      concurrency: 8,
+    });
+    const samples = read.flatMap((lane) => lane.samples.slice(1));
+    const starts = summarize(cold.flatMap((lane) => lane.samples.slice(0, 1)));
+    const events = lanes.reduce((sum, lane) => sum + lane.n, 0);
+    const sendMs = Math.max(...sent.map((lane) => lane.sendMs));
+    const row = {
+      platform: label,
+      cell: name,
+      events,
+      instances: lanes.length,
+      rate: Math.round((events / sendMs) * 1000),
+      ...summarize(samples),
+      cold: { p50: starts.p50, max: starts.max },
+    };
+    console.log(`BENCH ${JSON.stringify(row)}`);
+    expect(samples.length).toBe(events);
+    expect(row.p99).toBeLessThanOrEqual(ceilingOf(cell));
+  });
 
   for (const rate of RATES) {
     const events = rate * SECONDS;

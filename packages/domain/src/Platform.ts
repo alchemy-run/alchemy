@@ -433,7 +433,10 @@ export const resultOfRow = (row: StoredResultRow): StoredResult =>
  * both have a fingerprint and differ on a hash they share. A rejection
  * is decided again on a resend, so it never counts.
  */
-export const reusedBy = (result: StoredResult, meta: Aggregate.SendMeta): boolean => {
+export const reusedBy = (
+  result: StoredResult,
+  meta: Pick<Aggregate.SendMeta, "fingerprint">,
+): boolean => {
   if (result._tag !== "Accepted" || !("stored" in result)) return false;
   const previous = result.stored.fingerprint;
   if (previous === undefined || meta.fingerprint === undefined) return false;
@@ -443,6 +446,31 @@ export const reusedBy = (result: StoredResult, meta: Aggregate.SendMeta): boolea
   return (
     command !== nextCommand || (text !== undefined && nextText !== undefined && text !== nextText)
   );
+};
+
+/** The command id to look up, and the fingerprint of the command the caller holds. */
+export interface ReceiptLookup {
+  readonly commandId: string;
+  readonly fingerprint: string;
+}
+
+/** What a receipt lookup answers when the instance accepted something under the id. */
+export type ReceiptResult = Extract<SendResult, { readonly _tag: "Accepted" | "Reused" }>;
+
+/**
+ * What a lookup answers for a stored result, `resend` giving the receipt
+ * as `send` would: a rejection was never accepted, so it answers `undefined`.
+ */
+export const receiptResult = <E>(
+  stored: StoredResult | undefined,
+  lookup: ReceiptLookup,
+  resend: (stored: StoredResult) => Effect.Effect<SendResult, E>,
+): Effect.Effect<ReceiptResult | undefined, E> => {
+  if (stored === undefined || stored._tag === "Rejected") return Effect.succeed(undefined);
+  if (reusedBy(stored, lookup)) {
+    return Effect.succeed({ _tag: "Reused", commandId: lookup.commandId });
+  }
+  return Effect.map(resend(stored), (sent) => (sent._tag === "Accepted" ? sent : undefined));
 };
 
 /**
@@ -880,6 +908,12 @@ export interface AggregateStore {
   >;
   /** Read the stored state of an instance. */
   readonly state: (id: string) => Effect.Effect<{ readonly state: Json; readonly version: number }>;
+  /**
+   * Answer a command id the way a resend would, without deciding anything:
+   * the receipt accepted under it, `Reused` when its fingerprint differs, or
+   * `undefined` when nothing was accepted under it (see {@link receiptResult}).
+   */
+  readonly receipt: (id: string, lookup: ReceiptLookup) => Effect.Effect<ReceiptResult | undefined>;
   /** Read the committed events of an instance (tests and diagnostics; optional). */
   readonly events?: (id: string) => Effect.Effect<ReadonlyArray<StoredEvent>>;
   /** The stored state and version of an instance, then every new one. */

@@ -1,12 +1,12 @@
 import type { Sandbox } from "@alchemy.run/ai/Sandbox";
+import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { JsonObject, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
-import type { ConversationDocToken, ConversationId } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import type { PiError } from "./Errors.ts";
 import type { AnyTool, ToolRequirements, ToolServices } from "./Tool.ts";
 
 const ExtensionTypeId = "~alchemy/Pi/Extension" as const;
@@ -19,16 +19,15 @@ export interface ExtensionSpec {
   readonly tools?: ReadonlyArray<AnyTool>;
 }
 
-/** Services an extension's sections and hooks may use. */
-export type ExtensionServices = Exclude<ToolServices, Sandbox>;
+/**
+ * Services an extension's sections and hooks may use. Each runs for one
+ * conversation, so `AI.ThreadState` is that conversation's state.
+ */
+export type ExtensionServices = Exclude<ToolServices, Sandbox> | ThreadStateStore;
 
 /** The input a dynamic section renders from. */
 export interface SectionInput {
   readonly conversationId: ConversationId;
-  /** Read the committed document of this conversation, or undefined if it has not been written. */
-  readonly snapshot: <T extends JsonObject>(
-    token: ConversationDocToken<T>,
-  ) => Effect.Effect<Readonly<T> | undefined, PiError>;
 }
 
 /**
