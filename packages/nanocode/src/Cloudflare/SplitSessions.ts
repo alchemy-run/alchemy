@@ -518,18 +518,23 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 ? Effect.succeed(answer.json as TurnReport)
                 : Effect.fail(refused(answer.status, answer.text)),
           ),
-          Effect.repeat({
-            schedule: Schedule.min([
-              Schedule.exponential("500 millis"),
-              Schedule.spaced("5 seconds"),
-            ]),
-            times: 8,
-            until: (report) => report !== undefined && !unfinished.has(report.status),
-          }),
-          Effect.flatMap((report) =>
-            report && !unfinished.has(report.status)
-              ? replyOf(report)
-              : Effect.fail(new HarnessError({ message: `Turn ${requestId} has no final report` })),
+          // The prompt deadline covers both submission and waiting for the persisted report.
+          (poll) =>
+            Stream.fromEffectSchedule(
+              poll,
+              Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("5 seconds")]),
+            ),
+          Stream.filter(
+            (report): report is TurnReport =>
+              report !== undefined && !unfinished.has(report.status),
+          ),
+          Stream.runHead,
+          Effect.flatMap(
+            Option.match({
+              onSome: replyOf,
+              onNone: () =>
+                Effect.fail(new HarnessError({ message: `Turn ${requestId} has no final report` })),
+            }),
           ),
         );
 
