@@ -12,7 +12,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
 import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
-import { packEnvValue, type RuntimeContext } from "alchemy/RuntimeContext";
+import { splitEnvStrings, type RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
@@ -793,12 +793,6 @@ const makeBundler = Effect.gen(function* () {
   });
 });
 
-const envString = (value: unknown): string =>
-  typeof value === "string" ? value : packEnvValue(value);
-
-/** How `packEnvValue` encodes a `Redacted` value. */
-const REDACTED_MARKER = /^\{"_tag":"Redacted",/;
-
 /** Job secret holding the env var `key` (lowercase letters, digits, `-`). */
 const envSecretName = (key: string) =>
   `env-${key
@@ -808,22 +802,20 @@ const envSecretName = (key: string) =>
 
 /**
  * Container env vars and the job secrets backing the secret ones: a
- * `Redacted` value (or one packed as Redacted) becomes a job secret
- * referenced with `secretRef`.
+ * `Redacted` value becomes a job secret referenced with `secretRef`.
  */
 const toEnv = (vars: Record<string, unknown>) => {
+  const { plain, secrets: secretValues } = splitEnvStrings(vars);
   const env: app.EnvironmentVar[] = [];
   const secrets: app.Secret[] = [];
-  for (const key of Object.keys(vars).sort()) {
-    const value = vars[key];
-    if (value === undefined) continue;
-    const packed = Redacted.isRedacted(value) ? packEnvValue(value) : envString(value);
-    if (REDACTED_MARKER.test(packed)) {
+  for (const key of Object.keys({ ...plain, ...secretValues }).sort()) {
+    const secret = secretValues[key];
+    if (secret !== undefined) {
       const secretRef = envSecretName(key);
-      secrets.push({ name: secretRef, value: Redacted.make(packed) });
+      secrets.push({ name: secretRef, value: secret });
       env.push({ name: key, secretRef });
     } else {
-      env.push({ name: key, value: packed });
+      env.push({ name: key, value: plain[key] });
     }
   }
   return { env, secrets };
