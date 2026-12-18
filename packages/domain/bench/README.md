@@ -142,18 +142,18 @@ node --experimental-transform-types bench/versus.mts <commit> 1 8 # a commit, an
 | Broken, with the commands that break it | 139 | 218 | 190 |
 | Checked | 396 | 137 | 34 |
 | False by a real run, and not found | 52 | 3 | 3 |
-| Time to verify a model, median | 26.0 s | 4.7 s | 1.3 s |
-| Time to verify a model, longest | 49.0 s | 29.5 s | 28.4 s |
+| Time to verify a model, median | 26.0 s | 4.5 s | 1.2 s |
+| Time to verify a model, longest | 49.0 s | 21.1 s | 20.1 s |
 
 | 70 fixture files | `main` | here | here, `exact: true` |
 | --- | --- | --- | --- |
-| Proved | 36 | 94 | 155 |
-| Broken | 70 | 131 | 116 |
-| Checked | 153 | 200 | 154 |
+| Proved | 36 | 96 | 157 |
+| Broken | 70 | 132 | 117 |
+| Checked | 153 | 198 | 152 |
 | Files not verified in two minutes | 10 | 0 | 0 |
 | Time to verify a file, median | 23.0 s | 0.6 s | 0.6 s |
 
-The times are the clock's. The engine here searches on every core, so its processor time is higher: 38.3 s for a generated model at the median. The verifier on `main` runs on one.
+The times are the clock's. The engine here searches on every core, so its processor time is higher: 36.7 s for a generated model at the median. The verifier on `main` runs on one.
 
 `exact: true` takes whole numbers as exact, as `main` does. Without it a rule of a number a command can take past `Number.MAX_SAFE_INTEGER` is not proved: 28 of the generated rules it leaves are broken instead, by commands that overflow for real.
 

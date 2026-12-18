@@ -1,6 +1,6 @@
 {
   "commit": "72024a20b3",
-  "head": "3818238d32",
+  "head": "ec8d317b88",
   "seeds": [1, 40],
   "tally": {
     "theirs": {
@@ -21,9 +21,9 @@
     },
     "ours": {
       "fixtures": {
-        "checked": 200,
-        "proved": 94,
-        "broken": 131,
+        "checked": 198,
+        "proved": 96,
+        "broken": 132,
         "reached": 7,
         "unreached": 1,
         "skipped": 3
@@ -37,9 +37,9 @@
     },
     "exact": {
       "fixtures": {
-        "proved": 155,
-        "broken": 116,
-        "checked": 154,
+        "proved": 157,
+        "broken": 117,
+        "checked": 152,
         "reached": 7,
         "unreached": 1,
         "skipped": 3
@@ -80,48 +80,48 @@
     "ours": {
       "fixtures": {
         "files": 70,
-        "median": 0.9099999999999999,
-        "longest": 345.84,
-        "total": 1863.9199999999998,
+        "median": 0.91,
+        "longest": 186.51,
+        "total": 1513.8300000000002,
         "wall": {
           "median": 0.56,
-          "longest": 29.72,
-          "total": 213.31
+          "longest": 18.11,
+          "total": 193.39000000000004
         }
       },
       "generated": {
         "files": 40,
-        "median": 38.25,
-        "longest": 294.7,
-        "total": 2052.88,
+        "median": 36.699999999999996,
+        "longest": 178.7,
+        "total": 1686.8600000000006,
         "wall": {
-          "median": 4.72,
-          "longest": 29.51,
-          "total": 256.71000000000004
+          "median": 4.46,
+          "longest": 21.11,
+          "total": 221.70000000000005
         }
       }
     },
     "exact": {
       "fixtures": {
         "files": 70,
-        "median": 0.94,
-        "longest": 349.17999999999995,
-        "total": 1723.3399999999997,
+        "median": 0.93,
+        "longest": 182.4,
+        "total": 1375.2300000000002,
         "wall": {
           "median": 0.56,
-          "longest": 29.96,
-          "total": 198.22000000000006
+          "longest": 18.33,
+          "total": 178.1500000000001
         }
       },
       "generated": {
         "files": 40,
-        "median": 2.47,
-        "longest": 288.96999999999997,
-        "total": 1450.88,
+        "median": 2.19,
+        "longest": 173.87,
+        "total": 1147.1900000000003,
         "wall": {
-          "median": 1.33,
-          "longest": 28.38,
-          "total": 188.23999999999998
+          "median": 1.19,
+          "longest": 20.12,
+          "total": 159.28000000000003
         }
       }
     }
