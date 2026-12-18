@@ -490,21 +490,20 @@ const Served = Layer.unwrap(Effect.map(NotesApi, (api) => HttpServer.serve()(api
   Layer.provideMerge(BunHttpServer.layer({ port: 0, gracefulShutdownTimeout: "200 millis" })),
   Layer.provideMerge(CrashingWorld),
 );
-const clientOver = (protocol: "http" | "webSocket") =>
-  Effect.gen(function* () {
-    const server = yield* HttpServer.HttpServer;
-    const port = "port" in server.address ? server.address.port : 0;
-    const url = `http://127.0.0.1:${port}`;
-    return yield* NotesApi.client.pipe(
-      Effect.provide(
-        (protocol === "http" ? Domain.protocolHttp(url) : Domain.protocolWebSocket(url)).pipe(
-          Layer.provide(
-            Layer.mergeAll(FetchHttpClient.layer, Socket.layerWebSocketConstructorGlobal),
-          ),
+const clientOver = Effect.fn(function* (protocol: "http" | "webSocket") {
+  const server = yield* HttpServer.HttpServer;
+  const port = "port" in server.address ? server.address.port : 0;
+  const url = `http://127.0.0.1:${port}`;
+  return yield* NotesApi.client.pipe(
+    Effect.provide(
+      (protocol === "http" ? Domain.protocolHttp(url) : Domain.protocolWebSocket(url)).pipe(
+        Layer.provide(
+          Layer.mergeAll(FetchHttpClient.layer, Socket.layerWebSocketConstructorGlobal),
         ),
       ),
-    );
-  });
+    ),
+  );
+});
 
 /** A client's view of a call that died: one generic defect, and nothing of the cause. */
 const expectGenericDefect = (exit: Exit.Exit<unknown, unknown>) => {

@@ -390,24 +390,23 @@ export const commandFingerprint = Effect.fn(function* (
  * Seal every value in `json` that is waiting to be sealed. `json` itself is
  * returned when nothing in it is. @internal
  */
-export const settle = (
+export const settle = Effect.fn(function* (
   json: unknown,
   vault: Option.Option<Vault["Service"]>,
-): Effect.Effect<unknown, VaultError | VaultMissing | SubjectShredded> =>
-  Effect.gen(function* () {
-    const first = findPlain(json);
-    if (first === undefined) return json;
-    if (Option.isNone(vault)) return yield* VaultMissing.make({ subject: first.subject });
-    const settleAll = (value: unknown): Effect.Effect<unknown, VaultError | SubjectShredded> => {
-      if (typeof value !== "object" || value === null) return Effect.succeed(value);
-      if (isSealedJson(value)) return vault.value.settle(value);
-      if (Array.isArray(value)) return Effect.forEach(value, settleAll);
-      return Effect.map(
-        Effect.forEach(Object.entries(value), ([key, inner]) =>
-          Effect.map(settleAll(inner), (settled) => [key, settled] as const),
-        ),
-        Object.fromEntries,
-      );
-    };
-    return yield* settleAll(json);
-  });
+): Effect.fn.Return<unknown, VaultError | VaultMissing | SubjectShredded> {
+  const first = findPlain(json);
+  if (first === undefined) return json;
+  if (Option.isNone(vault)) return yield* VaultMissing.make({ subject: first.subject });
+  const settleAll = (value: unknown): Effect.Effect<unknown, VaultError | SubjectShredded> => {
+    if (typeof value !== "object" || value === null) return Effect.succeed(value);
+    if (isSealedJson(value)) return vault.value.settle(value);
+    if (Array.isArray(value)) return Effect.forEach(value, settleAll);
+    return Effect.map(
+      Effect.forEach(Object.entries(value), ([key, inner]) =>
+        Effect.map(settleAll(inner), (settled) => [key, settled] as const),
+      ),
+      Object.fromEntries,
+    );
+  };
+  return yield* settleAll(json);
+});

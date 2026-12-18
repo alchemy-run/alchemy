@@ -2356,6 +2356,10 @@ import {
   ServiceProvider as ServicemanagementServiceProvider,
 } from "./ServiceManagement/Service.ts";
 import { Connection, ConnectionProvider } from "./ServiceNetworking/Connection.ts";
+import {
+  ConsumerQuotaOverride,
+  ConsumerQuotaOverrideProvider,
+} from "./ServiceUsage/ConsumerQuotaOverride.ts";
 import { ProjectService, ProjectServiceProvider } from "./ServiceUsage/ProjectService.ts";
 import { WebResource, WebResourceProvider } from "./SiteVerification/WebResource.ts";
 import {
@@ -3597,6 +3601,7 @@ const makeProviders = () =>
           WorkloadIdentityPool,
           WorkloadIdentityProvider,
           ProjectService,
+          ConsumerQuotaOverride,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       return {
@@ -4717,6 +4722,7 @@ const makeProviders = () =>
                 WorkloadIdentityPoolProvider(),
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),
+                ConsumerQuotaOverrideProvider(),
                 SasportalSignedCustomersDeploymentsDeviceProvider(),
                 SasportalSignedNodesDeploymentsDeviceProvider(),
               ),
