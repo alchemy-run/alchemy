@@ -44,8 +44,12 @@ test.provider.skipIf(tagged !== "")(
   { tags, timeout: 60_000 },
 );
 
-const manifest = (version: string) =>
-  JSON.stringify({ name: "alchemy-test-plugin", version, description: "A test plugin." });
+/** One plugin per stage: two people running the suite never share a name. */
+const pluginName = (stage: string) =>
+  `alchemy-test-${stage.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+
+const manifest = (name: string, version: string) =>
+  JSON.stringify({ name, version, description: "A test plugin." });
 
 test.provider.skipIf(!scoped)(
   "publish a plugin, publish a new version when its files change, and remove it",
@@ -57,7 +61,7 @@ test.provider.skipIf(!scoped)(
         Effect.gen(function* () {
           return yield* Anthropic.Plugin("Reviewer", {
             files: {
-              ".claude-plugin/plugin.json": manifest(version),
+              ".claude-plugin/plugin.json": manifest(pluginName(stack.stage), version),
               "commands/review.md": command,
             },
             installation: "available",
@@ -65,7 +69,7 @@ test.provider.skipIf(!scoped)(
         });
 
       const plugin = yield* stack.deploy(program("1.0.0", "Review the diff."));
-      expect(plugin.name).toBe("alchemy-test-plugin");
+      expect(plugin.name).toBe(pluginName(stack.stage));
       const created = yield* organizations
         .getPlugin({ plugin_id: plugin.pluginId, anthropicBeta: pluginsBeta })
         .pipe(Anthropic.asAdmin);

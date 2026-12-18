@@ -1,4 +1,5 @@
 import * as organizations from "@distilled.cloud/anthropic/organizations";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -104,8 +105,11 @@ export const InviteProvider = () =>
         stables: ["inviteId", "email"],
         diff: Effect.fn(function* ({ news, output }) {
           if (output === undefined || !isResolved(news)) return undefined;
-          if (news.email !== output.email || news.role !== output.role) {
-            return { action: "replace" } as const;
+          if (news.email !== output.email) return { action: "replace" } as const;
+          // An invite's role is fixed. The old invite is withdrawn first, so
+          // the new one is not taken for the pending invite to this address.
+          if (news.role !== output.role) {
+            return { action: "replace", deleteFirst: true } as const;
           }
         }),
         read: Effect.fn(function* ({ olds, output }) {
@@ -115,9 +119,9 @@ export const InviteProvider = () =>
               : olds === undefined
                 ? undefined
                 : yield* findLive(olds.email);
-          return invite === undefined || invite.status === "deleted"
-            ? undefined
-            : toAttributes(invite);
+          if (invite === undefined || invite.status === "deleted") return undefined;
+          // An invite this stack has no record of sending is somebody else's.
+          return output !== undefined ? toAttributes(invite) : Unowned(toAttributes(invite));
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
           // Observe — the invite in state while it can still be accepted,

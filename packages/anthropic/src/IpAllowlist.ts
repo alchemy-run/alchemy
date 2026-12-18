@@ -90,8 +90,8 @@ const sorted = (ranges: ReadonlyArray<string>) => [...ranges].sort();
  * Replaces the list with `ipRanges`, based on the version just read. A
  * `Conflict` means the list changed in between: read it again and retry.
  */
-const replace = (ipRanges: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
+const replace = Effect.fn(
+  function* (ipRanges: ReadonlyArray<string>) {
     const current = yield* observe;
     if (jsonEqual(sorted(current.ip_ranges), sorted(ipRanges))) return current;
     return yield* organizations
@@ -101,13 +101,13 @@ const replace = (ipRanges: ReadonlyArray<string>) =>
         anthropicBeta: IP_ALLOWLIST_BETA,
       })
       .pipe(asAdmin);
-  }).pipe(
-    Effect.retry({
-      while: (error) => error._tag === "Conflict",
-      schedule: Schedule.exponential("200 millis"),
-      times: 4,
-    }),
-  );
+  },
+  Effect.retry({
+    while: (error) => error._tag === "Conflict",
+    schedule: Schedule.exponential("200 millis"),
+    times: 4,
+  }),
+);
 
 export const IpAllowlistProvider = () =>
   Provider.effect(

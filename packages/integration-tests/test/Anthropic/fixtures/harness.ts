@@ -126,8 +126,10 @@ export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
         switch (action) {
           case "ready":
             return yield* HttpServerResponse.json({ ready: true });
-          case "prompt":
-            return yield* HttpServerResponse.json(yield* session.prompt(text));
+          case "prompt": {
+            const reply = yield* session.prompt(text);
+            return yield* HttpServerResponse.json(reply);
+          }
           case "send":
             yield* session.send(text, { requestId: url.searchParams.get("id") ?? "first" });
             return yield* HttpServerResponse.json({ sent: true });

@@ -1,4 +1,5 @@
 import * as organizations from "@distilled.cloud/anthropic/organizations";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -101,7 +102,9 @@ export const ServiceAccountWorkspaceMemberProvider = () =>
           const serviceAccountId = output?.serviceAccountId ?? olds?.serviceAccount;
           if (workspaceId === undefined || serviceAccountId === undefined) return undefined;
           const member = yield* observeMember(workspaceId, serviceAccountId);
-          return member === undefined ? undefined : toAttributes(member);
+          if (member === undefined) return undefined;
+          // A membership this stack has no record of adding is somebody else's.
+          return output !== undefined ? toAttributes(member) : Unowned(toAttributes(member));
         }),
         reconcile: Effect.fn(function* ({ news, session }) {
           // Observe

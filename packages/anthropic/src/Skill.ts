@@ -3,13 +3,11 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import { hashBundle, readBundle } from "./internal/Bundle.ts";
 import { isGeneratedName, physicalName } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -135,24 +133,7 @@ const frontmatterName = (skillMd: string): string | undefined =>
 
 /** The skill's files, read from `dir` or taken from `files`, and their hash. */
 const loadBundle = Effect.fn(function* (props: SkillProps) {
-  const contents: Array<readonly [string, Uint8Array]> = [];
-  if (props.files !== undefined) {
-    const encoder = new TextEncoder();
-    for (const [name, content] of Object.entries(props.files)) {
-      contents.push([name.replace(/^\.?\//, ""), encoder.encode(content)]);
-    }
-  } else if (props.dir !== undefined) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const names = yield* fs.readDirectory(props.dir, { recursive: true });
-    for (const name of names) {
-      const full = path.join(props.dir, name);
-      const stat = yield* fs.stat(full);
-      if (stat.type !== "File") continue;
-      contents.push([name.split(path.sep).join("/"), yield* fs.readFile(full)]);
-    }
-  }
-  contents.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const contents = yield* readBundle(props);
 
   const skillMd = contents.find(([name]) => name === "SKILL.md");
   if (skillMd === undefined) {
@@ -168,12 +149,9 @@ const loadBundle = Effect.fn(function* (props: SkillProps) {
     });
   }
 
-  const digests = yield* Effect.forEach(contents, ([name, bytes]) =>
-    Effect.map(sha256(bytes), (digest) => `${name}:${digest}`),
-  );
   return {
     files: contents.map(([name, bytes]) => new File([bytes as BlobPart], `${folder}/${name}`)),
-    contentHash: yield* sha256(digests.join("\n")),
+    contentHash: yield* hashBundle(contents),
   } satisfies SkillBundle;
 });
 

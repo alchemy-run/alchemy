@@ -1,14 +1,14 @@
 import * as organizations from "@distilled.cloud/anthropic/unstable/beta_organizations";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { asAdmin } from "./Credentials.ts";
+import { hashBundle, readBundle } from "./internal/Bundle.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Every plugin request names this beta. */
@@ -117,35 +117,21 @@ const MANIFEST = ".claude-plugin/plugin.json";
 
 /** The plugin's files, read from `dir` or taken from `files`, and their hash. */
 const loadBundle = Effect.fn(function* (props: PluginProps) {
-  const contents: Array<readonly [string, Uint8Array]> = [];
-  if (props.files !== undefined) {
-    const encoder = new TextEncoder();
-    for (const [name, content] of Object.entries(props.files)) {
-      contents.push([name.replace(/^\.?\//, ""), encoder.encode(content)]);
-    }
-  } else if (props.dir !== undefined) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const names = yield* fs.readDirectory(props.dir, { recursive: true });
-    for (const name of names) {
-      const full = path.join(props.dir, name);
-      const stat = yield* fs.stat(full);
-      if (stat.type !== "File") continue;
-      contents.push([name.split(path.sep).join("/"), yield* fs.readFile(full)]);
-    }
-  }
-  contents.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  if (!contents.some(([name]) => name === MANIFEST)) {
+  const contents = yield* readBundle(props);
+  const manifest = contents.find(([name]) => name === MANIFEST);
+  if (manifest === undefined) {
     return yield* new PluginInvalid({
       message: `A plugin needs a ${MANIFEST} manifest: set \`dir\` to a folder that has one, or add it to \`files\`.`,
     });
   }
-  const digests = yield* Effect.forEach(contents, ([name, bytes]) =>
-    Effect.map(sha256(bytes), (digest) => `${name}:${digest}`),
-  );
+  const name = /"name"\s*:\s*"([^"]+)"/.exec(new TextDecoder().decode(manifest[1]))?.[1];
+  if (name === undefined) {
+    return yield* new PluginInvalid({ message: `${MANIFEST} must have a \`name\`.` });
+  }
   return {
-    files: contents.map(([name, bytes]) => new File([bytes as BlobPart], name)),
-    contentHash: yield* sha256(digests.join("\n")),
+    name,
+    files: contents.map(([file, bytes]) => new File([bytes as BlobPart], file)),
+    contentHash: yield* hashBundle(contents),
   };
 });
 
@@ -163,6 +149,15 @@ const observePlugin = (pluginId: string) =>
     asAdmin,
   );
 
+/** The organization's plugin with this name: a lost state write is found again. */
+const findByName = (name: string) =>
+  organizations.listPlugins.items({ anthropicBeta: PLUGINS_BETA }).pipe(
+    Stream.filter((plugin) => plugin.name === name),
+    Stream.runHead,
+    Effect.map(Option.getOrUndefined),
+    asAdmin,
+  );
+
 export const PluginProvider = () =>
   Provider.effect(
     Plugin,
@@ -175,16 +170,25 @@ export const PluginProvider = () =>
           const bundle = yield* loadBundle(news);
           if (bundle.contentHash !== output.contentHash) return { action: "update" } as const;
         }),
-        read: Effect.fn(function* ({ output }) {
-          if (output === undefined) return undefined;
+        read: Effect.fn(function* ({ olds, output }) {
+          if (output === undefined) {
+            if (olds === undefined) return undefined;
+            // A plugin of this name that this stack has no record of
+            // publishing is somebody else's until adopted.
+            const found = yield* findByName((yield* loadBundle(olds)).name);
+            return found === undefined ? undefined : Unowned(toAttributes(found, ""));
+          }
           const plugin = yield* observePlugin(output.pluginId);
           return plugin === undefined ? undefined : toAttributes(plugin, output.contentHash);
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
           const bundle = yield* loadBundle(news);
 
-          // Observe
-          let plugin = output === undefined ? undefined : yield* observePlugin(output.pluginId);
+          // Observe — the id in state, else the plugin of the manifest's name.
+          let plugin =
+            output !== undefined
+              ? yield* observePlugin(output.pluginId)
+              : yield* findByName(bundle.name);
 
           // Ensure — creating a plugin uploads its first version.
           if (plugin === undefined) {

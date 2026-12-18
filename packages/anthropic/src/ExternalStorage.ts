@@ -154,7 +154,8 @@ export const ExternalStorageProvider = () =>
           if (output === undefined || !isResolved(news)) return undefined;
           // A registration cannot be pointed at another bucket.
           if (!jsonEqual(news.provider, output.provider)) {
-            return { action: "replace" } as const;
+            // The old one goes first, so the new one is not found by the same name.
+            return { action: "replace", deleteFirst: true } as const;
           }
         }),
         read: Effect.fn(function* ({ id, olds, output }) {

@@ -1,4 +1,5 @@
 import * as organizations from "@distilled.cloud/anthropic/unstable/beta_organizations";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -176,7 +177,8 @@ export const SpendLimitProvider = () =>
           if (output === undefined) {
             if (olds === undefined) return undefined;
             const found = yield* findByScope(olds.scope, olds.period ?? "monthly");
-            return found === undefined ? undefined : toAttributes(found, olds.scope);
+            // A limit this stack has no record of setting is somebody else's.
+            return found === undefined ? undefined : Unowned(toAttributes(found, olds.scope));
           }
           const limit = yield* observeLimit(output.spendLimitId);
           return limit === undefined ? undefined : toAttributes(limit, output.scope);

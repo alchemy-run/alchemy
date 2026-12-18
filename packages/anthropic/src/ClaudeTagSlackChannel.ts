@@ -1,4 +1,5 @@
 import * as organizations from "@distilled.cloud/anthropic/unstable/beta_organizations";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -159,7 +160,9 @@ export const ClaudeTagSlackChannelProvider = () =>
           const slackChannel = output?.slackChannel ?? olds?.slackChannel;
           if (slackWorkspace === undefined || slackChannel === undefined) return undefined;
           const channel = yield* findChannel(slackWorkspace, slackChannel);
-          return channel === undefined ? undefined : toAttributes(channel);
+          if (channel === undefined) return undefined;
+          // Settings this stack has no record of writing are somebody else's.
+          return output !== undefined ? toAttributes(channel) : Unowned(toAttributes(channel));
         }),
         reconcile: Effect.fn(function* ({ news, session }) {
           // Observe — a channel has one set of settings of its own.

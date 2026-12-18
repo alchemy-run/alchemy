@@ -214,7 +214,8 @@ export const WorkspaceProvider = () =>
           const geo = news.dataResidency?.workspaceGeo;
           // Where the data is stored is fixed at creation.
           if (geo !== undefined && geo !== output.workspaceGeo) {
-            return { action: "replace" } as const;
+            // The old one goes first, so the new one is not found by the same name.
+            return { action: "replace", deleteFirst: true } as const;
           }
         }),
         lookup: Effect.fn(function* (props) {

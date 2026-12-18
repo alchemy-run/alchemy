@@ -1,11 +1,12 @@
 import * as organizations from "@distilled.cloud/anthropic/unstable/beta_organizations";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { asAdmin } from "./Credentials.ts";
-import { jsonEqual } from "./internal/Ownership.ts";
+import { FeatureUnavailable, jsonEqual } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Every Claude Code managed settings request names this beta. */
@@ -72,6 +73,25 @@ export const ClaudeCodeGroupSettings = Resource<ClaudeCodeGroupSettings>(
 );
 
 /** A group's settings; `undefined` when it has none. */
+/**
+ * Whether settings that answered `NotFound` are gone: an organization
+ * without managed settings answers the same for the whole list.
+ */
+const confirmGone = organizations.listClaudeCodeRbacGroupManagedSettings
+  .items({ anthropicBeta: MANAGED_SETTINGS_BETA })
+  .pipe(
+    Stream.take(1),
+    Stream.runDrain,
+    Effect.catchTag("NotFound", () =>
+      Effect.fail(
+        new FeatureUnavailable({
+          message:
+            "This organization does not have Claude Code managed settings, so a group's settings cannot be read.",
+        }),
+      ),
+    ),
+  );
+
 const observeSettings = (rbacGroupId: string) =>
   organizations
     .getClaudeCodeRbacGroupManagedSettings({
@@ -80,7 +100,7 @@ const observeSettings = (rbacGroupId: string) =>
     })
     .pipe(
       Effect.map((found): Record<string, unknown> | undefined => found.settings ?? undefined),
-      Effect.catchTag("NotFound", () => Effect.undefined),
+      Effect.catchTag("NotFound", () => Effect.as(confirmGone, undefined)),
       asAdmin,
     );
 
@@ -98,7 +118,11 @@ export const ClaudeCodeGroupSettingsProvider = () =>
           const rbacGroupId = output?.rbacGroupId ?? olds?.group;
           if (rbacGroupId === undefined) return undefined;
           const settings = yield* observeSettings(rbacGroupId);
-          return settings === undefined ? undefined : { rbacGroupId, settings };
+          if (settings === undefined) return undefined;
+          // Settings this stack has no record of writing are somebody else's.
+          return output !== undefined
+            ? { rbacGroupId, settings }
+            : Unowned({ rbacGroupId, settings });
         }),
         reconcile: Effect.fn(function* ({ news, session }) {
           // Observe
@@ -125,7 +149,7 @@ export const ClaudeCodeGroupSettingsProvider = () =>
               anthropicBeta: MANAGED_SETTINGS_BETA,
             })
             .pipe(
-              Effect.catchTag("NotFound", () => Effect.void),
+              Effect.catchTag("NotFound", () => confirmGone),
               asAdmin,
             );
         }),

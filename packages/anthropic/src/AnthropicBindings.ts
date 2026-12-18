@@ -12,6 +12,15 @@
  * Give the stack a key from the workspace the host should act in: that key
  * is what the host can do.
  *
+ * The platform does have a keyless path: workload identity federation
+ * (`FederationIssuer` and `FederationRule`), where a host exchanges a token
+ * its own platform signs for a short-lived Claude token. Bindings do not
+ * build it for the host yet. Creating an issuer and a rule takes an OAuth
+ * access token with the `org:admin` scope, which a stack deploying with an
+ * API key does not hold, and the exchange has not been run against a real
+ * organization. Until it has, a stack that wants no stored key declares the
+ * issuer and rule itself and gives its host no Anthropic binding key.
+ *
  * Bindings that create sessions at run time tag them with the host's
  * `alchemy::stack` / `alchemy::stage` / `alchemy::id`, computed at deploy
  * and bound into the host (`bindOwnerTags`). Destroying the stack does not

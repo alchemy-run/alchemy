@@ -1,3 +1,5 @@
+import { createPhysicalName } from "alchemy/PhysicalName";
+import { createInternalTags } from "alchemy/Tags";
 /**
  * Naming and ownership helpers shared by every Anthropic resource.
  *
@@ -7,13 +9,21 @@
  * with no metadata (skills, workspaces, groups) are recognised by a name the
  * engine generated.
  */
-import { createPhysicalName } from "alchemy/PhysicalName";
-import { createInternalTags } from "alchemy/Tags";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 /** Every Managed Agents request names this beta. */
+/**
+ * The API answered `NotFound` for a whole feature, not for one object: the
+ * organization does not have it. What the stack holds there cannot be read,
+ * so it is neither kept as it was nor taken for deleted.
+ */
+export class FeatureUnavailable extends Data.TaggedError("Anthropic.FeatureUnavailable")<{
+  readonly message: string;
+}> {}
+
 export const MANAGED_AGENTS_BETA = ["managed-agents-2026-04-01"];
 
 export type Metadata = Readonly<Record<string, string | undefined>>;

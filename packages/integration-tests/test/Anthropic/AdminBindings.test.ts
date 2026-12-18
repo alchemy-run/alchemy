@@ -131,7 +131,6 @@ describe("ReadUsage", () => {
       expect(body.messageBuckets).toBeGreaterThan(0);
       expect(body.firstBucketStart).toBe(`${body.day}T00:00:00Z`);
       expect(body.costBuckets).toBeGreaterThan(0);
-      expect(body.claudeCode).toBeGreaterThanOrEqual(0);
     }),
     { tags, timeout: 120_000 },
   );

@@ -67,6 +67,15 @@ export interface ClaudeTagBundleAttributes {
   slackChannels: string[];
   /** The Slack workspaces the bundle applies in. */
   slackWorkspaces: string[];
+  /**
+   * The instructions and targets the bundle had before this stack first
+   * changed them; destroying puts them back.
+   */
+  before: {
+    instructions: string | undefined;
+    slackChannels: string[];
+    slackWorkspaces: string[];
+  };
 }
 
 export interface ClaudeTagBundle extends Resource<
@@ -83,9 +92,9 @@ export interface ClaudeTagBundle extends Resource<
  * knowledge.
  *
  * A bundle is made in the Console, so this resource configures one that
- * exists and never creates or removes it. Destroying the resource removes
- * the targets it holds and clears its instructions; the bundle, its
- * plugins and its repositories stay.
+ * exists and never creates or removes it. Destroying the resource puts
+ * back the instructions and targets the bundle had before the stack first
+ * changed them; the bundle, its plugins and its repositories stay.
  *
  * Claude Tag is an experimental beta. Managing it takes an Admin API key
  * with the `write:claude_tag` scope (`adminApiKey` in the Anthropic
@@ -205,7 +214,7 @@ export const ClaudeTagBundleProvider = () =>
     ClaudeTagBundle,
     Effect.gen(function* () {
       return {
-        stables: ["bundleId"],
+        stables: ["bundleId", "before"],
         diff: Effect.fn(function* ({ news, output }) {
           if (output === undefined || !isResolved(news)) return undefined;
           if (news.bundle !== output.bundleId) return { action: "replace" } as const;
@@ -222,9 +231,10 @@ export const ClaudeTagBundleProvider = () =>
             slackWorkspaces: targets
               .flatMap((t) => (t.kind === "workspace" ? [t.slackId] : []))
               .sort(),
+            before: output.before,
           };
         }),
-        reconcile: Effect.fn(function* ({ news, session }) {
+        reconcile: Effect.fn(function* ({ news, output, session }) {
           // Observe — the bundle must already exist.
           const bundle = yield* observeBundle(news.bundle);
           if (bundle === undefined) {
@@ -232,6 +242,16 @@ export const ClaudeTagBundleProvider = () =>
               message: `There is no Claude Tag bundle ${news.bundle}. Make one in the Console and use its id.`,
             });
           }
+
+          // What the bundle had before this stack first changed it.
+          const found = yield* observeTargets(bundle.id);
+          const before = output?.before ?? {
+            instructions: bundle.instructions ?? undefined,
+            slackChannels: found.flatMap((t) => (t.kind === "channel" ? [t.slackId] : [])).sort(),
+            slackWorkspaces: found
+              .flatMap((t) => (t.kind === "workspace" ? [t.slackId] : []))
+              .sort(),
+          };
 
           // Sync — instructions, then targets, against what the API reports.
           if ((bundle.instructions ?? undefined) !== news.instructions) {
@@ -281,14 +301,18 @@ export const ClaudeTagBundleProvider = () =>
             name: bundle.display_name,
             slackChannels: [...channels].sort(),
             slackWorkspaces: [...workspaces].sort(),
+            before,
           };
         }),
-        // Removes every target and the instructions; the bundle stays.
+        // Puts back the targets and instructions it found; the bundle stays.
         delete: Effect.fn(function* ({ output }) {
           const bundle = yield* observeBundle(output.bundleId);
           if (bundle === undefined) return;
-          yield* syncTargets(bundle.id, [], []);
-          if (bundle.instructions !== null) yield* setInstructions(bundle.id, undefined);
+          const before = output.before;
+          yield* syncTargets(bundle.id, before.slackChannels, before.slackWorkspaces);
+          if ((bundle.instructions ?? undefined) !== before.instructions) {
+            yield* setInstructions(bundle.id, before.instructions);
+          }
         }),
       };
     }),

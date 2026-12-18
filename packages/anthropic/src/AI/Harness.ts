@@ -311,9 +311,9 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
                     isError: result.isError === true,
                   })),
                   // A server that fails a call is something the model is told.
-                  Effect.catchCause((cause) =>
+                  Effect.catch((error) =>
                     Effect.succeed({
-                      text: `MCP server ${server}: ${messageOf(cause.pipe(Cause.squash))}`,
+                      text: `MCP server ${server}: ${messageOf(error)}`,
                       isError: true,
                     }),
                   ),
@@ -347,8 +347,8 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
      * so a read carries on from the last one. A queued message has no place
      * until the agent reads it: while there is one, every read starts over.
      */
-    const refresh = (sessionId: string) =>
-      Effect.gen(function* () {
+    const refresh = Effect.fn(
+      function* (sessionId: string) {
         const log = held.get(sessionId) ?? { events: [], cursor: undefined };
         held.set(sessionId, log);
         const from = log.cursor;
@@ -374,13 +374,15 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
         // A queued event is listed last, without a place: it is read again from the start.
         log.cursor = queued ? undefined : last;
         return events;
-      }).pipe(Effect.mapError(failed("Reading the session's events")));
+      },
+      Effect.mapError(failed("Reading the session's events")),
+    );
 
     const answering = new Set<string>();
 
     /** Run one call of one of your tools, and give the session its result. */
-    const answer = (sessionId: string, call: PendingCall) =>
-      Effect.gen(function* () {
+    const answer = Effect.fn(
+      function* (sessionId: string, call: PendingCall) {
         const tool = custom.get(call.name);
         const marker = `c:${call.id}`;
         let text: string;
@@ -428,29 +430,32 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
           ])
           .pipe(Effect.mapError(failed(`Answering ${call.name}`)));
         yield* store.delete(marker);
-      }).pipe(Effect.provideContext(captured as Context.Context<never>));
+      },
+      Effect.provideContext(captured as Context.Context<never>),
+    );
 
     const NOTHING: View = read([], undefined);
 
     /** Read the session, and answer every call of your tools it waits on. */
-    const step = (name: string): Effect.Effect<View, HarnessError, RuntimeContext> =>
-      Effect.gen(function* () {
-        const started = yield* startedOf(name);
-        if (started === undefined) return NOTHING;
-        const view = read(yield* refresh(started.id), sizes.get(started.model));
-        const asked = view.pending.filter((call) => !answering.has(call.id));
-        for (const call of asked) answering.add(call.id);
-        yield* Effect.forEach(asked, (call) => answer(started.id, call), {
-          concurrency: "unbounded",
-          discard: true,
-        }).pipe(
-          // A call that was not answered is asked again by the next read.
-          Effect.tapError(() =>
-            Effect.sync(() => asked.forEach((call) => answering.delete(call.id))),
-          ),
-        );
-        return view;
-      });
+    const step = Effect.fn(function* (
+      name: string,
+    ): Effect.fn.Return<View, HarnessError, RuntimeContext> {
+      const started = yield* startedOf(name);
+      if (started === undefined) return NOTHING;
+      const view = read(yield* refresh(started.id), sizes.get(started.model));
+      const asked = view.pending.filter((call) => !answering.has(call.id));
+      for (const call of asked) answering.add(call.id);
+      yield* Effect.forEach(asked, (call) => answer(started.id, call), {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(
+        // A call that was not answered is asked again by the next read.
+        Effect.tapError(() =>
+          Effect.sync(() => asked.forEach((call) => answering.delete(call.id))),
+        ),
+      );
+      return view;
+    });
 
     /** How many times each session was given something to do, by name. */
     const kicks = new Map<string, number>();
@@ -675,7 +680,10 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
               const view = yield* step(name).pipe(
                 Effect.repeat({
                   schedule: Schedule.spaced(WORKING),
-                  until: (view) => view.state.status === "idle" && view.read.has(message),
+                  // A session that ended never reads what was sent after it did.
+                  until: (view) =>
+                    view.state.status === "idle" &&
+                    (view.read.has(message) || view.state.stopReason === "error"),
                 }),
               );
               if (view.state.stopReason === "error") {

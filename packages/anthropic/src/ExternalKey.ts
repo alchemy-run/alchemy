@@ -8,7 +8,12 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { asAdmin } from "./Credentials.ts";
 import { toWire } from "./internal/Case.ts";
-import { isGeneratedName, jsonEqual, physicalName } from "./internal/Ownership.ts";
+import {
+  FeatureUnavailable,
+  isGeneratedName,
+  jsonEqual,
+  physicalName,
+} from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 /** The key in your own cloud that encrypts the organization's data. */
@@ -120,10 +125,27 @@ const toAttributes = (key: organizations.ExternalKey): ExternalKeyAttributes => 
   providerType: key.provider_config.type,
 });
 
+/**
+ * Whether a key that answered `NotFound` is gone: an organization without
+ * customer-managed keys answers the same for the whole list.
+ */
+const confirmGone = organizations.listExternalKeys.items({}).pipe(
+  Stream.take(1),
+  Stream.runDrain,
+  Effect.catchTag("NotFound", () =>
+    Effect.fail(
+      new FeatureUnavailable({
+        message:
+          "This organization does not have customer-managed keys, so its keys cannot be read.",
+      }),
+    ),
+  ),
+);
+
 const observeKey = (externalKeyId: string) =>
   organizations.getExternalKey({ external_key_id: externalKeyId }).pipe(
     Effect.map((key): organizations.ExternalKey | undefined => key),
-    Effect.catchTag("NotFound", () => Effect.undefined),
+    Effect.catchTag("NotFound", () => Effect.as(confirmGone, undefined)),
     asAdmin,
   );
 
@@ -144,7 +166,8 @@ export const ExternalKeyProvider = () =>
         diff: Effect.fn(function* ({ news, output }) {
           if (output === undefined || !isResolved(news)) return undefined;
           if (news.geo !== undefined && news.geo !== output.geo) {
-            return { action: "replace" } as const;
+            // The old one goes first, so the new one is not found by the same name.
+            return { action: "replace", deleteFirst: true } as const;
           }
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
@@ -201,13 +224,14 @@ export const ExternalKeyProvider = () =>
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* organizations.deleteExternalKey({ external_key_id: output.externalKeyId }).pipe(
-            Effect.catchTag("NotFound", () => Effect.void),
+            Effect.catchTag("NotFound", () => confirmGone),
             asAdmin,
           );
         }),
         list: Effect.fn(function* () {
           const all = yield* Stream.runCollect(organizations.listExternalKeys.items({})).pipe(
-            // An organization without customer-managed keys has none to list.
+            // `NotFound` for the whole list is an organization without
+            // customer-managed keys: it has none to list.
             Effect.catchTag("NotFound", () => Effect.succeed([])),
             asAdmin,
           );

@@ -1,5 +1,6 @@
 import * as organizations from "@distilled.cloud/anthropic/organizations";
 import { Unowned } from "alchemy/AdoptPolicy";
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -182,6 +183,14 @@ export const FederationRuleProvider = () =>
     Effect.gen(function* () {
       return {
         stables: ["federationRuleId", "createdAt"],
+        diff: Effect.fn(function* ({ news, output }) {
+          if (output === undefined || !isResolved(news)) return undefined;
+          // A rule cannot be moved to another issuer. The old rule is
+          // archived first, so the new one is not found by the same name.
+          if (news.issuer !== output.issuerId) {
+            return { action: "replace", deleteFirst: true } as const;
+          }
+        }),
         lookup: Effect.fn(function* ({ federationRuleId }) {
           const rule = yield* observeRule(federationRuleId);
           return rule === undefined ? undefined : toAttributes(rule);
@@ -229,6 +238,19 @@ export const FederationRuleProvider = () =>
               .pipe(asOAuth);
           }
 
+          // Sync — workspaces to add go first: a rule that stops applying to
+          // every workspace must already name one.
+          const observed = new Set(rule.workspace_ids);
+          const desired = new Set(workspaces);
+          const ruleId = rule.id;
+          const observedIds = [...observed];
+          yield* Effect.forEach(
+            workspaces.filter((workspace) => !observed.has(workspace)),
+            (workspace_id) =>
+              organizations
+                .addFederationRuleWorkspace({ federation_rule_id: ruleId, workspace_id })
+                .pipe(asOAuth),
+          );
           // Sync — the rule's own settings, against what the API reports.
           if (
             rule.name !== name ||
@@ -254,19 +276,9 @@ export const FederationRuleProvider = () =>
               .pipe(asOAuth);
           }
 
-          // Sync — the workspaces, one call each way.
-          const observed = new Set(rule.workspace_ids);
-          const desired = new Set(workspaces);
-          const ruleId = rule.id;
+          // Sync — workspaces to remove, last.
           yield* Effect.forEach(
-            workspaces.filter((workspace) => !observed.has(workspace)),
-            (workspace_id) =>
-              organizations
-                .addFederationRuleWorkspace({ federation_rule_id: ruleId, workspace_id })
-                .pipe(asOAuth),
-          );
-          yield* Effect.forEach(
-            [...observed].filter((workspace) => !desired.has(workspace)),
+            observedIds.filter((workspace) => !desired.has(workspace)),
             (workspace_id) =>
               organizations
                 .removeFederationRuleWorkspace({ federation_rule_id: ruleId, workspace_id })

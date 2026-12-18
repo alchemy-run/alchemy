@@ -103,8 +103,8 @@ const observeDefault = organizations
  * Sets the mode and, when given, the group order, based on the version
  * just read. A `Conflict` means the order changed in between: read again.
  */
-const configure = (mode: string, groupOrder: ReadonlyArray<string> | undefined) =>
-  Effect.gen(function* () {
+const configure = Effect.fn(
+  function* (mode: string, groupOrder: ReadonlyArray<string> | undefined) {
     const current = yield* observeConfiguration;
     const reorder =
       groupOrder !== undefined && !jsonEqual(current.rbac_group_order, [...groupOrder]);
@@ -121,24 +121,23 @@ const configure = (mode: string, groupOrder: ReadonlyArray<string> | undefined) 
         anthropicBeta: MANAGED_SETTINGS_BETA,
       })
       .pipe(asAdmin);
-  }).pipe(
-    Effect.retry({
-      while: (error) => error._tag === "Conflict",
-      schedule: Schedule.exponential("200 millis"),
-      times: 4,
-    }),
-  );
+  },
+  Effect.retry({
+    while: (error) => error._tag === "Conflict",
+    schedule: Schedule.exponential("200 millis"),
+    times: 4,
+  }),
+);
 
-const setDefault = (settings: Record<string, unknown> | undefined) =>
-  Effect.gen(function* () {
-    if (jsonEqual(yield* observeDefault, settings)) return;
-    yield* organizations
-      .updateClaudeCodeRbacGroupDefaultManagedSettings({
-        settings: settings ?? null,
-        anthropicBeta: MANAGED_SETTINGS_BETA,
-      })
-      .pipe(asAdmin);
-  });
+const setDefault = Effect.fn(function* (settings: Record<string, unknown> | undefined) {
+  if (jsonEqual(yield* observeDefault, settings)) return;
+  yield* organizations
+    .updateClaudeCodeRbacGroupDefaultManagedSettings({
+      settings: settings ?? null,
+      anthropicBeta: MANAGED_SETTINGS_BETA,
+    })
+    .pipe(asAdmin);
+});
 
 export const ClaudeCodeSettingsProvider = () =>
   Provider.effect(

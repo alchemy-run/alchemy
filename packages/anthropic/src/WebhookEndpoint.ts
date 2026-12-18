@@ -7,7 +7,12 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { asOAuth } from "./Credentials.ts";
-import { isGeneratedName, jsonEqual, physicalName } from "./internal/Ownership.ts";
+import {
+  FeatureUnavailable,
+  isGeneratedName,
+  jsonEqual,
+  physicalName,
+} from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Every organization webhook request names this beta. */
@@ -140,9 +145,28 @@ const observeEndpoint = (webhookEndpointId: string) =>
     })
     .pipe(
       Effect.map((endpoint): Endpoint | undefined => endpoint),
-      Effect.catchTag("NotFound", () => Effect.undefined),
+      Effect.catchTag("NotFound", () => Effect.as(confirmGone, undefined)),
       asOAuth,
     );
+
+/**
+ * Whether an endpoint that answered `NotFound` is gone: a credential that
+ * may not manage webhooks answers the same for the whole list.
+ */
+const confirmGone = organizations.listOrganizationWebhookEndpoints
+  .items({ anthropicBeta: WEBHOOKS_BETA })
+  .pipe(
+    Stream.take(1),
+    Stream.runDrain,
+    Effect.catchTag("NotFound", () =>
+      Effect.fail(
+        new FeatureUnavailable({
+          message:
+            "Organization webhooks are not available to this credential, so its endpoints cannot be read.",
+        }),
+      ),
+    ),
+  );
 
 const findByName = (name: string) =>
   organizations.listOrganizationWebhookEndpoints.items({ anthropicBeta: WEBHOOKS_BETA }).pipe(
@@ -252,7 +276,7 @@ export const WebhookEndpointProvider = () =>
               anthropicBeta: WEBHOOKS_BETA,
             })
             .pipe(
-              Effect.catchTag("NotFound", () => Effect.void),
+              Effect.catchTag("NotFound", () => confirmGone),
               asOAuth,
             );
         }),
