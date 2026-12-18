@@ -35,8 +35,11 @@ export default class Bot extends Cloudflare.Worker<Bot>()(
   "Bot",
   { main: import.meta.url },
   Effect.gen(function* () {
-    yield* Discord.ApplicationCommand("Ping", { name: "ping", description: "Pong!" });
-    yield* Discord.consumeInteractions(() => Effect.succeed(Discord.reply("pong")));
+    const ping = Discord.command({ name: "ping", description: "Pong!" });
+    yield* Discord.ApplicationCommand("Ping", ping);
+    yield* Discord.consumeInteractions(
+      Discord.commands([Discord.handle(ping, () => Effect.succeed(Discord.reply("pong")))]),
+    );
     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
   }).pipe(Effect.provide(Discord.InteractionsLive)),
 ) {}

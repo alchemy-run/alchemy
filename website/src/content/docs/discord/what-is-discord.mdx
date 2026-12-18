@@ -47,4 +47,4 @@ const hook = yield* Discord.Webhook("Deploys", { channelId: deploys.channelId })
 
 **Slash commands** and context-menu commands belong to the application. When someone uses one, or clicks a button, Discord sends an **interaction** to the application's interactions endpoint: an HTTPS URL that verifies Discord's signature and answers within three seconds.
 
-`Discord.consumeInteractions` makes a Worker that endpoint.
+`Discord.consumeInteractions` makes a Worker that endpoint, and `Discord.commands` hands each command to its handler with the options its definition declares, typed.
