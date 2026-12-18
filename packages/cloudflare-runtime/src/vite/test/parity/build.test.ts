@@ -145,6 +145,11 @@ const official = (shape: Shape) =>
         ...(shape.worker ? { entrypoint: "./src/index.ts" } : {}),
         compatibilityDate: COMPATIBILITY_DATE,
         compatibilityFlags: FLAGS,
+        // v2 emits Worker source maps by default only when observability is
+        // on. Alchemy's plugin can't see the Worker's observability (it is set
+        // on the Worker resource), so it always emits them; compare against
+        // the official plugin's observability-on default. See PARITY.md.
+        observability: { enabled: true },
       },
     }),
   });

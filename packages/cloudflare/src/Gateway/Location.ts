@@ -31,7 +31,7 @@ export interface LocationNetwork {
  * and token requirement, DoT, IPv4/IPv6 toggles) is available without
  * re-declaring the structure.
  */
-export type LocationEndpoints = NonNullable<zeroTrust.UpdateGatewayLocationRequest["endpoints"]>;
+export type LocationEndpoints = zeroTrust.ZeroTrustGatewayEndpoints;
 
 export interface LocationProps {
   /**
@@ -447,8 +447,8 @@ const sameEndpoints = (
       (o ?? []).map((n) => n.network),
       (d ?? []).map((n) => n.network),
     );
-  const sameToggle = (o: boolean | null | undefined, d: boolean | undefined) =>
-    d === undefined || (o ?? false) === d;
+  const sameToggle = (o: boolean | null | undefined, d: boolean | null | undefined) =>
+    d === undefined || (o ?? false) === (d ?? false);
   return (
     sameToggle(observed.doh.enabled, desired.doh.enabled) &&
     sameToggle(observed.doh.requireToken, desired.doh.requireToken) &&
@@ -461,7 +461,7 @@ const sameEndpoints = (
   );
 };
 
-type ListedLocation = NonNullable<zeroTrust.ListGatewayLocationsResponse["result"]>[number];
+type ListedLocation = zeroTrust.ZeroTrustGatewayLocations;
 
 const toAttributes = (
   location: ObservedLocation | zeroTrust.UpdateGatewayLocationResponse | ListedLocation,

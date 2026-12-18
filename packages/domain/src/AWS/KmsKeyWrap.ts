@@ -3,7 +3,7 @@ import { Decrypt } from "@alchemy.run/aws/KMS/Decrypt";
 import { GenerateDataKey } from "@alchemy.run/aws/KMS/GenerateDataKey";
 import type { Key } from "@alchemy.run/aws/KMS/Key";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import {
   fromBase64,
@@ -16,9 +16,6 @@ import {
 import { VaultError } from "../VaultError.ts";
 
 const KMS = "kms.";
-
-const plain = (value: Uint8Array | Redacted.Redacted<Uint8Array>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** Options for {@link KmsKeyWrap}. */
 export interface KmsKeyWrapOptions {
@@ -97,8 +94,7 @@ export const KmsKeyWrap = <E = never, R = never>(
   key: Key | AliasName | Effect.Effect<Key, E, R>,
   options: KmsKeyWrapOptions = {},
 ): Layer.Layer<KeyWrap, E, R | GenerateDataKey | Decrypt> =>
-  Layer.effect(
-    KeyWrap,
+  KeyWrap.layer(
     Effect.gen(function* () {
       const root = Effect.isEffect(key) ? yield* key : key;
       const generate = yield* GenerateDataKey(root);
@@ -115,7 +111,10 @@ export const KmsKeyWrap = <E = never, R = never>(
         if (made.Plaintext === undefined || made.CiphertextBlob === undefined) {
           return yield* missing(subject);
         }
-        return { key: toBase64(plain(made.Plaintext)), wrapped: toBase64(made.CiphertextBlob) };
+        return {
+          key: made.Plaintext.pipe(Redacted.value, toBase64),
+          wrapped: toBase64(made.CiphertextBlob),
+        };
       });
       const unwrapUnder = Effect.fn(function* (
         subject: string,
@@ -127,7 +126,7 @@ export const KmsKeyWrap = <E = never, R = never>(
           EncryptionContext: context,
         }).pipe(Effect.mapError(failed(subject)));
         if (opened.Plaintext === undefined) return yield* missing(subject);
-        return toBase64(plain(opened.Plaintext));
+        return opened.Plaintext.pipe(Redacted.value, toBase64);
       });
       const direct: KeyWrap["Service"] = {
         make: Effect.fn(function* (subject) {
@@ -143,7 +142,7 @@ export const KmsKeyWrap = <E = never, R = never>(
           return yield* unwrapUnder(subject, wrapped.slice(KMS.length), { subject });
         }),
       };
-      const intermediate = intermediateKeyWrap({
+      const intermediate = yield* intermediateKeyWrap({
         // With the option off, an intermediate key is only ever read: keep none.
         keep: options.intermediateKey?.keep ?? 0,
         make: (subject) => makeUnder(subject, INTERMEDIATE_CONTEXT),

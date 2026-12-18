@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -28,12 +29,12 @@ export interface SourceControlRepositoryAccess {
    * OAuth authorization code (`OAuth`).
    * @default not set
    */
-  code?: string | Redacted.Redacted<string>;
+  code?: Redacted.Redacted<string>;
   /**
    * OAuth state (`OAuth`).
    * @default not set
    */
-  state?: string;
+  state?: Redacted.Redacted<string>;
   /**
    * OAuth client ID (`OAuth`).
    * @default not set
@@ -43,7 +44,7 @@ export interface SourceControlRepositoryAccess {
    * Personal access token (`PAT`).
    * @default not set
    */
-  token?: string | Redacted.Redacted<string>;
+  token?: Redacted.Redacted<string>;
   /**
    * GitHub App installation ID (`App`).
    * @default not set
@@ -167,16 +168,13 @@ export interface SourceControl extends Resource<
  */
 export const SourceControl = GroupedResource<SourceControl>("Azure.SecurityInsights.SourceControl");
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const toAccess = (access: SourceControlRepositoryAccess): securityinsights.RepositoryAccess =>
   compact({
     kind: access.kind,
-    code: reveal(access.code),
+    code: access.code,
     state: access.state,
     clientId: access.clientId,
-    token: reveal(access.token),
+    token: access.token,
     installationId: access.installationId,
   });
 
@@ -235,7 +233,8 @@ export const SourceControlProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameText(news.resourceGroup, output.resourceGroup) ||
         !sameText(news.workspace, output.workspace) ||

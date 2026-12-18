@@ -47,7 +47,10 @@ describe.sequential(
             expect(site.server).toBeDefined();
             const serverId = site.server!.serverId;
             yield* servers.getServer({ id: serverId });
-            yield* verifyEffectUIRendering(site.url!, mode, { runtime: /Node\.js/ });
+            yield* verifyEffectUIRendering(site.url!, mode, {
+              runtime: /Node\.js/,
+              immutableAssets: true,
+            });
 
             yield* stack.destroy();
             expect(yield* waitUntilGone(serverId)).toEqual("gone");

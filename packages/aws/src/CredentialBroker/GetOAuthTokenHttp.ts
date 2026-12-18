@@ -2,7 +2,6 @@ import * as credentialbroker from "@distilled.cloud/aws/credentialbroker";
 import * as Layer from "effect/Layer";
 import { makeCredentialProviderHttpBinding } from "./BindingHttp.ts";
 import { GetOAuthToken } from "./GetOAuthToken.ts";
-import { redact } from "./internal.ts";
 
 export const GetOAuthTokenHttp = Layer.effect(
   GetOAuthToken,
@@ -12,7 +11,7 @@ export const GetOAuthTokenHttp = Layer.effect(
     actions: ["credentialbroker:GetOAuthToken"],
     map: (response) => ({
       ...response,
-      accessToken: response.accessToken === undefined ? undefined : redact(response.accessToken),
+      accessToken: response.accessToken === undefined ? undefined : response.accessToken,
     }),
   }),
 );

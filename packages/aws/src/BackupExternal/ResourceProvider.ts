@@ -185,7 +185,7 @@ export interface ServerFilesystemBackupScript {
   /**
    * Path of the script on the server.
    */
-  scriptPath: string | Redacted.Redacted<string>;
+  scriptPath: Redacted.Redacted<string>;
   /**
    * Parameters passed to the script, up to 256 characters.
    */

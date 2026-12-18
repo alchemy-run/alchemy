@@ -22,6 +22,7 @@ export const READY_LINE = "alchemy:azure-function-ready";
 const STORAGE_HOST = /^([a-z0-9]+)\.(blob|queue|table)\.core\.windows\.net$/;
 
 /** Route Storage requests for the emulator's account to Azurite (see the module doc). */
+// oxlint-disable-next-line node/no-process-env -- bootstrap: the local Functions host's own environment, with no Effect runtime
 export const installStorageEmulator = (env: NodeJS.ProcessEnv = process.env): void => {
   const account = env.ALCHEMY_AZURITE_ACCOUNT;
   const sas = env.ALCHEMY_AZURITE_SAS;
@@ -90,6 +91,7 @@ const writeResponse = async (res: http.ServerResponse, response: Response) => {
  */
 export const listen = async (
   handler: ((request: Request) => Promise<Response>) | undefined,
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the local Functions host's own environment, with no Effect runtime
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> => {
   const port = Number(env.PORT ?? 7071);

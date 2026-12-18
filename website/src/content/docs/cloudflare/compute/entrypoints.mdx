@@ -116,7 +116,9 @@ it yields the class. Either way the client's methods are Effects.
 ### From another Worker
 
 `Gateway.from(Api)` gives the Worker a binding to `Api`'s `Gateway` and
-returns a client whose methods are Effects.
+returns a client whose methods are Effects. If `Gateway` declares props,
+[set them on the binding](#fixed-props-between-workers). The calling Worker
+can't change them per request.
 
 ```typescript title="src/caller.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -186,7 +188,7 @@ export default Api.make(
 
 ### With props
 
-A call can arrive with **props**: values the caller attaches to a client,
+A call can arrive with **props**: values fixed when a binding or loopback stub is created,
 separate from the arguments of any one method. A client made for one tenant
 keeps acting for that tenant, whoever it is handed to.
 
@@ -222,35 +224,66 @@ export const GatewayLive = Gateway.make(
 );
 ```
 
-Binding an entrypoint that declares props now returns a function instead of
-a client. Call it with the props to get a client that carries them. Props
-are checked against the class, and there is no client to call without them.
+Props are checked against the class, and there is no client to call without them.
 A call whose props don't match the schema fails with
 `WorkerEntrypointPropsError`.
 
-### Props set once or per request
+### Fixed props between Workers
 
-Make a client once, when the Worker starts, to use the same props on every
-call.
+:::caution[Breaking change: move props from the call to the binding]
+**Worker-to-Worker service bindings don't support dynamic props.**
+If your entrypoint declares a props schema, `Gateway.from` now returns a
+client instead of a function. Give the binding a unique environment name
+and move the props into `.from()`:
+
+**Before**
 
 ```typescript
 const gateway = yield* Gateway.from(Api);
-const acme = gateway({ tenant: "acme" });
+yield* gateway({ tenant: "acme" }).greet("sam");
+```
+
+**After**
+
+```typescript
+const acme = yield* Gateway.from(Api, {
+  name: "ACME",
+  props: { tenant: "acme" },
+});
 
 yield* acme.greet("sam");
 ```
 
-Or make one per request.
+If the tenant varies per request, pass it as an RPC argument and check the
+caller's access in the handler. Inside the host Worker, `yield* Gateway`
+still supports per-request props. Entrypoints without a props schema need
+no changes.
+:::
+
+Cloudflare fixes `ctx.props` at deployment so the entrypoint can distinguish
+the binding's configuration from data the caller supplies. Here, the caller
+can change the name passed to `greet`, but every call through `ACME` is for
+the `acme` tenant. If the caller could also choose the tenant, `Gateway`
+couldn't rely on the binding to limit access to that tenant.
+
+For a fixed set of tenants, declare a separate named binding for each one.
+
+### Dynamic props inside the host Worker
+
+In the Worker that exports `Gateway`, use `yield* Gateway` instead of
+`.from(Api)`. It uses [Cloudflare's `ctx.exports` loopback](https://developers.cloudflare.com/workers/runtime-apis/context/#specifying-ctxprops-when-using-ctxexports).
+Cloudflare lets the host choose props at runtime because it owns both sides
+of the call. Create a client for each request using the authenticated tenant:
 
 ```typescript
-const request = yield* HttpServerRequest;
-const tenant = request.headers["x-tenant"] ?? "guest";
+const gateway = yield* Gateway;
+const { tenant } = yield* authenticatedUser;
 
 yield* gateway({ tenant }).greet("sam");
 ```
 
-Making a client is cheap: nothing connects until a method runs. Both work the
-same way with `yield* Gateway` in the Worker that exports it.
+Each client keeps the props it was created with, even if the host passes it
+to another Worker.
 
 ### From a container's egress
 

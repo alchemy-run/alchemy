@@ -4,8 +4,10 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   desiredTags,
   ensureRegistered,
@@ -18,9 +20,10 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, reveal, sameLocation, siteWhere } from "./common.ts";
+import { lower, sameLocation, siteWhere } from "./common.ts";
 
 export interface SiteCertificateProps {
   /** Resource group of the app. Changing it replaces the certificate. */
@@ -47,9 +50,9 @@ export interface SiteCertificateProps {
    * Base64-encoded PFX (PKCS#12) file to upload. Changing it replaces the
    * certificate.
    */
-  pfxBlob?: string | Redacted.Redacted<string>;
+  pfxBlob?: Redacted.Redacted<string>;
   /** Password of `pfxBlob`. Changing it replaces the certificate. */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * ARM ID of a Key Vault holding the certificate (instead of `pfxBlob`).
    * Changing it replaces the certificate.
@@ -188,15 +191,16 @@ export const SiteCertificateProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.siteName) !== lower(output.siteName) ||
         lower(news.slot) !== lower(output.slot) ||
         (news.name !== undefined && lower(news.name) !== lower(output.certificateName)) ||
         (news.location !== undefined && !sameLocation(news.location, output.location)) ||
-        reveal(news.pfxBlob) !== reveal(olds?.pfxBlob) ||
-        reveal(news.password) !== reveal(olds?.password) ||
+        !sameValue(news.pfxBlob, olds?.pfxBlob) ||
+        !sameValue(news.password, olds?.password) ||
         lower(news.keyVaultId) !== lower(olds?.keyVaultId) ||
         news.keyVaultSecretName !== olds?.keyVaultSecretName ||
         lower(news.canonicalName) !== lower(olds?.canonicalName)
@@ -247,8 +251,9 @@ export const SiteCertificateProvider = () =>
           location,
           tags,
           properties: {
+            // The API takes the PFX as a plain base64 string.
             pfxBlob: reveal(news.pfxBlob),
-            password: reveal(news.password),
+            password: news.password,
             keyVaultId: news.keyVaultId,
             keyVaultSecretName: news.keyVaultSecretName,
             canonicalName: news.canonicalName,

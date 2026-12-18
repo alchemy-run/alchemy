@@ -429,20 +429,21 @@ describe(
           const configName = "alchemy-test-service-update-config";
 
           // Alchemy has no swarm secret/config resource; services reference
-          // existing ones by name.
-          yield* docker
-            .run(["secret", "rm", secretName])
-            .pipe(Effect.catchCause(() => Effect.void));
-          yield* docker
-            .run(["config", "rm", configName])
-            .pipe(Effect.catchCause(() => Effect.void));
+          // existing ones by name. Reuse them when they exist: an interrupted
+          // run leaves its service attached to them, and swarm refuses to
+          // remove a secret or config a service uses. The deploy below adopts
+          // that service and the destroy removes it.
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-docker-secret-" });
           const secretFile = path.join(dir, "secret");
           yield* fs.writeFileString(secretFile, "value");
-          yield* docker.run(["secret", "create", secretName, secretFile]);
-          yield* docker.run(["config", "create", configName, secretFile]);
+          yield* docker
+            .run(["secret", "create", secretName, secretFile])
+            .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
+          yield* docker
+            .run(["config", "create", configName, secretFile])
+            .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
           yield* Effect.addFinalizer(() =>
             Effect.all([
               docker.run(["secret", "rm", secretName]).pipe(Effect.ignore),

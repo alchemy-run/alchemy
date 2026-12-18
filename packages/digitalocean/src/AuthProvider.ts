@@ -4,9 +4,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -96,9 +96,9 @@ const digitalOceanAuth = makeStoredAuthProvider<DigitalOceanResolvedCredentials>
   toResolved: (values) => ({
     type: "apiToken",
     apiToken: storedSecret(values.apiToken) ?? Redacted.make(""),
-    apiBaseUrl: storedValueText(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
-    spacesAccessKeyId: storedValueText(values.spacesAccessKeyId)
-      ? Redacted.make(storedValueText(values.spacesAccessKeyId)!)
+    apiBaseUrl: reveal(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
+    spacesAccessKeyId: reveal(values.spacesAccessKeyId)
+      ? Redacted.make(reveal(values.spacesAccessKeyId)!)
       : undefined,
     spacesSecretAccessKey: storedSecret(values.spacesSecretAccessKey),
     source: { type: "stored" },

@@ -4,7 +4,7 @@ import * as containerregistry from "@distilled.cloud/azure/containerregistry";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
@@ -37,6 +37,7 @@ import {
 import { managedIdentityHostBundle } from "../AzureBindings.ts";
 import { Registry } from "../ContainerRegistry/Registry.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import {
@@ -819,7 +820,7 @@ const toEnv = (vars: Record<string, unknown>) => {
     const packed = Redacted.isRedacted(value) ? packEnvValue(value) : envString(value);
     if (REDACTED_MARKER.test(packed)) {
       const secretRef = envSecretName(key);
-      secrets.push({ name: secretRef, value: packed });
+      secrets.push({ name: secretRef, value: Redacted.make(packed) });
       env.push({ name: key, secretRef });
     } else {
       env.push({ name: key, value: packed });
@@ -984,8 +985,10 @@ export const JobProvider = () =>
           });
         }),
 
-        diff: Effect.fn(function* ({ news, output }) {
-          if (!isResolved(news) || output === undefined) return undefined;
+        diff: Effect.fn(function* ({ news: desired, output }) {
+          const news = stripExportEffects(desired);
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as JobProps;
           if (
             (props.resourceGroup !== undefined &&

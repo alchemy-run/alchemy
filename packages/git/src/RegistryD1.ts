@@ -59,7 +59,7 @@ import {
   type RegistryShape,
   type RepoSummary,
 } from "./RegistryObject.ts";
-import { REGISTRY_DDL, type RegistryRepoRow } from "./Store/Sql.ts";
+import { REGISTRY_DDL, RETAIN_FORK_LINEAGE, type RegistryRepoRow } from "./Store/Sql.ts";
 
 /**
  * D1's executors put failures in the defect channel (their error channel
@@ -299,6 +299,11 @@ export const RegistryD1 = (database: Database): Layer.Layer<RegistryStore> =>
           if (row === null) {
             return; // idempotent — purge re-runs are expected
           }
+          if (
+            row.fork_of !== null &&
+            (yield* d1("retain fork lineage", db.prepare(RETAIN_FORK_LINEAGE).bind(repoId).first()))
+          )
+            return;
           // One batch: the row goes and the fork parent is decremented
           // together, or neither happens.
           const statements = [

@@ -7,9 +7,11 @@ import * as ecs from "@distilled.cloud/aws/ecs";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { getDefaultVpc } from "../AWS/DefaultVpc.ts";
 import MountTask, { ECS_MARKER_KEY, ECS_MARKER_TEXT, EcsDisk } from "./fixtures/mount-task.ts";
+import { getObjectText } from "./objects.ts";
 
 const providers = Layer.mergeAll(Archil.providers(), AWS.providers());
 const { test } = Test.make({ providers });
@@ -42,7 +44,7 @@ const EcsHost = Effect.gen(function* () {
     instanceProfileName: profile.instanceProfileName,
     userData: Output.interpolate`#!/bin/bash
 echo ECS_CLUSTER=${cluster.clusterName} >> /etc/ecs/ecs.config
-`,
+`.pipe(Output.map(Redacted.make)),
   });
   return cluster;
 });
@@ -101,8 +103,8 @@ test.provider.skipIf(!!process.env.FAST)(
       });
 
       // The write landed on the disk, read back over the object API.
-      const text = yield* Objects.getObjectText({ disk: disk.diskId }, ECS_MARKER_KEY).pipe(
-        Effect.provide(Objects.ObjectCredentialsFromApiKey),
+      const text = yield* getObjectText(disk.diskId, ECS_MARKER_KEY).pipe(
+        Effect.provide(Objects.layerS3()),
       );
       expect(text).toBe(ECS_MARKER_TEXT);
 

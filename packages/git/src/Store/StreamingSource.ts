@@ -151,10 +151,13 @@ export const makeStreamingSource = (options?: {
   };
   const trim = () => {
     // Drop whole slabs entirely below the consumed watermark once the
-    // retained total exceeds the budget.
+    // retained total exceeds the budget. The last slab may still be
+    // filling — unless the body has ended and the reader has released all
+    // of it (a push pump done with the body, DESIGN §22.16).
+    const drained = ended && consumed >= received;
     while (
-      slabs.length > 1 &&
-      received - retainFrom > retainBytes &&
+      (slabs.length > 1 || (drained && slabs.length > 0)) &&
+      (received - retainFrom > retainBytes || drained) &&
       slabs[0]!.start + slabs[0]!.filled <= consumed
     ) {
       const dropped = slabs.shift()!;
@@ -305,6 +308,7 @@ export const makeStreamingSource = (options?: {
       if (ended) return;
       ended = true;
       total = received;
+      trim();
       wake();
       wakePush();
       wakeFallback();

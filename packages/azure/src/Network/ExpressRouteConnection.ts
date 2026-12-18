@@ -1,12 +1,13 @@
 import * as network from "@distilled.cloud/azure/network";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { reveal, sameId, secretChanged } from "./common.ts";
+import { sameId, secretChanged } from "./common.ts";
 import { networkProvider, subsetDiffers } from "./generic.ts";
 import { routingConfigurationInput, type HubRoutingConfiguration } from "./virtualHubShared.ts";
 
@@ -32,7 +33,7 @@ export interface ExpressRouteConnectionProps {
    * Authorization key of a circuit in another subscription. Azure never
    * returns it, so a change is detected against the previous deploy.
    */
-  authorizationKey?: string | Redacted.Redacted<string>;
+  authorizationKey?: Redacted.Redacted<string>;
   /** Routing weight. */
   routingWeight?: number;
   /**
@@ -113,6 +114,7 @@ export const ExpressRouteConnectionProvider = () =>
         name: path.name,
         properties: {
           expressRouteCircuitPeering: { id: news.expressRouteCircuitPeeringId },
+          // The API takes the authorization key as a plain string.
           authorizationKey: reveal(news.authorizationKey),
           routingWeight: news.routingWeight,
           enableInternetSecurity: news.enableInternetSecurity ?? false,

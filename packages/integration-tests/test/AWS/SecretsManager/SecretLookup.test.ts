@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as secrets from "@distilled.cloud/aws/secrets-manager";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -64,7 +65,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-secret", {
-            value: AWS.SecretsManager.Secret.lookup({ secretName: name }).secretArn,
+            value: Redacted.make(AWS.SecretsManager.Secret.lookup({ secretName: name }).secretArn),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -87,7 +88,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-secret-consumer", {
-              value: AWS.SecretsManager.Secret.lookup({ secretName: attrs.secretName }).secretArn,
+              value: Redacted.make(
+                AWS.SecretsManager.Secret.lookup({ secretName: attrs.secretName }).secretArn,
+              ),
             });
           }),
         ),
