@@ -106,6 +106,33 @@ test.provider(
         ),
       ).toEqual(true);
 
+      // `image` is shorthand for the main container's image; the
+      // container's other settings stay. A tag other than the default's, so
+      // the shorthand is what applies.
+      const shorthand = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.WorkerPool("Workers", {
+            workerPoolId: created.workerPoolId,
+            location: "us-central1",
+            description: "prod run worker pool",
+            labels: { env: "prod", role: "worker" },
+            scaling: { manualInstanceCount: 0 },
+            image: `${WORKER_IMAGE}:latest`,
+            template: {
+              containers: [{ env: [{ name: "ENV", value: "prod" }] }],
+            },
+          });
+        }),
+      );
+      expect(shorthand.image).toEqual(`${WORKER_IMAGE}:latest`);
+      const observed = yield* cloudrun.getProjectsLocationsWorkerPools({ name: created.name });
+      expect(observed.template?.containers?.[0]?.image).toEqual(`${WORKER_IMAGE}:latest`);
+      expect(
+        observed.template?.containers?.[0]?.env?.some(
+          (env) => env.name === "ENV" && env.value === "prod",
+        ),
+      ).toEqual(true);
+
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(created.name);

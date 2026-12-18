@@ -39,13 +39,18 @@ const verify = Effect.fn(function* (sim: Sim) {
     }
     // Everything the merge pulled is applied in timestamp order. Live deliveries
     // keep their source's order, but may arrive after a later one was applied.
+    // A row whose source gave an earlier one a later time takes that time.
+    const high = new Map<string, number>();
     const backfilled = applied
-      .filter(({ backfilling, delivery }) => backfilling && delivery.history)
-      .map(({ delivery }) => delivery);
-    const order = (d: (typeof backfilled)[number]) =>
-      [String(d.envelope.at).padStart(15, "0"), d.source, String(d.seq).padStart(12, "0")].join(
-        ":",
-      );
+      .filter(({ backfilling }) => backfilling)
+      .map(({ delivery }) => {
+        const at = Math.max(delivery.envelope.at, high.get(delivery.source) ?? 0);
+        high.set(delivery.source, at);
+        return { delivery, at };
+      })
+      .filter(({ delivery }) => delivery.history);
+    const order = ({ delivery: d, at }: (typeof backfilled)[number]) =>
+      [String(at).padStart(15, "0"), d.source, String(d.seq).padStart(12, "0")].join(":");
     expect(backfilled.map(order)).toEqual([...backfilled.map(order)].sort());
   }
   for (const source of sim.sources.values()) {
@@ -524,6 +529,49 @@ describe("Domain backfill (simulated)", { tags: ["unit", "local"] }, () => {
         yield* sim.run([...history(sim, 8, 16, 3, "new"), ...history(sim, 4, 8, 2)]);
       }),
     { others: ["view:W#1", "view:X#1"], seeds: 40 },
+  );
+
+  /** Commits whose clock steps back: a source's times don't rise with its seqs. */
+  const unordered = (sim: Sim, sources: number, count: number, keys: number) =>
+    Array.from({ length: count }, (_, i) => () => {
+      sim.now += i % 3 === 2 ? -45 : 30;
+      return sim.commit(`A/s${i % sources}`, [`k${(i * 7) % keys}`]);
+    });
+
+  scenario("a source whose times go back is applied in seq order", (sim) =>
+    Effect.gen(function* () {
+      for (const commit of unordered(sim, 4, 60, 2)) yield* commit();
+      yield* sim.deploy();
+      yield* sim.run();
+    }),
+  );
+
+  scenario(
+    "sources whose times go back, with commits during the run and faults",
+    (sim) =>
+      Effect.gen(function* () {
+        for (const commit of unordered(sim, 4, 60, 2)) yield* commit();
+        yield* sim.deploy();
+        yield* sim.run(unordered(sim, 4, 32, 2));
+      }),
+    { faults: { callBefore: 0.05, callAfter: 0.05, crash: 0.05 }, seeds: 60 },
+  );
+
+  scenario(
+    "keyed by its source, with times that go back, commits during the backfill and faults",
+    (sim) =>
+      Effect.gen(function* () {
+        sim.singleSource = true;
+        const commits = (count: number) =>
+          Array.from({ length: count }, (_, i) => () => {
+            sim.now += i % 3 === 2 ? -45 : 30;
+            return sim.commit(`A/s${i % 4}`, [`s${i % 4}`]);
+          });
+        for (const commit of commits(80)) yield* commit();
+        yield* sim.deploy();
+        yield* sim.run(commits(40));
+      }),
+    { faults: { callBefore: 0.05, callAfter: 0.05, crash: 0.05 }, seeds: 300 },
   );
 
   scenario("two consumers with faults", (sim) => backfill(sim, 6, 30, 3), {
