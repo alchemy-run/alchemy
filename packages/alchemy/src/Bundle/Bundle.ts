@@ -448,11 +448,12 @@ export const watch = (
   extra?: BundleExtraOptions,
 ): Stream.Stream<BundleWatchEvent> =>
   Stream.unwrap(
-    Effect.map(
-      Effect.all([resolveOutputOptions(outputOptions), Effect.context<never>(), watchPolling]),
-      ([options, context, polling]) =>
-        watchResolved(withRolldownLogs(inputOptions, context), extra, polling)(options),
-    ),
+    Effect.gen(function* () {
+      const options = yield* resolveOutputOptions(outputOptions);
+      const context = yield* Effect.context<never>();
+      const polling = yield* watchPolling;
+      return watchResolved(withRolldownLogs(inputOptions, context), extra, polling)(options);
+    }),
   );
 
 /**
