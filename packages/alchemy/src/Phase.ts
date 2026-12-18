@@ -28,6 +28,16 @@ declare global {
    * the code that host never runs (signing with a key Alchemy created).
    */
   var __ALCHEMY_HOST_IDENTITY__: string | undefined;
+  /**
+   * Whether this bundle is a sandbox gateway's: its Construction builds the
+   * sandbox's bindings for real and keeps them for the sandbox to call.
+   *
+   * A bundler define, like `__ALCHEMY_RUNTIME__`: `true` in a gateway's
+   * bundle, `false` in every other, `undefined` in unbundled source. Guard
+   * what only a gateway runs with `if (globalThis.__ALCHEMY_GATEWAY__)` at
+   * the top of the binding, so it is removed from every other bundle.
+   */
+  var __ALCHEMY_GATEWAY__: boolean | undefined;
 }
 
 export type AlchemyPhase = "plan" | "runtime";

@@ -7,6 +7,10 @@
 import * as archil from "@distilled.cloud/archil";
 import * as Objects from "@distilled.cloud/archil/Objects";
 import * as Process from "@distilled.cloud/archil/Process";
+import { encodeLabel } from "@distilled.cloud/core/protocol-http";
+import * as S3 from "@distilled.cloud/s3";
+import * as Presign from "@distilled.cloud/s3/Presign";
+import type * as Upload from "@distilled.cloud/s3/Upload";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as SandboxBase from "alchemy/Sandbox";
 import * as Data from "effect/Data";
@@ -19,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import type { Authorize, ObjectsRunner } from "./ArchilBindings.ts";
+import type { Authorize, ObjectsAccessError, ObjectsRunner } from "./ArchilBindings.ts";
 import type { BranchAttributes } from "./Branch.ts";
 import { ensureBranch, toBranchAttributes } from "./Branch.ts";
 import type { DiskAttributes } from "./Disk.ts";
@@ -73,32 +77,57 @@ export interface ExecDiskClient {
   grep(options: GrepOptions): Effect.Effect<archil.GrepDiskResult, archil.GrepDiskError, R>;
 }
 
-/** Read the disk's files as objects. */
+/** A disk, or one of its branches. */
+export interface DiskRef {
+  readonly disk: string;
+  readonly branch?: string;
+}
+
+/** Metadata of a file read as an object. */
+export interface ObjectMetadata {
+  readonly size: number;
+  readonly etag: string | undefined;
+  readonly contentType: string | undefined;
+  readonly lastModified: Date | undefined;
+}
+
+/** A file in a listing. */
+export interface ObjectSummary {
+  readonly key: string;
+  readonly size: number;
+  readonly etag: string | undefined;
+  readonly lastModified: Date | undefined;
+}
+
+/**
+ * Read the disk's files as objects, over its S3-compatible API. A call
+ * fails with the errors of the `@distilled.cloud/s3` operation it sends:
+ * `NoSuchKey` for a missing file, `NoSuchBucket` for a missing disk,
+ * `AccessDeniedException` for keys the disk refuses.
+ */
 export interface ReadDiskClient {
   /** A file's bytes, optionally a byte range (`bytes=0-1023`). */
   get(
     key: string,
     options?: { readonly range?: string },
-  ): Effect.Effect<Uint8Array, Objects.ObjectsFailure | ObjectsTransportError, R>;
+  ): Effect.Effect<Uint8Array, GetObjectError, R>;
   /** A file as UTF-8 text. */
-  getText(key: string): Effect.Effect<string, Objects.ObjectsFailure | ObjectsTransportError, R>;
+  getText(key: string): Effect.Effect<string, GetObjectError, R>;
   /** A file's bytes as a stream, for files too big to hold in memory. */
-  getStream(
-    key: string,
-  ): Stream.Stream<Uint8Array, Objects.ObjectsFailure | ObjectsTransportError, R>;
+  getStream(key: string): Stream.Stream<Uint8Array, GetObjectError, R>;
   /** A file's metadata, or `undefined` when it doesn't exist. */
   head(
     key: string,
   ): Effect.Effect<
-    Objects.ObjectMetadata | undefined,
-    Objects.ObjectsFailure | ObjectsTransportError,
+    ObjectMetadata | undefined,
+    Exclude<S3.HeadObjectError, S3.NotFound> | ObjectsAccessError,
     R
   >;
   /** Every file under a prefix, lazily paginated. */
   list(
     prefix?: string,
     options?: { readonly recursive?: boolean },
-  ): Stream.Stream<Objects.ObjectSummary, Objects.ObjectsFailure | ObjectsTransportError, R>;
+  ): Stream.Stream<ObjectSummary, S3.ListObjectsV2Error | ObjectsAccessError, R>;
   /**
    * A signed URL anyone can download one file from, valid for
    * `expiresInSeconds` (1 to 604800; default one hour).
@@ -109,43 +138,71 @@ export interface ReadDiskClient {
   ): Effect.Effect<Redacted.Redacted<string>, ShareError, R>;
 }
 
+/**
+ * What reading a file can fail with: `getObject`'s errors, and the
+ * `Error` of a body that stops arriving.
+ */
+export type GetObjectError = S3.GetObjectError | ObjectsAccessError | Error;
+
 /** What creating a share URL can fail with. */
 export type ShareError =
   | archil.CreateShareUrlError
-  | Effect.Error<ReturnType<typeof Objects.presignGetObject>>;
+  | Presign.PresignRequestError
+  | ObjectsAccessError;
 
-/** Write the disk's files as objects. */
+/**
+ * Write the disk's files as objects, over its S3-compatible API. A call
+ * fails with the errors of the `@distilled.cloud/s3` operation it sends.
+ * A write that conflicts with a mounted client's write delegation fails
+ * with `ObjectConflict`.
+ */
 export interface WriteDiskClient {
   /** Write a file (≤ 5 GiB). */
   put(
     key: string,
     body: Uint8Array | string,
     options?: { readonly contentType?: string } & Objects.PosixAttributes,
-  ): Effect.Effect<{ etag: string | undefined }, Objects.ObjectsFailure | ObjectsTransportError, R>;
+  ): Effect.Effect<
+    { etag: string | undefined },
+    S3.PutObjectError | Objects.ObjectConflict | ObjectsAccessError,
+    R
+  >;
   /** Append to a file, creating it when missing (≤ 1 MiB per call). */
   append(
     key: string,
     body: Uint8Array | string,
-  ): Effect.Effect<{ etag: string | undefined }, Objects.ObjectsFailure | ObjectsTransportError, R>;
+  ): Effect.Effect<
+    { etag: string | undefined },
+    S3.PutObjectError | Objects.ObjectConflict | ObjectsAccessError,
+    R
+  >;
   /** Delete a file. Deleting a missing file succeeds. */
-  delete(key: string): Effect.Effect<void, Objects.ObjectsFailure | ObjectsTransportError, R>;
+  delete(
+    key: string,
+  ): Effect.Effect<void, S3.DeleteObjectError | Objects.ObjectConflict | ObjectsAccessError, R>;
   /** Delete many files; per-file failures are returned. */
   deleteMany(keys: ReadonlyArray<string>): Effect.Effect<
     {
       deleted: string[];
       errors: Array<{ readonly key: string; readonly code?: string; readonly message?: string }>;
     },
-    Objects.ObjectsFailure | ObjectsTransportError,
+    S3.DeleteObjectsError | ObjectsAccessError,
     R
   >;
   /** Copy a file within the disk. */
   copy(
     sourceKey: string,
     key: string,
-  ): Effect.Effect<{ etag: string | undefined }, Objects.ObjectsFailure | ObjectsTransportError, R>;
+  ): Effect.Effect<
+    { etag: string | undefined },
+    S3.CopyObjectError | Objects.ObjectConflict | ObjectsAccessError,
+    R
+  >;
   /**
-   * Write a file of any size from a stream, as a multipart upload in
-   * 8 MiB parts. A failed upload is aborted, so no parts are left behind.
+   * Write a file of any size from a stream, in 8 MiB parts (a body of one
+   * part is a single write). A failed upload is aborted, so no parts are
+   * left behind. A body stream that fails ends the upload with
+   * `InvalidInput`.
    */
   upload<E>(
     key: string,
@@ -153,7 +210,7 @@ export interface WriteDiskClient {
     options?: { readonly contentType?: string } & Objects.PosixAttributes,
   ): Effect.Effect<
     { etag: string | undefined },
-    Objects.ObjectsFailure | ObjectsTransportError | E,
+    Upload.UploadError | Objects.ObjectConflict | ObjectsAccessError,
     R
   >;
 }
@@ -170,9 +227,6 @@ export interface DiskDelegationsClient {
 
 /** Both {@link ReadDiskClient} and {@link WriteDiskClient}. */
 export interface ReadWriteDiskClient extends ReadDiskClient, WriteDiskClient {}
-
-/** Errors from the HTTP transport underneath the objects API. */
-export type ObjectsTransportError = Effect.Error<ReturnType<typeof Objects.headObject>>;
 
 /** Branches of one disk. */
 export interface BranchDiskClient {
@@ -465,7 +519,7 @@ export const makeExecDiskClient = (
 
 /** How a read client makes share URLs. */
 export type ShareStrategy = (
-  ref: Objects.DiskRef,
+  ref: DiskRef,
   key: string,
   expiresInSeconds: number,
 ) => Effect.Effect<Redacted.Redacted<string>, ShareError, R>;
@@ -474,7 +528,13 @@ export type ShareStrategy = (
 export const presignedShare =
   (run: ObjectsRunner): ShareStrategy =>
   (ref, key, expiresInSeconds) =>
-    run(Objects.presignGetObject(ref, key, expiresInSeconds)).pipe(Effect.map(Redacted.make));
+    run(
+      Presign.presignRequest(
+        S3.getObject,
+        { Bucket: bucketOf(ref), Key: key },
+        { expiresIn: expiresInSeconds },
+      ),
+    ).pipe(Effect.map((request) => Redacted.make(request.url)));
 
 /** Share URLs from Archil's control plane (needs the API key). */
 export const controlPlaneShare =
@@ -491,28 +551,71 @@ export const controlPlaneShare =
       }),
     );
 
+/** The S3 bucket of a disk: its id, or `<disk>.<branch>` for a branch. */
+const bucketOf = (ref: DiskRef) => (ref.branch ? `${ref.disk}.${ref.branch}` : ref.disk);
+
 /** Object reads on a disk (or branch) whose id resolves at run time. */
 export const makeReadDiskClient = (
-  ref: Effect.Effect<Objects.DiskRef, never, R>,
+  ref: Effect.Effect<DiskRef, never, R>,
   run: ObjectsRunner,
   share: ShareStrategy,
-): ReadDiskClient => ({
-  get: (key, options) => run(Effect.flatMap(ref, (r) => Objects.getObject(r, key, options))),
-  getText: (key) => run(Effect.flatMap(ref, (r) => Objects.getObjectText(r, key))),
-  getStream: (key) =>
-    run.stream(Stream.unwrap(Effect.map(ref, (r) => Objects.getObjectStream(r, key)))),
-  head: (key) => run(Effect.flatMap(ref, (r) => Objects.headObject(r, key))),
-  list: (prefix, options) =>
-    run.stream(
-      Stream.unwrap(
-        Effect.map(ref, (r) => Objects.listObjects(r, prefix, { recursive: options?.recursive })),
+): ReadDiskClient => {
+  const body = (key: string, range?: string) =>
+    Stream.unwrap(
+      Effect.map(
+        Effect.flatMap(ref, (r) => S3.getObject({ Bucket: bucketOf(r), Key: key, Range: range })),
+        (object) => object.Body ?? Stream.empty,
       ),
-    ),
-  share: (key, expiresInSeconds = 3600) =>
-    Effect.flatMap(ref, (r) => share(r, key, expiresInSeconds)),
-});
+    );
+  const get = (key: string, options?: { readonly range?: string }) =>
+    run(Effect.map(Stream.runCollect(body(key, options?.range)), concatBytes));
+  return {
+    get,
+    getText: (key) => Effect.map(get(key), (bytes) => new TextDecoder().decode(bytes)),
+    getStream: (key) => run.stream(body(key)),
+    head: (key) =>
+      run(
+        Effect.flatMap(ref, (r) => S3.headObject({ Bucket: bucketOf(r), Key: key })).pipe(
+          Effect.map((object): ObjectMetadata | undefined => ({
+            size: object.ContentLength ?? 0,
+            etag: object.ETag,
+            contentType: object.ContentType,
+            lastModified: object.LastModified,
+          })),
+          Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+        ),
+      ),
+    list: (prefix, options) =>
+      run.stream(
+        Stream.unwrap(
+          Effect.map(ref, (r) =>
+            S3.listObjectsV2.pages({
+              Bucket: bucketOf(r),
+              Prefix: prefix,
+              Delimiter: options?.recursive ? undefined : "/",
+            }),
+          ),
+        ).pipe(
+          Stream.flatMap((page) =>
+            Stream.fromIterable(
+              (page.Contents ?? []).map((object): ObjectSummary => ({
+                key: object.Key ?? "",
+                size: object.Size ?? 0,
+                etag: object.ETag,
+                lastModified: object.LastModified,
+              })),
+            ),
+          ),
+        ),
+      ),
+    share: (key, expiresInSeconds = 3600) =>
+      Effect.flatMap(ref, (r) => share(r, key, expiresInSeconds)),
+  };
+};
 
 const PART_SIZE = 8 * 1024 * 1024;
+// Archil's default, and what a body without a content type was sent as.
+const OCTET_STREAM = "application/octet-stream";
 
 const concatBytes = (chunks: ReadonlyArray<Uint8Array>) => {
   const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
@@ -526,57 +629,100 @@ const concatBytes = (chunks: ReadonlyArray<Uint8Array>) => {
 
 /** Object writes on a disk (or branch) whose id resolves at run time. */
 export const makeWriteDiskClient = (
-  ref: Effect.Effect<Objects.DiskRef, never, R>,
+  ref: Effect.Effect<DiskRef, never, R>,
   run: ObjectsRunner,
 ): WriteDiskClient => ({
   put: (key, body, options) =>
-    run(Effect.flatMap(ref, (r) => Objects.putObject(r, key, body, options))),
-  append: (key, body) => run(Effect.flatMap(ref, (r) => Objects.appendObject(r, key, body))),
-  delete: (key) => run(Effect.flatMap(ref, (r) => Objects.deleteObject(r, key))),
-  deleteMany: (keys) => run(Effect.flatMap(ref, (r) => Objects.deleteObjects(r, keys))),
+    run(
+      Effect.flatMap(ref, (r) =>
+        Objects.putObject({
+          Bucket: bucketOf(r),
+          Key: key,
+          Body: body,
+          ContentType: options?.contentType ?? OCTET_STREAM,
+          mode: options?.mode,
+          uid: options?.uid,
+          gid: options?.gid,
+        }),
+      ).pipe(Effect.map((object) => ({ etag: object.ETag }))),
+    ),
+  append: (key, body) =>
+    run(
+      Effect.flatMap(ref, (r) =>
+        Objects.appendObject({
+          Bucket: bucketOf(r),
+          Key: key,
+          Body: body,
+          ContentType: OCTET_STREAM,
+        }),
+      ).pipe(Effect.map((object) => ({ etag: object.ETag }))),
+    ),
+  delete: (key) =>
+    run(Effect.flatMap(ref, (r) => Objects.deleteObject({ Bucket: bucketOf(r), Key: key }))).pipe(
+      Effect.asVoid,
+    ),
+  deleteMany: (keys) =>
+    run(
+      Effect.gen(function* () {
+        const Bucket = bucketOf(yield* ref);
+        const deleted: string[] = [];
+        const errors: Array<{
+          readonly key: string;
+          readonly code?: string;
+          readonly message?: string;
+        }> = [];
+        // S3 takes at most 1000 keys per request.
+        for (let i = 0; i < keys.length; i += 1000) {
+          const result = yield* S3.deleteObjects({
+            Bucket,
+            Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) },
+          });
+          for (const object of result.Deleted ?? []) {
+            if (object.Key !== undefined) deleted.push(object.Key);
+          }
+          for (const error of result.Errors ?? []) {
+            errors.push({ key: error.Key ?? "", code: error.Code, message: error.Message });
+          }
+        }
+        return { deleted, errors };
+      }),
+    ),
   copy: (sourceKey, key) =>
     run(
-      Effect.flatMap(ref, (r) => Objects.copyObject(r, sourceKey, key)).pipe(
-        Effect.map(({ etag }) => ({ etag })),
-      ),
+      Effect.gen(function* () {
+        const Bucket = bucketOf(yield* ref);
+        // S3 takes the source as a URL-encoded `<bucket>/<key>`.
+        const source = yield* encodeLabel("sourceKey", sourceKey, true);
+        const result = yield* Objects.copyObject({
+          Bucket,
+          Key: key,
+          CopySource: `${Bucket}/${source}`,
+        });
+        return { etag: result.CopyObjectResult?.ETag };
+      }),
     ),
   upload: (key, body, options) =>
     run(
-      Effect.gen(function* () {
-        const r = yield* ref;
-        const { uploadId } = yield* Objects.createMultipartUpload(r, key, options);
-        const parts: Array<{ readonly partNumber: number; readonly etag: string }> = [];
-        const sendPart = (bytes: Uint8Array) =>
-          Objects.uploadPart(r, key, uploadId, parts.length + 1, bytes).pipe(
-            Effect.map((part) => void parts.push(part)),
-          );
-        return yield* Effect.gen(function* () {
-          const rest = yield* Stream.runFoldEffect(
-            body,
-            (): ReadonlyArray<Uint8Array> => [],
-            (pending, chunk) => {
-              const next = [...pending, chunk];
-              const size = next.reduce((n, c) => n + c.byteLength, 0);
-              if (size < PART_SIZE) return Effect.succeed(next);
-              const bytes = concatBytes(next);
-              return Effect.as(sendPart(bytes.subarray(0, PART_SIZE)), [bytes.subarray(PART_SIZE)]);
-            },
-          );
-          const last = concatBytes(rest);
-          // S3 needs at least one part; an empty body is one empty part.
-          if (last.byteLength > 0 || parts.length === 0) yield* sendPart(last);
-          return yield* Objects.completeMultipartUpload(r, key, uploadId, parts);
-        }).pipe(
-          Effect.onError(() => Objects.abortMultipartUpload(r, key, uploadId).pipe(Effect.ignore)),
-          Effect.map(({ etag }) => ({ etag })),
-        );
-      }),
+      Effect.flatMap(ref, (r) =>
+        Objects.upload(
+          {
+            Bucket: bucketOf(r),
+            Key: key,
+            Body: body,
+            ContentType: options?.contentType,
+            mode: options?.mode,
+            uid: options?.uid,
+            gid: options?.gid,
+          },
+          { partSize: PART_SIZE },
+        ),
+      ).pipe(Effect.map((object) => ({ etag: object.ETag }))),
     ),
 });
 
 /** Write delegations on a disk whose id resolves at run time (needs the API key). */
 export const makeDiskDelegationsClient = (
-  ref: Effect.Effect<Objects.DiskRef, never, R>,
+  ref: Effect.Effect<DiskRef, never, R>,
   authorize: Authorize,
 ): DiskDelegationsClient => ({
   delegations: () =>
@@ -643,7 +789,7 @@ export const makeDiskHandle = (
   authorize: Authorize,
 ): DiskHandle => {
   const diskId = Effect.succeed(disk.diskId);
-  const ref = Effect.succeed({ disk: disk.diskId } satisfies Objects.DiskRef);
+  const ref = Effect.succeed({ disk: disk.diskId } satisfies DiskRef);
   return {
     diskId: disk.diskId,
     name: disk.name,
@@ -664,6 +810,57 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 const commandLine = (command: Command) =>
   typeof command === "string" ? command : command.map(shellQuote).join(" ");
+
+/** Times a command's socket is re-attached after Archil drops it. */
+const EXEC_REATTACHES = 3;
+
+/**
+ * Run a command to completion and collect its output. Archil sometimes
+ * closes a command's socket before it reports the exit; the process keeps
+ * running, so this attaches to it again where its output left off instead
+ * of failing a command that worked.
+ */
+const execToCompletion = (sid: string, command: string, options: Process.RunOptions) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const out = new TextDecoder();
+      const err = new TextDecoder();
+      let stdout = "";
+      let stderr = "";
+      let cursor = 0;
+      const drain = (process: Process.Process) =>
+        process.output.pipe(
+          Stream.runForEach((chunk) =>
+            Effect.sync(() => {
+              cursor = chunk.offset + chunk.data.byteLength;
+              if (chunk.stream === "stdout") stdout += out.decode(chunk.data, { stream: true });
+              else stderr += err.decode(chunk.data, { stream: true });
+            }),
+          ),
+          Effect.andThen(process.exit),
+        );
+      const started = yield* Process.run(sid, command, options);
+      const exit = yield* drain(started).pipe(
+        Effect.catchTag("ProcessError", (dropped) =>
+          dropped.message === "Process connection closed before exit"
+            ? // Suspended, so each attempt resumes from the newest cursor.
+              Effect.suspend(() => Process.attach(sid, started.id, cursor)).pipe(
+                Effect.flatMap(drain),
+                Effect.retry({
+                  while: (error) => error._tag === "ProcessError",
+                  times: EXEC_REATTACHES - 1,
+                }),
+              )
+            : Effect.fail(dropped),
+        ),
+      );
+      return {
+        ...exit,
+        stdout: stdout + out.decode(),
+        stderr: stderr + err.decode(),
+      } satisfies Process.ProcessResult;
+    }),
+  );
 
 const runOptions = (options: StartOptions | undefined): Process.RunOptions => ({
   cwd: options?.cwd,
@@ -787,7 +984,7 @@ export const makeSandboxOps = (
     refresh: () => attrs((id) => archil.getSandbox({ sid: id })),
     exec: (command, options) =>
       options?.stdin === undefined
-        ? awake((id) => Process.exec(id, commandLine(command), runOptions(options)))
+        ? awake((id) => execToCompletion(id, commandLine(command), runOptions(options)))
         : awake((id) =>
             Effect.scoped(
               Effect.gen(function* () {

@@ -5,6 +5,7 @@ import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -111,4 +112,20 @@ test.provider(
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "Effect-native worker pool updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-worker-pool", import.meta.url),
+        resource: "SourceChangeWorkers",
+      });
+      expect(updated.workerPoolId).toBe(created.workerPoolId);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
 );

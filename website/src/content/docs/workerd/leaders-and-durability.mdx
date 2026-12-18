@@ -1,0 +1,72 @@
+---
+title: Leaders and durability
+description: The two promises a workerd cluster makes — one instance runs a Durable Object at a time, and no acknowledged write is lost — and what happens when an instance stops or fails.
+---
+
+import Sequence from "../../../components/diagrams/Sequence.astro";
+
+A cluster makes two promises. One instance at a time runs a Durable Object, so two machines never write the same database. And a write is acknowledged only after the bucket holds it, so an acknowledged write is never lost.
+
+## One leader for each object
+
+The instance that first gets a request for an object claims it, with a write to the bucket that fails if another instance got there first. That instance is the object's **leader**. Every other instance forwards the object's calls to it.
+
+## A write waits for the bucket
+
+The leader commits a write to the object's database on its own disk, uploads it, and only then lets the response out. The same holds for anything else a caller could see: an error, a subrequest, a chunk of a streamed body.
+
+<Sequence
+  actors={[
+    { id: "caller", label: "caller" },
+    { id: "leader", label: "instance 1", type: "leader of visits", tone: "accent" },
+    { id: "bucket", label: "bucket" },
+  ]}
+  steps={[
+    { from: "caller", to: "leader", label: "increment()" },
+    { note: "commit to disk", over: "leader" },
+    { from: "leader", to: "bucket", label: "upload the commit" },
+    { from: "bucket", to: "leader", label: "stored", dashed: true },
+    { from: "leader", to: "caller", label: "5", dashed: true },
+  ]}
+  caption="The caller hears 5 only after the bucket has the write. If the instance dies before the upload, nobody was told the write happened."
+/>
+
+So every write takes at least one upload. A bucket in the instances' own region keeps that short.
+
+## When an instance stops
+
+Asked to stop, an instance finishes the calls in flight, uploads what the bucket lacks, and releases each object. The next call for an object, on any instance, claims it and restores it from the bucket.
+
+Each platform's pool stops instances this way, and gives them time to do it. See [Rollouts](/workerd/rollouts).
+
+## When an instance fails
+
+An instance that crashes can't release anything. Its objects are unavailable until its lease runs out, about 20 seconds later. Then the next call for each claims it on another instance, with every acknowledged write.
+
+A write the dead instance committed but never uploaded is lost, and nobody was told it succeeded.
+
+## Alarms move with their objects
+
+An object's alarm is in its database. When an instance stops or fails, the others share out its objects that have alarms due, and run them within a few seconds.
+
+## What does not move
+
+A WebSocket is held by the instance that runs its object. When the object moves, the socket closes and the client connects again.
+
+A call from one instance to an object on another can fail once while the object moves. Alchemy's stubs retry it on a new stub, so a method that changes state should be safe to run twice.
+
+## What the bucket must do
+
+The store must refuse a write whose key exists, refuse a write whose key changed since it was read, and return a write as soon as it is made, in reads and in listings. Amazon S3, Cloudflare R2 and Google Cloud Storage do. Each instance tests its bucket when it starts, and doesn't serve if the test fails.
+
+Instances also compare their clock with the bucket's, and stop if they differ by more than two seconds. Run a time service on every machine.
+
+## Run 1.20261205.1 or later
+
+Before workerd 1.20261205.1, an object could stop accepting writes on one instance while many objects of a pool wrote at once. Every write to it then failed there with:
+
+```text
+commit failed: replica: capture lost: a WAL write to <id>.sqlite at 32, before 41232
+```
+
+It was fixed in workerd ([workerd#8275](https://github.com/cloudflare/workerd/issues/8275)). A pool runs 1.20261207.1 unless you set `version`, so pin no release older than 1.20261205.1.

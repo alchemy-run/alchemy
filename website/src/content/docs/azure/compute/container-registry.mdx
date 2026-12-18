@@ -1,0 +1,134 @@
+---
+title: Container Registry
+description: Keep container images in Azure Container Registry — create a registry, give CI a repository-scoped token, cache upstream images, build on a schedule with ACR Tasks, and read tags from a runtime.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+**Azure Container Registry** is a private Docker and OCI registry at
+`<name>.azurecr.io`. It holds **repositories**, each a set of image
+**manifests** addressed by digest, with **tags** pointing at them.
+Container Apps, container groups and AKS workloads built from `main`
+create a registry like this for you. Declare one yourself to keep images
+you build elsewhere, share them between apps, or mirror upstream images.
+
+<Records
+  title="images.azurecr.io · Container Registry"
+  columns={["repository", "tag", "digest"]}
+  keys={2}
+  group={0}
+  rows={[
+    ["app", "1.4.0", "sha256:9f2c…"],
+    ["app", "1.4.1", "sha256:41ab…"],
+    ["app", "latest", "sha256:41ab…"],
+    ["hello-world", "latest", "sha256:e2fc…"],
+    ["worker", "1.0.0", "sha256:c08d…"],
+  ]}
+  query={{ label: "ListTags app", rows: [0, 1, 2] }}
+  caption="Tags are names for manifests: app:latest and app:1.4.1 are the same image. hello-world is a cached copy of an upstream repository."
+/>
+
+## Create a registry
+
+```typescript
+// src/registry.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Images = Azure.ContainerRegistry.Registry("Images");
+```
+
+You get a `Basic` registry with the admin user and anonymous pull off, so
+every push and pull signs in with an Entra identity or a token.
+`images.loginServer` is the registry's host name.
+
+Only `Premium` supports network rules, private endpoints,
+geo-replication and zone redundancy. You can change `sku` in place.
+
+:::caution[Changing `name` or `location` replaces the registry]
+The new registry is empty. Push your images again.
+:::
+
+## Give CI a token
+
+A **scope map** lists what a token may do, repository by repository:
+
+```typescript
+const registry = yield* Images;
+const push = yield* Azure.ContainerRegistry.ScopeMap("AppPush", {
+  registry: registry.registryName,
+  actions: ["repositories/app/content/read", "repositories/app/content/write"],
+});
+const ci = yield* Azure.ContainerRegistry.Token("Ci", {
+  registry: registry.registryName,
+  scopeMapId: push.scopeMapId,
+  passwords: [{ name: "password1" }],
+});
+// docker login <loginServer> -u ci.tokenName -p ci.passwords[0].value
+```
+
+The token's name is the username. Destroying the token cancels it.
+
+## Cache an upstream image
+
+A cache rule pulls an upstream repository through your registry the
+first time someone asks for it, and keeps a copy:
+
+```typescript
+yield* Azure.ContainerRegistry.CacheRule("Hello", {
+  registry: registry.registryName,
+  sourceRepository: "mcr.microsoft.com/hello-world",
+  targetRepository: "hello-world",
+});
+// docker pull <loginServer>/hello-world:latest
+```
+
+For Docker Hub, add a `CredentialSet` with your Docker Hub login and pass
+its ID as `credentialSetResourceId`.
+
+## Build on a schedule
+
+An **ACR Task** builds an image in Azure, on a timer or when its base
+image updates:
+
+```typescript
+yield* Azure.ContainerRegistry.Task("Nightly", {
+  registry: registry.registryName,
+  platform: { os: "Linux" },
+  step: {
+    type: "Docker",
+    contextPath: "https://github.com/Azure-Samples/acr-build-helloworld-node.git",
+    dockerFilePath: "Dockerfile",
+    imageNames: ["helloworld:{{.Run.ID}}"],
+  },
+  timerTriggers: [{ name: "nightly", schedule: "0 3 * * *" }],
+});
+```
+
+ACR Tasks aren't available on free-trial subscriptions.
+
+## Read tags from a runtime
+
+`ListTags` lists a repository's tags. It assigns a custom role with only
+metadata reads, on this registry, so the runtime can't pull image
+content:
+
+```typescript
+// init
+const listTags = yield* Azure.ContainerRegistry.ListTags(registry);
+
+// runtime
+const { tags } = yield* listTags({ name: "app", orderby: "timedesc" });
+```
+
+Provide `Azure.ContainerRegistry.ListTagsHttp`. `GetManifest`,
+`DeleteTag`, `UploadBlob`, `PutManifest` and the other repository
+bindings work the same way.
+
+## Where next
+
+- [Container Apps](/azure/compute/container-apps) — apps that run your
+  program from a registry Alchemy creates.
+- [Container Instances](/azure/compute/container-instances) — run an
+  image from your registry.
+- [ContainerRegistry reference](/providers/azure/containerregistry) —
+  every prop.

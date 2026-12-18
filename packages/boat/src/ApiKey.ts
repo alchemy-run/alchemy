@@ -110,11 +110,14 @@ export interface ApiKey extends Resource<
  * as a `Redacted` value. Changing any prop creates a new key and revokes
  * the old one; destroying the resource revokes it.
  *
- * Creating a key needs a key with `account.admin`, such as the one
- * `alchemy profile edit --add Boat` signs in with. A new key cannot have
- * more actions, more sandboxes or a later expiry than the key creating it.
- * The key a browser sign-in gets lasts a year, so keys it creates expire
- * with it. An expired key is minted again on the next deploy.
+ * Creating a key needs an account key with `account.admin` (made under
+ * your personal account in the dashboard, not an organization's keys,
+ * which cannot change account settings), stored with
+ * `alchemy profile edit --add Boat`. Boat never gives a browser sign-in's
+ * key `account.admin`. A new key cannot
+ * have more actions, more sandboxes or a later expiry than the key
+ * creating it, so keys expire no later than the profile's key. An expired
+ * key is minted again on the next deploy.
  *
  * ### Creating an API key
  * **Example:** A key for CI that manages the sandboxes it creates

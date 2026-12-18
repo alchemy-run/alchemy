@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -25,15 +26,20 @@ import * as path from "node:path";
  * The container is started detached with a stable name — the DOCKER DAEMON
  * is the supervisor, not alchemy: it outlives `alchemy dev` sessions, so
  * queues/tables/functions stay warm between runs and the next session
- * reattaches via the health probe in milliseconds.
+ * reattaches via the health probe in milliseconds. Its storage is in memory
+ * unless {@link FlociConfig.storageDir} is set, so a Docker restart empties
+ * it; the next deploy recreates the resources it lost (`recreateMissing` in
+ * ./ProviderContext.ts).
  */
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
@@ -44,10 +50,11 @@ import * as Semaphore from "effect/Semaphore";
  * workflow. Bumping this pin (with a new `x.y.z-alchemy.N` tag) is how an
  * emulator change reaches users.
  */
-export const DEFAULT_FLOCI_IMAGE = "ghcr.io/alchemy-run/floci:2.4.0-alchemy.3";
+export const DEFAULT_FLOCI_IMAGE = "ghcr.io/alchemy-run/floci:2.4.0-alchemy.8";
 
 /** Default gateway port (LocalStack-compatible). */
-export const DEFAULT_FLOCI_PORT = 4566;
+export { DEFAULT_FLOCI_PORT } from "./FlociConstants.ts";
+import { DEFAULT_FLOCI_PORT } from "./FlociConstants.ts";
 
 /**
  * ELB listener ports published on the managed container. Floci's ELBv2
@@ -100,6 +107,55 @@ const requestedPortsLabel = (config?: FlociConfig) =>
   `elb=${config?.elbListenerPorts?.join(",") ?? "default"};edge=${config?.cloudfrontEdgePorts?.join(",") ?? "default"};cloudfront=${FLOCI_CLOUDFRONT_DOMAIN_SUFFIX}`;
 
 /**
+ * Label recording a digest of the emulator settings the managed container
+ * was started with (see {@link resolveEmulatorEnv}).
+ */
+const ENV_LABEL = "run.alchemy.floci.env";
+
+/**
+ * Collect every `FLOCI_*` setting visible to the ambient `ConfigProvider`
+ * (the process environment, plus `.env` / `--env-file` under the CLI).
+ * Effect's `Config` reads named keys only, so the walk enumerates the
+ * provider's `FLOCI` subtree: env providers split names on `_`, so
+ * `FLOCI_SERVICES_EC2_MOCK` sits at `["FLOCI", "SERVICES", "EC2", "MOCK"]`.
+ */
+const forwardedFlociEnv: Effect.Effect<Record<string, string>> = Effect.gen(function* () {
+  const provider = yield* ConfigProvider.ConfigProvider;
+  const env: Record<string, string> = {};
+  const walk = (segments: ReadonlyArray<string>): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const node = yield* provider.load(segments).pipe(Effect.orElseSucceed(() => undefined));
+      if (node === undefined) return;
+      if (node.value !== undefined && segments.length > 1) {
+        env[segments.join("_")] = node.value;
+      }
+      if (node._tag === "Record") {
+        for (const key of node.keys) yield* walk([...segments, key]);
+      }
+    });
+  yield* walk(["FLOCI"]);
+  return env;
+});
+
+/**
+ * Settings the managed container is started with: every `FLOCI_*` setting
+ * in the environment (e.g. `FLOCI_SERVICES_EC2_MOCK=true`), then
+ * {@link FlociConfig.env}, which wins on a conflict.
+ */
+export const resolveEmulatorEnv = (config?: FlociConfig): Effect.Effect<Record<string, string>> =>
+  Effect.map(forwardedFlociEnv, (forwarded) => ({ ...forwarded, ...config?.env }));
+
+/** Order-independent digest of {@link resolveEmulatorEnv}'s result. */
+const emulatorEnvLabel = (env: Record<string, string>) =>
+  Effect.sync(() =>
+    crypto
+      .createHash("sha256")
+      .update(JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))))
+      .digest("hex")
+      .slice(0, 16),
+  );
+
+/**
  * Suffix floci gives every distribution's domain name:
  * `<id>.cloudfront.localhost.floci.io`, which public DNS resolves to
  * 127.0.0.1, so a custom domain CNAMEd to a distribution reaches the
@@ -117,9 +173,9 @@ export const DEFAULT_CONTAINER_NAME = "alchemy-floci";
  * {@link ensureFloci} on every successful health check (the CA is minted
  * inside the container, so it changes whenever the container is recreated).
  * Home-anchored (not cwd-relative) so every process in a dev session — test
- * runner, RPC sidecars, workerd children — resolves the same file; consumers
- * point TLS trust at it (e.g. `NODE_EXTRA_CA_CERTS`, which the local workerd
- * runtime folds into its outbound `trustedCertificates`).
+ * runner, RPC sidecars, workerd children — resolves the same file. The AWS
+ * provider contributes it to `alchemy dev` as a trusted CA (`localDev.caCertificateFiles`), so
+ * local Workers and `Command.Dev` processes trust the emulator.
  */
 export const FLOCI_CA_PATH = path.join(os.homedir(), ".floci", "ca.pem");
 
@@ -145,26 +201,24 @@ const syncCaBundle = (endpoint: string): Effect.Effect<void> =>
     if (res.status < 200 || res.status >= 300) return;
     const pem = yield* res.text;
     if (!pem.includes("BEGIN CERTIFICATE")) return;
+    // Replaced whole: other processes (workerd's config builds, bundles for
+    // Node children) read this file while every health check rewrites it.
+    const random = yield* Random.next;
+    const pid = yield* Effect.sync(() => process.pid);
+    const temporary = `${FLOCI_CA_PATH}.${pid}.${random.toString(36).slice(2)}.tmp`;
     yield* Effect.tryPromise({
       try: async () => {
         await fs.mkdir(path.dirname(FLOCI_CA_PATH), { recursive: true });
-        await fs.writeFile(FLOCI_CA_PATH, pem);
+        try {
+          await fs.writeFile(temporary, pem);
+          await fs.rename(temporary, FLOCI_CA_PATH);
+        } catch (error) {
+          await fs.rm(temporary, { force: true });
+          throw error;
+        }
       },
       catch: (cause) => new FlociError({ message: "ca sync failed", cause }),
     });
-    // Point local workerd (and any other child process spawned after this)
-    // at the emulator CA so cross-cloud MicroVM data-plane TLS is trusted
-    // under `alchemy dev` — Node reads NODE_EXTRA_CA_CERTS once at startup,
-    // so setting it here (before local workers spawn during the apply) only
-    // affects children, which is exactly the target. Never clobber a value
-    // the caller set deliberately.
-    // Reads and writes the real process env: children inherit it, while
-    // Config may also resolve `.env` values that children never see.
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- checks what child processes will inherit
-    if (process.env.NODE_EXTRA_CA_CERTS === undefined) {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- exports the CA path to child processes; Config is read-only
-      process.env.NODE_EXTRA_CA_CERTS = FLOCI_CA_PATH;
-    }
   }).pipe(Effect.provide(FetchHttpClient.layer), Effect.ignore);
 
 export class FlociError extends Data.TaggedError("FlociError")<{
@@ -210,7 +264,10 @@ export interface FlociConfig {
   readonly dockerSocket?: boolean | undefined;
   /**
    * Extra environment variables for the emulator (e.g.
-   * `FLOCI_SERVICES_LAMBDA_HOT_RELOAD_ENABLED`).
+   * `FLOCI_SERVICES_LAMBDA_HOT_RELOAD_ENABLED`). Every `FLOCI_*` variable in
+   * the environment (or `.env`) is forwarded as well; these win on a
+   * conflict. A managed container started without the requested settings is
+   * recreated with them.
    */
   readonly env?: Record<string, string> | undefined;
   /**
@@ -525,19 +582,22 @@ const ensureFlociUnsynchronized = (
     const publishPorts = [...elbPorts, ...edgePorts, ...databasePorts];
     const requestedPorts = requestedPortsLabel(config);
     const image = yield* resolveImage(config);
+    const emulatorEnv = yield* resolveEmulatorEnv(config);
+    const requestedEnv = yield* emulatorEnvLabel(emulatorEnv);
     const running =
       published !== undefined
         ? yield* docker([
             "inspect",
             "--format",
-            `{{.Config.Image}}|{{index .Config.Labels "${PORTS_LABEL}"}}`,
+            `{{.Config.Image}}|{{index .Config.Labels "${PORTS_LABEL}"}}|{{index .Config.Labels "${ENV_LABEL}"}}`,
             containerName,
           ]).pipe(
             Effect.map(({ stdout }) => {
-              const [runningImage, label] = stdout.trim().split("|");
+              const [runningImage, label, envLabel] = stdout.trim().split("|");
               return {
                 image: runningImage || undefined,
                 requestedPorts: label && label !== "<no value>" ? label : undefined,
+                env: envLabel && envLabel !== "<no value>" ? envLabel : undefined,
               };
             }),
             Effect.orElseSucceed(() => undefined),
@@ -555,6 +615,12 @@ const ensureFlociUnsynchronized = (
             ...(config?.cloudfrontEdgePorts ?? []).filter((p) => edgePorts.includes(p)),
           ].some((p) => !published.has(p))) ||
         (runningImage !== undefined && runningImage !== image) ||
+        // Started without the emulator settings this process asks for (e.g.
+        // `FLOCI_SERVICES_EC2_MOCK=true` was just set). A process asking
+        // for none never recreates: the CLI and its sidecars can see
+        // different `.env` views, and the one without settings must not
+        // undo them. Dropping a setting takes `docker rm -f alchemy-floci`.
+        (Object.keys(emulatorEnv).length > 0 && running?.env !== requestedEnv) ||
         // Published on every interface by an older alchemy.
         published.exposed === true);
 
@@ -569,12 +635,12 @@ const ensureFlociUnsynchronized = (
       // Only recreate when the server IS our managed container (otherwise
       // removing the container would not free the endpoint anyway).
       yield* Effect.logInfo(
-        `floci: recreating ${containerName} (image ${runningImage} -> ${image}, ports [${publishPorts.join(", ")}])`,
+        `floci: recreating ${containerName} (image ${runningImage} -> ${image}, ports [${publishPorts.join(", ")}], settings [${Object.keys(emulatorEnv).join(", ")}])`,
       );
       yield* docker(["rm", "-f", containerName]);
     } else if (needsRecreate) {
       yield* Effect.logInfo(
-        `floci: recreating ${containerName} (image ${runningImage} -> ${image}, ports [${publishPorts.join(", ")}])`,
+        `floci: recreating ${containerName} (image ${runningImage} -> ${image}, ports [${publishPorts.join(", ")}], settings [${Object.keys(emulatorEnv).join(", ")}])`,
       );
       yield* docker(["rm", "-f", containerName]);
     } else {
@@ -620,6 +686,8 @@ const ensureFlociUnsynchronized = (
         "host.docker.internal:host-gateway",
         "--label",
         `${PORTS_LABEL}=${requestedPorts}`,
+        "--label",
+        `${ENV_LABEL}=${requestedEnv}`,
         ...[...elb, ...edge, ...database].flatMap((p) => ["-p", `127.0.0.1:${p}:${p}`]),
         // The emulator can only hand a distribution a port the container
         // published, so it gets the resolved list rather than its own default
@@ -631,6 +699,11 @@ const ensureFlociUnsynchronized = (
           : "FLOCI_SERVICES_CLOUDFRONT_EDGE_PORTS_ENABLED=false",
         "-e",
         `FLOCI_SERVICES_CLOUDFRONT_DOMAIN_SUFFIX=${FLOCI_CLOUDFRONT_DOMAIN_SUFFIX}`,
+        // Databases, cache clusters and tables read as deleting for a moment
+        // before they are gone, as AWS deletes them in the background, so a
+        // destroy interrupted mid-delete behaves locally as it does on AWS.
+        "-e",
+        "FLOCI_ASYNC_DELETE_MILLIS=8000",
         ...(config?.dockerSocket === false
           ? []
           : ["-v", "/var/run/docker.sock:/var/run/docker.sock", "-u", "root"]),
@@ -640,7 +713,7 @@ const ensureFlociUnsynchronized = (
             // self-signed CA is stable across container recreations (floci
             // reuses existing cert files).
             ["-v", `${FLOCI_TLS_DIR}:/app/data/tls`]),
-        ...Object.entries(config?.env ?? {}).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
+        ...Object.entries(emulatorEnv).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
         image,
       ];
       return docker(args).pipe(

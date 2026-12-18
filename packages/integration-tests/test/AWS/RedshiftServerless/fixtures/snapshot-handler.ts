@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "snapshot-handler.ts");
@@ -28,7 +29,7 @@ export default SnapshotFunction.make(
     const namespace = yield* RedshiftServerless.Namespace("SnapshotNamespace", {
       namespaceName: "alchemy-test-rssnap-ns",
       dbName: "dev",
-      adminUsername: "alchemyadmin",
+      adminUsername: Redacted.make("alchemyadmin"),
       manageAdminPassword: true,
     });
     yield* RedshiftServerless.Workgroup("SnapshotWorkgroup", {

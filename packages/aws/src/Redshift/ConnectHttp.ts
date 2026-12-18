@@ -3,16 +3,12 @@ import * as Output from "alchemy/Output";
 import { toWireSeconds } from "alchemy/Util/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as AWSBindings from "../AWSBindings.ts";
 import { formatSqlConnectionUrl } from "../Connection/internal.ts";
 import type { Cluster } from "./Cluster.ts";
 import { Connect, connectEnvPrefix, type ConnectOptions } from "./Connect.ts";
 
 const DEFAULT_PORT = 5439;
-
-const unwrap = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * SDK-backed implementation of {@link Connect}. Deploy half attaches the
@@ -122,9 +118,8 @@ export const ConnectHttp = Layer.effect(
                 DbName: database,
                 DurationSeconds: toWireSeconds(options.duration),
               });
-        const username = unwrap(credentials.DbUser);
-        const rawPassword = unwrap(credentials.DbPassword);
-        const password = rawPassword === undefined ? undefined : Redacted.make(rawPassword);
+        const username = credentials.DbUser;
+        const password = credentials.DbPassword;
         const ssl = options.ssl ?? true;
         return {
           host,

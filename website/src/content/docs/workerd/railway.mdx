@@ -1,0 +1,61 @@
+---
+title: Railway
+description: Run a workerd pool on a Railway Service — replicas that cluster over the project's private IPv6 network, with each Worker on a generated domain of its own.
+---
+
+`WorkerdRailway.ServicePool` runs a pool as one Railway Service. Each replica is one workerd instance, and every Worker gets a generated `*.up.railway.app` domain of its own.
+
+```typescript title="src/cluster.ts"
+import * as WorkerdCloudflare from "@alchemy.run/workerd/Cloudflare";
+import * as WorkerdRailway from "@alchemy.run/workerd/Railway";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdCloudflare.R2Bucket("State");
+
+export const Default = WorkerdRailway.ServicePool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+Install `@alchemy.run/railway` and `@alchemy.run/cloudflare`, finish [Railway setup](/railway/setup), and add their providers next to workerd's. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
+
+## Where callers reach a Worker
+
+A Railway domain sends requests to one port of a Service, and every Worker of a pool listens on a port of its own. So the pool declares a generated domain for each Worker, and a Worker's `url` is `https://<label>.up.railway.app`. Railway terminates TLS there and forwards plain HTTP to the replicas.
+
+The pool claims the label from the Worker's name, so the URL is the same on every deploy. A label is at most 32 characters and global across Railway: a longer name is cut and ends in a hash, and a label another service holds fails the deploy.
+
+## The private network
+
+The replicas reach each other on port 7000 of the project's private network, which is IPv6. Each replica joins the cluster with its own address there. Only services in the same project and environment can reach that port.
+
+The pool takes a project of its own unless you give it one:
+
+```typescript title="src/cluster.ts"
+import * as Railway from "@alchemy.run/railway";
+
+export const Project = Railway.Project("App");
+
+export const Default = WorkerdRailway.ServicePool("Default", { project: Project }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+## The bucket
+
+The replicas sign in to the cluster's bucket with a key. `WorkerdCloudflare.R2Bucket` declares an R2 bucket and an API token that reaches that bucket's objects and nothing else. See [Buckets and keys](/workerd/buckets-and-keys) for a bucket you already have.
+
+## Size and region
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdRailway.ServicePool("Default", {
+  region: "europe-west4-drams3a",
+  replicas: 3,
+}).pipe(Layer.provide(Bucket));
+```
+
+An instance runs JavaScript on one thread, so a replica uses about one CPU. Add replicas, not CPUs.
+
+## Rollouts
+
+A deploy builds a new image and Railway starts new replicas beside the old ones. A new replica takes traffic once the pool's admin Worker answers its health check, and an old one is given the pool's `stopTimeout` to hand its objects over before it stops.

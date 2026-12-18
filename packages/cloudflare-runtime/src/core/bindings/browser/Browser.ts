@@ -29,6 +29,7 @@ import { makeRemoteBinding } from "../../remote-bindings/RemoteBindings.ts";
 import type { ConfigError } from "../../RuntimeError.shared.ts";
 import { kVoid } from "../../workerd/Config.ts";
 import type * as WorkerdConfig from "../../workerd/Config.ts";
+import { getBrowserEnvironment } from "./BrowserEnvironment.ts";
 import type { BrowserProps } from "./BrowserOptions.shared.ts";
 import {
   BINDING_BROWSER_LOOPBACK,
@@ -280,7 +281,7 @@ export async function launchBrowser({ headful }: { headful?: boolean }): Promise
     "cloudflare-runtime-browser",
     `profile-${sessionId}`,
   );
-  await NodeFs.promises.mkdir(tempUserData, { recursive: true });
+  await NodeFs.promises.mkdir(tempUserData, { recursive: true, mode: 0o700 });
 
   // https://github.com/puppeteer/puppeteer/blob/44516936ad4a878f9a89e835a9fa7b04360d6fb9/packages/puppeteer-core/src/node/ChromeLauncher.ts#L156
   const disabledFeatures = [
@@ -329,7 +330,11 @@ export async function launchBrowser({ headful }: { headful?: boolean }): Promise
 
   const browserProcess = launch({
     executablePath,
+    // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
     args: process.env.CI ? [...args, "--no-sandbox"] : args,
+    // @puppeteer/browsers defaults to an empty environment. Chrome needs
+    // a user home for NSS and other configuration outside its profile.
+    env: getBrowserEnvironment(tempUserData),
     handleSIGTERM: false,
     dumpio: false,
     pipe: false,
@@ -553,11 +558,15 @@ export function getGlobalWranglerCachePath(): string {
 function xdgCacheDir(): string {
   const home = NodeOs.homedir() || NodeOs.tmpdir();
   if (process.platform === "darwin") {
+    // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
     return process.env.XDG_CACHE_HOME || NodePath.join(home, "Library", "Caches");
   }
   if (process.platform === "win32") {
+    // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
     const localAppData = process.env.LOCALAPPDATA || NodePath.join(home, "AppData", "Local");
+    // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
     return process.env.XDG_CACHE_HOME || NodePath.join(localAppData, "xdg.cache");
   }
+  // oxlint-disable-next-line node/no-process-env -- the browser launcher is plain async code, outside Effect
   return process.env.XDG_CACHE_HOME || NodePath.join(home, ".cache");
 }

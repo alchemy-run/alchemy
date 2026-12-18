@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as archil from "@distilled.cloud/archil";
+import * as Objects from "@distilled.cloud/archil/Objects";
 import * as Process from "@distilled.cloud/archil/Process";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -11,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import EgressGateway, { API_KEY, GATEWAY_TOKEN } from "./fixtures/gateway.ts";
 import { expectFound } from "./lookup.ts";
+import { getObjectText } from "./objects.ts";
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Archil.providers(), Cloudflare.providers()),
@@ -94,6 +96,61 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* observe(resized.sandbox.sandboxId)).toBeUndefined();
+    }),
+  { tags: ["provider:archil", "provider:archil:sandbox", "live"], timeout: 300_000 },
+);
+
+test.provider(
+  "sandboxes share a disk by default, and an exclusive mount holds it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const Team = Archil.Disk("Team", {});
+      const Held = Archil.Disk("Held", {});
+      const writer = (id: string) =>
+        Archil.Sandbox(id, { mounts: [{ disk: Team, path: "/team" }], idleTtlSeconds: 300 });
+      const { team, held, a, b, holder } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return {
+            team: yield* Team,
+            held: yield* Held,
+            a: yield* writer("WriterA"),
+            b: yield* writer("WriterB"),
+            holder: yield* Archil.Sandbox("Holder", {
+              mounts: [{ disk: Held, path: "/held", mode: "exclusive" }],
+              idleTtlSeconds: 300,
+            }),
+          };
+        }),
+      );
+
+      // Both sandboxes write the one disk; Archil moves the write lock between them.
+      for (const [sid, name] of [
+        [a.sandboxId, "a"],
+        [b.sandboxId, "b"],
+      ] as const) {
+        const result = yield* Process.exec(
+          sid,
+          `mkdir -p /team/out && echo ${name} > /team/out/${name}.txt && sync`,
+        );
+        expect({ exit: result.exitCode, stderr: result.stderr }).toEqual({ exit: 0, stderr: "" });
+      }
+      for (const name of ["a", "b"]) {
+        const text = yield* getObjectText(team.diskId, `out/${name}.txt`).pipe(
+          Effect.provide(Objects.layerS3()),
+        );
+        expect(text.trim()).toBe(name);
+      }
+
+      // The exclusive mount took the whole disk when the sandbox booted.
+      const { data } = yield* archil.listDelegations({ id: held.diskId });
+      expect(data.delegations.length).toBeGreaterThan(0);
+      expect((yield* observe(holder.sandboxId))?.mounts?.[0]?.queue_ms).toBeGreaterThan(0);
+
+      yield* stack.destroy();
+      expect(yield* observe(a.sandboxId)).toBeUndefined();
+      expect(yield* observe(b.sandboxId)).toBeUndefined();
+      expect(yield* observe(holder.sandboxId)).toBeUndefined();
     }),
   { tags: ["provider:archil", "provider:archil:sandbox", "live"], timeout: 300_000 },
 );

@@ -1,14 +1,19 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { makeDurableObjectCallbackFactory } from "@alchemy.run/cloudflare/Workers/AlarmCallback";
+import type * as cf from "@cloudflare/workers-types";
 import * as Alchemy from "alchemy";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type { AlarmCallback, AlarmCallbackStatus } from "alchemy/Workers/Workerd/AlarmCallback";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scheduler from "effect/Scheduler";
@@ -51,7 +56,7 @@ export interface Snapshot {
 }
 
 export interface BoundedSnapshot {
-  status: Alchemy.CallbackStatus | null;
+  status: AlarmCallbackStatus | null;
   snapshot: Snapshot;
 }
 
@@ -126,6 +131,15 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
     const storage = state.storage;
 
     return Effect.gen(function* () {
+      // The scheduler's own factory: these callbacks override its redelivery
+      // policy and read its retry state, which Alchemy.makeCallback hides.
+      const random = yield* Effect.serviceOption(SecureRandom.SecureRandom).pipe(
+        Effect.map(Option.getOrThrow),
+      );
+      const register = makeDurableObjectCallbackFactory(
+        state.raw as unknown as cf.DurableObjectState,
+        random,
+      );
       const boots = ((yield* storage.get<number>("boots")) ?? 0) + 1;
       yield* storage.put("boots", boots);
       yield* storage.sql.exec(
@@ -161,12 +175,10 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
         yield* record("archive", payload.value);
       });
 
-      const onArchive = yield* Alchemy.makeCallback("archive", archive, {
-        retry: { delay: "1 second" },
-      });
+      const onArchive = yield* register("archive", archive, { delay: "1 second" });
       const onTransactionalRegistration = yield* storage
         .transaction(
-          Alchemy.makeCallback(
+          register(
             "transactional-init",
             Effect.fn(function* (payload: { value: string }) {
               yield* storage.put("application", payload.value);
@@ -175,13 +187,13 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
           ),
         )
         .pipe(Effect.orDie);
-      const onSecondary = yield* Alchemy.makeCallback(
+      const onSecondary = yield* register(
         "secondary",
         Effect.fn(function* (payload: { value: string }) {
           yield* record("secondary", payload.value);
         }),
       );
-      const onRetry = yield* Alchemy.makeCallback(
+      const onRetry = yield* register(
         "retry",
         Effect.fn(function* (payload: { value: string }) {
           const attempts = (yield* storage.get<Attempt[]>("attempts")) ?? [];
@@ -198,23 +210,21 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
           }
           yield* record("retry", payload.value);
         }),
-        { retry: { delay: "1 second" } },
+        { delay: "1 second" },
       );
-      const boundedRetry = {
-        retry: { delay: "1 second", maxAttempts: 2 },
-      } as const;
-      const onBoundedFailure = yield* Alchemy.makeCallback(
+      const boundedRetry = { delay: "1 second", maxAttempts: 2 } as const;
+      const onBoundedFailure = yield* register(
         "bounded-failure",
         (_payload: null) => Effect.fail(new RetryArchive()),
         boundedRetry,
       );
-      const onBoundedLoop: Alchemy.Callback<null> = yield* Alchemy.makeCallback(
+      const onBoundedLoop: AlarmCallback<null> = yield* register(
         "bounded-loop",
         (_payload: null): Effect.Effect<void, Alchemy.CallbackError, RuntimeContext> =>
           onBoundedLoop.schedule("bounded", { after: 0, payload: null }),
         boundedRetry,
       );
-      const onCrash = yield* Alchemy.makeCallback(
+      const onCrash = yield* register(
         "crash",
         Effect.fn(function* (payload: { value: string; retryAlarm?: boolean }) {
           const attempts = (yield* storage.get<Attempt[]>("attempts")) ?? [];
@@ -235,18 +245,39 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
           }
           yield* record("crash", payload.value);
         }),
-        { retry: { delay: "1 second" } },
+        { delay: "1 second" },
       );
       const onOptional =
         (yield* storage.get<boolean>("optionalEnabled")) === false
           ? undefined
-          : yield* Alchemy.makeCallback(
+          : yield* register(
               "optional",
               Effect.fn(function* (payload: { value: string }) {
                 yield* record("optional", payload.value);
               }),
-              { retry: { delay: "1 second" } },
+              { delay: "1 second" },
             );
+
+      // A wake writes no job row: its handler finds its work in storage.
+      const onWake = yield* Alchemy.makeWake(
+        "wake",
+        Effect.gen(function* () {
+          const pending = yield* storage.get<string>("wake-pending");
+          if (pending === undefined) return;
+          yield* storage.delete("wake-pending");
+          yield* record("wake", pending);
+        }).pipe(Effect.orDie),
+      );
+      if (onWake === undefined) {
+        return yield* Effect.die(new Error("DurableObjectCallbacks provides wakes"));
+      }
+
+      const onTick = yield* Alchemy.makeCallback(
+        "tick",
+        Effect.fn(function* (payload: { value: string }) {
+          yield* record("tick", payload.value).pipe(Effect.orDie);
+        }),
+      );
 
       const snapshot = Effect.fn(function* () {
         const tables = yield* (yield* storage.sql.exec<{ name: string }>(
@@ -317,6 +348,16 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
 
       return {
         snapshot,
+        recurring: Effect.fn(function* () {
+          yield* onTick.schedule("every", { every: "1 second", payload: { value: "every" } });
+          yield* onTick.schedule("cron", { cron: "* * * * * *", payload: { value: "cron" } });
+          return yield* snapshot();
+        }),
+        cancelRecurring: Effect.fn(function* () {
+          yield* onTick.cancel("every");
+          yield* onTick.cancel("cron");
+          return yield* snapshot();
+        }),
         bookkeeping: Effect.fn(function* () {
           const at = yield* Effect.sync(() => Date.now() + 1_500);
           yield* storage
@@ -354,6 +395,57 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
               }),
             )
             .pipe(Effect.provideService(Cloudflare.DurableObjectState, state));
+          const result: BatchResult = { snapshot: yield* snapshot() };
+          return result;
+        }),
+        /**
+         * Schedule jobs, empty the object's storage (its alarm tables go with
+         * it), then schedule another: it must be stored and delivered. Two
+         * before the reset: the first creates the tables, the second finds them.
+         */
+        /**
+         * Wake inside a transaction while a job is pending a minute out, then
+         * schedule another: re-arming for the jobs mustn't put the wake off.
+         */
+        wakeBeforeLaterJobs: Effect.fn(function* () {
+          yield* onArchive.schedule("later", { after: "1 minute", payload: { value: "later" } });
+          yield* storage.transaction(
+            Effect.gen(function* () {
+              yield* storage.put("wake-pending", "woken");
+              yield* onWake.wake;
+            }),
+          );
+          yield* onArchive.schedule("later-2", {
+            after: "2 minutes",
+            payload: { value: "later-2" },
+          });
+          const result: BatchResult = { snapshot: yield* snapshot() };
+          return result;
+        }),
+        /**
+         * What an instance that died right after a wake leaves its successor:
+         * the work, and the alarm due now, with nothing in memory. Scheduling
+         * a job then re-arms, which mustn't put the wake off.
+         */
+        wakeLeftByEarlierInstance: Effect.fn(function* () {
+          yield* storage.put("wake-pending", "earlier");
+          yield* storage.setAlarm(yield* Effect.sync(() => Date.now()));
+          yield* onArchive.schedule("later", { after: "1 minute", payload: { value: "later" } });
+          const result: BatchResult = { snapshot: yield* snapshot() };
+          return result;
+        }),
+        scheduleAfterDeleteAll: Effect.fn(function* () {
+          for (const id of ["before-reset-1", "before-reset-2"]) {
+            yield* onArchive.schedule(id, { after: "1 minute", payload: { value: id } });
+          }
+          yield* storage.deleteAll();
+          yield* storage.sql.exec(
+            "CREATE TABLE IF NOT EXISTS application_values (value TEXT NOT NULL)",
+          );
+          yield* onArchive.schedule("after-reset", {
+            after: 0,
+            payload: { value: "after-reset" },
+          });
           const result: BatchResult = { snapshot: yield* snapshot() };
           return result;
         }),
@@ -468,7 +560,10 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
         }),
         registerLate: Effect.fn(function* () {
           const exit = yield* Effect.exit(
-            Alchemy.makeCallback("late", (_payload: { value: string }) => Effect.void),
+            Alchemy.makeCallback("late", (_payload: { value: string }) => Effect.void).pipe(
+              Effect.provide(Cloudflare.DurableObjectCallbacks),
+              Effect.provideService(Cloudflare.DurableObjectState, state),
+            ),
           );
           const defect = Exit.isFailure(exit)
             ? Result.getOrUndefined(Cause.findDefect(exit.cause))
@@ -897,6 +992,6 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
           });
         }),
       };
-    });
+    }).pipe(Effect.provide(Cloudflare.DurableObjectCallbacks));
   }),
 ) {}

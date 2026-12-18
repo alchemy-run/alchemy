@@ -25,7 +25,8 @@
  * - SSE-C writes answer NotImplemented rather than storing plaintext; reads
  *   with SSE-C headers get R2's error for unencrypted objects.
  * - Non-default `x-amz-storage-class` values answer NotImplemented.
- * - Flexible checksums (`x-amz-checksum-*`) are ignored; `Content-MD5` IS
+ * - Of the flexible checksums, PutObject verifies and keeps
+ *   `x-amz-checksum-sha256`; the others are ignored. `Content-MD5` IS
  *   verified. `aws-chunked` bodies are not decoded.
  * - ListParts, ListMultipartUploads, `?partNumber` reads and the bucket
  *   configuration surfaces answer R2's templated "<name> not implemented".
@@ -178,6 +179,21 @@ const xmlParser = new XMLParser({
   ignoreAttributes: true,
   parseTagValue: false,
 });
+
+/**
+ * Parses an XML request body, or returns `undefined` when it isn't well formed.
+ * `XMLValidator` accepts a self-closing element after the root, so documents
+ * with more than one root element are rejected here (upstream switched to
+ * `fast-xml-validator` with `multipleRoots: false`).
+ */
+function parseXmlDocument(text: string): Record<string, unknown> | undefined {
+  if (XMLValidator.validate(text) !== true) return undefined;
+  const parsed = xmlParser.parse(text) as Record<string, unknown>;
+  // `?xml` and other processing instructions are not elements.
+  const roots = Object.keys(parsed).filter((name) => !name.startsWith("?"));
+  if (roots.length !== 1 || roots.some((name) => Array.isArray(parsed[name]))) return undefined;
+  return parsed;
+}
 
 function xmlResponse(root: string, content: Record<string, unknown>, status = 200): Response {
   const body = `<?xml version="1.0" encoding="UTF-8"?>${xmlBuilder.build({
@@ -1558,16 +1574,51 @@ const CONDITIONAL_HEADERS = [
   "If-Unmodified-Since",
 ];
 
-/** The request body, buffered only when Content-MD5 must be verified */
+/** The request body, buffered only when a digest must be verified */
 async function verifiedRequestBody(
   c: S3Context,
+  sha256?: Uint8Array,
 ): Promise<ReadableStream | ArrayBuffer | string | Response> {
-  if (c.req.header("Content-MD5") === undefined) {
+  if (c.req.header("Content-MD5") === undefined && sha256 === undefined) {
     return c.req.raw.body ?? "";
   }
   const buffered = await c.req.raw.arrayBuffer();
-  const digestError = await verifyContentMD5(c, buffered);
+  const digestError =
+    (await verifyContentMD5(c, buffered)) ?? (await verifyChecksumSHA256(sha256, buffered));
   return digestError ?? buffered;
+}
+
+/** The decoded `x-amz-checksum-sha256` header, or InvalidDigest */
+function parseChecksumSHA256(c: S3Context): Uint8Array | undefined | Response {
+  const header = c.req.header("x-amz-checksum-sha256");
+  if (header === undefined) return undefined;
+  try {
+    const decoded = Uint8Array.from(atob(header), (char) => char.charCodeAt(0));
+    if (decoded.length !== 32) throw new Error("bad length");
+    return decoded;
+  } catch {
+    return errorResponse(
+      400,
+      "InvalidDigest",
+      "The checksum or Content-MD5 you specified is not valid.",
+    );
+  }
+}
+
+async function verifyChecksumSHA256(
+  sha256: Uint8Array | undefined,
+  body: ArrayBuffer,
+): Promise<Response | undefined> {
+  if (sha256 === undefined) return undefined;
+  const computed = hex(await crypto.subtle.digest("SHA-256", body));
+  if (hex(sha256) !== computed) {
+    return errorResponse(
+      400,
+      "BadDigest",
+      `The SHA-256 checksum you specified did not match what we received.\nYou provided a SHA-256 checksum with value: ${hex(sha256)}\nActual SHA-256 was: ${computed}`,
+    );
+  }
+  return undefined;
 }
 
 async function verifyContentMD5(c: S3Context, body: ArrayBuffer): Promise<Response | undefined> {
@@ -1865,7 +1916,9 @@ const OBJECT_OPERATIONS: Record<
     async handle({ c, bucket, key }) {
       const storageClass = parseStorageClass(c);
       if (storageClass instanceof Response) return storageClass;
-      const body = await verifiedRequestBody(c);
+      const sha256 = parseChecksumSHA256(c);
+      if (sha256 instanceof Response) return sha256;
+      const body = await verifiedRequestBody(c, sha256);
       if (body instanceof Response) return body;
       const hasConditional = CONDITIONAL_HEADERS.some((name) => c.req.header(name) !== undefined);
       const object = await bucket.put(key, body, {
@@ -1873,6 +1926,7 @@ const OBJECT_OPERATIONS: Record<
         customMetadata: collectCustomMetadata(c),
         onlyIf: hasConditional ? c.req.raw.headers : undefined,
         storageClass,
+        sha256: sha256 === undefined ? undefined : hex(sha256),
       });
       if (object === null) return preconditionFailed();
       return new Response(null, { headers: { ETag: object.httpEtag } });
@@ -2016,10 +2070,8 @@ const MULTIPART_OPERATIONS: Record<
   CompleteMultipartUpload: {
     unsupportedHeaders: BUCKET_OWNER,
     async handle({ c, bucket, bucketId, key, uploadId }) {
-      const text = await c.req.raw.text();
-      if (XMLValidator.validate(text) !== true) return malformedXml();
-
-      const parsed: unknown = xmlParser.parse(text);
+      const parsed = parseXmlDocument(await c.req.raw.text());
+      if (parsed === undefined) return malformedXml();
       const request = (parsed as { CompleteMultipartUpload?: { Part?: unknown } })
         .CompleteMultipartUpload;
       if (request === undefined) return malformedXml();
@@ -2154,10 +2206,8 @@ const BUCKET_OPERATIONS: Record<
       const digestError = await verifyContentMD5(c, body);
       if (digestError !== undefined) return digestError;
 
-      const text = new TextDecoder().decode(body);
-      if (XMLValidator.validate(text) !== true) return malformedXml();
-
-      const parsed: unknown = xmlParser.parse(text);
+      const parsed = parseXmlDocument(new TextDecoder().decode(body));
+      if (parsed === undefined) return malformedXml();
       const request = (parsed as { Delete?: { Object?: unknown; Quiet?: unknown } }).Delete;
       if (request === undefined) return malformedXml();
 

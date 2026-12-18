@@ -1,6 +1,7 @@
 import * as firebaseappcheck from "@distilled.cloud/gcp/firebaseappcheck_v1";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as GCPBindings from "../GCPBindings.ts";
 import type { AppsDebugToken } from "./AppsDebugToken.ts";
 import { ExchangeDebugToken, type ExchangeDebugTokenRequest } from "./ExchangeDebugToken.ts";
@@ -31,11 +32,9 @@ export const ExchangeDebugTokenHttp = Layer.effect(
       return Effect.fn(`GCP.FirebaseAppCheck.ExchangeDebugToken(${debugToken.LogicalId})`)(
         function* (request?: ExchangeDebugTokenRequest) {
           return yield* exchange({
+            debugToken: (yield* secret) ?? Redacted.make(""),
+            limitedUse: request?.limitedUse === true ? true : undefined,
             app: yield* app,
-            body: {
-              debugToken: (yield* secret) ?? "",
-              limitedUse: request?.limitedUse === true ? true : undefined,
-            },
           });
         },
       );
