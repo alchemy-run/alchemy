@@ -120,6 +120,19 @@ The D1 simulator contains a TypeScript port of SQLite shell quoting logic.
 SQLite's deliverable source code, including its command-line interface, has
 been dedicated to the public domain. See <https://www.sqlite.org/copyright.html>.
 
+## Convex
+
+Parts of `packages/convex/src/internal/bundle` and
+`packages/convex/src/internal/schemaChecks.ts` are ports of the
+bundler and CLI of the `convex` npm package v1.48.0, with later changes up to
+v1.51.2, rewritten with Effect.
+The source comments identify the corresponding upstream files.
+
+Copyright 2026 Convex, Inc.
+
+The Convex portions are provided under the Apache License, Version 2.0, which
+is reproduced in `LICENSE`.
+
 ## Upstream source references
 
 - Astro: [`e5cd3347b605d598d50995825f7eb149937fc3e8`](https://github.com/withastro/astro/tree/e5cd3347b605d598d50995825f7eb149937fc3e8)
@@ -132,6 +145,7 @@ been dedicated to the public domain. See <https://www.sqlite.org/copyright.html>
 - node-sanitize-filename: <https://github.com/parshap/node-sanitize-filename>
 - node-ignore: <https://github.com/kaelzhang/node-ignore>
 - SQLite: <https://github.com/sqlite/sqlite>
+- Convex: <https://github.com/get-convex/convex-backend> (`npm-packages/convex`)
 
 The first-class `submodules/` checkouts (distilled, floci) are separate works
 governed by the license files in their respective repositories. This notice covers code copied
