@@ -27,36 +27,48 @@ export class DevLogHistory {
   private sequence = 0;
   private readonly listeners = new Set<() => void>();
 
-  private pausedAt: number | undefined;
+  // The terminal owns rows above the live window. Keep a high-water mark
+  // so widening the window or clearing a filter never prints them twice.
+  private printed = 0;
   private write: ((text: string) => void) | undefined;
+  private view: { matches: (line: Line) => boolean; pending: Line[]; height: number } | undefined;
 
-  // Live output belongs to the terminal. Only take over while the user is
-  // inspecting history, then hand back the retained lines that arrived meanwhile.
-  pause = () => {
-    this.pausedAt = this.sequence;
+  follow(query: string, minimum: LogLevel.LogLevel, height: number) {
+    const matches = logFilter(query, minimum);
+    const pending = this.lines.filter((line) => line.id > this.printed && matches(line));
+    this.view = { matches, pending, height };
+    this.flush();
     return () => {
-      const cursor = this.pausedAt;
-      const write = this.write;
-      this.pausedAt = undefined;
-      this.write = undefined;
-      if (cursor === undefined || !write) return;
-      const pending = this.lines.filter((line) => line.id > cursor);
-      const expired = this.sequence - cursor - pending.length;
-      if (expired > 0) write(`[${expired} earlier log lines expired from the dev buffer]`);
-      write(pending.map((line) => line.text).join("\n"));
+      this.view = undefined;
     };
-  };
+  }
+
+  private flush() {
+    if (!this.view || !this.write) return;
+    const { pending, height } = this.view;
+    if (pending.length <= height) return;
+    const outgoing = pending.splice(0, pending.length - height);
+    this.printed = outgoing[outgoing.length - 1]!.id;
+    this.write(outgoing.map((line) => line.text).join("\n"));
+  }
 
   append = (fqn: string, level: LogLevel.Severity, text: string, write: (text: string) => void) => {
     const resource = fqn.toLowerCase();
     for (const line of text.split(/\r?\n/)) {
-      this.lines.push({ id: ++this.sequence, resource, level, text: line });
+      const entry = { id: ++this.sequence, resource, level, text: line };
+      this.lines.push(entry);
+      if (this.view?.matches(entry)) this.view.pending.push(entry);
     }
-    if (this.lines.length > 2000) this.lines.splice(0, this.lines.length - 2000);
-    const paused = this.pausedAt !== undefined;
-    if (paused) this.write = write;
+    this.write = write;
+    // Flush before eviction, even when one burst exceeds the entire buffer.
+    this.flush();
+    if (this.lines.length > 2000) {
+      this.lines.splice(0, this.lines.length - 2000);
+      const pending = this.view?.pending;
+      while (pending?.[0] && pending[0].id <= this.sequence - 2000) pending.shift();
+    }
     for (const notify of this.listeners) notify();
-    return paused;
+    return true;
   };
 
   subscribe = (notify: () => void) => {
@@ -69,13 +81,15 @@ export class DevLogHistory {
   snapshot = () => this.sequence;
 
   matching(query: string, minimum: LogLevel.LogLevel) {
-    const needle = query.trim().toLowerCase();
-    if (!needle && minimum === "All") return this.lines;
-    return this.lines.filter(
-      (line) =>
-        LogLevel.isGreaterThanOrEqualTo(line.level, minimum) && line.resource.includes(needle),
-    );
+    if (!query && minimum === "All") return this.lines;
+    return this.lines.filter(logFilter(query, minimum));
   }
+}
+
+function logFilter(query: string, minimum: LogLevel.LogLevel) {
+  const needle = query.trim().toLowerCase();
+  return (line: Line) =>
+    LogLevel.isGreaterThanOrEqualTo(line.level, minimum) && line.resource.includes(needle);
 }
 
 const levels = ["All", "Debug", "Info", "Warn", "Error", "Fatal"] as const;
@@ -99,10 +113,13 @@ export function LogViewer({
   const { rows } = useTerminalSize();
   const keys = useKeyGlyphs();
   useSyncExternalStore(history.subscribe, history.snapshot);
-  const browsing = editing || query !== "" || minimum !== "All" || anchor !== undefined;
-  useLayoutEffect(() => (browsing ? history.pause() : undefined), [history, browsing]);
-  const lines = history.matching(editing ? draft : query, minimum);
-  const height = Math.max(1, expanded ? Math.floor((rows - 8) / 2) : rows - 6);
+  const resource = editing ? draft : query;
+  const lines = history.matching(resource, minimum);
+  const height = Math.max(1, expanded ? Math.floor((rows - 8) / 2) : rows - 5);
+  useLayoutEffect(
+    () => (anchor === undefined ? history.follow(resource, minimum, height) : undefined),
+    [history, resource, minimum, height, anchor],
+  );
   const tail = Math.max(0, lines.length - height);
   // Anchor to a line, not a distance from the tail, as the buffer rolls over.
   const anchored = anchor === undefined ? tail : lines.findIndex((line) => line.id >= anchor);
@@ -132,16 +149,16 @@ export function LogViewer({
   });
   return (
     <Box flexDirection="column">
-      {browsing ? (
-        <Box flexDirection="column" height={height} justifyContent="flex-end">
-          {lines.length === 0 ? <Text tone="muted">No matching logs</Text> : null}
-          {lines.slice(start, start + height).map((line) => (
-            <AnsiText key={line.id} wrap="truncate-end">
-              {line.text || " "}
-            </AnsiText>
-          ))}
-        </Box>
-      ) : null}
+      <Box flexDirection="column" height={height} justifyContent="flex-end">
+        {lines.length === 0 && (resource || level > 0) ? (
+          <Text tone="muted">No matching logs</Text>
+        ) : null}
+        {lines.slice(start, start + height).map((line) => (
+          <AnsiText key={line.id} wrap="truncate-end">
+            {line.text || " "}
+          </AnsiText>
+        ))}
+      </Box>
       <Text tone="muted" wrap="truncate-end">
         {minimum === "All" ? "All levels" : `${minimum}+`} · {lines.length} matching ·{" "}
         {start === tail ? "live" : `${tail - start} below`}
