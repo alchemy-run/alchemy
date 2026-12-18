@@ -118,7 +118,13 @@ describe("ReadUsage", () => {
         firstBucketStart: string;
         costBuckets: number;
         claudeCode: number;
+        analyticsUsage: string[];
+        analyticsCost: string[];
       }>("/usage");
+      // The test workspace is used every day, so yesterday has slices.
+      expect(body.analyticsUsage.length).toBeGreaterThan(0);
+      expect(body.analyticsUsage[0]).toBe(`${body.day}T00:00:00Z`);
+      expect(body.analyticsCost.length).toBeGreaterThan(0);
       expect(body.messageBuckets).toBeGreaterThan(0);
       expect(body.firstBucketStart).toBe(`${body.day}T00:00:00Z`);
       expect(body.costBuckets).toBeGreaterThan(0);

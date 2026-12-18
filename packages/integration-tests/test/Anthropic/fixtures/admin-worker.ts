@@ -118,8 +118,20 @@ export default class AnthropicAdminWorker extends Cloudflare.Worker<AnthropicAdm
           const claudeCode = Array.from(
             yield* usage.claudeCode(day).pipe(Stream.take(3), Stream.runCollect),
           );
+          const analyticsUsage = Array.from(
+            yield* usage
+              .analyticsUsage({ starting_at: `${day}T00:00:00Z`, group_by__: ["model"] })
+              .pipe(Stream.take(3), Stream.runCollect),
+          );
+          const analyticsCost = Array.from(
+            yield* usage
+              .analyticsCost({ starting_at: `${day}T00:00:00Z`, group_by__: ["workspace_id"] })
+              .pipe(Stream.take(3), Stream.runCollect),
+          );
           return {
             day,
+            analyticsUsage: analyticsUsage.map((item) => item.starting_at),
+            analyticsCost: analyticsCost.map((item) => item.starting_at),
             messageBuckets: messages.length,
             firstBucketStart: messages[0]?.starting_at,
             costBuckets: cost.length,

@@ -11,6 +11,23 @@ export type CostBucket = organizations.BetaCostReportTimeBucket;
 /** One person's Claude Code activity on one day. */
 export type ClaudeCodeUsage = organizations.BetaClaudeCodeUsageReportItem;
 
+/** One slice of usage across every Claude product, for one time bucket and group. */
+export type AnalyticsUsage = organizations.BetaAnalyticsFlatUsageItem;
+/** One slice of cost across every Claude product, for one time bucket and group. */
+export type AnalyticsCost = organizations.BetaAnalyticsFlatCostItem;
+
+/** Which analytics usage to report: a start time, filters, and what to group by. */
+export type AnalyticsUsageOptions = Omit<
+  organizations.GetAnalyticsUsageRequest,
+  "limit" | "page" | "anthropicBeta" | "anthropicVersion"
+>;
+
+/** Which analytics cost to report: a start time, filters, and what to group by. */
+export type AnalyticsCostOptions = Omit<
+  organizations.GetAnalyticsCostRequest,
+  "limit" | "page" | "anthropicBeta" | "anthropicVersion"
+>;
+
 /** Which usage to report, and how to slice it. */
 export type MessagesUsageOptions = Omit<
   organizations.GetMessagesUsageReportRequest,
@@ -36,6 +53,18 @@ export interface UsageClient {
   cost(
     options: CostOptions,
   ): Stream.Stream<CostBucket, organizations.GetCostReportError, RuntimeContext>;
+  /**
+   * Usage across every Claude product (the API, Managed Agents, Claude Code,
+   * Claude in Slack), filtered and grouped by agent, deployment, session,
+   * workspace, model and more.
+   */
+  analyticsUsage(
+    options: AnalyticsUsageOptions,
+  ): Stream.Stream<AnalyticsUsage, organizations.GetAnalyticsUsageError, RuntimeContext>;
+  /** Cost across every Claude product, with the same filters and groups. */
+  analyticsCost(
+    options: AnalyticsCostOptions,
+  ): Stream.Stream<AnalyticsCost, organizations.GetAnalyticsCostError, RuntimeContext>;
   /** Claude Code activity on one day (`YYYY-MM-DD`, UTC), a record per person. */
   claudeCode(
     day: string,
@@ -76,6 +105,14 @@ export interface UsageClient {
  * ```typescript
  * const cost = yield* usage
  *   .cost({ starting_at: "2026-01-01T00:00:00Z", group_by__: ["workspace_id"] })
+ *   .pipe(Stream.runCollect);
+ * ```
+ *
+ * ### Reading what an agent cost
+ * **Example:** Cost per agent since the start of the month
+ * ```typescript
+ * const perAgent = yield* usage
+ *   .analyticsCost({ starting_at: "2026-01-01T00:00:00Z", group_by__: ["agent_id"] })
  *   .pipe(Stream.runCollect);
  * ```
  *

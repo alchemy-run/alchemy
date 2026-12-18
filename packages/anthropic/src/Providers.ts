@@ -21,12 +21,14 @@ import {
   ServiceAccountWorkspaceMemberProvider,
 } from "./ServiceAccountWorkspaceMember.ts";
 import { Skill, SkillProvider } from "./Skill.ts";
+import { SpendLimit, SpendLimitProvider } from "./SpendLimit.ts";
 import { TelemetryDestination, TelemetryDestinationProvider } from "./TelemetryDestination.ts";
 import { Tunnel, TunnelProvider } from "./Tunnel.ts";
 import { TunnelCertificate, TunnelCertificateProvider } from "./TunnelCertificate.ts";
 import { UserProfile, UserProfileProvider } from "./UserProfile.ts";
 import { Vault, VaultProvider } from "./Vault.ts";
 import { VaultCredential, VaultCredentialProvider } from "./VaultCredential.ts";
+import { WebhookEndpoint, WebhookEndpointProvider } from "./WebhookEndpoint.ts";
 import { Workspace, WorkspaceProvider } from "./Workspace.ts";
 import { WorkspaceMember, WorkspaceMemberProvider } from "./WorkspaceMember.ts";
 import { WorkspaceRateLimit, WorkspaceRateLimitProvider } from "./WorkspaceRateLimit.ts";
@@ -58,6 +60,8 @@ export const providers = () =>
       Memory,
       MemoryStore,
       Skill,
+      SpendLimit,
+      WebhookEndpoint,
       RbacGroup,
       TelemetryDestination,
       Tunnel,
@@ -84,6 +88,8 @@ export const providers = () =>
         MemoryProvider(),
         MemoryStoreProvider(),
         SkillProvider(),
+        SpendLimitProvider(),
+        WebhookEndpointProvider(),
         RbacGroupProvider(),
         TelemetryDestinationProvider(),
         TunnelProvider(),
