@@ -6,7 +6,6 @@ import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { isResource } from "alchemy/Resource";
 import type { ExtraFile } from "alchemy/Util/extraFiles";
 import { initialCwd } from "alchemy/Util/Node";
-import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -214,14 +213,6 @@ export class FrameworkSiteError extends Data.TaggedError("FrameworkSiteError")<{
   readonly cause?: unknown;
 }> {}
 
-/** Unwrap `Redacted` values for the local build and dev server's process env. */
-export const websiteEnv = (
-  env: Record<string, WebsiteEnvValue> | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined => {
-  if (env === undefined) return undefined;
-  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
-};
-
 const mergeLabels = (
   tags: Record<string, string> | undefined,
   labels: Record<string, string> | undefined,
@@ -313,6 +304,7 @@ export const websiteServiceProps = (
     template: mergeTemplate(props),
     startupProbe: props.startupProbe,
     livenessProbe: props.livenessProbe,
+    image: props.image,
   } satisfies Complete<ForwardedServiceProps>;
 
   return {
@@ -348,7 +340,7 @@ const runFrameworkSite = Effect.fn("GCP.Website.FrameworkSite")(function* (
     target: config.target,
     runtime: config.runtime,
     root: props.rootDir,
-    env: websiteEnv(props.env),
+    env: props.env,
     options: config.options,
     memo: props.memo,
     dev: props.dev,

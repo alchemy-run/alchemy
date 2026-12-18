@@ -341,9 +341,11 @@ export const makeControlPlane = <Req>(
             setup,
           ).pipe(
             Output.map(([tokenSecretArn, volumeId, bucketName, region, values]) =>
-              host.userData(
-                { index: i, image, tokenSecretArn, volumeId, bucket: bucketName, region },
-                values,
+              Redacted.make(
+                host.userData(
+                  { index: i, image, tokenSecretArn, volumeId, bucket: bucketName, region },
+                  values,
+                ),
               ),
             ),
           ),

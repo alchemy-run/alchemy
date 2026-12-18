@@ -35,6 +35,7 @@ import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
 import { waitOutVolumeCreateThrottle, withEnvironmentConfigLock } from "./transient.ts";
 
 const serviceFields = <E>(service: Query<Service, E>) => ({
@@ -217,7 +218,7 @@ export interface MongoProps {
    * password is generated on first create and stored as
    * `MONGO_INITDB_ROOT_PASSWORD`. Create-only.
    */
-  password?: Redacted.Redacted<string> | string;
+  password?: Redacted.Redacted<string>;
   /**
    * Initial database name (`MONGO_INITDB_DATABASE`). Create-only.
    *
@@ -608,6 +609,7 @@ const desiredVariables = (input: {
 
 const toAttrs = (input: {
   service: CloudService;
+  region: string | undefined;
   instance: CloudAttributeInstance | undefined;
   volume: CloudInstance | undefined;
   proxy: CloudProxy | undefined;
@@ -626,7 +628,7 @@ const toAttrs = (input: {
     projectId: input.projectId,
     environmentId: input.environmentId,
     image: input.instance?.source?.image ?? undefined,
-    region: input.instance?.region ?? undefined,
+    region: input.region,
     volumeId: input.volume?.volumeId || input.volume?.volume.id || "",
     volumeInstanceId: input.volume?.id ?? "",
     tcpProxyId: input.proxy?.id,
@@ -942,9 +944,16 @@ const readMongoAttributes = Effect.fn(function* ({
     resolvedProjectId.length > 0 && resolvedEnvId.length > 0
       ? yield* listVariableMap(resolvedProjectId, resolvedEnvId, found.id)
       : {};
+  const region = yield* readServiceRegion({
+    environmentId: resolvedEnvId,
+    projectId: resolvedProjectId,
+    serviceId: found.id,
+    legacy: instance?.region,
+  });
   const attrs = toAttrs({
     service: found,
     instance,
+    region,
     volume,
     proxy,
     projectId: resolvedProjectId,
@@ -969,7 +978,10 @@ export const MongoProvider = () =>
       const projectChanged = nextProject !== undefined && nextProject !== output.projectId;
       const nextEnv = environmentIdOf(news.environment);
       const environmentChanged = nextEnv !== undefined && nextEnv !== output.environmentId;
-      const regionChanged = news.region !== undefined && news.region !== output.region;
+      // Railway reports no region for some instances; an unobserved region
+      // is not a change, or every deploy would replace the database.
+      const regionChanged =
+        news.region !== undefined && output.region !== undefined && news.region !== output.region;
       if (projectChanged || environmentChanged || regionChanged) {
         return { action: "replace" as const };
       }
@@ -1040,6 +1052,7 @@ export const MongoProvider = () =>
                       toAttrs({
                         service,
                         instance,
+                        region: instance.region ?? undefined,
                         projectId: project.projectId,
                         environmentId,
                         volume: volumes.find((row) => row.serviceId === service.id),
@@ -1096,7 +1109,7 @@ export const MongoProvider = () =>
         existingVars.MONGO_INITDB_DATABASE ?? props.database ?? DEFAULT_MONGO_DATABASE;
       const password =
         existingVars.MONGO_INITDB_ROOT_PASSWORD ??
-        (props.password !== undefined ? reveal(props.password) : undefined) ??
+        (props.password !== undefined ? Redacted.value(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 
@@ -1134,12 +1147,10 @@ export const MongoProvider = () =>
 
       const observedImage = instance?.source?.image ?? undefined;
       const imageChanged = sourceImage !== undefined && !sameImage(observedImage, sourceImage);
-      const observedRegion = instance?.region ?? undefined;
-      const regionChanged = props.region !== undefined && props.region !== observedRegion;
       const sleepOn = instance?.sleepApplication !== false;
       const startChanged =
         normalizeStart(instance?.startCommand) !== normalizeStart(MONGO_START_COMMAND);
-      if (imageChanged || regionChanged || sleepOn || startChanged) {
+      if (imageChanged || sleepOn || startChanged) {
         yield* withEnvironmentConfigLock(
           environmentId,
           serviceInstanceUpdate({
@@ -1147,7 +1158,6 @@ export const MongoProvider = () =>
             serviceId: current.id,
             input: {
               ...(imageChanged ? { source: { image: sourceImage } } : {}),
-              ...(regionChanged ? { region: props.region } : {}),
               ...(sleepOn ? { sleepApplication: false } : {}),
               ...(startChanged ? { startCommand: MONGO_START_COMMAND } : {}),
             },
@@ -1156,6 +1166,16 @@ export const MongoProvider = () =>
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
+
+      // Placement lives in `deploy.multiRegionConfig`; `ServiceInstance.region`
+      // is often null, so it can't be written or compared directly.
+      const region = yield* syncServiceRegion({
+        environmentId,
+        projectId,
+        serviceId: current.id,
+        region: props.region,
+        legacy: instance?.region,
+      });
 
       const envChanged = yield* syncEnv({
         projectId,
@@ -1285,6 +1305,7 @@ export const MongoProvider = () =>
       return toAttrs({
         service: current,
         instance,
+        region,
         volume,
         proxy,
         projectId,

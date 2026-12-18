@@ -712,8 +712,9 @@ export const make = (
             self,
             () => first,
             (state: V, item) =>
-              Effect.flatMap(to.fn(f)(state, item), (pair) =>
-                Effect.gen(function* () {
+              Effect.flatMap(
+                to.fn(f)(state, item),
+                Effect.fn(function* (pair) {
                   const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
                   const values = yield* to.read(tools.items(to.name, out, to.site));
                   // A pair whose second is an array has a first before it.
@@ -889,13 +890,15 @@ export const make = (
       all.length > 0 ? Effect.succeed(all as readonly [V, ...Array<V>]) : to.wrong(),
     );
   /** A state and the values to give, of the pair a function of the code gives. */
-  const stepped = (to: Handing, pair: V): Effect.Effect<readonly [V, ReadonlyArray<V>], Held> =>
-    Effect.gen(function* () {
-      const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
-      const values = yield* to.read(tools.items(to.name, out, to.site));
-      // A pair whose second is an array has a first before it.
-      return [next!, values] as const;
-    });
+  const stepped = Effect.fn(function* (
+    to: Handing,
+    pair: V,
+  ): Effect.fn.Return<readonly [V, ReadonlyArray<V>], Held> {
+    const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
+    const values = yield* to.read(tools.items(to.name, out, to.site));
+    // A pair whose second is an array has a first before it.
+    return [next!, values] as const;
+  });
   const unset = (v: V | undefined): boolean => v === undefined || v._tag === "Undef";
   const tagged = (rejection: V, tags: V | undefined): boolean => {
     const tag = rejection._tag === "Obj" ? rejection.fields._tag : undefined;
@@ -1318,19 +1321,18 @@ export const make = (
       Stream.mapAccumArrayEffect(
         self,
         (): ReadonlyArray<V> => [],
-        (kept, chunk) =>
-          Effect.gen(function* () {
-            let run = [...kept];
-            const out: Array<V> = [];
-            for (const item of chunk) {
-              if (!(yield* to.test(test)(item))) run.push(item);
-              else if (run.length > 0) {
-                out.push(arr(run));
-                run = [];
-              }
+        Effect.fn(function* (kept, chunk) {
+          let run = [...kept];
+          const out: Array<V> = [];
+          for (const item of chunk) {
+            if (!(yield* to.test(test)(item))) run.push(item);
+            else if (run.length > 0) {
+              out.push(arr(run));
+              run = [];
             }
-            return [run, out] as const;
-          }),
+          }
+          return [run, out] as const;
+        }),
         { onHalt: (kept) => (kept.length > 0 ? [arr(kept)] : []) },
       ),
     ),
@@ -1339,19 +1341,18 @@ export const make = (
       Stream.mapAccumEffect(
         self,
         (): readonly [V, ReadonlyArray<V>] | undefined => undefined,
-        (group, item) =>
-          Effect.gen(function* () {
-            const key = yield* straight(to, f)(item);
-            if (!group) return [[key, [item]] as const, []] as const;
-            const same_ = yield* to.read(
-              Effect.flatMap(host.equal(key, group[0], to.site), (equal) =>
-                host.decide(equal, to.site),
-              ),
-            );
-            return same_
-              ? ([[group[0], [...group[1], item]] as const, []] as const)
-              : ([[key, [item]] as const, [arr([group[0], arr(group[1])])]] as const);
-          }),
+        Effect.fn(function* (group, item) {
+          const key = yield* straight(to, f)(item);
+          if (!group) return [[key, [item]] as const, []] as const;
+          const same_ = yield* to.read(
+            Effect.flatMap(host.equal(key, group[0], to.site), (equal) =>
+              host.decide(equal, to.site),
+            ),
+          );
+          return same_
+            ? ([[group[0], [...group[1], item]] as const, []] as const)
+            : ([[key, [item]] as const, [arr([group[0], arr(group[1])])]] as const);
+        }),
         { onHalt: (group) => (group ? [arr([group[0], arr(group[1])])] : []) },
       ),
     ),

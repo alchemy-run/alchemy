@@ -12,7 +12,7 @@ import {
 } from "alchemy/Auth/AuthProvider";
 import { deviceOAuth } from "alchemy/Auth/BrowserOAuth";
 import { CredentialsStore, displayRedacted } from "alchemy/Auth/Credentials";
-import { getEnvRedacted, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
+import { getEnv, getEnvRedacted, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
 import { refreshAndSave } from "alchemy/Auth/Refresh";
 import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
@@ -131,6 +131,21 @@ const selectAccount = (accessToken: string) =>
       yield* Interaction.info(`Using Cloudflare account ${account.name}.`);
       return account.id;
     }
+    // A terminal without input (an agent, CI) can't pick from a list, so it
+    // names the account in CLOUDFLARE_ACCOUNT_ID instead.
+    if (!(yield* Interaction.Interaction).terminal.input) {
+      const accountId = yield* getEnv("CLOUDFLARE_ACCOUNT_ID");
+      const named = accounts.find((a) => a.id === accountId);
+      if (named !== undefined) {
+        yield* Interaction.info(`Using Cloudflare account ${named.name}.`);
+        return named.id;
+      }
+      return yield* AuthError.make({
+        message:
+          `This Cloudflare login can see several accounts (${accounts.map((a) => `${a.name} ${a.id}`).join(", ")}). ` +
+          "Set CLOUDFLARE_ACCOUNT_ID to the one to use.",
+      });
+    }
     return yield* Interaction.select({
       message: "Select a Cloudflare account",
       searchable: true,
@@ -181,6 +196,17 @@ const configureMethods: ReadonlyArray<ConfigureMethod> = [
 const promptOAuthScopes = (currentConfig?: CloudflareAuthConfig) =>
   Effect.gen(function* () {
     const interaction = yield* Interaction.Interaction;
+    // A terminal without input can't answer, but the browser login after this
+    // works headless: keep the scopes chosen before, or take every scope.
+    if (!interaction.terminal.input) {
+      const previous = customOAuthScopeDefaults(currentConfig);
+      const kept = previous.length > 0 && previous.length < ALL_SCOPE_IDS.length;
+      yield* Interaction.info({
+        message: "Cloudflare OAuth scopes",
+        detail: kept ? "the scopes chosen before" : "All Scopes",
+      });
+      return previous.length > 0 ? previous : [...ALL_SCOPE_IDS];
+    }
     const mode = yield* interaction.prompt
       .select({
         message: "Cloudflare OAuth scopes",
@@ -655,9 +681,12 @@ export const CloudflareAuth = AuthProviderLayer<
         ),
         Match.exhaustive,
         // A blanket mapError must never swallow the NeedsReauth tag —
-        // the profile UI matches on it to render "needs re-login".
+        // the profile UI matches on it to render "needs re-login" — nor an
+        // AuthError, whose message is the reason the CLI prints.
         Effect.mapError((e) =>
-          Schema.is(NeedsReauth)(e) ? e : AuthError.make({ message: "login failed", cause: e }),
+          Schema.is(NeedsReauth)(e) || Schema.is(AuthError)(e)
+            ? e
+            : AuthError.make({ message: "login failed", cause: e }),
         ),
       );
 

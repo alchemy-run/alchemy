@@ -262,7 +262,7 @@ export type FunctionProps = PlatformProps & {
    * Region (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the function. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -1040,6 +1040,8 @@ export const FunctionProvider = () =>
           serviceAccount: output.serviceAccountEmail,
         },
         grants: secretEnv.grants,
+        // Cloud Functions deploys through Cloud Run, so both agents act as it.
+        actAs: ["serverless-robot-prod", "gcf-admin-robot"],
       });
       const serviceAccount = identity.serviceAccount;
       const serviceConfig = {

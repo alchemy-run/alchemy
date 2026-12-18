@@ -20,7 +20,7 @@ yield* Prisma.Migrate("migrate", {
 });
 ```
 
-Here `databaseUrl` is a deploy-time database URL (plain or redacted), not the
+Here `databaseUrl` is a deploy-time database URL as a `Redacted` value, not the
 runtime connection Effect passed to the query client. Register
 `Prisma.providers()` alongside your database providers.
 

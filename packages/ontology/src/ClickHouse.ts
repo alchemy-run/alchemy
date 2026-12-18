@@ -51,10 +51,7 @@ export const Engine = <E = never, R = never>(options: {
    */
   readonly user?: string;
   /** The user's password. */
-  readonly password:
-    | string
-    | Redacted.Redacted<string>
-    | Effect.Effect<string | Redacted.Redacted<string>, E, R>;
+  readonly password: Redacted.Redacted<string> | Effect.Effect<Redacted.Redacted<string>, E, R>;
   /**
    * The database the table and views are in.
    * @default "default"
