@@ -410,12 +410,25 @@ pub enum Binary {
     Rem,
 }
 
+/// A number as two states are told apart by it. `NaN` is one value to JavaScript, and to
+/// the processor it is many: what `Infinity - Infinity` leaves has its sign set on x86 and
+/// not on ARM, and neither is the `NaN` a model writes. Told apart by all their bits, two
+/// states that hold `NaN` would be one state on one machine and two on another. Nought and
+/// negative nought stay apart: `1 / x` tells them apart.
+fn bits(value: f64) -> u64 {
+    if value.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Value::Undef, Value::Undef) | (Value::Null, Value::Null) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Num(a), Value::Num(b)) => a.to_bits() == b.to_bits(),
+            (Value::Num(a), Value::Num(b)) => bits(*a) == bits(*b),
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Arr(a), Value::Arr(b)) => a == b,
             (Value::Obj(a), Value::Obj(b)) => a.class == b.class && a.fields == b.fields,
@@ -434,7 +447,7 @@ impl Hash for Value {
             Value::Undef => 0u8.hash(state),
             Value::Null => 1u8.hash(state),
             Value::Bool(value) => (2u8, value).hash(state),
-            Value::Num(value) => (3u8, value.to_bits()).hash(state),
+            Value::Num(value) => (3u8, bits(*value)).hash(state),
             Value::Str(value) => (4u8, value).hash(state),
             Value::Arr(items) => {
                 5u8.hash(state);
