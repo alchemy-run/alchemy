@@ -429,6 +429,18 @@ struct Run<'m> {
     mapped: Vec<(String, Sym, S)>,
     /// What each thing in a part of a list is, by the name of the part, where a schema says.
     typed: Vec<(String, Type)>,
+    /// Where a step is being written out for `kept_by_what_is_found`: each way through a
+    /// command that records, as what the instance held and what it was left holding.
+    steps: Option<Vec<Stepped>>,
+}
+
+/// One way through a command, as a step from one state to another: what was named on the
+/// way, what holds on it, and each word of the state before and after, in one order.
+struct Stepped {
+    declared: Vec<String>,
+    path: Vec<String>,
+    before: Vec<(String, &'static str)>,
+    after: Vec<(String, &'static str)>,
 }
 
 /// An instance a step has reached: what it was before the step, and what it is now.
@@ -3101,6 +3113,22 @@ impl<'m> Run<'m> {
         };
         self.ask(schema_of(self.model, aggregate.name), fitted, queries);
         self.exact(aggregate.name, &before, &after, state_type, queries);
+        if self.steps.is_some() {
+            // Written out as a step, and no rule is asked of it here.
+            let (Some(from), Some(to)) = (words(&before), words(&after)) else {
+                return Err(gave_up());
+            };
+            let step = Stepped {
+                declared: self.declared.clone(),
+                path: self.path.clone(),
+                before: from,
+                after: to,
+            };
+            if let Some(steps) = self.steps.as_mut() {
+                steps.push(step);
+            }
+            return Ok(());
+        }
         let asked: Vec<usize> = (0..self.model.checks.len())
             .filter(|at| {
                 let check = &self.model.checks[*at];
@@ -8796,6 +8824,7 @@ fn every(
         unknown: Vec::new(),
         mapped: Vec::new(),
         typed: Vec::new(),
+        steps: None,
     };
     let mut taken = 0usize;
     loop {
@@ -9787,6 +9816,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         unknown: Vec::new(),
         mapped: Vec::new(),
         typed: Vec::new(),
+        steps: None,
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
     let mut provable: Vec<bool> = model
@@ -10245,11 +10275,259 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
     }
 }
 
+/// Each word of a state, in the order its fields are held in: a truth, a number or a text,
+/// with what the solver knows it as. Nothing where it holds anything else: a list, or
+/// something that is there on one way and not on another.
+fn words(state: &S) -> Option<Vec<(String, &'static str)>> {
+    fn gather(value: &S, out: &mut Vec<(String, &'static str)>) -> Option<()> {
+        match value {
+            S::Bool(term) => out.push((term.clone(), "Bool")),
+            S::Num(term, whole) => out.push((term.clone(), if *whole { "Int" } else { "Real" })),
+            S::Str(term) => out.push((term.clone(), "String")),
+            S::Val(Value::Bool(known)) => out.push((known.to_string(), "Bool")),
+            S::Val(Value::Num(known)) => {
+                let (term, whole) = number(*known)?;
+                out.push((term, if whole { "Int" } else { "Real" }));
+            }
+            S::Val(Value::Str(known)) => out.push((text(known), "String")),
+            S::Obj(obj) => {
+                for (_, field) in &obj.fields {
+                    gather(field, out)?;
+                }
+            }
+            S::Val(Value::Obj(obj)) => {
+                for (_, field) in &obj.fields {
+                    gather(&S::Val(field.clone()), out)?;
+                }
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+    let mut out = Vec::new();
+    gather(state, &mut out)?;
+    Some(out)
+}
+
+/// A word as the kind another is: a whole number where a fraction is held is written as one.
+fn as_kind(word: &(String, &'static str), kind: &str) -> Option<String> {
+    match (word.1, kind) {
+        (had, wanted) if had == wanted => Some(word.0.clone()),
+        ("Int", "Real") => Some(format!("(to_real {})", word.0)),
+        _ => None,
+    }
+}
+
+/// What is named on a way, as what a clause is said of every value of: `(name Kind)` for
+/// each constant. Nothing where something else was declared, which no clause can hold.
+fn bound(declared: &[String]) -> Option<String> {
+    let mut all = String::new();
+    for line in declared {
+        let inner = line.strip_prefix("(declare-const ")?.strip_suffix(')')?;
+        all.push_str(&format!("({inner}) "));
+    }
+    Some(all)
+}
+
+/// The rules an aggregate declares of one state that no step keeps by itself, and that
+/// hold all the same: each by its place among the model's checks.
+///
+/// A rule every step keeps from any state it holds in is proved by asking that. One that
+/// is true only of the states an instance comes to is not: from a state it never stands
+/// in, a step breaks it. What it needs is something else that is true of every state
+/// reached and that the steps do keep, and nobody wrote that down.
+///
+/// Here the solver is asked to find it. The aggregate is written out as where an instance
+/// starts and each way through each command, from the state before to the state after,
+/// and the solver looks for anything that holds at the start, that every step keeps, and
+/// that the rule follows from (property-directed reachability, as z3's Spacer does it).
+/// Where it finds one, the rule holds of every state reached. Where it does not, or gives
+/// up, nothing is said.
+///
+/// Only an aggregate whose state is the same words on every way is written out so, with
+/// nothing else that records on it: no decision, no rewrite and no compaction.
+fn kept_by_what_is_found(
+    model: &Model,
+    provable: &[bool],
+    assumed: &[usize],
+    solver: &str,
+    proved: &[bool],
+) -> Vec<usize> {
+    let program = &model.program;
+    let mut found = Vec::new();
+    if !model.decisions.is_empty() {
+        return found;
+    }
+    for (place, aggregate) in model.aggregates.iter().enumerate() {
+        if !provable.get(place).copied().unwrap_or(false)
+            || loosed(model, aggregate.name)
+            || model.rewrites.iter().any(|rewrite| rewrite.of == aggregate.name)
+            || model.unread_rewrites.contains(&aggregate.name)
+            || model.compactions.iter().any(|(of, _)| *of == aggregate.name)
+        {
+            continue;
+        }
+        // The rules of one state that hold where an instance starts and are not proved.
+        let open: Vec<usize> = (0..model.checks.len())
+            .filter(|at| {
+                let check = &model.checks[*at];
+                check.of == aggregate.name
+                    && !check.transition
+                    && !check.helper
+                    && check.lifted.is_none()
+                    && !proved.get(*at).copied().unwrap_or(false)
+                    && !assumed.contains(at)
+                    && matches!(
+                        program.call(&check.rule, vec![aggregate.initial.clone()], 0, &mut None),
+                        Ok(held) if held.truthy()
+                    )
+            })
+            .collect();
+        if open.is_empty() {
+            continue;
+        }
+        let Some(start) = words(&S::Val(aggregate.initial.clone())) else {
+            continue;
+        };
+        // What is proved of the aggregate already is taken of the state a step finds.
+        let mine: Vec<usize> = assumed
+            .iter()
+            .copied()
+            .filter(|at| model.checks[*at].of == aggregate.name)
+            .collect();
+        let given = Given {
+            provable: provable.to_vec(),
+            assumed: assumed.to_vec(),
+            solver: solver.to_string(),
+            ..Given::default()
+        };
+        let mut steps: Vec<Stepped> = Vec::new();
+        let mut unasked = Vec::new();
+        let ran = aggregate.commands.iter().all(|command| {
+            ways(model, &given, &mut unasked, |run, queries| {
+                run.steps = Some(Vec::new());
+                let went = run.way(aggregate, command, &mine, queries);
+                steps.extend(run.steps.take().unwrap_or_default());
+                went
+            })
+            .is_ok()
+        });
+        if !ran {
+            continue;
+        }
+        // Every way holds the state as the same words, each of one kind.
+        let kinds: Vec<&'static str> = match steps.first() {
+            Some(first) => first.before.iter().map(|(_, kind)| *kind).collect(),
+            None => start.iter().map(|(_, kind)| *kind).collect(),
+        };
+        if kinds.is_empty() {
+            continue;
+        }
+        let of_kinds = |words: &[(String, &'static str)]| -> Option<String> {
+            if words.len() != kinds.len() {
+                return None;
+            }
+            let mut all = Vec::new();
+            for (word, kind) in words.iter().zip(&kinds) {
+                all.push(as_kind(word, kind)?);
+            }
+            Some(all.join(" "))
+        };
+        let Some(start) = of_kinds(&start) else {
+            continue;
+        };
+        let mut clauses = format!(
+            "(set-option :timeout 5000)\n(declare-fun Reached ({}) Bool)\n(assert (Reached {start}))\n",
+            kinds.join(" ")
+        );
+        let mut written = true;
+        for step in &steps {
+            let (Some(all), Some(before), Some(after)) = (
+                bound(&step.declared),
+                of_kinds(&step.before),
+                of_kinds(&step.after),
+            ) else {
+                written = false;
+                break;
+            };
+            let held = step.path.join(" ");
+            clauses.push_str(&format!(
+                "(assert (forall ({all}) (=> (and (Reached {before}) {held}) (Reached {after}))))\n"
+            ));
+        }
+        if !written {
+            continue;
+        }
+        for at in open {
+            // The rule, of any state the schema allows and what is proved holds of.
+            let mut goals: Vec<(Vec<String>, Vec<String>, Vec<(String, &'static str)>, Truth)> = Vec::new();
+            let mut none = Vec::new();
+            let ran = ways(model, &given, &mut none, |run, _| {
+                run.fold = true;
+                let Some(state_type) = &aggregate.state else {
+                    return Err(gave_up());
+                };
+                let state = run.any(state_type, "state", true)?;
+                for kept in &mine {
+                    let held = run.held(&model.checks[*kept].rule, vec![state.clone()])?;
+                    match run.truth(&held) {
+                        Truth::Known(true) => {}
+                        Truth::Known(false) => return Ok(()),
+                        Truth::Term(term) => run.path.push(term),
+                    }
+                }
+                let held = run.held(&model.checks[at].rule, vec![state.clone()])?;
+                let held = run.truth(&held);
+                let Some(state) = words(&state) else {
+                    return Err(gave_up());
+                };
+                goals.push((run.declared.clone(), run.path.clone(), state, held));
+                Ok(())
+            });
+            if ran.is_err() {
+                continue;
+            }
+            let mut script = clauses.clone();
+            let mut written = true;
+            for (declared, path, state, held) in &goals {
+                let broken = match held {
+                    Truth::Known(true) => continue,
+                    Truth::Known(false) => "true".to_string(),
+                    Truth::Term(term) => format!("(not {term})"),
+                };
+                let (Some(all), Some(state)) = (bound(declared), of_kinds(state)) else {
+                    written = false;
+                    break;
+                };
+                script.push_str(&format!(
+                    "(assert (forall ({all}) (=> (and (Reached {state}) {} {broken}) false)))\n",
+                    path.join(" ")
+                ));
+            }
+            if !written {
+                continue;
+            }
+            // Asked as clauses, and not under a logic of them: a logic of clauses has no texts.
+            script.push_str("(check-sat-using horn)\n");
+            // `sat` is the solver's word for having found what holds at the start, is kept
+            // by every step, and leaves no state the rule is false of.
+            if solved(solver, script).is_some_and(|said| said.trim() == "sat") {
+                note(&format!(
+                    "{}: kept by what the solver found",
+                    model.checks[at].name
+                ));
+                found.push(at);
+            }
+        }
+    }
+    found
+}
+
 /// Which of the model's aggregate and decision rules hold of every state and every command,
 /// one for each of `model.checks` in order, and which of its relations hold of every two
 /// instances, by their place among the model's. `solver` is the solver's program.
 /// The ways a rule is proved, each by its name: a request that names some has only those tried.
-pub const PASSES: [&str; 9] = [
+pub const PASSES: [&str; 10] = [
     "own",
     "relations",
     "whole",
@@ -10259,6 +10537,7 @@ pub const PASSES: [&str; 9] = [
     "settled",
     "kinds",
     "decisions",
+    "found",
 ];
 
 /// Prove what can be proved. Each way of proving is tried in turn, and one is not tried of a
@@ -10309,6 +10588,11 @@ pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>
                     proved[at] = true;
                 }
             }
+        }
+    }
+    if tried("found") {
+        for at in kept_by_what_is_found(model, &provable, &assumed, solver, &proved) {
+            proved[at] = true;
         }
     }
     // Whatever way a rule was proved, it was proved of whole numbers that are exact. A rule

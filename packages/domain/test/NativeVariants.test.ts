@@ -33,7 +33,7 @@ const LIMIT = 20_000;
  * The ways of proving a rule of the model, each tried by itself as well: one that proves
  * what another does too is otherwise never seen to fail.
  */
-const ALONE = ["whole", "each", "across", "tally", "settled", "kinds"];
+const ALONE = ["whole", "each", "across", "tally", "settled", "kinds", "found"];
 /** How many models are written at random, beside the fixtures: seeds from one up. */
 const GENERATED = 20;
 

@@ -47,6 +47,41 @@ export class Tag extends Domain.Aggregate("Tag", {
   evolve: { Named: (_tag, event) => ({ name: event.name }) },
 }) {}
 
+export class Paced extends Domain.Event("Paced", {}) {}
+export class Pace extends Domain.Command("Pace", {
+  input: { id: Schema.String },
+  events: [Paced],
+  rejects: [],
+}) {}
+
+/**
+ * A walker that steps one at a time. It comes to a thousand, a thousand steps in: further
+ * than a search of a few commands goes, and nothing a rule that says it never does can rest on.
+ */
+export class Pacer extends Domain.Aggregate("Pacer", {
+  id: Schema.String,
+  state: Schema.Struct({ at: Schema.Int }),
+  initial: { at: 0 },
+  invariants: {
+    /** Not so, and a search of a few commands does not say it. */
+    NeverOnAThousand: (pacer) => pacer.at !== 1000,
+  },
+  commands: [Pace],
+  keyOf: (cmd) => cmd.id,
+  decide: { Pace: () => [Paced.make({})] },
+  evolve: { Paced: (pacer) => ({ at: pacer.at + 1 }) },
+}) {}
+
+export class Paces extends Domain.Model("Paces", { aggregates: [Pacer] }) {}
+
+export class PacesApi extends Domain.Api("PacesApi", {
+  model: Paces,
+  commands: ["Pace"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
 export class Strides extends Domain.Model("Strides", { aggregates: [Stride, Tag] }) {}
 
 export class StridesApi extends Domain.Api("StridesApi", {

@@ -352,7 +352,7 @@ A rule a command breaks until a policy has reacted is proved where the policy al
 
 A rule that reads a view is proved through the view's own `evolve`, and a projection is a row for each event it was given.
 
-A rule often holds only because something nobody wrote down holds too. The engine tries the same rule of each other kind of state, and keeps what every command keeps.
+A rule often holds only because something nobody wrote down holds too. The engine tries the same rule of each other kind of state, and keeps what every command keeps. Where that carries nothing, it asks the solver to find what the rule rests on: a counter that steps in twos is never on five because it is always even, and the engine proves that without being told.
 
 A proof is of numbers that are finite. `Schema.Number` lets `NaN` and both infinities through, and every comparison with `NaN` is false, so a guard written for numbers lets it by:
 

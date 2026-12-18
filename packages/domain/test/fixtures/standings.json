@@ -24,7 +24,7 @@
   },
   "Brim.Bar": {
     "Glass.ThreeGlassesAreNeverFiftySeven": "broken",
-    "Clock.NeverSeven": "checked: Tick is not shown to keep it"
+    "Clock.NeverSeven": "proved"
   },
   "Chore.Chores": {
     "EveryChoreIsDropped": "checked: it does not hold of where an instance starts",
@@ -707,10 +707,17 @@
       "no instance of Form records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
+  "Stride.Paces": {
+    "Pacer.NeverOnAThousand": "checked: Pace is not shown to keep it",
+    "taken for granted": [
+      "no instance of Pacer records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Stride.Strides": {
-    "Stride.NeverOnFive": "checked: Step is not shown to keep it",
+    "Stride.NeverOnFive": "proved",
     "Stride.NeverBehind": "proved",
     "Tag.NeverLong": "checked: the proof is not followed through the rule: line 43, `.length` is something only a search runs",
+    "models reached": 8,
     "taken for granted": [
       "no instance of Stride records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]

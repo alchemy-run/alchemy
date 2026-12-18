@@ -7,9 +7,26 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Garage, GarageApi, Odometer } from "./fixtures/Odometer.model.ts";
-import { Stride, Strides, StridesApi } from "./fixtures/Stride.model.ts";
+import { Pacer, Paces, PacesApi, Stride, Strides, StridesApi } from "./fixtures/Stride.model.ts";
 
 const source = new URL("./fixtures/Stride.model.ts", import.meta.url);
+
+/**
+ * Every way of proving but the one that has the solver find what a rule rests on: what a
+ * rule that no step keeps says of itself is said where that one is not tried, or finds
+ * nothing.
+ */
+const STEPS = [
+  "own",
+  "relations",
+  "whole",
+  "each",
+  "across",
+  "tally",
+  "settled",
+  "kinds",
+  "decisions",
+];
 
 interface Levels {
   readonly evolve: Record<
@@ -33,6 +50,7 @@ it.effect(
         apis: [StridesApi],
         proofs: true,
         depth: 1,
+        passes: STEPS,
       });
       const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
       expect(report.unread ?? []).toEqual([]);
@@ -79,7 +97,7 @@ it.effect(
 
       // A verification says it under the rule.
       const rendered = Verify.render(
-        yield* Verify.report(Strides, { source, apis: [StridesApi], depth: 1 }),
+        yield* Verify.report(Strides, { source, apis: [StridesApi], depth: 1, passes: STEPS }),
       );
       expect(rendered).toContain(
         "      Step is not shown to keep it\n      from a state with at = 3",
@@ -297,7 +315,7 @@ it.effect(
 
       // A proof fails on a pour the solver works out. The search is given that number,
       // pours it, and breaks the rule for real.
-      const report = yield* Native.check(bar.Bar, options);
+      const report = yield* Native.check(bar.Bar, { ...options, passes: STEPS });
       const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
       const broken = rules["Glass.ThreeGlassesAreNeverFiftySeven"]!;
       expect(broken.standing).toBe("broken");
@@ -325,6 +343,74 @@ it.effect(
         'from a state with count = 5, by a command with id = ""',
         "the rules proved allow that state: it need not be one that is reached",
       ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a rule no step keeps by itself is proved where the solver finds what it rests on",
+  () =>
+    Effect.gen(function* () {
+      // The walker steps two at a time from nothing: it is never on five, and from three,
+      // where it never stands either, a step comes to five. What the rule rests on is that
+      // it is only ever on an even number, which nobody wrote. The solver finds it.
+      const strides = yield* Native.check(Strides, { source, apis: [StridesApi], depth: 1 });
+      const walked = Object.fromEntries(strides.rules.map((rule) => [rule.name, rule]));
+      expect(walked["Stride.NeverOnFive"]).toEqual({
+        name: "Stride.NeverOnFive",
+        kind: "aggregate",
+        standing: "proved",
+      });
+      expect(strides.refuted ?? []).toEqual([]);
+      // By that way alone, and by no other.
+      const alone = yield* Native.check(Strides, {
+        source,
+        apis: [StridesApi],
+        depth: 1,
+        passes: ["own", "found"],
+      });
+      expect(alone.rules.find((rule) => rule.name === "Stride.NeverOnFive")?.standing).toBe(
+        "proved",
+      );
+      // The real code never comes to five, however far it walks.
+      const real = (Stride as unknown as { readonly definition: Definition }).definition;
+      let at = { at: 0 };
+      for (let step = 0; step < 100; step++) {
+        expect(real.invariants.NeverOnFive!(at)).toBe(true);
+        at = real.evolve.Stepped!(at, {});
+      }
+
+      // A walker that steps one at a time comes to a thousand, past where a search of three
+      // commands goes.
+      // Nothing holds at the start, is kept by every step and leaves a thousand out, so the
+      // solver finds nothing, and the rule is not proved: it is checked, and says why.
+      const paces = yield* Native.check(Paces, { source, apis: [PacesApi], depth: 3 });
+      const paced = paces.rules.find((rule) => rule.name === "Pacer.NeverOnAThousand")!;
+      expect(paced.standing).toBe("checked");
+      expect(paced.unproved?.split("\n")[0]).toBe("Pace is not shown to keep it");
+      expect(paces.refuted ?? []).toEqual([]);
+      // A search with no end to how far it goes walks there, and breaks it.
+      const far = yield* Native.check(Paces, { source, apis: [PacesApi] });
+      expect(far.rules.find((rule) => rule.name === "Pacer.NeverOnAThousand")?.standing).toBe(
+        "broken",
+      );
+      const pacer = (Pacer as unknown as { readonly definition: Definition }).definition;
+      let on = { at: 0 };
+      for (let step = 0; step < 1000; step++) on = pacer.evolve.Paced!(on, {});
+      expect(pacer.invariants.NeverOnAThousand!(on)).toBe(false);
+
+      // A clock that counts in twos and stops at twenty is never on seven: the same, with
+      // a command that is refused past a count.
+      const bar = yield* Effect.promise(() => import("./fixtures/Brim.model.ts"));
+      const report = yield* Native.check(bar.Bar, {
+        source: new URL("./fixtures/Brim.model.ts", import.meta.url),
+        apis: [bar.BarApi],
+      });
+      const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      expect(rules["Clock.NeverSeven"]).toBe("proved");
+      // And a rule that is false is not found anything to rest on: it stands broken.
+      expect(rules["Glass.ThreeGlassesAreNeverFiftySeven"]).toBe("broken");
+      expect(report.refuted ?? []).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
