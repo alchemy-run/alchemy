@@ -317,21 +317,10 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
     });
 
     const domainName = websiteDomainName(props.domain);
-    const certApp =
-      ip !== undefined && ipv6 !== undefined
-        ? (Output.map(
-            Output.all(
-              Output.of(app) as unknown as Output.Output<App["Attributes"]>,
-              ip.ip as unknown as Output.Output<string>,
-              ipv6.ip as unknown as Output.Output<string>,
-            ) as unknown as Output.Output<[App["Attributes"], string, string]>,
-            ([resolvedApp]) => resolvedApp,
-          ) as unknown as App)
-        : app;
     const certificate =
       domainName !== undefined
         ? yield* Certificate("Certificate", {
-            app: certApp,
+            app,
             hostname: domainName,
             kind: "acme",
           }).pipe(Namespace.push(id))
