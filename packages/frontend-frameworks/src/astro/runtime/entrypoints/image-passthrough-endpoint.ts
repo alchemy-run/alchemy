@@ -1,7 +1,7 @@
 // Alchemy modifications are licensed under Apache-2.0.
 // This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 /**
- * Vendored from `@astrojs/cloudflare` v14.4.2
+ * Vendored from `@astrojs/cloudflare` v15.0.0
  * (`src/entrypoints/image-passthrough-endpoint.ts`).
  *
  * The production image endpoint for the `passthrough` image service: serves
@@ -14,6 +14,7 @@ import type { APIRoute } from "astro";
 import { fetchWithRedirects } from "astro/assets";
 import { imageConfig } from "astro:assets";
 import { env } from "cloudflare:workers";
+import { matchesIfNoneMatch } from "../utils/etag.ts";
 
 export const prerender = false;
 
@@ -40,9 +41,11 @@ export const GET: APIRoute = async ({ request }) => {
       if (sourceUrl.origin !== url.origin) {
         return new Response("Forbidden", { status: 403 });
       }
-      response = (await (env as unknown as Env).ASSETS.fetch(
-        new Request(sourceUrl, { headers: request.headers }),
-      )) as unknown as Response;
+      // Fetch the full representation before checking its type and validators.
+      // Forwarding conditional headers can produce a 304 without a Content-Type;
+      // forwarding Range can produce partial bytes that we would serve as 200.
+      // Revalidation is handled below for both local and remote images (astro#18560).
+      response = (await (env as unknown as Env).ASSETS.fetch(sourceUrl)) as unknown as Response;
     }
 
     if (response.status >= 300 && response.status < 400) {
@@ -64,6 +67,11 @@ export const GET: APIRoute = async ({ request }) => {
     headers.set("Date", new Date().toUTCString());
     const etag = response.headers.get("ETag");
     if (etag) headers.set("ETag", etag);
+
+    if (matchesIfNoneMatch(request.headers.get("If-None-Match"), etag)) {
+      await response.body?.cancel();
+      return new Response(null, { status: 304, headers });
+    }
 
     return new Response(response.body, { status: 200, headers });
   } catch {

@@ -58,15 +58,15 @@ const lazyCredentials = Layer.succeed(
   Credentials.resolveFromEnv.pipe(Effect.orDie),
 );
 
-/** The subdirectory of the server output dir that hosts the prerender build. */
-const PRERENDER_OUTPUT_SUBDIR = "./.prerender/";
-
 /** Astro core's entry chunk name pattern for the prerender environment. */
 const PRERENDER_ENTRY_PATTERN = /^prerender-entry\..*\.mjs$/;
 
 export interface WorkerdPrerendererOptions {
-  /** `config.build.server` — the prerender build lives in `.prerender/` inside it. */
-  readonly serverDir: URL;
+  /**
+   * The prerender environment's output directory, as Vite resolved it
+   * (`AstroPrerendererFactoryContext.outputDirectories.prerender`).
+   */
+  readonly prerenderDir: URL;
   /** `config.build.client` — served as the worker's assets directory. */
   readonly clientDir: URL;
   /** `config.trailingSlash` — needed to serialize route data for the protocol. */
@@ -84,7 +84,7 @@ export interface WorkerdPrerendererOptions {
  * `astro:build:start` hook when `prerenderEnvironment` is `"workerd"`.
  */
 export function createWorkerdPrerenderer(options: WorkerdPrerendererOptions): AstroPrerenderer {
-  const { serverDir, clientDir, trailingSlash, vite } = options;
+  const { prerenderDir: prerenderDirUrl, clientDir, trailingSlash, vite } = options;
   let scope: Scope.Closeable | undefined;
   let serverUrl: string | undefined;
 
@@ -102,7 +102,7 @@ export function createWorkerdPrerenderer(options: WorkerdPrerendererOptions): As
     name: "@alchemy.run/frontend-frameworks/astro:workerd-prerenderer",
 
     async setup() {
-      const prerenderDir = fileURLToPath(new URL(PRERENDER_OUTPUT_SUBDIR, serverDir));
+      const prerenderDir = fileURLToPath(prerenderDirUrl);
       const clientDirPath = fileURLToPath(clientDir);
       // The assets manifest is read from the client dir; make sure it exists
       // even for all-prerendered sites where the client build emitted nothing.
