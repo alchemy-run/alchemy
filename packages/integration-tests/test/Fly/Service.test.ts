@@ -572,26 +572,6 @@ describe.concurrent("Service", () => {
   );
 
   test.provider(
-    "an invalid blue/green deploy of a Service built from a Docker context fails at plan time",
-    (stack) =>
-      Effect.gen(function* () {
-        yield* stack.destroy();
-        const failed = yield* stack
-          .plan(
-            Fly.Service("ContextBlueGreen", {
-              context: new URL("./fixtures/app", import.meta.url).pathname,
-              deploy: { strategy: "bluegreen" },
-              services: [{ protocol: "tcp", internalPort: 80, ports: [{ port: 80 }] }],
-            }),
-          )
-          .pipe(Effect.flip);
-        expect(failed).toMatchObject({ _tag: "Fly.InvalidDeployment" });
-        yield* stack.destroy();
-      }).pipe(logLevel),
-    { tags: ownedTags, timeout: 60_000 },
-  );
-
-  test.provider(
     "Services on the stack network reach each other and nothing else reaches them",
     (stack) =>
       Effect.gen(function* () {

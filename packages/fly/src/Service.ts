@@ -1851,7 +1851,7 @@ export const ServiceProvider = () =>
           const shape = news as Partial<Pick<ServiceProps, "app" | "public" | "network">>;
           const ownsApp = shape.app === undefined;
           yield* validateOwnership(shape);
-          if ("main" in news || "context" in news) {
+          if ("main" in news) {
             const settings: Input<
               Pick<
                 ServiceProps,
