@@ -7,6 +7,7 @@ import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Stripe.providers() });
 
@@ -39,6 +40,7 @@ test.provider(
           });
         }),
       );
+      yield* expectFound(Stripe.Coupon.lookup({ id: created.id }), created);
 
       expect(created.id).toEqual(expect.any(String));
       expect(created.percentOff).toEqual(20);
@@ -183,6 +185,78 @@ test.provider(
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(deployed.id);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:stripe", "provider:stripe:coupon", "live"],
+    timeout: 120_000,
+  },
+);
+
+test.provider(
+  "replace when appliesTo names a product made in the same apply",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const couponId = `alchemy-applies-to-${stack.stage}`.replace(/[^a-zA-Z0-9_-]/g, "-");
+
+      const twoProducts = Effect.gen(function* () {
+        const first = yield* Stripe.Product("AppliesToFirst", { name: "Alchemy AppliesTo First" });
+        const second = yield* Stripe.Product("AppliesToSecond", {
+          name: "Alchemy AppliesTo Second",
+        });
+        const coupon = yield* Stripe.Coupon("AppliesToCoupon", {
+          couponId,
+          percentOff: 10,
+          duration: "forever",
+          name: "Alchemy AppliesTo Coupon",
+          appliesTo: { products: [first.id, second.id] },
+        });
+        return { coupon, products: [first.id, second.id] };
+      });
+
+      const before = yield* stack.deploy(twoProducts);
+      expect(before.coupon.id).toEqual(couponId);
+      const fetchedBefore = yield* GetCoupon({ coupon: couponId, expand: ["applies_to"] });
+      expect([...(fetchedBefore.applies_to?.products ?? [])].sort()).toEqual(
+        [...before.products].sort(),
+      );
+
+      // The third product is created in the same apply that adds it to
+      // `appliesTo`, so its id is unknown when the coupon is planned.
+      const threeProducts = Effect.gen(function* () {
+        const first = yield* Stripe.Product("AppliesToFirst", { name: "Alchemy AppliesTo First" });
+        const second = yield* Stripe.Product("AppliesToSecond", {
+          name: "Alchemy AppliesTo Second",
+        });
+        const third = yield* Stripe.Product("AppliesToThird", { name: "Alchemy AppliesTo Third" });
+        const coupon = yield* Stripe.Coupon("AppliesToCoupon", {
+          couponId,
+          percentOff: 10,
+          duration: "forever",
+          name: "Alchemy AppliesTo Coupon",
+          appliesTo: { products: [first.id, second.id, third.id] },
+        });
+        return { coupon, products: [first.id, second.id, third.id] };
+      });
+
+      const after = yield* stack.deploy(threeProducts);
+      expect(after.coupon.id).toEqual(couponId);
+      expect([...(after.coupon.appliesTo?.products ?? [])].sort()).toEqual(
+        [...after.products].sort(),
+      );
+      const fetchedAfter = yield* GetCoupon({ coupon: couponId, expand: ["applies_to"] });
+      expect([...(fetchedAfter.applies_to?.products ?? [])].sort()).toEqual(
+        [...after.products].sort(),
+      );
+
+      const plan = yield* stack.plan(threeProducts);
+      expect(plan.resources.AppliesToCoupon?.action).toEqual("noop");
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(couponId);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   {

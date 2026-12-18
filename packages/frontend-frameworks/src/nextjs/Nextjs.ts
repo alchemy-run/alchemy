@@ -10,6 +10,7 @@ import * as RuntimeServices from "@alchemy.run/cloudflare-runtime/core/RuntimeSe
 import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
 import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { optionalEnv } from "alchemy/Util/Env";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,6 +22,15 @@ import * as FrameworkCore from "../core/index.ts";
 import * as Bundle from "./Bundle.ts";
 import * as DevServer from "./DevServer.ts";
 import * as Runner from "./Runner.ts";
+
+/**
+ * Cloudflare credentials, resolved on first use. Only remote bindings read
+ * them, so a local-only dev server starts without any.
+ */
+const lazyCredentials = Layer.succeed(
+  Credentials.Credentials,
+  Credentials.resolveFromEnv.pipe(Effect.orDie),
+);
 
 /**
  * The subset of the e2e-harness `options.vite` convention this integration
@@ -189,16 +199,20 @@ export const hasDoQueueClass = (entry: FrameworkCore.OutputFile | undefined): bo
 
 /** The services the runtime layer for dev is built from. */
 const makeRuntimeLayer = () =>
-  RuntimeServices.layerRuntime({
-    api: {
-      // Local-only serving: the account id is only consulted when remote
-      // bindings are used, which a preview-parity dev server does not
-      // require. Fall back to a placeholder so credentials stay optional.
-      accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? "distilled-nextjs-local",
-    },
-  }).pipe(
+  Layer.unwrap(
+    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+      RuntimeServices.layerRuntime({
+        api: {
+          // Local-only serving: the account id is only consulted when remote
+          // bindings are used, which a preview-parity dev server does not
+          // require. Fall back to a placeholder so credentials stay optional.
+          accountId: accountId ?? "distilled-nextjs-local",
+        },
+      }),
+    ),
+  ).pipe(
     Layer.provideMerge(NodeServices.layer),
-    Layer.provide(Layer.merge(Credentials.fromEnv(), FetchHttpClient.layer)),
+    Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
   );
 
 /**
@@ -443,6 +457,7 @@ export const make = (
                     }),
                   ]
                 : []),
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- cloudflare-runtime `BindingHooks` is `ReadonlyArray<BindingHook<any>>`, so the hooks' requirements are erased
               ...(worker?.bindings ?? []),
             ],
             assets: {
@@ -476,6 +491,7 @@ export const make = (
 
       return FrameworkCore.Framework.of({
         build: (buildOptions) => build(buildOptions),
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- cloudflare-runtime `BindingHooks` is `ReadonlyArray<BindingHook<any>>`, so the hooks' requirements are erased
         dev: (devOptions) => dev(devOptions),
       });
     }),

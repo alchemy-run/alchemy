@@ -1,6 +1,7 @@
 import { mergeWithObservedConfig } from "@alchemy.run/aws/CloudFront/Distribution";
 import { describe, expect, test } from "@alchemy.run/test";
 import type * as cloudfront from "@distilled.cloud/aws/cloudfront";
+import * as Redacted from "effect/Redacted";
 
 /**
  * A live distribution config as returned by `GetDistributionConfig` for a
@@ -73,7 +74,7 @@ const observed: cloudfront.DistributionConfig = {
     ],
   },
   CustomErrorResponses: { Quantity: 0 },
-  Comment: "",
+  Comment: Redacted.make(""),
   Logging: { Enabled: false, IncludeCookies: false, Bucket: "", Prefix: "" },
   PriceClass: "PriceClass_100",
   Enabled: true,
@@ -142,7 +143,7 @@ const desired: cloudfront.DistributionConfig = {
       },
     ],
   },
-  Comment: "",
+  Comment: Redacted.make(""),
   Enabled: false,
   Restrictions: { GeoRestriction: { RestrictionType: "none", Quantity: 0 } },
   IsIPV6Enabled: true,
@@ -239,13 +240,27 @@ describe(
       });
     });
 
-    test("an origin absent from observed is passed through unchanged", () => {
+    // UpdateDistribution requires every member CloudFront fills on create,
+    // so an origin the update adds is completed with those defaults.
+    test("an origin absent from observed is completed with CloudFront's defaults", () => {
       const withNewOrigin = mergeWithObservedConfig(
         {
           ...desired,
           Origins: {
             Quantity: 1,
-            Items: [{ Id: "brand-new", DomainName: "new.example.com" } as cloudfront.Origin],
+            Items: [
+              {
+                Id: "brand-new",
+                DomainName: "new.example.com",
+                ConnectionAttempts: 2,
+                CustomOriginConfig: {
+                  HTTPPort: 80,
+                  HTTPSPort: 443,
+                  OriginProtocolPolicy: "https-only",
+                  OriginReadTimeout: 60,
+                },
+              } as cloudfront.Origin,
+            ],
           },
         },
         observed,
@@ -253,6 +268,18 @@ describe(
       expect(withNewOrigin.Origins?.Items?.[0]).toEqual({
         Id: "brand-new",
         DomainName: "new.example.com",
+        OriginPath: "",
+        CustomHeaders: { Quantity: 0 },
+        ConnectionAttempts: 2,
+        ConnectionTimeout: 10,
+        OriginShield: { Enabled: false },
+        CustomOriginConfig: {
+          HTTPPort: 80,
+          HTTPSPort: 443,
+          OriginProtocolPolicy: "https-only",
+          OriginReadTimeout: 60,
+          OriginKeepaliveTimeout: 5,
+        },
       });
     });
 
@@ -285,6 +312,10 @@ describe(
       expect(custom?.CustomOriginConfig?.OriginProtocolPolicy).toBe("https-only");
       expect(custom?.CustomHeaders).toEqual({ Quantity: 0 });
       expect(custom?.ConnectionAttempts).toBe(3);
+      // The new kind's config has no observed copy, so CloudFront's
+      // update-required defaults complete it.
+      expect(custom?.CustomOriginConfig?.OriginReadTimeout).toBe(30);
+      expect(custom?.CustomOriginConfig?.OriginKeepaliveTimeout).toBe(5);
     });
   },
 );

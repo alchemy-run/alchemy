@@ -303,7 +303,7 @@ export const DeviceCustomProfileProvider = () =>
       //    Cloudflare's side, so there is no AlreadyExists race; a
       //    precedence collision is a real validation error and propagates.
       if (!observed) {
-        const created = yield* zeroTrust.createDevicePolicyCustom({
+        const created = yield* zeroTrust.createDeviceProfileCustom({
           accountId,
           name,
           match: news.match,
@@ -344,16 +344,19 @@ export const DeviceCustomProfileProvider = () =>
       const policyId = observed.policyId!;
 
       // 3. Sync (a) — patch the profile body with only the changed fields.
-      const patch: zeroTrust.PatchDevicePolicyCustomRequest = {
+      const patch: zeroTrust.UpdateDeviceProfileCustomRequest = {
         accountId,
         policyId,
       };
       let dirty = false;
       const setIf = <
-        K extends Exclude<keyof zeroTrust.PatchDevicePolicyCustomRequest, "accountId" | "policyId">,
+        K extends Exclude<
+          keyof zeroTrust.UpdateDeviceProfileCustomRequest,
+          "accountId" | "policyId"
+        >,
       >(
         key: K,
-        desired: zeroTrust.PatchDevicePolicyCustomRequest[K],
+        desired: zeroTrust.UpdateDeviceProfileCustomRequest[K],
         observedValue: unknown,
       ) => {
         if (desired === undefined) return;
@@ -405,21 +408,21 @@ export const DeviceCustomProfileProvider = () =>
         dirty = true;
       }
       if (dirty) {
-        yield* zeroTrust.patchDevicePolicyCustom(patch);
+        yield* zeroTrust.updateDeviceProfileCustom(patch);
       }
 
       // 3. Sync (b) — replace the per-profile lists when they differ from
       //    the observed cloud state.
       const lists = yield* observeLists(accountId, policyId);
       if (news.include !== undefined && !sameJSON(news.include, lists.include)) {
-        yield* zeroTrust.putDevicePolicyCustomInclude({
+        yield* zeroTrust.updateDeviceProfileCustomInclude({
           accountId,
           policyId,
           body: news.include.map(encodeSplit),
         });
       }
       if (news.exclude !== undefined && !sameJSON(news.exclude, lists.exclude)) {
-        yield* zeroTrust.putDevicePolicyCustomExclude({
+        yield* zeroTrust.updateDeviceProfileCustomExclude({
           accountId,
           policyId,
           body: news.exclude.map(encodeSplit),
@@ -429,10 +432,10 @@ export const DeviceCustomProfileProvider = () =>
         news.fallbackDomains !== undefined &&
         !sameJSON(news.fallbackDomains, lists.fallbackDomains)
       ) {
-        yield* zeroTrust.putDevicePolicyCustomFallbackDomain({
+        yield* zeroTrust.updateDeviceProfileCustomFallbackDomain({
           accountId,
           policyId,
-          domains: news.fallbackDomains.map(encodeFallback),
+          body: news.fallbackDomains.map(encodeFallback),
         });
       }
 
@@ -448,7 +451,7 @@ export const DeviceCustomProfileProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* zeroTrust
-        .deleteDevicePolicyCustom({
+        .deleteDeviceProfileCustom({
           accountId: output.accountId,
           policyId: output.policyId,
         })
@@ -463,7 +466,7 @@ export const DeviceCustomProfileProvider = () =>
     // mid-enumeration is dropped via the typed `DevicePolicyNotFound` map.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const items = yield* zeroTrust.listDevicePolicyCustoms.pages({ accountId }).pipe(
+      const items = yield* zeroTrust.listDeviceProfileCustom.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) => Array.from(chunk).flatMap((page) => page.result ?? [])),
       );
@@ -480,14 +483,14 @@ export const DeviceCustomProfileProvider = () =>
     }),
   });
 
-type ObservedProfile = NonNullable<zeroTrust.GetDevicePolicyCustomResponse>;
+type ObservedProfile = zeroTrust.GetDeviceProfileCustomResponse;
 
 /**
  * Read a custom profile by id, mapping "gone" (`DevicePolicyNotFound`,
  * Cloudflare error code 2052) to `undefined`.
  */
 const observeProfile = (accountId: string, policyId: string) =>
-  zeroTrust.getDevicePolicyCustom({ accountId, policyId }).pipe(
+  zeroTrust.getDeviceProfileCustom({ accountId, policyId }).pipe(
     Effect.map((p): ObservedProfile | undefined => p ?? undefined),
     Effect.catchTag("DevicePolicyNotFound", () => Effect.undefined),
   );
@@ -498,9 +501,9 @@ const observeProfile = (accountId: string, policyId: string) =>
 const observeLists = Effect.fn(function* (accountId: string, policyId: string) {
   const [include, exclude, fallback] = yield* Effect.all(
     [
-      zeroTrust.getDevicePolicyCustomInclude({ accountId, policyId }),
-      zeroTrust.getDevicePolicyCustomExclude({ accountId, policyId }),
-      zeroTrust.getDevicePolicyCustomFallbackDomain({ accountId, policyId }),
+      zeroTrust.getDeviceProfileCustomInclude({ accountId, policyId }),
+      zeroTrust.getDeviceProfileCustomExclude({ accountId, policyId }),
+      zeroTrust.getDeviceProfileCustomFallbackDomain({ accountId, policyId }),
     ],
     { concurrency: "unbounded" },
   );
@@ -516,7 +519,7 @@ const observeLists = Effect.fn(function* (accountId: string, policyId: string) {
  * determinism when names collide).
  */
 const findByName = (accountId: string, name: string) =>
-  zeroTrust.listDevicePolicyCustoms.items({ accountId }).pipe(
+  zeroTrust.listDeviceProfileCustom.items({ accountId }).pipe(
     Stream.filter((p) => p.name === name && p.policyId != null),
     Stream.runCollect,
     Effect.map((chunk) =>

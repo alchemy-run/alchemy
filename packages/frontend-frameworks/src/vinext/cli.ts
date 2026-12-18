@@ -41,16 +41,37 @@ export const resolveVinextCli = (root: string) =>
     ),
   );
 
+/**
+ * vinext's App Router fetch handler (`dist/server/index.js`), called with a
+ * Node host context. Deploy targets that wrap the handler import it from
+ * a module beside the RSC entry.
+ */
+export const VINEXT_APP_FETCH_HANDLER_SOURCE = `import rsc from "./index.js";
+
+const fetchHandler = (request) => {
+  const ctx = {
+    hostRuntime: "node",
+    waitUntil(promise) {
+      Promise.resolve(promise).catch(() => {});
+    },
+    passThroughOnException() {},
+  };
+  if (typeof rsc === "function") return rsc(request, ctx);
+  return rsc.fetch(request, process.env, ctx);
+};`;
+
 export const runVinextBuild = (options: {
   readonly root: string;
   readonly cache: VinextCacheKind;
+  /** Vite plugins the deploy target adds after the project's own and the cache plugin. */
+  readonly plugins?: ReadonlyArray<PluginOption> | undefined;
 }) =>
   Effect.gen(function* () {
     const { root } = options;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     yield* Effect.sync(() => {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- sets NODE_ENV for vite/vinext, not config reading
+      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets NODE_ENV for vite/vinext, not config reading
       process.env.NODE_ENV = "production";
     });
     const vite = yield* loadProjectModule<typeof import("vite")>(root, "vite");
@@ -106,13 +127,16 @@ export const runVinextBuild = (options: {
           __VINEXT_SHARED_PRERENDER_SECRET: randomBytes(32).toString("hex"),
         };
         const previous = Object.fromEntries(
+          // oxlint-disable-next-line node/no-process-env -- the vinext CLI is a plain Node script; vinext reads its environment itself
           Object.keys(shared).map((key) => [key, process.env[key]]),
         );
+        // oxlint-disable-next-line node/no-process-env -- the vinext CLI is a plain Node script; vinext reads its environment itself
         Object.assign(process.env, shared);
         return previous;
       }),
       () =>
         Effect.gen(function* () {
+          const context = yield* Effect.context<never>();
           yield* Effect.tryPromise(() =>
             runWithPreviewBuildCredentials(async () => {
               const buildConfig = await vite.loadConfigFromFile(
@@ -124,7 +148,11 @@ export const runVinextBuild = (options: {
                 ...buildConfig?.config,
                 root,
                 configFile: false,
-                plugins: [buildConfig?.config.plugins ?? [vinext()], cache],
+                plugins: [
+                  buildConfig?.config.plugins ?? [vinext()],
+                  cache,
+                  ...(options.plugins ?? []),
+                ],
                 logLevel: "warn",
               });
               await builder.buildApp();
@@ -151,7 +179,7 @@ export const runVinextBuild = (options: {
               );
               const pagesClientAssetsModule = await fs.readFileString(pagesClientAssetsPath).pipe(
                 Effect.orElseSucceed(() => null),
-                Effect.runPromise,
+                Effect.runPromiseWith(context),
               );
               // Mirrors vinext's own hybrid Pages build (build/lifecycle.js): keep the
               // user's config and transforms, drop App Router internals.
@@ -194,6 +222,7 @@ export const runVinextBuild = (options: {
                     __pagesClientAssetsModule: pagesClientAssetsModule,
                   }),
                   cache,
+                  ...(options.plugins ?? []),
                 ],
                 environments: { ssr: { ...pagesEnvironment, consumer: "server" } },
                 resolve: {
@@ -227,9 +256,9 @@ export const runVinextBuild = (options: {
       (previous) =>
         Effect.sync(() => {
           for (const [key, value] of Object.entries(previous)) {
-            // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
+            // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
             if (value === undefined) delete process.env[key];
-            // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
+            // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
             else process.env[key] = value;
           }
         }),

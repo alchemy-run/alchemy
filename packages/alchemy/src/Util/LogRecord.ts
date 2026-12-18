@@ -9,8 +9,9 @@ import * as Option from "effect/Option";
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References";
 import * as Schema from "effect/Schema";
 import { Event, isKnownEventType } from "../Events.ts";
+import { optionalEnv } from "./Env.ts";
 import { LogAnnotation } from "./LogAnnotation.ts";
-import { processTrace, type TraceParent, withTraceParent } from "./TraceParent.ts";
+import { ProcessTrace, type TraceParent, withTraceParent } from "./TraceParent.ts";
 
 /** Record levels, spelled like `--log-level`. */
 export type Level = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
@@ -40,7 +41,7 @@ interface Envelope<K extends Kind, Data> {
   readonly scope: "project" | "global";
   /**
    * The trace and span it was logged in, for joining with telemetry; outside
-   * any span, the process's trace (see `processTrace`).
+   * any span, the process's trace (see `ProcessTrace`).
    */
   readonly trace: TraceParent;
   /** Annotations on the record, beyond the envelope's own fields. */
@@ -164,7 +165,7 @@ export const recordOf = (options: Logger.Options<unknown>): LogRecord => {
     trace: isTrace(replayedTrace)
       ? replayedTrace
       : span === undefined
-        ? processTrace
+        ? options.fiber.getRef(ProcessTrace)
         : { traceId: span.traceId, spanId: span.spanId },
     attributes: Object.fromEntries(Object.entries(all).filter(([key]) => !reserved.has(key))),
   };
@@ -246,20 +247,23 @@ export const LOG_FD_ENV = "ALCHEMY_LOG_FD";
  * descriptor in {@link LOG_FD_ENV}, alongside the installed loggers. Empty
  * when the variable is unset.
  */
-export const parentLogLayer = (): Layer.Layer<never> => {
-  const fd = Number(process.env[LOG_FD_ENV]);
-  if (!Number.isInteger(fd) || fd < 3) return Layer.empty;
-  const write = (line: string) => {
-    try {
-      writeSync(fd, `${line}\n`);
-    } catch {
-      // The parent is gone or stopped reading: logging must not fail the work.
-    }
-  };
-  return Logger.layer([jsonLogger(write)], {
-    mergeWithExisting: true,
-  });
-};
+export const parentLogLayer = (): Layer.Layer<never> =>
+  Layer.unwrap(
+    Effect.map(optionalEnv(LOG_FD_ENV), (raw) => {
+      const fd = Number(raw);
+      if (!Number.isInteger(fd) || fd < 3) return Layer.empty;
+      const write = (line: string) => {
+        try {
+          writeSync(fd, `${line}\n`);
+        } catch {
+          // The parent is gone or stopped reading: logging must not fail the work.
+        }
+      };
+      return Logger.layer([jsonLogger(write)], {
+        mergeWithExisting: true,
+      });
+    }),
+  );
 
 /** An event of a `type` this version doesn't know: decoded, never validated. */
 const UnknownEvent = Schema.StructWithRest(

@@ -6,6 +6,25 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import { TargetRpcs } from "./group.ts";
 
 /**
+ * A named entrypoint whose `fetch` serves `TargetRpcs` too, with a greeting
+ * of its own: `RpcWorker.bind(target, { entrypoint: "Jobs" })` reaches it.
+ */
+export class Jobs extends Cloudflare.WorkerEntrypoint<Jobs>()(
+  "Jobs",
+  Effect.gen(function* () {
+    const handlers = TargetRpcs.toLayer({
+      Greet: ({ name }) => Effect.succeed({ greeting: `hello ${name} from Jobs` }),
+    });
+    return {
+      fetch: RpcServer.toHttpEffect(TargetRpcs).pipe(
+        Effect.provide(Layer.mergeAll(handlers, RpcSerialization.layerNdjson)),
+        Effect.flatten,
+      ),
+    };
+  }),
+) {}
+
+/**
  * Effect-native `RpcWorker` that exposes `greet(name)`. Used as the
  * *callee* in the RpcWorker-binding fixture — the caller worker
  * yields `Cloudflare.RpcWorker.bind(BindingTargetRpcWorker)` to obtain
@@ -15,6 +34,7 @@ export default class BindingTargetRpcWorker extends Cloudflare.RpcWorker<Binding
   "BindingTargetRpcWorker",
   { main: import.meta.url, schema: TargetRpcs },
   Effect.gen(function* () {
+    yield* Jobs;
     const handlers = TargetRpcs.toLayer({
       Greet: ({ name }) => Effect.succeed({ greeting: `hello ${name}` }),
     });

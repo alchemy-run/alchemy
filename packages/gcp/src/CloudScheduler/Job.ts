@@ -9,6 +9,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 
 const DEFAULT_TIME_ZONE = "UTC";
@@ -250,20 +251,36 @@ export type Job = Resource<
     pubsubTarget: scheduler.PubsubTarget | undefined;
     /** App Engine HTTP target, if set. */
     appEngineHttpTarget: scheduler.AppEngineHttpTarget | undefined;
-    /** Next scheduled attempt (RFC3339). */
-    scheduleTime: string | undefined;
-    /** Last attempt start (RFC3339). */
-    lastAttemptTime: string | undefined;
-    /** Last user update (RFC3339). */
-    userUpdateTime: string | undefined;
-    /** Last attempt status. */
-    status: scheduler.Status | undefined;
     /** Whether the job satisfies physical zone separation. */
     satisfiesPzs: boolean | undefined;
   },
   never,
-  Providers
+  Providers,
+  JobLookup
 >;
+
+/**
+ * Props for {@link Job.lookup}: find a job this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface JobLookup {
+  /**
+   * Job id (the `{job}` segment of
+   * `projects/{project}/locations/{location}/jobs/{job}`). Must match
+   * `[A-Za-z0-9_-]{1,500}`.
+   */
+  jobId: string;
+  /**
+   * Cloud Scheduler location (`us-central1`, `us-east1`, …). `US-CENTRAL1`
+   * is accepted and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Scheduler job that invokes an HTTP, Pub/Sub, or App Engine
@@ -314,6 +331,16 @@ export type Job = Resource<
  *     data: "tick",
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing job
+ * `Job.lookup` references a job Alchemy doesn't manage (created in the
+ * console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared job.
+ *
+ * **Example:** Reference an existing job
+ * ```typescript
+ * const job = GCP.CloudScheduler.Job.lookup({ jobId: "my-job" });
  * ```
  *
  * @resource
@@ -413,10 +440,6 @@ const toAttrs = (job: scheduler.Job, project: string, region: string) => {
     httpTarget: job.httpTarget,
     pubsubTarget: job.pubsubTarget,
     appEngineHttpTarget: job.appEngineHttpTarget,
-    scheduleTime: job.scheduleTime,
-    lastAttemptTime: job.lastAttemptTime,
-    userUpdateTime: job.userUpdateTime,
-    status: job.status,
     satisfiesPzs: job.satisfiesPzs,
   };
 };
@@ -637,6 +660,15 @@ export const JobProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ jobId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, jobId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const jobId = yield* toId(id, olds?.jobId, output?.jobId);
@@ -695,10 +727,7 @@ export const JobProvider = () =>
 
       if (current === undefined) {
         const created = yield* scheduler
-          .createProjectsLocationsJobs({
-            parent,
-            body: desiredBody,
-          })
+          .createProjectsLocationsJobs({ ...desiredBody, parent })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
@@ -751,9 +780,9 @@ export const JobProvider = () =>
       if (mask.length > 0) {
         current = yield* retryTransient(
           scheduler.patchProjectsLocationsJobs({
+            ...desiredBody,
             name,
             updateMask: mask.join(","),
-            body: desiredBody,
           }),
         );
         current = (yield* getByName(name)) ?? current;

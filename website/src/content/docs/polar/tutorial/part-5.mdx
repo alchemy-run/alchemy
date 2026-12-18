@@ -1,0 +1,33 @@
+---
+title: "Part 5: Go live"
+description: Deploy the same Stack to a production Polar organization and pass Polar's account review.
+sidebar:
+  order: 5
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Everything so far is in the sandbox. Production is a separate Polar: nothing carries over, and the catalog starts empty. Because the meter, benefit and plan live in the Stack, going live is a deploy with a different profile.
+
+## Create a production organization and token
+
+Sign up at [polar.sh](https://polar.sh), create the organization, and create an organization access token under **Settings → Developers**.
+
+## Add a production profile
+
+<PackageManagers script={`{run} alchemy profile create prod
+{run} alchemy profile edit --profile prod --add Polar`} />
+
+Leave the environment empty for production. Add your production Cloudflare account to the same profile.
+
+## Deploy the production stage
+
+<PackageManagers run="alchemy deploy --stage prod --profile prod" />
+
+The stage gets its own Worker, meter, benefit and Pro plan, in the production organization, with new ids. Sandbox stages keep deploying to the sandbox.
+
+## Pass the account review
+
+Polar reviews a production organization before it takes payments. In **Finance → Account**, it asks for a product, a way to deliver it, a verified identity, a payout account, a product description, a public website and a verified support email. Once it's approved, checkouts take real cards.
+
+You've built a usage-billed API: metered tokens, included credits, checkout, a portal, and plan sync by webhook. Next, read about [subscriptions](/polar/billing/subscriptions) to handle plan changes and failed payments, or [money flow](/polar/billing/money-flow) to see where a payment goes.

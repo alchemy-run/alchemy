@@ -38,7 +38,7 @@ export type FoldkitProps = FrameworkSiteProps<
  * must be installed in your project. Input files are content-hashed so
  * unchanged projects skip the build and deploy entirely.
  *
- * During `alchemy dev` the site is Foldkit's own Vite dev server (HMR and
+ * By default, `alchemy dev` runs Foldkit's own Vite dev server (HMR and
  * devtools included) and no AWS resources are created. `Alchemy.remote()`
  * opts back into the full deployment.
  *

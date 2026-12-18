@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -31,7 +32,7 @@ export interface GetObjectLegalHold extends Binding.Service<
   ) => Effect.Effect<
     (
       request: GetObjectLegalHoldRequest,
-    ) => Effect.Effect<S3.GetObjectLegalHoldOutput, S3.GetObjectLegalHoldError>
+    ) => Effect.Effect<S3.GetObjectLegalHoldOutput, S3.GetObjectLegalHoldError, RuntimeContext>
   >
 > {}
 export const GetObjectLegalHold = Binding.Service<GetObjectLegalHold>("AWS.S3.GetObjectLegalHold");

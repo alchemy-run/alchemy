@@ -9,6 +9,28 @@ import { isPlainObject } from "./data.ts";
  * the forms an echo usually takes.
  */
 
+/**
+ * The plain value of `value`: unwrapped if it is {@link Redacted}, returned
+ * as is otherwise. Reveal a secret only where it must leave as plain data,
+ * such as an API request body or a process environment.
+ */
+export const reveal = <A>(value: A | Redacted.Redacted<A>): A =>
+  Redacted.isRedacted(value) ? Redacted.value(value) : value;
+
+/**
+ * {@link reveal} applied all the way down: every {@link Redacted} in `value`,
+ * including one nested inside another or inside arrays and plain objects, is
+ * replaced by its plain value. Other objects are returned as they are.
+ */
+export const revealDeep = (value: unknown): unknown => {
+  if (Redacted.isRedacted(value)) return value.pipe(Redacted.value, revealDeep);
+  if (Array.isArray(value)) return value.map(revealDeep);
+  if (isPlainObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, revealDeep(item)]));
+  }
+  return value;
+};
+
 /** Marker written in place of a secret unless a caller picks another. */
 export const DEFAULT_REDACTION_MARKER = "<redacted>";
 

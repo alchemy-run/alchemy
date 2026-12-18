@@ -77,13 +77,16 @@ export const bindS3Credentials = Effect.fn(function* (
         Effect.map((secretAccessKey): WorkerBinding => ({
           type: "secret_text",
           name: bindingName,
-          text: JSON.stringify({
-            endpoint: liveEndpoint(accountId, jurisdiction),
-            bucketName,
-            region: "auto",
-            accessKeyId: tokenId,
-            secretAccessKey,
-          } satisfies S3CredentialsValue),
+          // `Redacted`, so the secret access key is sealed in state.
+          text: Redacted.make(
+            JSON.stringify({
+              endpoint: liveEndpoint(accountId, jurisdiction),
+              bucketName,
+              region: "auto",
+              accessKeyId: tokenId,
+              secretAccessKey,
+            } satisfies S3CredentialsValue),
+          ),
         })),
       ),
     ),
@@ -99,6 +102,7 @@ export type BucketInput = Bucket | Effect.Effect<Bucket, never, any>;
 
 /** Resolve a {@link BucketInput} to the bucket resource. */
 export const resolveBucket = (bucket: BucketInput) =>
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a declaration Effect's requirement is resolved when the credentials are bound; the cast drops it on purpose
   (Effect.isEffect(bucket) ? bucket : Effect.succeed(bucket)) as Effect.Effect<Bucket>;
 
 /**

@@ -7,10 +7,12 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
-import { readPersonalizeTags, syncPersonalizeTags } from "./internal.ts";
+import { readPersonalizeTags, syncPersonalizeTags, toWireTags } from "./internal.ts";
 
 export class PersonalizeDatasetGroupNotReady extends Data.TaggedError(
   "PersonalizeDatasetGroupNotReady",
@@ -44,7 +46,7 @@ export interface DatasetGroupProps {
   /**
    * User-defined tags for the dataset group.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface DatasetGroup extends Resource<
@@ -70,8 +72,18 @@ export interface DatasetGroup extends Resource<
     domain: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DatasetGroupLookup
 > {}
+
+/**
+ * Props for {@link DatasetGroup.lookup}: find a dataset group this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface DatasetGroupLookup {
+  /** The ARN of the existing dataset group. */
+  datasetGroupArn: string;
+}
 
 /**
  * An Amazon Personalize dataset group — the top-level container that holds the
@@ -91,8 +103,18 @@ export interface DatasetGroup extends Resource<
  *   domain: "ECOMMERCE",
  *   roleArn: role.roleArn,
  *   kmsKeyArn: key.keyArn,
- *   tags: { team: "growth" },
+ *   tags: { team: Redacted.make("growth") },
  * });
+ * ```
+ *
+ * ### Looking up an existing dataset group
+ * `DatasetGroup.lookup` references a dataset group Alchemy doesn't manage (created in the
+ * console or by another stack), found by `datasetGroupArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing dataset group
+ * ```typescript
+ * const existing = AWS.Personalize.DatasetGroup.lookup({ datasetGroupArn: "..." });
  * ```
  *
  * @resource
@@ -288,6 +310,13 @@ export const DatasetGroupProvider = () =>
           }
         }),
 
+        lookup: Effect.fn(function* ({ datasetGroupArn }) {
+          const group = yield* describe(datasetGroupArn);
+          if (group === undefined) return undefined;
+          const attrs = toAttrs(group);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, output }) {
           if (!output?.datasetGroupArn) return undefined;
           const group = yield* describe(output.datasetGroupArn);
@@ -300,7 +329,7 @@ export const DatasetGroupProvider = () =>
         reconcile: Effect.fn(function* ({ id, news = {}, output, session }) {
           const name = yield* createName(id, news);
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
 
           // 1. Observe — cloud state is authoritative; output is an ARN cache.
           let group =
@@ -318,10 +347,7 @@ export const DatasetGroupProvider = () =>
                 roleArn: news.roleArn,
                 kmsKeyArn: news.kmsKeyArn,
                 domain: news.domain,
-                tags: Object.entries(desiredTags).map(([tagKey, tagValue]) => ({
-                  tagKey,
-                  tagValue,
-                })),
+                tags: toWireTags(desiredTags),
               })
               .pipe(
                 Effect.map((created) => created.datasetGroupArn!),

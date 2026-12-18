@@ -1,0 +1,116 @@
+---
+title: workerd
+description: Build on workerd with Alchemy. Declare Workers, Durable Objects, KV, R2, D1 and Queues in TypeScript, and run them on a workerd cluster you host on Docker, Kubernetes or AWS.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+
+workerd is the open-source JavaScript runtime of Cloudflare Workers. It runs Workers and Durable Objects on your own machines. Several workerd processes that share an object store bucket form a cluster: each Durable Object runs on one of them at a time, every process sends its calls there, and a write is acknowledged only once the bucket holds it.
+
+In Alchemy, a `Workerd.Worker` and a `Workerd.DurableObject` are declared the way their Cloudflare counterparts are, and the machines that run them are a pool: a Layer you give each Worker.
+
+workerd clusters are experimental. Try them, and don't run them in production yet.
+
+**New to workerd?** Start with [What is workerd?](/workerd/what-is-workerd).
+
+## A quick example
+
+A Durable Object declares what each instance can do:
+
+```typescript title="src/counter.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+
+export default class Counter extends Workerd.DurableObject<Counter>()(
+  "Counter",
+  Effect.gen(function* () {
+    const state = yield* Workerd.DurableObjectState;
+
+    return Effect.gen(function* () {
+      let count = (yield* state.storage.get<number>("count")) ?? 0;
+
+      return {
+        increment: () =>
+          Effect.gen(function* () {
+            count += 1;
+            yield* state.storage.put("count", count);
+            return count;
+          }),
+      };
+    });
+  }),
+) {}
+```
+
+A pool is the instances it runs on, here three on your machine, and the bucket they share:
+
+```typescript title="src/cluster.ts"
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdDocker.VersityBucket("State");
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+A Worker hosts the class, calls an instance by its name, and names its pool:
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import Counter from "./counter.ts";
+import { Default } from "./cluster.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const counters = yield* Counter;
+
+    return {
+      fetch: Effect.gen(function* () {
+        const count = yield* counters.getByName("visits").increment();
+        return HttpServerResponse.text(String(count));
+      }),
+    };
+  }).pipe(Effect.provide(Default)),
+) {}
+```
+
+The Stack deploys it:
+
+```typescript title="alchemy.run.ts"
+import * as Docker from "@alchemy.run/docker";
+import * as Workerd from "@alchemy.run/workerd";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Docker.providers(), Workerd.providers()),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+Swap `WorkerdDocker.SwarmPool` for a pool on Kubernetes, AWS, GCP, Fly, Hetzner or Railway, and the Worker and the counter don't change.
+
+## Where to start
+
+**Want to build?** Install the provider in [Setup](/workerd/setup), then read [Workers](/workerd/workers) and [Durable Objects](/workerd/durable-objects).
+
+**Looking for something specific?** Every section of these docs is listed below, and every resource is in the generated [API reference](/providers).
+
+## The docs
+
+<HubMap />

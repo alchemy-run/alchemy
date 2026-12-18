@@ -1,0 +1,116 @@
+---
+title: Workflows
+description: Run a native Workflow on a workerd pool — a class whose steps are recorded as they finish, with durable sleeps and events, on workerd's own Workflows engine.
+---
+
+A Workflow is durable, multi-step work. Each step's result is recorded once it finishes, so a body that runs again after a failure skips the steps it already finished. It can sleep for days and wait for an event from outside.
+
+`Workerd.Workflow` runs on workerd's own Workflows engine, which keeps each instance in a Durable Object. An instance replicates to the cluster's bucket and moves between instances of the pool as objects do. It has the shape of `Cloudflare.Workflow`.
+
+## Declare a Workflow
+
+The outer Effect resolves dependencies when the Worker starts. The inner function is the body, from the instance's payload to its result:
+
+```typescript title="src/order.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+
+export default class Order extends Workerd.Workflow<Order>()(
+  "Order",
+  Effect.gen(function* () {
+    return Effect.fn(function* (input: { orderId: string }) {
+      const charged = yield* Workerd.Workflows.task(
+        "charge",
+        Effect.succeed(`charged ${input.orderId}`),
+      );
+      return { charged };
+    });
+  }),
+) {}
+```
+
+`task` runs an Effect as a step and records what it returns.
+
+## Start an instance
+
+Yield the Workflow in the Worker that hosts it. The Worker gets a handle that starts instances and reads them:
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Default } from "./cluster.ts";
+import Order from "./order.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const orders = yield* Order;
+
+    return {
+      fetch: Effect.gen(function* () {
+        const instance = yield* orders.create({ id: "o-1", params: { orderId: "o-1" } });
+        return yield* HttpServerResponse.json({ id: instance.id });
+      }),
+    };
+  }).pipe(Effect.provide(Default)),
+) {}
+```
+
+An `id` you choose makes the start idempotent: the same id is the same instance.
+
+## Read an instance
+
+```typescript title="src/api.ts"
+const instance = yield* orders.get("o-1");
+const { status, output } = yield* instance.status();
+```
+
+`status` is `queued`, `running`, `waiting`, `complete`, `errored` or `terminated`, and `output` is what the body returned once it is `complete`.
+
+## Sleep durably
+
+```typescript title="src/order.ts"
+yield* Workerd.Workflows.sleep("settle", "10 seconds");
+```
+
+Nothing runs while an instance sleeps. The engine wakes it with the object's alarm, on whichever instance of the pool holds it then.
+
+## Wait for an event
+
+A step can wait for an event sent to the instance from outside:
+
+```typescript title="src/order.ts"
+const approval = yield* Workerd.Workflows.waitForEvent<{ by: string }>("approval", {
+  type: "approved",
+  timeout: "1 hour",
+});
+```
+
+```typescript title="src/api.ts"
+const instance = yield* orders.get("o-1");
+yield* instance.sendEvent({ type: "approved", payload: { by: "sam" } });
+```
+
+A body waits for one event at a time. workerd's engine never delivers an event to an instance that has two `waitForEvent` steps pending at once.
+
+## Limits and retention
+
+```typescript title="src/order.ts"
+export default class Order extends Workerd.Workflow<Order>()(
+  "Order",
+  { limits: { steps: 2000 }, retention: { success: "1 day", error: "7 days" } },
+  Effect.gen(function* () {
+    return Effect.fn(function* (input: { orderId: string }) {
+      return { orderId: input.orderId };
+    });
+  }),
+) {}
+```
+
+`retention` is how long a finished instance's state is kept.
+
+## Effect workflows
+
+To write a workflow once with `effect/workflow` and run it on any cloud, see [Effect Workflows](/workerd/workflows). On workerd they run on Durable Objects, not on this engine: an Effect workflow waits for a signal and an interrupt together, which workerd's engine can't.

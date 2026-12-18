@@ -1,5 +1,4 @@
 import { unwrapRedactedDeep } from "@distilled.cloud/core/protocol-rest";
-import { withRequestOptions } from "@distilled.cloud/stripe";
 import {
   DeleteWebhookEndpoint,
   GetWebhookEndpoints,
@@ -114,8 +113,18 @@ export type WebhookEndpoint = Resource<
     livemode: boolean;
   },
   never,
-  Providers
+  Providers,
+  WebhookEndpointLookup
 >;
+
+/**
+ * Props for {@link WebhookEndpoint.lookup}: find a webhook endpoint this stack
+ * doesn't manage by its id.
+ */
+export interface WebhookEndpointLookup {
+  /** Stripe webhook endpoint id, e.g. `"we_1A2b3C4d5E6f7G8h"`. */
+  id: string;
+}
 
 /**
  * A Stripe webhook endpoint — the HTTPS destination Stripe POSTs
@@ -167,6 +176,18 @@ export type WebhookEndpoint = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing webhook endpoint
+ * `WebhookEndpoint.lookup` references a webhook endpoint Alchemy doesn't manage (created in
+ * the Stripe Dashboard or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ * Stripe returns an endpoint's signing secret only when it creates it, so a
+ * looked-up endpoint has no `secret`.
+ *
+ * **Example:** Reference an existing webhook endpoint
+ * ```typescript
+ * const ref = Stripe.WebhookEndpoint.lookup({ id: "we_1A2b3C4d5E6f7G8h" });
+ * ```
+ *
  * @resource
  * @product Webhook
  */
@@ -177,10 +198,9 @@ const userMetadata = (
 ): Record<string, string> => stripInternalMetadata(tagRecord(metadata));
 
 const redactSecret = (
-  secret: string | Redacted.Redacted<string> | undefined,
+  secret: Redacted.Redacted<string> | undefined,
 ): Redacted.Redacted<string> | undefined => {
   if (secret === undefined) return undefined;
-  if (typeof secret === "string") return Redacted.make(secret);
   // Distilled and alchemy can resolve different `effect` copies, so a
   // SDK-wrapped Redacted is not readable via alchemy's WeakMap. Unwrap
   // with distilled first, then wrap with ours so state encoding works.
@@ -290,6 +310,11 @@ export const WebhookEndpointProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ id }) {
+      const existing = yield* getById(id);
+      return existing === undefined ? undefined : toAttrs(existing, undefined);
+    }),
+
     read: Effect.fn(function* ({ id, output }) {
       const existing = yield* observe({
         id: output?.id,
@@ -331,11 +356,8 @@ export const WebhookEndpointProvider = () =>
           ...(news.apiVersion !== undefined ? { api_version: news.apiVersion } : {}),
           ...(news.connect !== undefined ? { connect: news.connect } : {}),
           metadata,
-        }).pipe(
-          withRequestOptions({
-            idempotencyKey: `alchemy-webhook-endpoint-${instanceId}`,
-          }),
-        );
+          idempotencyKey: `alchemy-webhook-endpoint-${instanceId}`,
+        });
       }
 
       const observedMetadata = tagRecord(current.metadata);

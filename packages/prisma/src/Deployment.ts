@@ -3,11 +3,12 @@ import {
   type GetServiceDeploymentsResponse,
   getServiceDeployments,
   createServiceDeployment,
-} from "@distilled.cloud/prisma/management";
+} from "@distilled.cloud/prisma/unstable/management";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal, revealDeep } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -313,15 +314,17 @@ export interface ReadUploadArtifactInput {
   output?: "bytes" | "file";
 }
 
+type ReadUploadArtifactError = Effect.Error<ReturnType<typeof readUploadArtifactInternal>>;
+
 export function readUploadArtifact(
   input: ReadUploadArtifactInput & { readonly output: "file" },
-): Effect.Effect<ArtifactFile | undefined, Error, Path.Path>;
+): Effect.Effect<ArtifactFile | undefined, ReadUploadArtifactError, Path.Path>;
 export function readUploadArtifact(
   input: ReadUploadArtifactInput & { readonly output?: "bytes" },
-): Effect.Effect<Uint8Array | undefined, Error, Path.Path>;
+): Effect.Effect<Uint8Array | undefined, ReadUploadArtifactError, Path.Path>;
 export function readUploadArtifact(
   input: ReadUploadArtifactInput,
-): Effect.Effect<Uint8Array | ArtifactFile | undefined, Error, Path.Path>;
+): Effect.Effect<Uint8Array | ArtifactFile | undefined, ReadUploadArtifactError, Path.Path>;
 export function readUploadArtifact(input: ReadUploadArtifactInput) {
   return readUploadArtifactInternal(input);
 }
@@ -405,25 +408,11 @@ const artifactHashOf = Effect.fn(function* (props: DeploymentProps) {
  */
 const TRIGGERS_HASH_SALT = "alchemy/Prisma.Deployment/triggers/v1";
 
-const unwrapRedacted = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return value.pipe(Redacted.value, unwrapRedacted);
-  if (Array.isArray(value)) return value.map(unwrapRedacted);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, unwrapRedacted(item)]),
-    );
-  }
-  return value;
-};
-
 const triggersHashOf = (triggers: unknown) =>
   sha256Object({
     salt: TRIGGERS_HASH_SALT,
-    triggers: unwrapRedacted(triggers) ?? null,
+    triggers: revealDeep(triggers) ?? null,
   });
-
-const persistedTriggersHash = (value: Redacted.Redacted<string> | string | undefined) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * Whether the declared `triggers` inputs differ from the fingerprint the
@@ -442,7 +431,7 @@ const triggersChanged = Effect.fn(function* (
   triggers: unknown,
   persisted: Redacted.Redacted<string> | string | undefined,
 ) {
-  const recorded = persistedTriggersHash(persisted);
+  const recorded = reveal(persisted);
   if (triggers === undefined || recorded === undefined) return false;
   if (!isResolved({ triggers })) return true;
   return (yield* triggersHashOf(triggers)) !== recorded;
@@ -638,7 +627,7 @@ const ProviderLive = () =>
             }
           }
           let createdDeploymentId: string | undefined;
-          const cleanupCreatedDeploymentOnFailure = (failedDeploymentId: string, error: unknown) =>
+          const cleanupCreatedDeploymentOnFailure = <E>(failedDeploymentId: string, error: E) =>
             createdDeploymentId === failedDeploymentId
               ? destroyDeployment(failedDeploymentId).pipe(
                   Effect.mapError((cleanupError) =>
@@ -669,7 +658,9 @@ const ProviderLive = () =>
             if (artifact !== undefined && !created.uploadUrl) {
               return yield* cleanupCreatedDeploymentOnFailure(
                 created.id,
-                new Error("Prisma deployment creation did not return an upload URL."),
+                new DeploymentOperationFailed({
+                  message: "Prisma deployment creation did not return an upload URL.",
+                }),
               );
             }
             if (created.uploadUrl && artifact !== undefined) {

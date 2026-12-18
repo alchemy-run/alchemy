@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -10,7 +11,6 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { extractValue } from "./common.ts";
 
 export class PublicKeyConflict extends Data.TaggedError("PublicKeyConflict")<{
   readonly message: string;
@@ -73,8 +73,23 @@ export interface PublicKey extends Resource<
     comment: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  PublicKeyLookup
 > {}
+
+/**
+ * Props for {@link PublicKey.lookup}: find a public key this stack doesn't
+ * manage, in the ambient account.
+ */
+export type PublicKeyLookup =
+  | {
+      /** The id of the existing public key. */
+      publicKeyId: string;
+    }
+  | {
+      /** The name of the existing public key. */
+      name: string;
+    };
 
 /**
  * A CloudFront public key.
@@ -91,6 +106,17 @@ export interface PublicKey extends Resource<
  *   encodedKey: Redacted.make(yield* fs.readFileString("./public_key.pem")),
  *   comment: "RSA-2048 signed URL key for /private",
  * });
+ * ```
+ *
+ * ### Looking up an existing public key
+ * `PublicKey.lookup` references a public key Alchemy doesn't manage (created in the
+ * console or by another stack), found by `publicKeyId` or `name`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Sign URLs with an existing public key
+ * ```typescript
+ * const signers = AWS.CloudFront.PublicKey.lookup({ name: "signers" });
+ * const publicKeyId = signers.publicKeyId;
  * ```
  *
  * @resource
@@ -130,7 +156,7 @@ export const PublicKeyProvider = () =>
       ): cloudfront.PublicKeyConfig => ({
         Name: name,
         CallerReference: callerReference,
-        EncodedKey: extractValue(props.encodedKey),
+        EncodedKey: reveal(props.encodedKey),
         Comment: props.comment,
       });
 
@@ -185,10 +211,20 @@ export const PublicKeyProvider = () =>
           if (
             olds.encodedKey !== undefined &&
             isResolved(olds.encodedKey) &&
-            extractValue(olds.encodedKey) !== extractValue(news.encodedKey)
+            reveal(olds.encodedKey) !== reveal(news.encodedKey)
           ) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* (props) {
+          const found =
+            "publicKeyId" in props
+              ? Option.fromUndefinedOr(yield* getById(props.publicKeyId)).pipe(
+                  Option.map((f) => ({ ...f, id: props.publicKeyId })),
+                  Option.getOrUndefined,
+                )
+              : yield* getByName(props.name);
+          return found ? toAttrs(found.id, found.config, found.etag) : undefined;
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           if (output?.publicKeyId) {

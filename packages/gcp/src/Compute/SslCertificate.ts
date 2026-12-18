@@ -6,9 +6,11 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -19,7 +21,7 @@ export type SslCertificateSelfManaged = {
   /** PEM-encoded certificate chain. Leaf first, then intermediates. */
   certificate?: string;
   /** PEM-encoded private key. Write-only on insert. */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
 };
 
 export type SslCertificateManaged = {
@@ -59,7 +61,7 @@ export type SslCertificateProps = {
    * PEM private key for a self-managed certificate. Write-only; not
    * returned by the API. Immutable — changing it replaces the certificate.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   /**
    * Nested self-managed payload. `certificate` / `privateKey` on the
    * resource take precedence when both are set.
@@ -84,18 +86,12 @@ export type SslCertificate = Resource<
     type: SslCertificateType;
     /** User description with the Alchemy ownership prefix stripped. */
     description: string | undefined;
-    /** PEM certificate returned by the API (self-managed; empty until a managed cert is ACTIVE). */
+    /** PEM certificate returned by the API (self-managed certificates only; omitted for Google-managed certificates, which rotate automatically). */
     certificate: string | undefined;
-    /** RFC3339 expiry, if known. */
-    expireTime: string | undefined;
-    /** Subject alternative names on the certificate. */
+    /** Subject alternative names on the certificate (self-managed certificates only). */
     subjectAlternativeNames: string[];
     /** Google-managed domains, if this is a managed certificate. */
     managedDomains: string[];
-    /** Provisioning status of a managed certificate. */
-    managedStatus: string | undefined;
-    /** Per-domain status of a managed certificate. */
-    managedDomainStatus: Record<string, string>;
     /** Server-defined URL. */
     selfLink: string | undefined;
     /** Server-assigned numeric id. */
@@ -106,8 +102,26 @@ export type SslCertificate = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SslCertificateLookup
 >;
+
+/**
+ * Props for {@link SslCertificate.lookup}: find a ssl certificate this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface SslCertificateLookup {
+  /**
+   * Certificate name (RFC1035, 1-63 chars).
+   */
+  sslCertificateName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine SSL certificate for HTTPS / SSL load balancing.
@@ -143,6 +157,19 @@ export type SslCertificate = Resource<
  * const cert = yield* GCP.Compute.SslCertificate("Frontend", {
  *   type: "MANAGED",
  *   managed: { domains: ["www.example.com"] },
+ * });
+ * ```
+ *
+ * ### Looking up an existing ssl certificate
+ * `SslCertificate.lookup` references a ssl certificate Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * ssl certificate.
+ *
+ * **Example:** Reference an existing ssl certificate
+ * ```typescript
+ * const sslCertificate = GCP.Compute.SslCertificate.lookup({
+ *   sslCertificateName: "my-ssl-certificate",
  * });
  * ```
  *
@@ -235,7 +262,7 @@ const asType = (type: string | undefined): SslCertificateType =>
 
 const selfManagedOf = (props: {
   certificate?: string;
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   selfManaged?: SslCertificateSelfManaged;
 }) => ({
   certificate: props.certificate ?? props.selfManaged?.certificate,
@@ -278,21 +305,19 @@ const toBody = (
 
 const toAttrs = (cert: compute.SslCertificate, project: string) => {
   const parsed = parseDescription(cert.description);
+  const type = asType(cert.type);
   return {
     sslCertificateName: cert.name ?? cert.id ?? "",
     project,
-    type: asType(cert.type),
+    type,
     description: parsed.description,
-    certificate: cert.certificate,
-    expireTime: cert.expireTime,
-    subjectAlternativeNames: cert.subjectAlternativeNames ?? [],
+    // For Google-managed certificates, Google populates and rotates
+    // `certificate` and `subjectAlternativeNames` asynchronously, and
+    // `expireTime`, `managedStatus`, and `managedDomainStatus` change on
+    // issuance and every renewal — storing them would read as drift.
+    certificate: type === "SELF_MANAGED" ? cert.certificate : undefined,
+    subjectAlternativeNames: type === "SELF_MANAGED" ? (cert.subjectAlternativeNames ?? []) : [],
     managedDomains: cert.managed?.domains ?? [],
-    managedStatus: cert.managed?.status,
-    managedDomainStatus: Object.fromEntries(
-      Object.entries(cert.managed?.domainStatus ?? {}).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
-      ),
-    ),
     selfLink: cert.selfLink,
     sslCertificateId: cert.id,
     creationTimestamp: cert.creationTimestamp,
@@ -356,7 +381,9 @@ const immutableChanged = (
   if (
     nextMaterial.privateKey !== undefined &&
     previousMaterial.privateKey !== undefined &&
-    normalizePem(nextMaterial.privateKey) !== normalizePem(previousMaterial.privateKey)
+    // PEM text compares after normalizing line endings.
+    nextMaterial.privateKey.pipe(Redacted.value, normalizePem) !==
+      previousMaterial.privateKey.pipe(Redacted.value, normalizePem)
   ) {
     return true;
   }
@@ -393,6 +420,13 @@ export const SslCertificateProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ sslCertificateName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, sslCertificateName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -435,10 +469,7 @@ export const SslCertificateProvider = () =>
 
       if (current === undefined) {
         const created = yield* compute
-          .insertSslCertificates({
-            project: env.project,
-            body: desired,
-          })
+          .insertSslCertificates({ ...desired, project: env.project })
           .pipe(
             Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
             Effect.catchTag("Conflict", () => Effect.undefined),

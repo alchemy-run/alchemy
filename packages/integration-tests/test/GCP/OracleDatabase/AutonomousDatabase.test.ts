@@ -4,8 +4,10 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as oracle from "@distilled.cloud/gcp/oracledatabase_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -64,7 +66,7 @@ test.provider.skipIf(!runLifecycle)(
             location: "us-central1",
             network: "default",
             cidr: "10.10.0.0/24",
-            adminPassword: "AlchemyTest1!",
+            adminPassword: Redacted.make("AlchemyTest1!"),
             displayName: "alchemy-test-adb",
             labels: { env: "test" },
             licenseType: "LICENSE_INCLUDED",
@@ -73,6 +75,13 @@ test.provider.skipIf(!runLifecycle)(
             dataStorageSizeGb: 20,
           });
         }),
+      );
+      yield* expectFound(
+        GCP.OracleDatabase.AutonomousDatabase.lookup({
+          autonomousDatabaseId: created.autonomousDatabaseId,
+          location: created.location,
+        }),
+        created,
       );
 
       expect(created.name).toContain("/autonomousDatabases/");

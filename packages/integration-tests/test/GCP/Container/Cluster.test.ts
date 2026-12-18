@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 import { CAPACITY_REGION, CAPACITY_ZONE, CAPACITY_ZONE_2, withGkeClusterSlot } from "../zones.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -16,7 +17,7 @@ const { test } = Test.make({ providers: GCP.providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 // GKE cluster create and delete each take 5-10 minutes.
-const runLifecycle = !!process.env.GCP_TEST_SLOW && !process.env.FAST;
+const runLifecycle = !process.env.FAST;
 
 const waitUntilGone = (name: string) =>
   container.getProjectsLocationsClusters({ name }).pipe(
@@ -108,6 +109,13 @@ test.provider.skipIf(!runLifecycle)(
               removeDefaultNodePool: true,
             });
           }),
+        );
+        yield* expectFound(
+          GCP.Container.Cluster.lookup({
+            clusterId: created.clusterId,
+            location: created.location,
+          }),
+          created,
         );
 
         expect(created.name).toContain("/clusters/");

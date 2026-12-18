@@ -157,7 +157,7 @@ export const ProxyEndpointProvider = () =>
       return undefined;
     }),
 
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news = {}, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = yield* resolveName(id, news.name);
       const kind = news.kind ?? "ip";
@@ -193,7 +193,7 @@ export const ProxyEndpointProvider = () =>
         observed.name !== name ||
         (kind === "ip" && news.ips !== undefined && !arrayEqualsUnordered(observedIps, news.ips));
       if (dirty) {
-        observed = yield* zeroTrust.patchGatewayProxyEndpoint({
+        observed = yield* zeroTrust.editGatewayProxyEndpoint({
           accountId,
           proxyEndpointId: observed.id ?? "",
           name,

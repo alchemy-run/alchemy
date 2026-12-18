@@ -8,6 +8,7 @@ import {
 import type { WorkerProps } from "@alchemy.run/cloudflare/Workers/Worker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as observabilitySdk from "@distilled.cloud/cloudflare/observability";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import type { InputProps } from "alchemy/Input";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -31,10 +32,11 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
  * A span row Workers Observability ingested: Cloudflare's own
  * `traceId` / `spanId` / `parentSpanId` (so the tree the platform recorded
  * can be checked directly) plus the `effect.exit` attribute the tracer
- * forwards on span end.
+ * forwards on span end, and the `exception.*` attributes of a failed span.
  */
-interface SpanRow extends workers.ObservabilitySharedQueriesGetResponseEventsEventsItemMetadata {
+interface SpanRow extends observabilitySdk.TelemetryEventMetadata {
   exit: unknown;
+  exception: Record<string, unknown> | undefined;
 }
 
 const exitOf = (source: unknown): unknown => {
@@ -45,11 +47,21 @@ const exitOf = (source: unknown): unknown => {
     : undefined;
 };
 
+// Workers Observability nests dotted attribute keys: `exception.type`
+// arrives as `source.exception.type`.
+const exceptionOf = (source: unknown): Record<string, unknown> | undefined => {
+  if (typeof source !== "object" || source === null) return undefined;
+  const exception = (source as Record<string, unknown>).exception;
+  return typeof exception === "object" && exception !== null
+    ? (exception as Record<string, unknown>)
+    : undefined;
+};
+
 const querySpans = (accountId: string, service: string) =>
   // The timeframe is re-evaluated per poll: rows are keyed by ingestion
   // time, so a window fixed at the first attempt never sees late arrivals.
   Effect.suspend(() =>
-    workers.queryObservabilityTelemetry({
+    observabilitySdk.queryTelemetry({
       accountId,
       queryId: "adhoc-native-tracing",
       view: "events",
@@ -72,6 +84,7 @@ const querySpans = (accountId: string, service: string) =>
       (response.events?.events ?? []).map((event): SpanRow => ({
         ...event.metadata,
         exit: exitOf(event.source),
+        exception: exceptionOf(event.source),
       })),
     ),
   );
@@ -108,7 +121,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });
@@ -154,7 +167,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });
@@ -178,7 +191,7 @@ test.provider(
 
 const logsSettings = (accountId: string, scriptName: string) =>
   workers
-    .getScriptScriptAndVersionSetting({ accountId, scriptName })
+    .getLegacyScriptAndVersionSettings({ accountId, scriptName })
     .pipe(Effect.map((settings) => settings.observability?.logs));
 
 const LOGS_TAGS = ["provider:cloudflare", "provider:cloudflare:worker", "live"];
@@ -280,7 +293,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });
@@ -456,7 +469,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: deployed.workerName,
       });
@@ -627,6 +640,17 @@ test.provider(
           send: (id: string) => hit("/enqueue", id),
           concurrent: 1,
         },
+        {
+          // Effect code run inside a JavaScript AsyncLocalStorage store
+          // sees the store (the response) and its span still nests.
+          name: "als",
+          root: "operation",
+          names: ["operation", "als.child"],
+          platformUnder: [],
+          send: (id: string) =>
+            hit("/als", id, '"direct":"from-middleware","child":"from-middleware"'),
+          concurrent: 1,
+        },
       ] as const;
       type Shape = (typeof shapes)[number];
       const complete = (spans: SpanRow[], shape: Shape, id: string) => {
@@ -705,12 +729,13 @@ test.provider(
         );
       }
       expect(missing.map((shape) => shape.name)).toEqual([]);
-      const [fanout, exits, rpc, queue] = shapes;
+      const [fanout, exits, rpc, queue, als] = shapes;
       const ids = {
         fanout: completeIds(spans, fanout),
         exits: completeIds(spans, exits)[0]!,
         rpc: completeIds(spans, rpc)[0]!,
         queue: completeIds(spans, queue)[0]!,
+        als: completeIds(spans, als)[0]!,
       };
 
       // Fan-out: siblings and nesting follow the Effect span tree, and each
@@ -746,9 +771,14 @@ test.provider(
         const failing = trace.span("failing.child");
         expect(failing.parentSpanId).toBe(trace.root.spanId);
         expect(failing.exit).toBe("failure");
+        // The failure's OpenTelemetry exception attributes.
+        expect(failing.exception).toMatchObject({ type: "Boom", message: "boom" });
+        expect(failing.exception?.stacktrace).toContain("Boom: boom");
         const interrupted = trace.span("interrupted.child");
         expect(interrupted.parentSpanId).toBe(trace.root.spanId);
         expect(interrupted.exit).toBe("interrupted");
+        expect(interrupted.exception).toBeUndefined();
+        expect(trace.root.exception).toBeUndefined();
       }
 
       // Durable Object RPC: spans opened inside the DO method nest under
@@ -766,6 +796,13 @@ test.provider(
         expect(trace.root.parentSpanId).toBeTruthy();
         expect(trace.span("queue.inner").parentSpanId).toBe(trace.root.spanId);
         expect(trace.root.exit).toBe("success");
+      }
+
+      // AsyncLocalStorage: a span opened inside the JavaScript store nests
+      // under the Effect span that called into it.
+      {
+        const trace = traceOf(spans, "operation", ids.als)!;
+        expect(trace.span("als.child").parentSpanId).toBe(trace.root.spanId);
       }
 
       yield* stack.destroy();
@@ -798,6 +835,10 @@ interface ExportedSpan {
   name: string;
   requestId: unknown;
   status: { code: "unset" | "ok" | "error"; message?: string };
+  /** The span's string attributes. */
+  attributes: Record<string, string | undefined>;
+  /** The span's events, each with its string attributes. */
+  events: Array<{ name: string; attributes: Record<string, string | undefined> }>;
 }
 
 // OTLP/JSON encodes the status code as its enum number or its name.
@@ -817,6 +858,9 @@ const parseJson = (text: string): any => {
   }
 };
 
+const stringAttributes = (attributes: any): Record<string, string | undefined> =>
+  Object.fromEntries((attributes ?? []).map((a: any) => [a.key, a.value?.stringValue]));
+
 const exportedSpans = (items: ReadonlyArray<string>): ExportedSpan[] =>
   items.flatMap((item) => {
     const body = parseJson(item);
@@ -827,6 +871,11 @@ const exportedSpans = (items: ReadonlyArray<string>): ExportedSpan[] =>
           name: span.name,
           requestId: (span.attributes ?? []).find((a: any) => a.key === "request.id")?.value
             ?.stringValue,
+          attributes: stringAttributes(span.attributes),
+          events: (span.events ?? []).map((event: any) => ({
+            name: event.name,
+            attributes: stringAttributes(event.attributes),
+          })),
           status: { code: statusCode(span.status?.code), message: span.status?.message },
         })),
       ),
@@ -834,7 +883,7 @@ const exportedSpans = (items: ReadonlyArray<string>): ExportedSpan[] =>
   });
 
 test.provider(
-  "exports a failed Effect span with error status over OTLP",
+  "exports a failed Effect span with error status and exception attributes over OTLP",
   (stack) =>
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
@@ -927,6 +976,23 @@ test.provider(
       expect(trace!.failing.status).toEqual({ code: "error", message: "boom" });
       expect(trace!.interrupted.status.code).toBe("unset");
       expect(trace!.root.status.code).toBe("unset");
+      // A failure records the OpenTelemetry exception attributes.
+      expect(trace!.failing.attributes).toMatchObject({
+        "exception.type": "Boom",
+        "exception.message": "boom",
+      });
+      expect(trace!.failing.attributes["exception.stacktrace"]).toContain("Boom: boom");
+      expect(trace!.interrupted.attributes["exception.type"]).toBeUndefined();
+      expect(trace!.root.attributes["exception.type"]).toBeUndefined();
+      // ...and one `exception` event per error, as Effect's OtlpTracer does.
+      expect(trace!.failing.events).toMatchObject([
+        {
+          name: "exception",
+          attributes: { "exception.type": "Boom", "exception.message": "boom" },
+        },
+      ]);
+      expect(trace!.failing.events[0]!.attributes["exception.stacktrace"]).toContain("Boom: boom");
+      expect(trace!.interrupted.events).toEqual([]);
 
       yield* stack.destroy();
       yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
@@ -967,7 +1033,7 @@ test.provider(
           ),
         );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });

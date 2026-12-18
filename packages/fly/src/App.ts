@@ -1,8 +1,12 @@
+import { Query } from "@distilled.cloud/core/query";
+import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
 import type { App as FlyApp } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Retry from "@distilled.cloud/fly-io/Retry";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import * as Data from "effect/Data";
@@ -16,6 +20,7 @@ import { resolveOrgSlug } from "./Environment.ts";
 import type { MachineService } from "./Machine.ts";
 import {
   createFlyAppName,
+  FLY_APP_NAME_MAX_LENGTH,
   isAlchemyOwnedMetadata,
   matchesAlchemyPhysicalName,
   sanitizeFlyAppName,
@@ -36,7 +41,7 @@ export class AppDeletionAmbiguous extends Data.TaggedError("Fly.AppDeletionAmbig
 export interface AppProps {
   /**
    * Fly App name. Globally unique, DNS-compatible (lowercase letters,
-   * digits, hyphens), must start with a letter, max 30 characters. If
+   * digits, hyphens), must start with a letter, max 63 characters. If
    * omitted, a unique name is generated from the stack, stage and logical
    * ID. Changing it replaces the App.
    */
@@ -82,8 +87,18 @@ export type App = Resource<
     url: string;
   },
   AppBinding,
-  Providers
+  Providers,
+  AppLookup
 >;
+
+/**
+ * Props for {@link App.lookup}: find an App this stack doesn't manage by
+ * its name.
+ */
+export interface AppLookup {
+  /** Fly App name. */
+  name: string;
+}
 
 /**
  * Binding contract accepted by {@link App}. Each {@link Service} placed in
@@ -196,6 +211,20 @@ export interface AppBinding {
  * export const Site = Fly.App("Site");
  * ```
  *
+ * ### Looking up an existing App
+ * `App.lookup` references an App Alchemy doesn't manage (created with
+ * `fly launch` or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and works anywhere a declared App does.
+ *
+ * **Example:** Reference an existing App
+ * ```typescript
+ * const site = Fly.App.lookup({ name: "my-site" });
+ * const db = yield* Fly.Secret("DatabaseUrl", {
+ *   app: site,
+ *   value: Redacted.make("postgres://…"),
+ * });
+ * ```
+ *
  * @resource
  * @product App
  */
@@ -228,7 +257,7 @@ const toAttrs = (app: FlyApp, fallbackName?: string): App["Attributes"] => {
 
 const resolveAppName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
-    if (name !== undefined) return sanitizeFlyAppName(name);
+    if (name !== undefined) return sanitizeFlyAppName(name, FLY_APP_NAME_MAX_LENGTH);
     if (existing !== undefined) return existing;
     return yield* createFlyAppName(id);
   });
@@ -385,7 +414,9 @@ export const deleteApp = Effect.fn(function* (appName: string) {
   );
   const http = yield* HttpClient.HttpClient;
   const fetchOptions = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
-  yield* machines.deleteApp({ app_name: appName }).pipe(
+  // `force` stops the App's running Machines first; without it Fly holds the
+  // DELETE open while any Machine runs.
+  const accepted = yield* machines.deleteApp({ app_name: appName, force: true }).pipe(
     Retry.none,
     // Bun can replay DELETE on a reused socket below the SDK retry policy.
     Effect.provideService(
@@ -398,7 +429,10 @@ export const deleteApp = Effect.fn(function* (appName: string) {
       redirect: "error",
     }),
     Effect.timeout("30 seconds"),
-    Effect.catchTag("NotFound", () => Effect.void),
+    Effect.as(true),
+    // Fly's DELETE is authoritative for absence: its GET can keep serving a
+    // deleted App as `pending` long after DELETE answers 404.
+    Effect.catchTag("NotFound", () => Effect.succeed(false)),
     Effect.catchTag(
       [
         "HttpClientError",
@@ -411,6 +445,7 @@ export const deleteApp = Effect.fn(function* (appName: string) {
       (error) => Effect.fail(new AppDeletionAmbiguous({ appName, evidence: error._tag })),
     ),
   );
+  if (!accepted) return;
   const gone = yield* getByName(appName).pipe(
     Effect.map((app) => app === undefined),
     Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (gone) => gone, times: 8 }),
@@ -451,42 +486,114 @@ const validateServicePorts = (
   return conflict === undefined ? Effect.void : Effect.fail(conflict);
 };
 
+/** Fly reports the organization's default network as `default`. */
+const normalizeNetwork = (network: string | undefined | null) =>
+  network === undefined || network === null || network === "" || network === "default"
+    ? undefined
+    : network;
+
+const resolveOrganizationSlugs = (slug: string) =>
+  Query.fn(() =>
+    FlyGraphQL.organization({ slug }).pipe(
+      Query.map((org) => ({ slug: org.slug, rawSlug: org.rawSlug })),
+    ),
+  )().pipe(
+    Effect.map((org) => org ?? undefined),
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
+    Effect.provide(GraphQLLive),
+  );
+
 export const AppProvider = () =>
   Provider.succeed(App, {
     stables: ["appId", "appName", "orgSlug", "network", "internalNumericId"],
 
-    diff: Effect.fn(function* ({ id, news, output, newBindings }) {
+    diff: Effect.fn(function* ({ id, news, olds, output, newBindings }) {
+      const fields =
+        news !== undefined && !Output.isExpr(news) && !Effect.isEffect(news)
+          ? (news as {
+              name?: Input<string>;
+              orgSlug?: Input<string>;
+              network?: Input<string>;
+            })
+          : undefined;
       // At plan time, including for an App created in the same deploy.
       if (isResolved(newBindings)) {
-        yield* validateServicePorts(
-          output?.appName ?? (isResolved(news) ? news?.name : undefined) ?? id,
-          newBindings,
-        );
+        const resolvedName =
+          fields?.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+        yield* validateServicePorts(output?.appName ?? resolvedName ?? id, newBindings);
       }
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const desiredName = news.name !== undefined ? sanitizeFlyAppName(news.name) : output.appName;
-      const nameChanged = desiredName !== output.appName;
-      const orgChanged = news.orgSlug !== undefined && news.orgSlug !== output.orgSlug;
-      const networkChanged = news.network !== undefined && news.network !== output.network;
+      if (fields === undefined || output === undefined) return undefined;
+      const resolvedName =
+        fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+      const nameResolved = fields.name === undefined || resolvedName !== undefined;
+      const desiredName =
+        resolvedName !== undefined
+          ? sanitizeFlyAppName(resolvedName, FLY_APP_NAME_MAX_LENGTH)
+          : output.appName;
+      const nameChanged = !nameResolved || desiredName !== output.appName;
+      const nextOrgSlug =
+        fields.orgSlug !== undefined && isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
+      const orgResolved = fields.orgSlug === undefined || nextOrgSlug !== undefined;
+      // Fly reports the org by its real slug, so `orgSlug: "personal"` differs
+      // from `output.orgSlug`, while pinning `orgSlug: output.orgSlug` after
+      // omitting it differs from `olds.orgSlug`.
+      const rawOrgChanged =
+        !orgResolved ||
+        (nextOrgSlug !== undefined &&
+          nextOrgSlug !== output.orgSlug &&
+          !(nextOrgSlug === "personal" && olds?.orgSlug === "personal"));
+      let orgChanged = rawOrgChanged;
+      if (
+        orgResolved &&
+        rawOrgChanged &&
+        nextOrgSlug === "personal" &&
+        output.orgSlug !== undefined
+      ) {
+        const resolved = yield* resolveOrganizationSlugs(nextOrgSlug);
+        if (
+          resolved !== undefined &&
+          (output.orgSlug === resolved.rawSlug || output.orgSlug === resolved.slug)
+        ) {
+          orgChanged = false;
+        }
+      }
+      const resolvedNetwork =
+        fields.network !== undefined && isResolved(fields.network) ? fields.network : undefined;
+      const networkResolved = fields.network === undefined || resolvedNetwork !== undefined;
+      const networkChanged =
+        !networkResolved || normalizeNetwork(resolvedNetwork) !== normalizeNetwork(output.network);
       if (nameChanged || orgChanged || networkChanged) {
         return {
           action: "replace" as const,
-          // Same physical name cannot exist twice — delete the old App first.
-          deleteFirst: !nameChanged,
+          // Same physical name cannot exist twice — delete the old App first
+          // unless `name` is unpinned or known to differ from `output.appName`.
+          deleteFirst:
+            fields.name !== undefined && (!nameResolved || desiredName === output.appName),
         };
       }
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    lookup: Effect.fn(function* ({ name }) {
+      const found = yield* getByName(name);
+      return found === undefined ? undefined : toAttrs(found, name);
+    }),
+
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const name = yield* resolveAppName(id, olds?.name, output?.appName);
       const found =
-        (output?.appName !== undefined ? yield* getByName(output.appName) : undefined) ??
-        (yield* getByName(name));
+        output?.appName !== undefined ? yield* getByName(output.appName) : yield* getByName(name);
       if (found === undefined) return undefined;
       const attrs = toAttrs(found, name);
       if (output !== undefined) return attrs;
+      if (
+        previous !== undefined &&
+        previous.appId.length > 0 &&
+        attrs.appId === previous.appId &&
+        attrs.appName === previous.appName
+      ) {
+        return attrs;
+      }
       return (yield* isOwnedApp(found)) ? attrs : Unowned(attrs);
     }),
 

@@ -4,8 +4,10 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 import { CERT_A_PEM, CERT_B_PEM, KEY_A_PEM, KEY_B_PEM } from "./fixtures/https-proxy-cert.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -58,7 +60,7 @@ test.provider(
           const cert = yield* GCP.Compute.SslCertificate("TlsA", {
             description: "frontend tls a",
             certificate: CERT_A_PEM,
-            privateKey: KEY_A_PEM,
+            privateKey: Redacted.make(KEY_A_PEM),
           });
           const proxy = yield* GCP.Compute.TargetHttpsProxy("Proxy", {
             description: "https frontend",
@@ -67,6 +69,16 @@ test.provider(
           });
           return { map, cert, proxy };
         }),
+      );
+      yield* expectFound(
+        GCP.Compute.TargetHttpsProxy.lookup({
+          targetHttpsProxyName: created.proxy.targetHttpsProxyName,
+        }),
+        created.proxy,
+      );
+      yield* expectFound(
+        GCP.Compute.UrlMap.lookup({ urlMapName: created.map.urlMapName }),
+        created.map,
       );
 
       expect(created.proxy.targetHttpsProxyName).toEqual(expect.any(String));
@@ -114,12 +126,12 @@ test.provider(
             sslCertificateName: created.cert.sslCertificateName,
             description: "frontend tls a",
             certificate: CERT_A_PEM,
-            privateKey: KEY_A_PEM,
+            privateKey: Redacted.make(KEY_A_PEM),
           });
           const certB = yield* GCP.Compute.SslCertificate("TlsB", {
             description: "frontend tls b",
             certificate: CERT_B_PEM,
-            privateKey: KEY_B_PEM,
+            privateKey: Redacted.make(KEY_B_PEM),
           });
           const proxy = yield* GCP.Compute.TargetHttpsProxy("Proxy", {
             targetHttpsProxyName: created.proxy.targetHttpsProxyName,

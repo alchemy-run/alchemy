@@ -12,8 +12,7 @@ import * as Schema from "effect/Schema";
 
 class Deposited extends Domain.Event("Deposited", { amount: Schema.Number }) {}
 class Deposit extends Domain.Command("Deposit", {
-  target: Schema.String,
-  input: { amount: Schema.Number },
+  input: { id: Schema.String, amount: Schema.Number },
   events: [Deposited],
 }) {}
 class Account extends Domain.Aggregate("Account", {
@@ -21,14 +20,14 @@ class Account extends Domain.Aggregate("Account", {
   state: Schema.Struct({ balance: Schema.Number }),
   initial: { balance: 0 },
   commands: [Deposit],
+  keyOf: (command) => command.id,
   decide: { Deposit: (_, cmd) => [new Deposited({ amount: cmd.amount })] },
   evolve: { Deposited: (s, e) => ({ balance: s.balance + e.amount }) },
 }) {}
 
 class Logged extends Domain.Event("Logged", { note: Schema.String }) {}
 class Log extends Domain.Command("Log", {
-  target: Schema.String,
-  input: { note: Schema.String },
+  input: { id: Schema.String, note: Schema.String },
   events: [Logged],
 }) {}
 class Journal extends Domain.Aggregate("Journal", {
@@ -36,6 +35,7 @@ class Journal extends Domain.Aggregate("Journal", {
   state: Schema.Struct({}),
   initial: {},
   commands: [Log],
+  keyOf: (command) => command.id,
   decide: { Log: (_, cmd) => [new Logged({ note: cmd.note })] },
   evolve: { Logged: (s) => s },
 }) {}
@@ -206,17 +206,15 @@ const platform = () => {
   };
 };
 
-const deposit = (id: string, amount: number) =>
-  Effect.gen(function* () {
-    const accounts = yield* Account;
-    yield* accounts.send(Account.ref(id), new Deposit({ amount }));
-  });
+const deposit = Effect.fn(function* (id: string, amount: number) {
+  const accounts = yield* Account;
+  yield* accounts.send(new Deposit({ id: Account.ref(id).id, amount }));
+});
 
-const amounts = (id: string) =>
-  Effect.gen(function* () {
-    const view = yield* Deposits;
-    return Option.getOrUndefined(yield* view.query(Account.ref(id)))?.amounts;
-  });
+const amounts = Effect.fn(function* (id: string) {
+  const view = yield* Deposits;
+  return Option.getOrUndefined(yield* view.get(Account.ref(id)))?.amounts;
+});
 
 describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
   it.live(
@@ -230,7 +228,7 @@ describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
           Effect.gen(function* () {
             yield* deposit("a-1", 10);
             const journals = yield* Journal;
-            yield* journals.send(Journal.ref("j-1"), new Log({ note: "opened" }));
+            yield* journals.send(new Log({ id: Journal.ref("j-1").id, note: "opened" }));
           }),
         );
         yield* bank.deploy(WithActivity, Layer.empty, bank.settle);
@@ -247,7 +245,7 @@ describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
           Effect.gen(function* () {
             yield* bank.settle;
             const view = yield* WideActivityV1;
-            return Option.getOrUndefined(yield* view.query("all"))?.entries;
+            return Option.getOrUndefined(yield* view.get("all"))?.entries;
           }),
         );
         expect([...(entries ?? [])].sort()).toEqual(["deposit 10", "log opened"]);
@@ -325,7 +323,7 @@ describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
           Effect.andThen(
             Effect.gen(function* () {
               const view = yield* DepositsV1;
-              return Option.getOrUndefined(yield* view.query(Account.ref("a-1")))?.amounts;
+              return Option.getOrUndefined(yield* view.get(Account.ref("a-1")))?.amounts;
             }),
           ),
         ),
@@ -355,10 +353,9 @@ describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
         Effect.sync(() => {
           bank.clock.now = hours * HOUR;
         }).pipe(Effect.andThen(effect));
-      const log = (id: string, note: string) =>
-        Effect.gen(function* () {
-          yield* (yield* Journal).send(Journal.ref(id), new Log({ note }));
-        });
+      const log = Effect.fn(function* (id: string, note: string) {
+        yield* (yield* Journal).send(new Log({ id: Journal.ref(id).id, note }));
+      });
       yield* bank.deploy(
         Before,
         Layer.empty,
@@ -444,11 +441,10 @@ describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
         OnDepositLive,
         Effect.all([deposit("a-1", 1), deposit("a-1", 2)]),
       );
-      const doubled = (id: string) =>
-        Effect.gen(function* () {
-          const view = yield* DoubledDeposits;
-          return Option.getOrUndefined(yield* view.query(Account.ref(id)))?.amounts;
-        });
+      const doubled = Effect.fn(function* (id: string) {
+        const view = yield* DoubledDeposits;
+        return Option.getOrUndefined(yield* view.get(Account.ref(id)))?.amounts;
+      });
       // Redefined but not rebuilt: only new deposits are doubled, after the old state.
       const stale = yield* bank.deploy(
         Redefined,
@@ -464,11 +460,11 @@ describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
         Effect.gen(function* () {
           const view = yield* DoubledDepositsV1;
           expect((yield* view.history).complete).toBe(true);
-          const first = Option.getOrUndefined(yield* view.query(Account.ref("a-1")))?.amounts;
+          const first = Option.getOrUndefined(yield* view.get(Account.ref("a-1")))?.amounts;
           expect(first).toEqual([2, 4, 6]);
           yield* deposit("a-1", 4);
           yield* bank.settle;
-          return Option.getOrUndefined(yield* view.query(Account.ref("a-1")))?.amounts;
+          return Option.getOrUndefined(yield* view.get(Account.ref("a-1")))?.amounts;
         }),
       );
       expect(rebuilt).toEqual([2, 4, 6, 8]);

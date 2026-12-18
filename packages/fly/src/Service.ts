@@ -8,17 +8,20 @@ import type {
   Machine as FlyMachine,
 } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
-import { makeRandom } from "alchemy/Random";
-import type { Resource } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { LookupMethod, Resource } from "alchemy/Resource";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { packEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { yieldDeclared } from "alchemy/Util/effect";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -50,6 +53,7 @@ import type { MachineGuest, MachineImageRef, MachineService } from "./Machine.ts
 import {
   alchemyMetadataKeys,
   createFlyAppName,
+  FLY_APP_NAME_MAX_LENGTH,
   createFlyResourceName,
   diffMachineMetadata,
   matchesAlchemyPhysicalName,
@@ -65,6 +69,7 @@ import {
   deleteReplicaSet,
   hasPublishedService,
   listReplicaSets,
+  lookupReplicaSet,
   observeReplicaSet,
   reconcileReplicas,
   resolveCount,
@@ -74,7 +79,7 @@ import {
   type Replica,
   type ReplicaSet,
 } from "./replicas.ts";
-import { BINDING_PORT_ENV, DEFAULT_BINDING_PORT, RPC_ORG_ENV, RPC_TOKEN_ENV } from "./rpc.ts";
+import { BINDING_PORT_ENV, DEFAULT_BINDING_PORT, RPC_CALLERS_ENV, RPC_ORG_ENV } from "./rpc.ts";
 
 /**
  * A resource-valued prop: the resource itself, or an Effect that produces
@@ -141,17 +146,20 @@ export interface ServiceProps extends PlatformProps {
    */
   bindingPort?: number;
   /**
-   * Caller token for bound callers. Set automatically from an
-   * `Alchemy.Random` child resource; do not pass it.
-   * @internal
-   */
-  rpcToken?: Redacted.Redacted<string>;
-  /**
    * Module entrypoint bundled with rolldown and baked into a Docker
    * image pushed to `registry.fly.io`. Typically `import.meta.url`.
    * A content-hash change updates the workload using the selected deployment strategy.
+   * Set this or {@link context}.
    */
-  main: string;
+  main?: string;
+  /**
+   * A Docker build context whose `Dockerfile` builds the Service's image
+   * as it is, on a Fly remote builder (or locally with
+   * `build: { remote: false }`), for `linux/amd64`. The image's own
+   * `CMD` runs. A change to any file in it updates the workload. Set this
+   * or {@link main}.
+   */
+  context?: string;
   /**
    * Region or regions to run in (`"iad"`, `["iad", "lhr"]`). The
    * Service runs `count` Machines in each region behind one hostname;
@@ -215,12 +223,13 @@ export interface ServiceProps extends PlatformProps {
   services?: MachineService[];
   /**
    * Name of the Service's App, which is its `{name}.fly.dev` and
-   * `{name}.flycast` hostname. Globally unique across Fly. If omitted, a
-   * unique name is generated from the stack, stage and logical ID.
-   * Changing it replaces the Service.
+   * `{name}.flycast` hostname. Globally unique across Fly, max 63
+   * characters. If omitted, a unique name is generated from the stack,
+   * stage and logical ID. Changing it replaces the Service.
    *
-   * When `app` is set, this is instead the Machine name (unique per App;
-   * in blue/green mode a base for generation-qualified physical names).
+   * When `app` is set, this is instead the Machine name (unique per App,
+   * max 30 characters; in blue/green mode a base for generation-qualified
+   * physical names).
    */
   name?: string;
   /**
@@ -272,6 +281,19 @@ export interface ServiceEndpoint {
   url: string | undefined;
 }
 
+/** An App secret a {@link Service} wrote. Never the plaintext. */
+export interface BoundSecret {
+  /**
+   * Name of the App secret, scoped to the Service
+   * (`ALCHEMY_<hash>_<ENV_VAR>`). The Machine maps it back to its env var.
+   */
+  name: string;
+  /** Fly's digest of the value after the write. */
+  digest: string;
+  /** sha256 of `<name>:<value>` for the value written. Never the plaintext. */
+  sha256: string;
+}
+
 export type Service = Resource<
   "Fly.Service",
   ServiceProps,
@@ -287,8 +309,19 @@ export type Service = Resource<
      * shared App's network. `undefined` for the organization's default.
      */
     network?: string;
-    /** Token bound callers send with RPC calls. */
-    rpcToken?: Redacted.Redacted<string>;
+    /**
+     * App secrets the Service wrote from bound `Config` and Redacted
+     * values, by the env var they set: the scoped secret name, Fly's
+     * digest after the write and a sha256 of the value.
+     */
+    secrets?: Record<string, BoundSecret>;
+    /** App-secrets version that holds {@link secrets}. */
+    secretsVersion?: number;
+    /**
+     * Slug of the organization the App is in. Its Machines' OIDC tokens are
+     * issued by `https://oidc.fly.io/{orgSlug}`.
+     */
+    orgSlug?: string;
     /** Fly Machine id of replica 0. */
     machineId: string;
     /** Fly Machine ids of every replica. */
@@ -339,8 +372,23 @@ export type Service = Resource<
     code: { hash: string };
   },
   ServiceBinding,
-  Providers
+  Providers,
+  ServiceLookup
 >;
+
+/**
+ * Props for {@link Service.lookup}: find a Service this stack doesn't
+ * manage by its App, and its name when the App holds several.
+ */
+export interface ServiceLookup {
+  /** Fly App name the Service's Machines run in. */
+  appName: string;
+  /**
+   * Machine name of the Service, for an App that runs several. Omit it to
+   * take every Machine in the App.
+   */
+  name?: string;
+}
 
 export const isService = (value: unknown): value is Service =>
   typeof value === "object" &&
@@ -539,9 +587,9 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * ### Call another Service
  * A Service can return methods next to `fetch`. Another Service calls
  * them by binding it with {@link bindService}, which returns a typed
- * client. Binding makes the caller deploy after the Service, and only
- * callers that bind a Service receive its caller token, so only they
- * can call its methods.
+ * client. Binding makes the caller deploy after the Service and records
+ * the caller's App on it, so only callers that bind a Service can call
+ * its methods.
  *
  * **Example:** A private Service with methods
  * ```typescript
@@ -575,9 +623,10 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * ```
  *
  * Calls use plain HTTP to `privateUrl` inside Fly's WireGuard-encrypted
- * private network. The Service accepts a method call only with its
- * caller token and a `Fly-Src` signature from Fly's proxy for the same
- * organization, so the public internet can never call it. A public
+ * private network. The Service accepts a method call only with a
+ * `Fly-Src` signature from Fly's proxy naming the App of a Service that
+ * binds it, so neither the public internet nor any other App can call
+ * it, and no caller holds a key. A public
  * Service publishes an extra plain-HTTP port for bound callers,
  * `bindingPort` (default 7780), since its own ports are an HTTPS
  * redirect and HTTPS. `client.fetch` sends a request to the Service's
@@ -728,8 +777,18 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *
  * ### Config
  * Yield `Config` in init. Alchemy reads the value from the env of
- * whoever deploys and writes it onto the Machine, so there is no need
- * to copy it into `env`.
+ * whoever deploys and stores it as a secret on the Service's App, so
+ * there is no need to copy it into `env` and it never appears in the
+ * Machine config. Redacted outputs of bound resources are stored the
+ * same way. The secret's name is scoped to the Service
+ * (`ALCHEMY_<hash>_API_KEY`) and the Machine maps it back to `API_KEY`,
+ * so it never collides with `Fly.Secret`, `fly secrets set` or an
+ * attachment. The bound value wins over an App secret already named
+ * `API_KEY`, which stays in the App untouched. The Machine sees the
+ * App's other secrets as they were at deploy; one set later with
+ * `fly secrets set` reaches it on the next deploy. A Service in a shared
+ * App (`app`) writes the values into the Machine env instead, because
+ * Fly gives every App secret to every Machine in the App.
  *
  * `Config.Redacted("API_KEY")` is `Redacted<string>`. Unwrap with
  * `Redacted.value` only where you need the raw string.
@@ -784,8 +843,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *
  * ### Guest size
  * `guest` is CPU kind, CPU count, and memory. Default is shared-cpu,
- * 1 CPU, 256 MB. Set `gpuKind` and `gpus` for a GPU. Guest updates in
- * place.
+ * 1 CPU, 256 MB. Guest updates in place.
  *
  * **Example:** Bigger guest
  * ```typescript
@@ -867,6 +925,20 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * ) {}
  * ```
  *
+ * ### Run your own image
+ * `context` builds a directory's `Dockerfile` as it is, on a Fly remote
+ * builder, and runs the image's own `CMD`. A change to any file in the
+ * directory updates the Machines.
+ *
+ * **Example:** A Dockerfile build
+ * ```typescript
+ * const worker = yield* Fly.Service("Worker", {
+ *   context: "./worker",
+ *   public: false,
+ *   services: [],
+ * });
+ * ```
+ *
  * ### Custom proxy services
  * `services` defaults to HTTP 80 (redirecting to HTTPS) + HTTPS 443
  * toward `port`, or plain HTTP 80 for a private Service. Pass a custom
@@ -890,7 +962,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *
  * **Example:** ServerHost.run
  * ```typescript
- * import { ServerHost } from "alchemy/Runtime/Process";
+ * import { ServerHost } from "alchemy/Runtime/ServerHost";
  *
  * export default class Worker extends Fly.Service<Worker>()(
  *   "Worker",
@@ -1029,35 +1101,43 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * See the [deployment guide](/fly/compute/deployments) for recovery,
  * idle capacity, application responsibilities, and verification limits.
  *
+ * ### Looking up an existing Service
+ * `Service.lookup` references a Service Alchemy doesn't manage (deployed
+ * with `fly deploy` or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted, and `url`, `endpoints` and
+ * `privateUrl` come from the Machines and addresses Fly reports.
+ *
+ * **Example:** Call a Service another stack deployed
+ * ```typescript
+ * const api = Fly.Service.lookup({ appName: "my-api" });
+ * const url = api.privateUrl;
+ * ```
+ *
  * @resource
  * @product Service
  */
-export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> =
-  Platform("Fly.Service", {
-    createRuntimeContext: createFlyHostRuntimeContext("Fly.Service"),
-    // `{ app: Site }` at module scope is an Effect. Yield it here so the
-    // App is registered and `news.app` is resolved attributes at
-    // reconcile (same DX as `yield* App(...)` inside Effect.gen).
-    transformProps: (id, props) =>
-      Effect.gen(function* () {
-        if (globalThis.__ALCHEMY_RUNTIME__) return props;
-        const app = Effect.isEffect(props.app)
-          ? yield* props.app as Effect.Effect<App, never, Providers>
-          : props.app;
-        // Only callers that bind this Service receive the token.
-        const rpcToken = yield* makeRandom(`${id}RpcToken`);
-        if (app !== undefined) {
-          // Report the ports this Service publishes so the App can reject
-          // two Services on the same port before either one is deployed.
-          yield* app.bind(id, {
-            service: id,
-            services: props.services,
-            bindingPort: props.bindingPort,
-          });
-        }
-        return { ...props, app, rpcToken } as typeof props;
-      }),
-  });
+export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> &
+  LookupMethod<Service> = Platform("Fly.Service", {
+  createRuntimeContext: createFlyHostRuntimeContext("Fly.Service"),
+  // `{ app: Site }` at module scope is an Effect. Yield it here so the
+  // App is registered and `news.app` is resolved attributes at
+  // reconcile (same DX as `yield* App(...)` inside Effect.gen).
+  transformProps: (id, props: ServiceProps) =>
+    Effect.gen(function* () {
+      if (globalThis.__ALCHEMY_RUNTIME__) return props;
+      const app = yield* yieldDeclared(props.app);
+      if (app !== undefined) {
+        // Report the ports this Service publishes so the App can reject
+        // two Services on the same port before either one is deployed.
+        yield* app.bind(id, {
+          service: id,
+          services: props.services,
+          bindingPort: props.bindingPort,
+        });
+      }
+      return { ...props, app } as typeof props;
+    }),
+});
 
 export class ServiceNotCreated extends Data.TaggedError("Fly.ServiceNotCreated")<{
   resourceName: string;
@@ -1096,15 +1176,151 @@ const resolveMachineName = (id: string, name: string | undefined, existing?: str
     return yield* createFlyResourceName(id);
   });
 
-const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => {
-  const fly: FlyMachineGuest = {
-    cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
-    cpus: guest?.cpus ?? DEFAULT_CPUS,
-    memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
+const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => ({
+  cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
+  cpus: guest?.cpus ?? DEFAULT_CPUS,
+  memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
+});
+
+/**
+ * Prefix of the App secrets a Service writes. Scoped to its FQN so they
+ * never share a name with `Fly.Secret`, `fly secrets set`, the
+ * Redis/Postgres/Bucket attachments, or another Service.
+ */
+const boundSecretPrefix = Effect.fn(function* (fqn: string) {
+  const hash = yield* sha256(fqn);
+  return `ALCHEMY_${hash.slice(0, 8).toUpperCase()}_`;
+});
+
+/** A secret some Service wrote under its {@link boundSecretPrefix}. */
+const SCOPED_SECRET = /^ALCHEMY_[0-9A-F]{8}_/;
+
+/**
+ * Store bound `Config` and Redacted values as App secrets under names
+ * scoped to the Service; the Machine config maps each back to its env var
+ * (see {@link secretMappings}). Fly's digest is not a hash Alchemy can
+ * compute, so a value is unchanged only when its sha256 matches the last
+ * write and Fly still reports that write's digest. Deletes secrets under
+ * the Service's prefix that are no longer bound, including ones a crash
+ * left out of state; never touches any other secret. Returns what it now
+ * owns, the App's other secrets the Machine should still see, and the
+ * App-secrets version Machines must reach.
+ */
+const syncBoundSecrets = Effect.fn(function* (
+  appName: string,
+  fqn: string,
+  desired: Record<string, Redacted.Redacted<string>>,
+  previous: { secrets: Record<string, BoundSecret>; version: number | undefined },
+) {
+  if (Object.keys(desired).length === 0 && Object.keys(previous.secrets).length === 0) {
+    return { secrets: {}, others: [], version: previous.version };
+  }
+  const prefix = yield* boundSecretPrefix(fqn);
+  const listDigests = machines
+    .listSecrets({ app_name: appName, show_secrets: false })
+    .pipe(
+      Effect.map(
+        (listed) =>
+          new Map(
+            (listed.secrets ?? []).flatMap((secret) =>
+              secret.name === undefined ? [] : [[secret.name, secret.digest ?? ""] as const],
+            ),
+          ),
+      ),
+    );
+  const observed = yield* listDigests;
+  const planned = yield* Effect.forEach(
+    Object.entries(desired),
+    ([envVar, value]) =>
+      // Salted with the scoped name, so equal values on different Services
+      // or Apps never share a hash in state.
+      sha256(`${prefix}${envVar}:${Redacted.value(value)}`).pipe(
+        Effect.map((hash) => ({ envVar, name: `${prefix}${envVar}`, value, hash })),
+      ),
+    { concurrency: "unbounded" },
+  );
+  const isUnchanged = ({ envVar, name, hash }: (typeof planned)[number]) => {
+    const last = previous.secrets[envVar];
+    return (
+      last !== undefined &&
+      last.name === name &&
+      last.sha256 === hash &&
+      observed.get(name) === last.digest
+    );
   };
-  if (guest?.gpuKind !== undefined) fly.gpu_kind = guest.gpuKind;
-  if (guest?.gpus !== undefined) fly.gpus = guest.gpus;
-  return fly;
+  const kept = planned.filter(isUnchanged);
+  const changed = planned.filter((entry) => !isUnchanged(entry));
+  const unbound = [...observed.keys()].filter(
+    (name) => name.startsWith(prefix) && !(name.slice(prefix.length) in desired),
+  );
+  const write =
+    changed.length === 0
+      ? Effect.succeed({ version: undefined, written: [] as [string, BoundSecret][] })
+      : Effect.gen(function* () {
+          const response = yield* machines.updateSecrets({
+            app_name: appName,
+            values: Object.fromEntries(changed.map(({ name, value }) => [name, value])),
+          });
+          const digests = yield* listDigests;
+          return {
+            version: response.version ?? response.Version,
+            written: changed.map(({ envVar, name, hash }): [string, BoundSecret] => [
+              envVar,
+              { name, digest: digests.get(name) ?? "", sha256: hash },
+            ]),
+          };
+        });
+  const remove = Effect.forEach(
+    unbound,
+    (name) =>
+      machines.deleteSecret({ app_name: appName, secret_name: name }).pipe(
+        Effect.map((response) => response.version ?? response.Version),
+        Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+      ),
+    { concurrency: "unbounded" },
+  );
+  const [{ version: writeVersion, written }, deleteVersions] = yield* Effect.all([write, remove], {
+    concurrency: "unbounded",
+  });
+  const secrets: Record<string, BoundSecret> = Object.fromEntries([
+    ...kept.map(({ envVar }): [string, BoundSecret] => [envVar, previous.secrets[envVar]!]),
+    ...written,
+  ]);
+  const versions = [writeVersion, ...deleteVersions].filter(
+    (version): version is number => version !== undefined && Number.isSafeInteger(version),
+  );
+  // A bound value wins over an App secret with the same env var name, as
+  // a Machine env var did; that secret stays in the App untouched.
+  const others = [...observed.keys()]
+    .filter((name) => !SCOPED_SECRET.test(name) && !(name in desired))
+    .sort();
+  return {
+    secrets,
+    others,
+    version: versions.length > 0 ? Math.max(...versions) : previous.version,
+  };
+});
+
+/**
+ * Fly maps a process's `secrets` entries from a scoped App secret to the
+ * env var the program reads, but only with `ignore_app_secrets`, which
+ * hides every App secret the process does not list. So the App's other
+ * secrets (attachments, `fly secrets set`) are listed under their own
+ * names, as they were at deploy.
+ */
+const secretMappings = (bound: {
+  secrets: Record<string, BoundSecret>;
+  others: string[];
+}): FlyMachineConfig["processes"] => {
+  const mapped = Object.entries(bound.secrets).map(([envVar, secret]) => ({
+    env_var: envVar,
+    name: secret.name,
+  }));
+  if (mapped.length === 0) return undefined;
+  const entries = [...mapped, ...bound.others.map((name) => ({ env_var: name, name }))].sort(
+    (left, right) => left.env_var.localeCompare(right.env_var),
+  );
+  return [{ secrets: entries, ignore_app_secrets: true }];
 };
 
 const desiredEnv = (
@@ -1146,6 +1362,7 @@ const buildConfig = (input: {
   mounts: FlyMachineMount[];
   metadata: Record<string, string>;
   statics?: FlyStatic[];
+  processes?: FlyMachineConfig["processes"];
 }): FlyMachineConfig => ({
   image: input.image,
   guest: input.guest,
@@ -1154,6 +1371,7 @@ const buildConfig = (input: {
   mounts: input.mounts.length > 0 ? input.mounts : undefined,
   metadata: input.metadata,
   statics: input.statics !== undefined && input.statics.length > 0 ? input.statics : undefined,
+  processes: input.processes,
 });
 
 const sameImage = (machine: FlyMachine, image: string) => {
@@ -1173,9 +1391,7 @@ const sameImage = (machine: FlyMachine, image: string) => {
 const sameGuest = (observed: FlyMachineGuest | undefined, desired: FlyMachineGuest) =>
   (observed?.cpu_kind ?? DEFAULT_CPU_KIND) === desired.cpu_kind &&
   (observed?.cpus ?? DEFAULT_CPUS) === desired.cpus &&
-  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb &&
-  observed?.gpu_kind === desired.gpu_kind &&
-  observed?.gpus === desired.gpus;
+  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb;
 
 const sameEnv = (
   observed: Record<string, string | undefined> | undefined,
@@ -1207,6 +1423,22 @@ const sameStatics = (observed: FlyStatic[] | undefined, desired: FlyStatic[] | u
   return deepEqual(normalize(observed), normalize(desired), { stripNullish: true });
 };
 
+/** Fly fills an omitted secret `name` with its `env_var`. */
+const sameProcesses = (
+  observed: FlyMachineConfig["processes"],
+  desired: FlyMachineConfig["processes"],
+) => {
+  const normalize = (processes: FlyMachineConfig["processes"]) =>
+    (processes ?? []).map((process) => ({
+      ...process,
+      secrets: process.secrets?.map((secret) => ({
+        env_var: secret.env_var,
+        name: secret.name || secret.env_var,
+      })),
+    }));
+  return deepEqual(normalize(observed), normalize(desired), { stripNullish: true });
+};
+
 const configDrifted = (
   machine: FlyMachine,
   desired: {
@@ -1217,6 +1449,7 @@ const configDrifted = (
     mounts: FlyMachineMount[];
     metadata: Record<string, string>;
     statics?: FlyStatic[];
+    processes?: FlyMachineConfig["processes"];
   },
 ) => {
   const config = machine.config;
@@ -1227,7 +1460,8 @@ const configDrifted = (
     !sameServices(config?.services, desired.services) ||
     !sameMounts(config?.mounts, desired.mounts) ||
     metadataChanged(config?.metadata, desired.metadata) ||
-    !sameStatics(config?.statics, desired.statics)
+    !sameStatics(config?.statics, desired.statics) ||
+    !sameProcesses(config?.processes, desired.processes)
   );
 };
 
@@ -1310,7 +1544,9 @@ interface Access {
   isPublic: boolean;
   network: string | undefined;
   bindingPort: number;
-  rpcToken: Redacted.Redacted<string> | undefined;
+  secrets?: Record<string, BoundSecret>;
+  secretsVersion?: number;
+  orgSlug: string | undefined;
 }
 
 /** Drop the port Alchemy added for bindings from a services list. */
@@ -1493,7 +1729,9 @@ const toAttrs = (set: ReplicaSet, codeHash: string, access: Access): Service["At
   appName: set.appName,
   ownsApp: access.ownsApp,
   network: normalizeNetwork(access.network),
-  rpcToken: access.rpcToken,
+  secrets: access.secrets,
+  secretsVersion: access.secretsVersion,
+  orgSlug: access.orgSlug,
   ...endpointsOf(set, access),
   rolloutPending: set.rolloutPending,
   machineId: set.machineId,
@@ -1556,7 +1794,7 @@ const ensureServiceApp = Effect.fn(function* (
   if (ownsApp) {
     const desired =
       props.name !== undefined
-        ? sanitizeFlyAppName(props.name)
+        ? sanitizeFlyAppName(props.name, FLY_APP_NAME_MAX_LENGTH)
         : output?.ownsApp === true
           ? output.appName
           : yield* createFlyAppName(id);
@@ -1601,7 +1839,7 @@ export const ServiceProvider = () =>
         nuke: { dependsOn: ["Fly.App"] },
 
         diff: Effect.fn(function* ({ news, output }) {
-          if (news === undefined) return;
+          if (news === undefined || Output.isExpr(news) || Effect.isEffect(news)) return;
           const shape = news as Partial<Pick<ServiceProps, "app" | "public" | "network">>;
           const ownsApp = shape.app === undefined;
           yield* validateOwnership(shape);
@@ -1649,33 +1887,55 @@ export const ServiceProvider = () =>
           if (ownsApp !== (output.ownsApp === true)) {
             return { action: "replace" as const, deleteFirst: false };
           }
-          if (ownsApp && isResolved(news)) {
+          if (ownsApp) {
+            const fields = news as { name?: Input<string>; network?: Input<string> };
+            const resolvedName =
+              fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+            const nameResolved = fields.name === undefined || resolvedName !== undefined;
             const desiredAppName =
-              news.name !== undefined ? sanitizeFlyAppName(news.name) : output.appName;
-            const nameChanged = desiredAppName !== output.appName;
+              resolvedName !== undefined
+                ? sanitizeFlyAppName(resolvedName, FLY_APP_NAME_MAX_LENGTH)
+                : output.appName;
+            const nameChanged = !nameResolved || desiredAppName !== output.appName;
+            const resolvedNetwork =
+              fields.network !== undefined && isResolved(fields.network)
+                ? fields.network
+                : undefined;
+            const networkResolved = fields.network === undefined || resolvedNetwork !== undefined;
             // Fly cannot move an App to another network.
             const networkChanged =
-              normalizeNetwork(news.network) !== normalizeNetwork(output.network);
+              !networkResolved ||
+              normalizeNetwork(resolvedNetwork) !== normalizeNetwork(output.network);
             if (nameChanged || networkChanged) {
               return {
                 action: "replace" as const,
-                // A pinned App name cannot exist twice.
-                deleteFirst: !nameChanged && news.name !== undefined,
+                // A pinned App name cannot exist twice; delete first unless we
+                // know the new name differs from the current App name.
+                deleteFirst:
+                  fields.name !== undefined && (!nameResolved || desiredAppName === output.appName),
               };
             }
           }
-          if (!ownsApp && isResolved(news)) {
-            const desiredAppName = appNameOf(news.app);
-            const appChanged = desiredAppName !== undefined && desiredAppName !== output.appName;
+          if (!ownsApp) {
+            const fields = news as { app?: Input<App>; name?: Input<string> };
+            const resolvedApp =
+              fields.app !== undefined && isResolved(fields.app) ? fields.app : undefined;
+            const appResolved = fields.app === undefined || resolvedApp !== undefined;
+            const desiredAppName = resolvedApp !== undefined ? appNameOf(resolvedApp) : undefined;
+            const appChanged =
+              !appResolved || (desiredAppName !== undefined && desiredAppName !== output.appName);
+            const resolvedName =
+              fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+            const nameResolved = fields.name === undefined || resolvedName !== undefined;
             const desiredName =
-              news.name !== undefined
-                ? sanitizeFlyAppName(news.name)
+              resolvedName !== undefined
+                ? sanitizeFlyAppName(resolvedName)
                 : (output.baseName ?? output.name);
-            const nameChanged = desiredName !== (output.baseName ?? output.name);
+            const nameChanged = !nameResolved || desiredName !== (output.baseName ?? output.name);
             if (appChanged || nameChanged) {
               return {
                 action: "replace" as const,
-                deleteFirst: nameChanged === false && appChanged === false,
+                deleteFirst: false,
               };
             }
           }
@@ -1687,8 +1947,15 @@ export const ServiceProvider = () =>
           // effect-config form has been evaluated, so the object view is
           // safe to read.
           const statics = news as Partial<
-            Pick<ServiceProps, "main" | "build" | "image" | "port" | "extraFiles" | "isExternal">
+            Pick<
+              ServiceProps,
+              "main" | "context" | "build" | "image" | "port" | "extraFiles" | "isExternal"
+            >
           >;
+          if (typeof statics.context === "string") {
+            const hash = yield* hosted.contextHash(statics.context);
+            if (hash !== output.code.hash) return { action: "update" as const };
+          }
           if (
             isResolved({
               main: statics.main,
@@ -1708,12 +1975,30 @@ export const ServiceProvider = () =>
           return output.rolloutPending ? { action: "update" as const } : undefined;
         }),
 
-        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output }) {
+        lookup: Effect.fn(function* ({ appName, name }) {
+          const found = yield* lookupReplicaSet({ appName, name });
+          if (found === undefined) return undefined;
+          const app = yield* machines
+            .getApp({ app_name: appName })
+            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+          const attrs = toAttrs(found, "", {
+            // Reported as Alchemy-owned only so the endpoints follow the App's
+            // observed addresses, as a declared Service's own App's do.
+            ownsApp: true,
+            isPublic: yield* hasPublicAddress(appName),
+            network: app?.network,
+            bindingPort: DEFAULT_BINDING_PORT,
+            orgSlug: app?.organization?.slug,
+          });
+          return { ...attrs, ownsApp: false };
+        }),
+
+        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output, previous }) {
           const ownsApp = output?.ownsApp ?? (olds !== undefined && olds.app === undefined);
           const appName = ownsApp
             ? (output?.appName ??
               (olds?.name !== undefined
-                ? sanitizeFlyAppName(olds.name)
+                ? sanitizeFlyAppName(olds.name, FLY_APP_NAME_MAX_LENGTH)
                 : yield* createFlyAppName(id)))
             : (appNameOf(olds?.app) ?? output?.appName);
           const name = yield* resolveMachineName(
@@ -1735,27 +2020,32 @@ export const ServiceProvider = () =>
             // starting its Machines (an image build in between can take
             // minutes) leaves the App with nothing in it. Report it, so the
             // engine's recovery of the interrupted create deletes it instead
-            // of leaking it. The App's name is derived from this resource's
-            // instance, so an App with that name is this resource's.
+            // of leaking it, while branding unowned explicit Apps as `Unowned`
+            // so foreign Apps are never adopted or stripped of IPs.
             if (!ownsApp || appName === undefined) return undefined;
             const app = yield* machines
               .getApp({ app_name: appName })
               .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-            if (app === undefined || !matchesAlchemyPhysicalName(app.name)) return undefined;
-            return toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
+            if (app === undefined) return undefined;
+            const attrs = toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
               ownsApp,
               isPublic: false,
-              network: output?.network ?? olds?.network,
+              network: output?.network ?? normalizeNetwork(app.network) ?? olds?.network,
               bindingPort: olds?.bindingPort ?? DEFAULT_BINDING_PORT,
-              rpcToken: output?.rpcToken,
+              orgSlug: output?.orgSlug ?? app.organization?.slug ?? (yield* resolveOrgSlug()),
             });
+            if (output !== undefined) return attrs;
+            if (previous?.ownsApp === true && previous.appName === appName) return attrs;
+            return matchesAlchemyPhysicalName(app.name) ? attrs : Unowned(attrs);
           }
           return toAttrs(found, output?.code.hash ?? "", {
             ownsApp,
             isPublic: ownsApp && (yield* hasPublicAddress(found.appName)),
             network: output?.network ?? (ownsApp ? olds?.network : undefined),
             bindingPort: olds?.bindingPort ?? DEFAULT_BINDING_PORT,
-            rpcToken: output?.rpcToken,
+            secrets: output?.secrets,
+            secretsVersion: output?.secretsVersion,
+            orgSlug: output?.orgSlug ?? (yield* resolveOrgSlug()),
           });
         }),
 
@@ -1768,7 +2058,7 @@ export const ServiceProvider = () =>
               isPublic: true,
               network: undefined,
               bindingPort: DEFAULT_BINDING_PORT,
-              rpcToken: undefined,
+              orgSlug: undefined,
             }),
           );
         }),
@@ -1806,9 +2096,35 @@ export const ServiceProvider = () =>
             const version = yield* attachPostgresSecrets(appName, pg.clusterId, pg.variableName);
             if (version !== undefined) secretVersions.push(version);
           }
+          const env = desiredEnv(props, bound.env, hosted.alchemyEnv, port);
+          // Redacted values (every bound `Config`) become App secrets, but
+          // only in an App the Service owns: Fly gives every App secret to
+          // every Machine in the App. A plain `env` entry wins over a binding.
+          const redacted = Object.keys(env).filter((key) =>
+            props.env?.[key] !== undefined
+              ? Redacted.isRedacted(props.env[key])
+              : bound.secretNames.includes(key),
+          );
+          // Move them out of the plain env record before anything else reads it.
+          const desiredSecrets: Record<string, Redacted.Redacted<string>> = {};
+          if (ownsApp) {
+            for (const key of redacted) {
+              desiredSecrets[key] = Redacted.make(env[key]!);
+              delete env[key];
+            }
+          }
+          const boundSecrets = yield* syncBoundSecrets(
+            appName,
+            fqn,
+            desiredSecrets,
+            output?.appName === appName
+              ? { secrets: output.secrets ?? {}, version: output.secretsVersion }
+              : { secrets: {}, version: undefined },
+          );
+          if (boundSecrets.version !== undefined) secretVersions.push(boundSecrets.version);
           const minSecretsVersion =
             secretVersions.length > 0 ? Math.max(...secretVersions) : undefined;
-          const env = desiredEnv(props, bound.env, hosted.alchemyEnv, port);
+          const processes = secretMappings(boundSecrets);
           if (policy.shutdown && !props.isExternal) {
             env.ALCHEMY_FLY_SHUTDOWN_TIMEOUT_MS = String(policy.shutdown.timeoutMs);
           }
@@ -1822,24 +2138,35 @@ export const ServiceProvider = () =>
           );
           const services = published.services;
           if (!ownsApp) yield* validateObservedPorts(appName, fqn, id, services);
-          if (props.rpcToken !== undefined) env[RPC_TOKEN_ENV] = Redacted.value(props.rpcToken);
+          // The Apps of the Services that bind this one; only they may call
+          // its methods (see `serveFlyRpc`).
+          if (bound.callers.length > 0) env[RPC_CALLERS_ENV] = bound.callers.join(",");
           for (const target of bound.targets) {
             const keys = boundTargetEnvKeys(target.service);
             env[keys.appName] = packEnvValue(target.appName);
             if (target.privateUrl !== undefined) env[keys.url] = packEnvValue(target.privateUrl);
-            if (target.rpcToken !== undefined) env[keys.token] = packEnvValue(target.rpcToken);
           }
           env[RPC_ORG_ENV] = yield* resolveOrgSlug();
           if (published.added) env[BINDING_PORT_ENV] = String(bindingPort);
           const statics = toFlyStatics(props.statics);
 
-          const { imageRef, codeHash } = yield* hosted.resolveImage({
-            id,
-            appName,
-            props,
-            previousHash: output?.code.hash,
-            session,
-          });
+          const { imageRef, codeHash } =
+            props.context !== undefined
+              ? yield* hosted.resolveContextImage({
+                  id,
+                  appName,
+                  context: props.context,
+                  remote: props.build?.remote,
+                  previousHash: output?.code.hash,
+                  session,
+                })
+              : yield* hosted.resolveImage({
+                  id,
+                  appName,
+                  props: props as HostedProgramProps,
+                  previousHash: output?.code.hash,
+                  session,
+                });
 
           const set = yield* reconcileReplicas({
             id,
@@ -1868,9 +2195,19 @@ export const ServiceProvider = () =>
                 mounts: desired.mounts,
                 metadata: desired.metadata,
                 statics,
+                processes,
               }),
             buildConfig: ({ mounts, metadata }) =>
-              buildConfig({ image: imageRef, guest, env, services, mounts, metadata, statics }),
+              buildConfig({
+                image: imageRef,
+                guest,
+                env,
+                services,
+                mounts,
+                metadata,
+                statics,
+                processes,
+              }),
           }).pipe(
             Effect.catchTag("Fly.ReplicaNotCreated", (error) =>
               Effect.fail(
@@ -1883,13 +2220,53 @@ export const ServiceProvider = () =>
             isPublic,
             network,
             bindingPort,
-            rpcToken: props.rpcToken,
+            secrets: boundSecrets.secrets,
+            secretsVersion: boundSecrets.version,
+            orgSlug: yield* resolveOrgSlug(),
           });
         }),
 
-        // Create the App, its addresses, and the caller token before any
-        // Machine, so two Services that bind each other can both resolve
-        // the other's private address and token.
+        observe: Effect.fn(function* ({ id, fqn, instanceId, news, previous }) {
+          const props = news;
+          if (props.app !== undefined) {
+            // Precreate is inert for a shared-App Service; defer ownership
+            // verification until `app` and `name` resolve before reconcile.
+            return isResolved(props.app) && isResolved(props.name) ? undefined : Unresolved;
+          }
+          if (!isResolved(props.name)) return Unresolved;
+          const appName =
+            props.name !== undefined
+              ? sanitizeFlyAppName(props.name, FLY_APP_NAME_MAX_LENGTH)
+              : yield* createFlyAppName(id);
+          const app = yield* machines
+            .getApp({ app_name: appName })
+            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+          if (app === undefined) return undefined;
+          const observed: Partial<Service["Attributes"]> = {
+            appName: app.name ?? appName,
+            ownsApp: true,
+            network: normalizeNetwork(app.network),
+            orgSlug: app.organization?.slug,
+          };
+          if (previous?.ownsApp === true && previous.appName === observed.appName) {
+            return observed;
+          }
+          if (matchesAlchemyPhysicalName(app.name)) return observed;
+          const found = yield* observeReplicaSet({
+            appName: observed.appName!,
+            id,
+            type: "Fly.Service",
+            fqn,
+            resourceInstanceId: instanceId,
+            machineIds: [],
+            baseName: yield* resolveMachineName(id, undefined),
+          });
+          return found !== undefined ? observed : Unowned(observed);
+        }),
+
+        // Create the App and its addresses before any Machine, so two
+        // Services that bind each other can both resolve the other's App
+        // and private address.
         precreate: Effect.fn(function* ({ id, news }) {
           const props = news;
           // Precreate runs before dependencies resolve. A Service placed in
@@ -1899,6 +2276,10 @@ export const ServiceProvider = () =>
             props.app !== undefined ||
             !isResolved(props.name) ||
             !isResolved(props.network) ||
+            !isResolved(props.public) ||
+            !isResolved(props.port) ||
+            !isResolved(props.count) ||
+            !isResolved(props.region) ||
             !isResolved(props.services) ||
             !isResolved(props.bindingPort);
           // No stub: a failed create then recovers through `read`, which
@@ -1943,7 +2324,7 @@ export const ServiceProvider = () =>
             isPublic,
             network,
             bindingPort,
-            rpcToken: isResolved(props.rpcToken) ? props.rpcToken : undefined,
+            orgSlug: yield* resolveOrgSlug(),
           });
         }),
 

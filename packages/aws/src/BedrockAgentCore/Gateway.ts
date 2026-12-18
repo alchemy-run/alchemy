@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -14,7 +16,6 @@ import {
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 export interface GatewayProps {
@@ -28,7 +29,7 @@ export interface GatewayProps {
   /**
    * A description of the gateway.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role the gateway assumes to invoke its targets. Must
    * trust `bedrock-agentcore.amazonaws.com`.
@@ -94,8 +95,20 @@ export interface Gateway extends Resource<
      * Current status of the gateway (e.g. `READY`).
      */
     status: string;
-  }
+  },
+  never,
+  undefined,
+  GatewayLookup
 > {}
+
+/**
+ * Props for {@link Gateway.lookup}: find a gateway this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface GatewayLookup {
+  /** The id of the existing gateway. */
+  gatewayId: string;
+}
 
 /**
  * An Amazon Bedrock AgentCore Gateway — a managed MCP endpoint that turns
@@ -142,6 +155,16 @@ export interface Gateway extends Resource<
  *     },
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing gateway
+ * `Gateway.lookup` references a gateway Alchemy doesn't manage (created in the
+ * console or by another stack), found by `gatewayId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing gateway
+ * ```typescript
+ * const existing = AWS.BedrockAgentCore.Gateway.lookup({ gatewayId: "..." });
  * ```
  *
  * @resource
@@ -205,6 +228,15 @@ export const GatewayProvider = () =>
             );
             return hydrated.filter((g) => g !== undefined).map(toAttributes);
           }),
+
+        lookup: Effect.fn(function* ({ gatewayId }) {
+          const gateway = yield* getGatewayOrUndefined(gatewayId);
+          if (gateway === undefined || gateway.status === "DELETING") {
+            return undefined;
+          }
+          const attrs = toAttributes(gateway);
+          return attrs;
+        }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
           const gateway = output?.gatewayId
@@ -289,8 +321,8 @@ export const GatewayProvider = () =>
 
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
-            (unredact(gateway.description) ?? undefined) !==
-              (props.description ?? unredact(gateway.description)) ||
+            (props.description !== undefined &&
+              !sameValue(gateway.description, props.description)) ||
             gateway.roleArn !== props.roleArn ||
             gateway.authorizerType !== authorizerType ||
             (gateway.protocolType ?? "MCP") !== protocolType ||

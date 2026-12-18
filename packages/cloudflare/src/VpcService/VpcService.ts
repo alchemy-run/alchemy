@@ -1,4 +1,4 @@
-import * as connectivity from "@distilled.cloud/cloudflare/connectivity";
+import * as workersVpc from "@distilled.cloud/cloudflare/unstable/workers_vpc";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { observedServiceHost } from "../internal/ServiceHost.ts";
 import type { Providers } from "../Providers.ts";
 
 export type VpcServiceProps = {
@@ -90,8 +91,20 @@ export type VpcService = Resource<
   VpcServiceProps,
   Attributes,
   never,
-  Providers
+  Providers,
+  VpcServiceLookup
 >;
+
+/** Props for {@link VpcService.lookup}: find a VPC service this stack doesn't manage. */
+export type VpcServiceLookup =
+  | {
+      /** The Cloudflare-assigned ID of the VPC service. */
+      serviceId: string;
+    }
+  | {
+      /** The display name of the VPC service. */
+      name: string;
+    };
 
 /**
  * A Cloudflare VPC service that exposes a private host (IP or hostname)
@@ -120,6 +133,24 @@ export type VpcService = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing VPC Service
+ * **Example:** Look up by ID
+ * ```typescript
+ * const service = Cloudflare.VpcService.VpcService.lookup({
+ *   serviceId: "123e4567-e89b-12d3-a456-426614174000",
+ * });
+ * ```
+ *
+ * **Example:** Bind a service looked up by name to a Worker
+ * ```typescript
+ * const worker = yield* Cloudflare.Worker("Worker", {
+ *   main: "./src/worker.ts",
+ *   env: {
+ *     VPC: Cloudflare.VpcService.VpcService.lookup({ name: "my-vpc-service" }),
+ *   },
+ * });
+ * ```
+ *
  * @resource
  * @product Workers VPC
  * @category Network
@@ -143,7 +174,7 @@ const createServiceName = (id: string, name: string | undefined) =>
 
 const findServiceByName = Effect.fn(function* (name: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  return yield* connectivity.listDirectoryServices.items({ accountId }).pipe(
+  return yield* workersVpc.listServices.items({ accountId }).pipe(
     Stream.filter((s) => s.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -155,7 +186,7 @@ export const VpcServiceProvider = () =>
     stables: ["serviceId", "accountId"],
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* connectivity.listDirectoryServices.pages({ accountId }).pipe(
+      return yield* workersVpc.listServices.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -195,10 +226,10 @@ export const VpcServiceProvider = () =>
       // Observe — re-fetch the cached service; fall back to a name
       // scan so we recover from out-of-band deletes or partial state
       // persistence failures.
-      let observed: connectivity.GetDirectoryServiceResponse | undefined;
+      let observed: workersVpc.GetServiceResponse | undefined;
       if (output?.serviceId) {
-        observed = yield* connectivity
-          .getDirectoryService({
+        observed = yield* workersVpc
+          .getService({
             accountId: acct,
             serviceId: output.serviceId,
           })
@@ -206,7 +237,7 @@ export const VpcServiceProvider = () =>
       }
       if (!observed) {
         const match = yield* findServiceByName(name);
-        observed = match as connectivity.GetDirectoryServiceResponse | undefined;
+        observed = match as workersVpc.GetServiceResponse | undefined;
       }
 
       // Ensure — create if missing. Cloudflare rejects a duplicate
@@ -214,8 +245,8 @@ export const VpcServiceProvider = () =>
       // service (when the caller opted in) and re-applying the
       // desired configuration.
       if (!observed || !observed.serviceId) {
-        const result = yield* connectivity
-          .createDirectoryService({
+        const result = yield* workersVpc
+          .createService({
             accountId: acct,
             name,
             type: news.serviceType ?? "http",
@@ -231,7 +262,7 @@ export const VpcServiceProvider = () =>
                 if (!existing || !existing.serviceId) {
                   return yield* Effect.fail(err as never);
                 }
-                return yield* connectivity.updateDirectoryService({
+                return yield* workersVpc.updateService({
                   accountId: acct,
                   serviceId: existing.serviceId,
                   name,
@@ -249,7 +280,7 @@ export const VpcServiceProvider = () =>
       // Sync — the Cloudflare update API replaces all mutable fields
       // (name, ports, host) atomically, so always issue it so
       // adoption and routine updates converge.
-      const result = yield* connectivity.updateDirectoryService({
+      const result = yield* workersVpc.updateService({
         accountId: acct,
         serviceId: observed.serviceId,
         name,
@@ -261,8 +292,8 @@ export const VpcServiceProvider = () =>
       return formatVpcService(result, acct);
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* connectivity
-        .deleteDirectoryService({
+      yield* workersVpc
+        .deleteService({
           accountId: output.accountId,
           serviceId: output.serviceId,
         })
@@ -271,8 +302,8 @@ export const VpcServiceProvider = () =>
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if (output?.serviceId) {
-        return yield* connectivity
-          .getDirectoryService({
+        return yield* workersVpc
+          .getService({
             accountId: output.accountId,
             serviceId: output.serviceId,
           })
@@ -285,6 +316,17 @@ export const VpcServiceProvider = () =>
       const existing = yield* findServiceByName(name);
       if (!existing || !existing.serviceId) return undefined;
       return formatVpcService(existing, accountId);
+    }),
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      if ("name" in props) {
+        const existing = yield* findServiceByName(props.name);
+        return existing ? formatVpcService(existing, accountId) : undefined;
+      }
+      return yield* workersVpc.getService({ accountId, serviceId: props.serviceId }).pipe(
+        Effect.map((service) => formatVpcService(service, accountId)),
+        Effect.catchTag("VpcServiceNotFound", () => Effect.undefined),
+      );
     }),
   });
 
@@ -299,34 +341,35 @@ export const formatVpcService = (
     updatedAt?: string | null;
     httpPort?: number | null;
     httpsPort?: number | null;
-    host: connectivity.GetDirectoryServiceResponse["host"];
+    host: workersVpc.ServiceHost;
   },
   accountId: string,
 ): Attributes => {
+  const h = observedServiceHost(service.host);
   let host: VpcService.Host;
-  if ("hostname" in service.host) {
+  if ("hostname" in h) {
     host = {
-      hostname: service.host.hostname,
+      hostname: h.hostname,
       resolverNetwork: {
-        tunnelId: service.host.resolverNetwork.tunnelId,
-        resolverIps: service.host.resolverNetwork.resolverIps ?? undefined,
+        tunnelId: h.resolverNetwork.tunnelId,
+        resolverIps: h.resolverNetwork.resolverIps ?? undefined,
       },
     };
-  } else if ("ipv4" in service.host && "ipv6" in service.host) {
+  } else if ("ipv4" in h && "ipv6" in h) {
     host = {
-      ipv4: service.host.ipv4,
-      ipv6: service.host.ipv6,
-      network: { tunnelId: service.host.network.tunnelId },
+      ipv4: h.ipv4,
+      ipv6: h.ipv6,
+      network: { tunnelId: h.network.tunnelId },
     };
-  } else if ("ipv4" in service.host) {
+  } else if ("ipv4" in h) {
     host = {
-      ipv4: service.host.ipv4,
-      network: { tunnelId: service.host.network.tunnelId },
+      ipv4: h.ipv4,
+      network: { tunnelId: h.network.tunnelId },
     };
   } else {
     host = {
-      ipv6: service.host.ipv6,
-      network: { tunnelId: service.host.network.tunnelId },
+      ipv6: h.ipv6,
+      network: { tunnelId: h.network.tunnelId },
     };
   }
   return {
