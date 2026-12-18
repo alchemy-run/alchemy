@@ -1153,6 +1153,11 @@ interface Feed {
   readonly top?: number;
   /** The latest time a row buffered from it was given in the merge. */
   readonly high?: number;
+  /**
+   * Its deliveries held in the buffer, not counted (see `buffer`). Absent on a
+   * feed written by code that didn't count them: each row is then looked up.
+   */
+  readonly held?: number;
 }
 
 /** What a consumer key gives the protocol. */
@@ -1183,6 +1188,12 @@ export interface ConsumerHost {
    * exclusive section.
    */
   readonly apply: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
+  /**
+   * `apply` for a consumer that ends up the same whether it takes deliveries
+   * one call each or all in one (a projection's log): the merge then gives it
+   * each page in one call, written once.
+   */
+  readonly applyRun?: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
   /**
    * Whether the key would refuse `delivery` (see `firstGap`): its `prev` is
    * past what the key has from its source. The merge leaves it buffered and
@@ -1310,6 +1321,7 @@ export const makeConsumer = (
           // Arriving live from a source it never heard of: one with no history for this key.
           live,
           buffered: 0,
+          held: 0,
         };
       const own = orderKey(target, delivery);
       const top = feed.top ?? 0;
@@ -1330,18 +1342,27 @@ export const makeConsumer = (
       const next = !holds && delivery.seq > top;
       const at = next ? Math.max(delivery.envelope.at, high) : delivery.envelope.at;
       const key = orderKey(target, delivery, at);
-      const counted: Feed = next
+      let counted: Feed = next
         ? { ...feed, buffered: feed.buffered + 1, top: delivery.seq, high: at }
         : { ...feed, buffered: feed.buffered + 1 };
-      if (key !== own && (yield* storage.get(own)) !== undefined) {
+      /** `counted`, less one held row that now counts. */
+      const unheld = (): Feed =>
+        counted.held === undefined ? counted : { ...counted, held: counted.held - 1 };
+      // The next of its source, which holds none of its rows: every row of its
+      // source in the buffer is at or below `top`, so this one isn't there.
+      const fresh = next && feed.held === 0;
+      if (fresh) {
+        // Nothing to look up.
+      } else if (key !== own && (yield* storage.get(own)) !== undefined) {
         // Held live at its own time, now read from the log: it moves, and counts.
         if ((yield* storage.get(heldKey(own))) === undefined) continue;
         yield* storage.delete([own, heldKey(own)]);
+        counted = unheld();
       } else if ((yield* storage.get(key)) !== undefined) {
         // Held live, now read from the log too: it counts.
         if (!live && (yield* storage.get(heldKey(key))) !== undefined) {
           yield* storage.delete([heldKey(key)]);
-          feeds.set(delivery.source, counted);
+          feeds.set(delivery.source, unheld());
         }
         continue;
       }
@@ -1352,7 +1373,10 @@ export const makeConsumer = (
       );
       if (holds) {
         yield* storage.put({ [heldKey(key)]: true });
-        feeds.set(delivery.source, feed);
+        feeds.set(
+          delivery.source,
+          feed.held === undefined ? feed : { ...feed, held: feed.held + 1 },
+        );
         continue;
       }
       feeds.set(delivery.source, counted);
@@ -1443,9 +1467,8 @@ export const makeConsumer = (
             host.singleSource?.() === true &&
             (yield* storage.list({ prefix: bufferPrefix(target), limit: 1 })).length === 0 &&
             !(first !== undefined && host.gap !== undefined && (yield* host.gap(first)));
-          if (direct) {
-            for (const delivery of pulled.deliveries) yield* host.apply([delivery]);
-          } else yield* buffer(target, pulled.deliveries, false);
+          if (direct) yield* applyAll(pulled.deliveries);
+          else yield* buffer(target, pulled.deliveries, false);
           const after = (yield* storage.get<Feed>(feedKey(target, stream)))!;
           yield* putFeed(target, stream, {
             ...after,
@@ -1470,6 +1493,17 @@ export const makeConsumer = (
   });
 
   /**
+   * Apply deliveries in order: each on its own (as live, so watchers and
+   * downstream consumers see every change), or at once where the host ends up
+   * the same either way (see `ConsumerHost.applyRun`).
+   */
+  const applyAll = Effect.fn(function* (deliveries: ReadonlyArray<Delivery>) {
+    if (deliveries.length === 0) return;
+    if (host.applyRun !== undefined) return yield* host.applyRun(deliveries);
+    for (const delivery of deliveries) yield* host.apply([delivery]);
+  });
+
+  /**
    * Apply buffered deliveries in merge order while no pulling feed starves the
    * merge. Once ready, with no feed left to pull and nothing buffered, the
    * backfill is done and the key goes back to applying directly.
@@ -1481,8 +1515,7 @@ export const makeConsumer = (
         if (!backfill) return "done" as const;
         if ((yield* storage.list({ prefix: starvedPrefix(target), limit: 1 })).length > 0)
           return "starved" as const;
-        // A page in merge order, each delivery applied on its own (as live, so watchers and
-        // downstream consumers see every change), each feed written once. It stops after
+        // A page in merge order (see `applyAll`), each feed written once. It stops after
         // the delivery that leaves a feed still pulling with nothing buffered.
         const page = yield* storage.list<Delivery>({
           prefix: bufferPrefix(target),
@@ -1494,20 +1527,38 @@ export const makeConsumer = (
         let starved = false;
         /** The key is missing rows before one: it stays buffered until they come. */
         let gapped = false;
+        /** The rows to apply, in order, and the last seq of each source among them. */
+        const run: Array<Delivery> = [];
+        const taken = new Map<string, number>();
+        const generation = generationOf(target);
         for (const [row, delivery] of page) {
-          if (host.gap !== undefined && (yield* host.gap(delivery))) {
+          // One that follows a row of this page has what it follows: the key is asked
+          // only about each source's first.
+          const before = taken.get(delivery.source);
+          if (
+            host.gap !== undefined &&
+            (before === undefined
+              ? yield* host.gap(delivery)
+              : delivery.prev !== undefined && delivery.prev > before)
+          ) {
             gapped = true;
             break;
           }
+          if ((delivery.target.generation ?? 0) === generation)
+            taken.set(delivery.source, Math.max(before ?? 0, delivery.seq));
           const feed =
             feeds.get(delivery.source) ??
             (yield* storage.get<Feed>(feedKey(target, delivery.source)))!;
           // A held delivery wasn't counted (see `buffer`).
-          const held = (yield* storage.get(heldKey(row))) !== undefined;
+          const held = feed.held !== 0 && (yield* storage.get(heldKey(row))) !== undefined;
           if (held) yield* storage.delete([heldKey(row)]);
-          const next = held ? feed : { ...feed, buffered: feed.buffered - 1 };
+          const next = !held
+            ? { ...feed, buffered: feed.buffered - 1 }
+            : feed.held === undefined
+              ? feed
+              : { ...feed, held: feed.held - 1 };
           feeds.set(delivery.source, next);
-          yield* host.apply([delivery]);
+          run.push(delivery);
           applied.push(row);
           if (row !== orderKey(target, delivery)) applied.push(bySourceKey(target, delivery));
           if (starves(next)) {
@@ -1516,6 +1567,7 @@ export const makeConsumer = (
           }
         }
         if (applied.length > 0) {
+          yield* applyAll(run);
           yield* storage.delete(applied);
           for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed);
         }
@@ -1568,6 +1620,7 @@ export const makeConsumer = (
         cursor: 0,
         live: false,
         buffered: feed?.buffered ?? 0,
+        ...(feed === undefined ? { held: 0 } : {}),
       });
   });
 

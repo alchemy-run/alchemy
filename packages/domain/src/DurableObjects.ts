@@ -3864,6 +3864,7 @@ const projectionObject = Effect.fn(function* (
       sources: () => planOf(target)?.sources ?? [],
       history: (ref, rows) => kit.history(target, ref.source, ref.id, rows),
       apply: (deliveries) => runtime.provide(Effect.orDie(intakeAll(key, deliveries))),
+      applyRun: (deliveries) => runtime.provide(Effect.orDie(intakeAll(key, deliveries))),
       gap: (delivery) =>
         runtime.provide(
           Effect.map(
