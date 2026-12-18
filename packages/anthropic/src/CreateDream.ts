@@ -54,11 +54,10 @@ export interface DreamsClient {
  * **Example:** Tidy a memory store into a new one
  * ```typescript
  * const dreams = yield* Anthropic.CreateDream();
- * const storeId = yield* Preferences.memoryStoreId;
  * // in fetch:
  * const dream = yield* dreams.create({
  *   model: "claude-sonnet-4-5",
- *   inputs: [{ type: "memory_store", memory_store_id: yield* storeId }],
+ *   inputs: [{ type: "memory_store", memory_store_id: memoryStoreId }],
  * });
  * ```
  *

@@ -71,6 +71,8 @@ const examples = [
   "./examples/cloudflare-ai-issues",
   "./examples/e2b-agent-sandbox",
   "./examples/e2b-program",
+  "./examples/anthropic-agent",
+  "./examples/anthropic-messages",
   "./examples/e2b-program-async",
   "./examples/boat-agent-sandbox",
   "./examples/boat-program",

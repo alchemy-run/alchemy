@@ -5,9 +5,28 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { Agent } from "./Agent.ts";
 import { bindAnthropic, bindOwnerTags } from "./AnthropicBindings.ts";
-import { CreateSession, type SessionsClient } from "./CreateSession.ts";
+import {
+  CreateSession,
+  type CreateSessionProps,
+  type SessionMemoryStore,
+  type SessionsClient,
+} from "./CreateSession.ts";
 import type { Environment } from "./Environment.ts";
 import { MANAGED_AGENTS_BETA } from "./internal/Ownership.ts";
+import type { MemoryStore } from "./MemoryStore.ts";
+
+/**
+ * A resource as the binding was handed it: the declaration (`Notes`) or what
+ * yielding it gave. A binding's own arguments are resolved for it; resources
+ * inside its props are resolved here, the same way.
+ */
+const declaration = <R>(resource: R): Effect.Effect<R> =>
+  // A declaration resolves in the binding's own context, as its arguments do.
+  Effect.isEffect(resource) ? (resource as unknown as Effect.Effect<R>) : Effect.succeed(resource);
+
+/** `{ store, access }` rather than a store alone. A store is an Effect too, so `in` cannot tell. */
+const isMount = (entry: MemoryStore | SessionMemoryStore): entry is SessionMemoryStore =>
+  !Effect.isEffect(entry) && "store" in entry && !("memoryStoreId" in entry);
 
 /**
  * HTTP implementation of {@link CreateSession}. Works on any host.
@@ -27,7 +46,11 @@ import { MANAGED_AGENTS_BETA } from "./internal/Ownership.ts";
  */
 export const CreateSessionHttp = Layer.succeed(
   CreateSession,
-  Effect.fn("Anthropic.CreateSession")(function* (agent: Agent, environment: Environment) {
+  Effect.fn("Anthropic.CreateSession")(function* (
+    agent: Agent,
+    environment: Environment,
+    props?: CreateSessionProps,
+  ) {
     const auth = yield* bindAnthropic;
     const owner = yield* bindOwnerTags;
     const agentId = yield* (agent.agentId as Output.Output<string, never>).asEffect();
@@ -35,10 +58,37 @@ export const CreateSessionHttp = Layer.succeed(
       environment.environmentId as Output.Output<string, never>
     ).asEffect();
 
+    // What every session is given: resolved once here, read per session.
+    const vaultIds = yield* Effect.forEach(props?.vaults ?? [], (declared) =>
+      Effect.flatMap(declaration(declared), (vault) =>
+        (vault.vaultId as Output.Output<string, never>).asEffect(),
+      ),
+    );
+    const mounts = yield* Effect.forEach(props?.memoryStores ?? [], (entry) => {
+      const mount: SessionMemoryStore = isMount(entry) ? entry : { store: entry };
+      return Effect.flatMap(declaration(mount.store), (store) =>
+        Effect.map((store.memoryStoreId as Output.Output<string, never>).asEffect(), (storeId) => ({
+          storeId,
+          access: mount.access,
+          instructions: mount.instructions,
+        })),
+      );
+    });
+
     const client: SessionsClient = {
       create: Effect.fn("Anthropic.CreateSession.create")(function* (options) {
-        const { agentVersion, metadata, overrides, ...request } = options ?? {};
+        const { agentVersion, metadata, overrides, resources, vault_ids, ...request } =
+          options ?? {};
         const id = yield* agentId;
+        const boundVaults = yield* Effect.all(vaultIds);
+        const boundStores = yield* Effect.forEach(mounts, (mount) =>
+          Effect.map(mount.storeId, (memory_store_id) => ({
+            type: "memory_store",
+            memory_store_id,
+            access: mount.access,
+            instructions: mount.instructions,
+          })),
+        );
         return yield* auth.authorize(
           sessions.createSession({
             ...request,
@@ -55,6 +105,14 @@ export const CreateSessionHttp = Layer.succeed(
                   ? id
                   : { type: "agent", id, version: agentVersion },
             environment_id: yield* environmentId,
+            resources:
+              boundStores.length > 0 || resources !== undefined
+                ? [...boundStores, ...(resources ?? [])]
+                : undefined,
+            vault_ids:
+              boundVaults.length > 0 || vault_ids !== undefined
+                ? [...boundVaults, ...(vault_ids ?? [])]
+                : undefined,
             metadata: { ...metadata, ...(yield* owner) },
           }),
         );

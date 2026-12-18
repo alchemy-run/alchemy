@@ -6,11 +6,56 @@ import type * as Redacted from "effect/Redacted";
 import type * as Stream from "effect/Stream";
 import type { Agent } from "./Agent.ts";
 import type { Environment } from "./Environment.ts";
+import type { MemoryStore } from "./MemoryStore.ts";
+import type { Vault } from "./Vault.ts";
+
+/** A memory store every session the binding starts has mounted. */
+export interface SessionMemoryStore {
+  /** The store to mount. */
+  store: MemoryStore;
+  /**
+   * Whether sessions may write to it.
+   * @default "read_write"
+   */
+  access?: "read_write" | "read_only";
+  /** What the agent is told the store is for, in its system prompt. */
+  instructions?: string;
+}
+
+/** What every session the binding starts is given. */
+export interface CreateSessionProps {
+  /**
+   * Vaults whose credentials every session may use. Vaults you pass to
+   * `create` as `vault_ids` are added to these.
+   */
+  vaults?: Vault[];
+  /**
+   * Memory stores mounted into every session's container. Resources you
+   * pass to `create` are added to these.
+   */
+  memoryStores?: Array<MemoryStore | SessionMemoryStore>;
+}
 
 /** A session as the API reports it. */
 export type Session = sessions.BetaManagedAgentsSession;
 /** An event in a session's history: a message, a tool call, a status change. */
 export type SessionEvent = sessions.BetaManagedAgentsSessionEvent;
+/** What the agent said: one of its messages to the user. */
+export type AgentMessageEvent = sessions.BetaManagedAgentsAgentMessageEvent;
+
+/** Whether an event is something the agent said. */
+export const isAgentMessage = (event: SessionEvent): event is AgentMessageEvent =>
+  event.type === "agent.message";
+
+/** The text of everything the agent said in these events, a string per message. */
+export const agentText = (events: Iterable<SessionEvent>): string[] =>
+  Array.from(events)
+    .filter(isAgentMessage)
+    .map((event) =>
+      event.content
+        .flatMap((block) => ("text" in block && typeof block.text === "string" ? [block.text] : []))
+        .join(""),
+    );
 /** An event you send to a session: a user message, an interrupt, a tool result. */
 export type SessionEventParams = sessions.SendSessionEventsRequestEventsList[number];
 
@@ -202,9 +247,17 @@ export interface SessionsClient {
  * yield* sessions.send(sessionId, [
  *   { type: "user.message", content: [{ type: "text", text: "Now add a regression test." }] },
  * ]);
- * const replies = yield* sessions
- *   .events(sessionId, { types__: ["agent.message"] })
- *   .pipe(Stream.runCollect);
+ * const events = yield* sessions.events(sessionId).pipe(Stream.runCollect);
+ * const replies = Anthropic.agentText(events);
+ * ```
+ *
+ * ### Giving every session memory and credentials
+ * **Example:** Mount a memory store and a vault into each session
+ * ```typescript
+ * const sessions = yield* Anthropic.CreateSession(Coder, Sandbox, {
+ *   memoryStores: [{ store: Preferences, access: "read_only" }],
+ *   vaults: [Team],
+ * });
  * ```
  *
  * ### Overriding the agent for one session
@@ -251,7 +304,11 @@ export interface SessionsClient {
 export interface CreateSession extends Binding.Service<
   CreateSession,
   "Anthropic.CreateSession",
-  (agent: Agent, environment: Environment) => Effect.Effect<SessionsClient>
+  (
+    agent: Agent,
+    environment: Environment,
+    props?: CreateSessionProps,
+  ) => Effect.Effect<SessionsClient>
 > {}
 
 export const CreateSession = Binding.Service<CreateSession>("Anthropic.CreateSession");

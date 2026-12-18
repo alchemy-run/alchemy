@@ -473,6 +473,12 @@
       "path": "./examples/e2b-program/tsconfig.json"
     },
     {
+      "path": "./examples/anthropic-agent/tsconfig.json"
+    },
+    {
+      "path": "./examples/anthropic-messages/tsconfig.json"
+    },
+    {
       "path": "./examples/boat-agent-sandbox/tsconfig.json"
     },
     {
