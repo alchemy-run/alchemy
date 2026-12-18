@@ -99,10 +99,14 @@ export const bindBraintrust = Effect.gen(function* () {
 
   const policy = yield* Effect.serviceOption(HostCredentials);
   const keyBinding = Option.getOrUndefined(policy)?.apiKeyBinding ?? DEFAULT_KEY_BINDING;
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(keyBinding) || keyBinding.endsWith("_URL")) {
+  if (
+    !/^[A-Z_][A-Z0-9_]*$/.test(keyBinding) ||
+    keyBinding.endsWith("_URL") ||
+    keyBinding === "BRAINTRUST_API"
+  ) {
     return yield* Effect.die(
       new Error(
-        `Braintrust apiKeyBinding "${keyBinding}" must be an uppercase identifier not ending in _URL`,
+        `Braintrust apiKeyBinding "${keyBinding}" must be an uppercase identifier not ending in _URL, other than BRAINTRUST_API`,
       ),
     );
   }

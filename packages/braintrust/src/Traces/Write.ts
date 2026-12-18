@@ -58,9 +58,9 @@ export interface TraceWriter {
  * Write traces, log events and feedback to a Braintrust project from a
  * deployed Worker or Function, with one credential.
  *
- * Writes reject redirects by default, and feedback is never retried or
- * redirected, so a span batch or a score is never delivered twice or to a
- * second origin. Set the retry and timeout of the group with
+ * Writes reject redirects by default, so a span batch is never sent to a
+ * second origin. Feedback is also never retried, so a score is never recorded
+ * twice. Set the retry and timeout of the group with
  * `Braintrust.transport`.
  *
  * ### Exporting Effect traces
