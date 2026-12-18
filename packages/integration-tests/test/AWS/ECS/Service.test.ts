@@ -293,7 +293,12 @@ test.provider(
           ],
         });
 
-      const deployService = (taskDefinitionArn: string, generation: string, desiredCount: number) =>
+      const deployService = (
+        taskDefinitionArn: string,
+        generation: string,
+        desiredCount: number,
+        propagateTags?: "SERVICE",
+      ) =>
         stack.deploy(
           Effect.gen(function* () {
             const defaultVpc = yield* getDefaultVpc;
@@ -310,6 +315,7 @@ test.provider(
               subnets: [subnet.subnetId],
               assignPublicIp: true,
               tags: { generation },
+              propagateTags,
               deploymentStabilizationTimeout: "8 minutes",
               deploymentConfiguration: {
                 minimumHealthyPercent: 0,
@@ -407,7 +413,17 @@ test.provider(
       expect(recoveredService?.runningCount).toBe(1);
       expect(recoveredService?.pendingCount).toBe(0);
 
-      yield* deployService(recoveryTaskArn, "forced-same-revision", 1);
+      // A change that doesn't touch the tasks (a tag) leaves the deployment
+      // alone: nothing is restarted.
+      yield* deployService(recoveryTaskArn, "same-revision", 1);
+      const untouchedService = (yield* describeService).services?.[0];
+      expect(untouchedService?.deployments).toHaveLength(1);
+      expect(untouchedService?.deployments?.[0]?.id).toBe(recoveryDeploymentId);
+      expect(untouchedService?.runningCount).toBe(1);
+
+      // A setting only new tasks pick up forces a deployment of the same
+      // revision, which converges.
+      yield* deployService(recoveryTaskArn, "forced-same-revision", 1, "SERVICE");
       const forcedSnapshot = yield* describeService;
       const forcedService = forcedSnapshot.services?.[0];
       expect(forcedService?.deployments).toHaveLength(1);
@@ -424,6 +440,187 @@ test.provider(
       expect((after.clusters ?? []).some((c) => c.status === "ACTIVE")).toBe(false);
     }),
   { tags: ["provider:aws", "provider:aws:ec2", "provider:aws:ecs", "live"], timeout: 900_000 },
+);
+
+// `rollout: "manual"`: a deploy hands the service a newer revision, but the
+// service keeps the one it runs until something else rolls it. The release
+// job is played here by an out-of-band `updateService`. `desiredCount: 0`
+// keeps Fargate out of it.
+test.provider(
+  "a manual rollout keeps the running revision across deploys",
+  (stack) =>
+    Effect.gen(function* () {
+      const family = "alchemy-test-ecs-service-manual-rollout";
+      yield* stack.destroy();
+      yield* reclaimTaskDefinitionFamily(family);
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          yield* stack.destroy().pipe(Effect.ignore);
+          yield* reclaimTaskDefinitionFamily(family).pipe(Effect.ignore);
+        }),
+      );
+
+      const register = ecs
+        .registerTaskDefinition({
+          family,
+          networkMode: "awsvpc",
+          requiresCompatibilities: ["FARGATE"],
+          cpu: "256",
+          memory: "512",
+          containerDefinitions: [
+            {
+              name: "app",
+              image: "public.ecr.aws/nginx/nginx:stable",
+              essential: true,
+              portMappings: [{ containerPort: 80, protocol: "tcp" }],
+            },
+          ],
+        })
+        .pipe(Effect.map((r) => r.taskDefinition?.taskDefinitionArn!));
+      const first = yield* register;
+      const second = yield* register;
+      const third = yield* register;
+      const defaultVpc = yield* getDefaultVpc;
+
+      const declaration = (props: {
+        taskDefinitionArn: string;
+        rollout: "manual" | "automatic";
+        generation: string;
+      }) =>
+        Effect.gen(function* () {
+          const subnet = yield* Subnet("ManualRolloutSubnet", {
+            vpcId: defaultVpc.vpcId,
+            cidrBlock: defaultVpc.subnetCidrBlock(233),
+          });
+          const cluster = yield* Cluster("ManualRolloutCluster", { clusterName: family });
+          return yield* Service("ManualRolloutService", {
+            cluster,
+            task: { taskDefinitionArn: props.taskDefinitionArn, containerName: "app", port: 80 },
+            desiredCount: 0,
+            vpcId: defaultVpc.vpcId,
+            subnets: [subnet.subnetId],
+            rollout: props.rollout,
+            tags: { generation: props.generation },
+          });
+        });
+
+      const created = yield* stack.deploy(
+        declaration({ taskDefinitionArn: first, rollout: "manual", generation: "one" }),
+      );
+      expect(created.taskDefinitionArn).toBe(first);
+      expect(created.latestTaskDefinitionArn).toBe(first);
+      const observe = ecs
+        .describeServices({
+          cluster: created.clusterArn,
+          services: [created.serviceName],
+          include: ["TAGS"],
+        })
+        .pipe(Effect.map((r) => r.services?.[0]));
+      const primaryOf = (service: ecs.Service | undefined) =>
+        service?.deployments?.find((d) => d.status === "PRIMARY");
+      const createdDeploymentId = primaryOf(yield* observe)?.id;
+      expect(createdDeploymentId).toBeDefined();
+
+      // A newer revision arrives: it is recorded, not rolled out.
+      const next = declaration({ taskDefinitionArn: second, rollout: "manual", generation: "two" });
+      const held = yield* stack.deploy(next);
+      expect(held.serviceArn).toBe(created.serviceArn);
+      expect(held.taskDefinitionArn).toBe(first);
+      expect(held.latestTaskDefinitionArn).toBe(second);
+      const heldService = yield* observe;
+      expect(heldService?.taskDefinition).toBe(first);
+      expect(primaryOf(heldService)?.id).toBe(createdDeploymentId);
+      // ...while the rest of the update still applied.
+      expect(heldService?.tags?.find((t) => t.key === "generation")?.value).toBe("two");
+      expect((yield* stack.plan(next)).resources.ManualRolloutService?.action).toBe("noop");
+
+      // The release job rolls the service onto the latest revision.
+      yield* ecs.updateService({
+        cluster: created.clusterArn,
+        service: created.serviceName,
+        taskDefinition: held.latestTaskDefinitionArn,
+      });
+
+      // The next deploy neither rolls it back nor forward.
+      const afterRelease = yield* stack.deploy(
+        declaration({ taskDefinitionArn: third, rollout: "manual", generation: "three" }),
+      );
+      expect(afterRelease.taskDefinitionArn).toBe(second);
+      expect(afterRelease.latestTaskDefinitionArn).toBe(third);
+      expect((yield* observe)?.taskDefinition).toBe(second);
+
+      // Back to automatic: the deploy rolls onto the latest revision.
+      const automatic = yield* stack.deploy(
+        declaration({ taskDefinitionArn: third, rollout: "automatic", generation: "three" }),
+      );
+      expect(automatic.taskDefinitionArn).toBe(third);
+      expect((yield* observe)?.taskDefinition).toBe(third);
+
+      yield* stack.destroy();
+      yield* reclaimTaskDefinitionFamily(family);
+      const after = yield* ecs.describeClusters({ clusters: [family] });
+      expect((after.clusters ?? []).some((c) => c.status === "ACTIVE")).toBe(false);
+    }),
+  { tags: ["provider:aws", "provider:aws:ec2", "provider:aws:ecs", "live"], timeout: 420_000 },
+);
+
+// Image-owning form: every deploy registers a revision. Under a manual
+// rollout none of them is deregistered, because the service may be running
+// any of them, and destroying the service removes the whole family.
+test.provider(
+  "a manual rollout keeps every revision the service registered until destroy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployService = (marker: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const cluster = yield* Cluster("ManualRevisionsCluster", {});
+            return yield* Service("ManualRevisionsService", {
+              cluster,
+              image: "busybox:stable",
+              command: ["sh", "-c", `echo ${marker}; while true; do sleep 30; done`],
+              port: 80,
+              desiredCount: 0,
+              rollout: "manual",
+            });
+          }),
+        );
+      const statusOf = (taskDefinition: string) =>
+        ecs
+          .describeTaskDefinition({ taskDefinition })
+          .pipe(Effect.map((r) => r.taskDefinition?.status));
+
+      const created = yield* deployService("one");
+      expect(created.latestTaskDefinitionArn).toBe(created.taskDefinitionArn);
+
+      const updated = yield* deployService("two");
+      expect(updated.taskDefinitionArn).toBe(created.taskDefinitionArn);
+      expect(updated.latestTaskDefinitionArn).not.toBe(created.taskDefinitionArn);
+      const services = yield* ecs.describeServices({
+        cluster: updated.clusterArn,
+        services: [updated.serviceName],
+      });
+      expect(services.services?.[0]?.taskDefinition).toBe(created.taskDefinitionArn);
+      expect(yield* statusOf(created.taskDefinitionArn)).toBe("ACTIVE");
+      expect(yield* statusOf(updated.latestTaskDefinitionArn!)).toBe("ACTIVE");
+
+      yield* stack.destroy();
+
+      // Gone-proof: neither the running revision nor the one never rolled
+      // out is left ACTIVE.
+      const remaining = yield* ecs.listTaskDefinitions({
+        familyPrefix: updated.taskFamily!,
+        status: "ACTIVE",
+      });
+      expect(
+        (remaining.taskDefinitionArns ?? []).filter((arn) =>
+          arn.includes(`/${updated.taskFamily}:`),
+        ),
+      ).toEqual([]);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:ecs", "provider:aws:iam", "live"], timeout: 420_000 },
 );
 
 // Manual (user-supplied) load balancer: create an ALB + target group OUT OF

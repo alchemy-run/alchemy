@@ -693,6 +693,23 @@ export interface ServicePropsBase extends PlatformProps {
   waitForStableDeployment?: boolean;
 
   /**
+   * Who moves the service onto a new task definition revision.
+   *
+   * - `"automatic"`: every deploy rolls the service onto the revision it
+   *   registered (or the `task` it was given).
+   * - `"manual"`: a deploy still builds the image and registers a revision,
+   *   reported as `latestTaskDefinitionArn`, but the service keeps running
+   *   the revision it already runs. Something else rolls it, for example a
+   *   release job calling `AWS.ECS.UpdateService`. The first deploy starts
+   *   the service on its first revision, and no revision is removed until
+   *   the service is destroyed.
+   *
+   * Every other change (count, networking, tags) is applied either way.
+   * @default "automatic"
+   */
+  rollout?: "automatic" | "manual";
+
+  /**
    * Deployment controller (`ECS`, `CODE_DEPLOY`, `EXTERNAL`). The controller
    * type is immutable — changing it replaces the service.
    */
@@ -836,16 +853,6 @@ export interface ImageOwningServicePropsBase
    * the primary container with transit encryption enabled.
    */
   volumes?: (ecs.Volume | ServiceEfsVolume)[];
-  /**
-   * Registered task definition revision to run instead of the one each reconcile registers, for a revision
-   * something outside the stack promotes. The image is still built and its revision registered.
-   */
-  taskDefinitionArn?: string;
-  /**
-   * Whether every update starts a new deployment that replaces the tasks even when the service already runs
-   * the requested task definition revision. Defaults to true.
-   */
-  forceNewDeployment?: boolean;
 }
 
 /** Bundle an inline Effect program (`main`) into the service's image. */
@@ -890,6 +897,13 @@ export interface Service extends Resource<
      * Task definition revision currently deployed by the service.
      */
     taskDefinitionArn: string;
+
+    /**
+     * Task definition revision the last deploy registered (or was given as
+     * `task`). The same as `taskDefinitionArn` unless `rollout` is
+     * `"manual"`, where it is the revision a release job should roll out.
+     */
+    latestTaskDefinitionArn?: string;
 
     /**
      * ECS service status such as `ACTIVE` or `DRAINING`.
@@ -1403,6 +1417,32 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  * });
  * ```
  *
+ * **Example:** Build Every Deploy, Roll Out Later
+ *
+ * With `rollout: "manual"` a deploy builds the image and registers a
+ * revision, but the service keeps running the revision it already runs. A
+ * release job rolls it out when it decides to, so a team that merges often
+ * doesn't keep the service in a constant deployment.
+ * ```typescript
+ * const api = yield* Service("Api", {
+ *   cluster,
+ *   main: import.meta.url,
+ *   rollout: "manual",
+ * });
+ *
+ * api.taskDefinitionArn; // the revision running now
+ * api.latestTaskDefinitionArn; // the revision this deploy registered
+ * ```
+ *
+ * **Example:** Roll Out from a Release Job
+ * ```typescript
+ * // in a Lambda function, on a schedule or invoked by hand
+ * const updateService = yield* AWS.ECS.UpdateService(api);
+ * const latest = yield* api.latestTaskDefinitionArn;
+ *
+ * yield* updateService({ taskDefinition: yield* latest });
+ * ```
+ *
  * ### Looking up an existing service
  * `Service.lookup` references a service Alchemy doesn't manage (created in the
  * console or by another stack), found by `cluster` and `serviceName`. It is read during
@@ -1440,6 +1480,33 @@ export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRu
  * they are only observed when declared; the desired count is not observed
  * while autoscaling owns it.
  */
+/**
+ * Whether an update must force a new deployment for the desired state to
+ * reach the running tasks. ECS starts a deployment by itself when the task
+ * definition, networking, load balancers, registries or platform version
+ * change. It does not for the settings below, which only tasks launched
+ * later would pick up, for a task reference without a revision, where the
+ * ARN can't show that a newer revision exists, or to retry a failed rollout.
+ */
+const needsForcedDeployment = (
+  observed: ecs.Service,
+  news: ServiceProps,
+  task: { taskDefinitionArn: string },
+) =>
+  !/:\d+$/.test(task.taskDefinitionArn) ||
+  // A failed rollout of the same revision is retried, not left failed.
+  observed.deployments?.find((deployment) => deployment.status === "PRIMARY")?.rolloutState ===
+    "FAILED" ||
+  (
+    [
+      "capacityProviderStrategy",
+      "placementConstraints",
+      "placementStrategy",
+      "enableExecuteCommand",
+      "propagateTags",
+    ] as const
+  ).some((key) => news[key] !== undefined && !deepEqual(news[key], observed[key]));
+
 const observeServiceConfiguration = (
   service: ecs.Service,
   props: ServiceProps | undefined,
@@ -3511,11 +3578,14 @@ export const ServiceProvider = () =>
                 })
               : undefined;
           const task = byoTask ?? {
-            taskDefinitionArn:
-              (news as ImageOwningServicePropsBase).taskDefinitionArn ?? owned!.taskDefinitionArn,
+            taskDefinitionArn: owned!.taskDefinitionArn,
             containerName: owned!.containerName,
             port: owned!.port,
           };
+          // `rollout: "manual"`: this reconcile registers revisions and
+          // applies every other change, but never moves the service onto a
+          // revision and never removes one.
+          const manualRollout = news.rollout === "manual";
 
           // Resolve networking (explicit props or the default VPC).
           const network = yield* resolveNetwork(news);
@@ -3624,8 +3694,7 @@ export const ServiceProvider = () =>
             // Synthesizing registered a NEW revision; reap the superseded
             // one so revisions don't accumulate ACTIVE forever (same-family
             // guarded — a prior BYO `task:` reference is left untouched).
-            // The revision the service still runs (a pinned `taskDefinitionArn`) is never reaped.
-            if (owned !== undefined && output?.taskDefinitionArn !== stableService.taskDefinition) {
+            if (owned !== undefined && !manualRollout) {
               yield* reapSupersededTaskDefinitionRevision({
                 previousArn: output?.taskDefinitionArn,
                 nextArn: owned.taskDefinitionArn,
@@ -3637,6 +3706,7 @@ export const ServiceProvider = () =>
               serviceName: stableService.serviceName!,
               clusterArn: stableService.clusterArn as ClusterArn,
               taskDefinitionArn: stableService.taskDefinition!,
+              latestTaskDefinitionArn: task.taskDefinitionArn,
               status: stableService.status ?? "ACTIVE",
               configuration: observeServiceConfiguration(stableService, news, desiredTags),
               ...ingressAttrs,
@@ -3644,13 +3714,17 @@ export const ServiceProvider = () =>
             };
           }
 
-          // Sync — apply in-place mutable fields via updateService. Force a new
-          // deployment so a changed task definition (same revision-less ARN) or
-          // load-balancer wiring rolls out.
-          // `forceNewDeployment: false` skips that when the service already runs the requested revision.
+          // Sync — apply in-place mutable fields via updateService. ECS starts
+          // a deployment by itself when the task definition, networking, load
+          // balancers or registries change. Force one only for what it would
+          // otherwise leave to the next deployment (see
+          // `needsForcedDeployment`), so a change to the count or the tags
+          // doesn't replace every task.
           const updated = yield* ecs
             .updateService({
               ...mutableInput(news, task, network, securityGroups),
+              // `undefined` leaves the running revision unchanged.
+              taskDefinition: manualRollout ? undefined : task.taskDefinitionArn,
               // While autoscaling manages the desired count, leave it
               // unchanged on updates (undefined on the wire) so redeploys
               // don't fight the autoscaler's decisions.
@@ -3670,9 +3744,7 @@ export const ServiceProvider = () =>
                 news.serviceRegistries ??
                 ((olds?.serviceRegistries?.length ?? 0) > 0 ? [] : undefined),
               enableExecuteCommand: news.enableExecuteCommand,
-              forceNewDeployment:
-                (news as Partial<ImageOwningServicePropsBase>).forceNewDeployment !== false ||
-                observed.taskDefinition !== task.taskDefinitionArn,
+              forceNewDeployment: !manualRollout && needsForcedDeployment(observed, news, task),
             })
             .pipe(
               // The service may still be transitioning (e.g. a prior
@@ -3693,7 +3765,9 @@ export const ServiceProvider = () =>
             const stable = yield* waitForServiceConvergence({
               clusterArn,
               serviceName,
-              expectedTaskDefinitionArn: task.taskDefinitionArn,
+              expectedTaskDefinitionArn: manualRollout
+                ? (updated.service?.taskDefinition ?? observed.taskDefinition)
+                : task.taskDefinitionArn,
               expectedDeploymentId: updated.service?.deployments?.find(
                 (deployment) => deployment.status === "PRIMARY",
               )?.id,
@@ -3734,9 +3808,9 @@ export const ServiceProvider = () =>
           // Synthesizing registered a NEW revision and `updateService` above
           // rolled the service onto it — reap the superseded revision so
           // revisions don't accumulate ACTIVE forever (same-family guarded —
-          // a prior BYO `task:` reference is left untouched).
-          // The revision the service still runs (a pinned `taskDefinitionArn`) is never reaped.
-          if (owned !== undefined && output?.taskDefinitionArn !== stableService.taskDefinition) {
+          // a prior BYO `task:` reference is left untouched). A manual
+          // rollout keeps every revision: the service may run any of them.
+          if (owned !== undefined && !manualRollout) {
             yield* reapSupersededTaskDefinitionRevision({
               previousArn: output?.taskDefinitionArn,
               nextArn: owned.taskDefinitionArn,
@@ -3749,6 +3823,7 @@ export const ServiceProvider = () =>
             serviceName: stableService.serviceName!,
             clusterArn: stableService.clusterArn as ClusterArn,
             taskDefinitionArn: stableService.taskDefinition!,
+            latestTaskDefinitionArn: task.taskDefinitionArn,
             status: stableService.status ?? "ACTIVE",
             configuration: observeServiceConfiguration(stableService, news, desiredTags),
             ...ingressAttrs,
