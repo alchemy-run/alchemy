@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
 import { describe, expect, it } from "vitest";
 import { createMiniflareFromRolldown } from "../../../../cloudflare-test-tools/src/miniflare/miniflare.ts";
@@ -70,6 +71,26 @@ describe("module rules", () => {
         });
         expect(await miniflare.fetchText("/")).toBe(types);
       }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "matches a file under a symlinked directory by its real path",
+    async () => {
+      const real = fileURLToPath(
+        new URL("./fixtures/module-rules-symlink-dir/real/note.md", import.meta.url),
+      );
+      const built = await buildFixture({
+        fixture: "module-rules-symlink-dir/index.ts",
+        pluginOptions: {
+          compatibilityDate: "2025-07-01",
+          moduleRules: [{ type: "Text", test: (path: string) => path === real }],
+        },
+      });
+      await using miniflare = await createMiniflareFromRolldown(built.output, {
+        compatibilityDate: "2025-07-01",
+      });
+      expect(await miniflare.fetchText("/")).toBe(await readFile(real, "utf8"));
     },
   );
 

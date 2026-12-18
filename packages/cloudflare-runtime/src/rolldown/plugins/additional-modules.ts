@@ -63,7 +63,7 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
     },
     shared: {
       resolveId: {
-        // User rules match the resolved path, so they can't narrow the filter.
+        // User rules match the file's path, not the source, so they can't narrow the filter.
         filter: userRules.length ? { id: { exclude: /^\0/ } } : { id: builtinFilter },
         async handler(source, importer, options) {
           const resolved = await this.resolve(source, importer, options);
@@ -71,8 +71,16 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
             return;
           }
 
-          const id = await importedPath(source, resolved.id, importer);
-          const type = matchType(source, { ...resolved, id }, importer);
+          // A rule matches the path as imported first, then the real path, so
+          // `types.txt` → `types.d.ts` is Text and a glob over a symlinked
+          // directory's real location still matches.
+          const imported = await importedPath(source, resolved.id, importer);
+          const importedType =
+            imported === resolved.id
+              ? undefined
+              : matchType(source, { ...resolved, id: imported }, importer);
+          const id = importedType ? imported : resolved.id;
+          const type = importedType ?? matchType(source, resolved, importer);
           if (!type) {
             return resolved;
           }
@@ -170,10 +178,17 @@ function isPlainFile(id: string) {
  */
 async function importedPath(source: string, id: string, importer: string | undefined) {
   if (!importer || !/^\.\.?\//.test(source)) return id;
-  const imported = path.resolve(path.dirname(importer), source);
-  if (imported === id) return id;
+  // Compare without a query (`?module`) and with `/` separators: Vite ids
+  // use `/` on Windows, where `realpath` returns `\`.
+  const file = sanitizePath(id);
+  const imported = path.resolve(path.dirname(sanitizePath(importer)), sanitizePath(source));
+  if (toPosixPath(imported) === toPosixPath(file)) return id;
   return realpath(imported).then(
-    (real) => (real === id ? imported : id),
+    (real) => {
+      if (toPosixPath(real) !== toPosixPath(file)) return id;
+      const styled = path.sep === "\\" && !file.includes("\\") ? toPosixPath(imported) : imported;
+      return `${styled}${id.slice(file.length)}`;
+    },
     () => id,
   );
 }
