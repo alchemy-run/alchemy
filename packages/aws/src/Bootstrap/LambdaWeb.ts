@@ -73,10 +73,9 @@ export const bootstrap = (entrypoint: unknown): Promise<void> => {
     Layer.provideMerge(Region.fromEnv()),
     Layer.provideMerge(Endpoint.fromEnv()),
     Layer.provideMerge(
-      Layer.unwrap(
-        Effect.map(lambdaHttpEndpoint, ({ host, port }) =>
-          NodeHttpServer({ hostname: host, port }),
-        ),
+      lambdaHttpEndpoint.pipe(
+        Effect.map(({ host, port }) => NodeHttpServer({ hostname: host, port })),
+        Layer.unwrap,
       ),
     ),
     Layer.provideMerge(platform),

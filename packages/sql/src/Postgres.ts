@@ -82,7 +82,10 @@ export const Postgres = Effect.fn(function* <E = never, R = never>(config: Postg
       Effect.flatMap(connected, (real) => real.notify(channel, payload)),
     queryTextValues: (sql: string, params?: ReadonlyArray<unknown>) =>
       Effect.flatMap(connected, (real) => real.queryTextValues(sql, params)),
-    poolStats: Effect.flatMap(Effect.orDie(connected), (real) => real.poolStats),
+    poolStats: connected.pipe(
+      Effect.orDie,
+      Effect.flatMap((real) => real.poolStats),
+    ),
   }) satisfies PgClient.PgClient as PgClient.PgClient & Sql.SqlClient;
 });
 

@@ -24,7 +24,7 @@ export const envFlag = (key: string): Effect.Effect<boolean> =>
  * `MinimumLogLevel` for a deployed runtime: `Debug` when `DEBUG` is set,
  * `Info` otherwise.
  */
-export const DebugLogLevel = Layer.effect(
-  MinimumLogLevel,
-  Effect.map(envFlag("DEBUG"), (debug) => (debug ? "Debug" : "Info")),
+export const DebugLogLevel = envFlag("DEBUG").pipe(
+  Effect.map((debug) => (debug ? "Debug" : "Info")),
+  Layer.effect(MinimumLogLevel),
 );

@@ -86,12 +86,12 @@ export const recordCli =
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     self.pipe(
       Effect.onExit((exit) =>
-        Metric.update(
-          Metric.withAttributes(cliCounter, {
+        cliCounter.pipe(
+          Metric.withAttributes({
             command,
             status: Exit.isSuccess(exit) ? "success" : "error",
           }),
-          1,
+          Metric.update(1),
         ),
       ),
     );
@@ -106,12 +106,12 @@ export const recordStateStoreOp =
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     self.pipe(
       Effect.onExit((exit) =>
-        Metric.update(
-          Metric.withAttributes(stateStoreCounter, {
+        stateStoreCounter.pipe(
+          Metric.withAttributes({
             op,
             status: Exit.isSuccess(exit) ? "success" : "error",
           }),
-          1,
+          Metric.update(1),
         ),
       ),
     );
@@ -142,7 +142,7 @@ export const recordStateStoreInit = <A extends { readonly id: string }, E, R>(
       Effect.all(
         [
           Effect.logDebug(`state store: ready (${service.id})`),
-          Metric.update(Metric.withAttributes(stateStoreInitCounter, { id: service.id }), 1),
+          stateStoreInitCounter.pipe(Metric.withAttributes({ id: service.id }), Metric.update(1)),
           Effect.annotateCurrentSpan("alchemy.state_store.id", service.id),
         ],
         { discard: true },
@@ -164,8 +164,8 @@ const recordOutcome = (
   const attrs = { ...baseAttrs, status };
   return Effect.all(
     [
-      Metric.update(Metric.withAttributes(resourceCounter, attrs), 1),
-      Metric.update(Metric.withAttributes(resourceDuration, attrs), duration),
+      resourceCounter.pipe(Metric.withAttributes(attrs), Metric.update(1)),
+      resourceDuration.pipe(Metric.withAttributes(attrs), Metric.update(duration)),
     ],
     { discard: true },
   );

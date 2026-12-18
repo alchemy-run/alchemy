@@ -244,7 +244,7 @@ const operationContext = Effect.gen(function* () {
   // credentials, falling back to `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET`.
   const ambientCredentials = yield* Effect.serviceOption(Credentials);
   const ambientHttp = yield* Effect.serviceOption(HttpClient.HttpClient);
-  const transport = yield* Effect.provide(Effect.service(GrpcTransport), ModalTransport);
+  const transport = yield* GrpcTransport.pipe(Effect.service, Effect.provide(ModalTransport));
   return Context.make(
     Credentials,
     Option.isSome(ambientCredentials)

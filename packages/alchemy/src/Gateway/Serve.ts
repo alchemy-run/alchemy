@@ -233,7 +233,7 @@ export const serve = Effect.fnUntraced(function* (
   const construct = Effect.suspend(() => {
     // Bindings and the runtime's ConfigProvider read the process environment.
     for (const [key, value] of Object.entries(env ?? {})) {
-      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- bootstrap: fills the environment the runtime's ConfigProvider reads
+      // oxlint-disable-next-line node/no-process-env -- bootstrap: fills the environment the runtime's ConfigProvider reads
       if (typeof value === "string") process.env[key] = value;
     }
     const layer = entrypointLayer(entrypoint).pipe(
@@ -318,10 +318,10 @@ export const serve = Effect.fnUntraced(function* (
     const response = yield* answerFramed(
       request.method === "GET"
         ? Effect.succeed(target)
-        : Effect.map(
+        : decodeFramedRequest(request).pipe(
             // Arguments that can't be read are the gateway's failure, not the binding's.
-            Effect.orDie(decodeFramedRequest(request)),
-            (args) => Reflect.apply(target, owner, args),
+            Effect.orDie,
+            Effect.map((args) => Reflect.apply(target, owner, args)),
           ),
       { early: options?.answerEarly },
     ).pipe(Effect.provideContext(services));

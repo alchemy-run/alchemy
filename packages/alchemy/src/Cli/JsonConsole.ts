@@ -71,7 +71,7 @@ const captureStdout = Effect.gen(function* () {
 /** `effect` with stdout captured as log records, when the console is JSON. */
 export const captureStdoutAround = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flatMap(jsonConsole, (json) =>
-    json ? Effect.scoped(Effect.andThen(captureStdout, effect)) : effect,
+    json ? captureStdout.pipe(Effect.andThen(effect), Effect.scoped) : effect,
   );
 
 /**
@@ -80,8 +80,9 @@ export const captureStdoutAround = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
  * command handlers only, so the CLI provides this on its root command
  * (`Command.provide`), where `--log-format` and the CLI's loggers are known.
  */
-export const override = Layer.unwrap(
-  Effect.map(jsonConsole, (json) =>
+export const override = jsonConsole.pipe(
+  Effect.map((json) =>
     json ? Layer.merge(selectRenderer(), Layer.effectDiscard(captureStdout)) : Layer.empty,
   ),
+  Layer.unwrap,
 );
