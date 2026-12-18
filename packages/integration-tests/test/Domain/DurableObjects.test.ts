@@ -1799,6 +1799,76 @@ class Tallying extends Domain.Model("Tallying", {
 }) {}
 class TallyingBefore extends Domain.Model("Tallying", { aggregates: [Counter], views: [Tally] }) {}
 
+/** The model before the view, too. */
+class TallyingBare extends Domain.Model("Tallying", { aggregates: [Counter] }) {}
+
+describe("what a backfill reads and writes", { tags: ["unit"] }, () => {
+  it.live(
+    "a projection key reads and writes each row of history it merges a few times, not once per step",
+    () => {
+      const t = countingSim();
+      t.stats.rowsWritten = 0;
+      const events = 400;
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const counters = yield* Counter;
+          for (let i = 0; i < events; i++) yield* counters.send(new Count({ id: `s${i % 20}` }));
+        }).pipe(Effect.scoped, Effect.provide(t.before));
+        yield* t.sim.evict;
+        const read = t.stats.rowsRead;
+        const written = t.stats.rowsWritten!;
+        yield* Effect.gen(function* () {
+          yield* count("z");
+          yield* eventually(() => t.handled.length === events + 1, "60 seconds");
+          yield* eventually(() => t.rows().has("bf:done:projection%3AAllCounts"), "30 seconds");
+        }).pipe(Effect.scoped, Effect.provide(t.layer()));
+        // The whole run, per event of history: every object's rows, the sources' too.
+        // Applying each merged row in a call of its own read 10.5 and wrote 7.1.
+        expect((t.stats.rowsRead - read) / events).toBeLessThan(7);
+        expect((t.stats.rowsWritten! - written) / events).toBeLessThan(6);
+      });
+    },
+    { timeout: 120_000 },
+  );
+
+  it.live(
+    "a view key reads and writes each row of history it merges a few times, not once per step",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      const stats: Stats = { rowsRead: 0, rowsWritten: 0 };
+      const events = 400;
+      const on = <A, E, R>(model: Layer.Layer<A, E, R>) =>
+        model.pipe(
+          Layer.provideMerge(DurableObjects.makePlatform(simHost(stats, { disk }).host)),
+          Layer.provideMerge(SecureRandom.layerWebCrypto),
+        );
+      const view = () => disk.objects.get("Tallying.TallyView/all")?.data ?? new Map();
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const counters = yield* Counter;
+          for (let i = 0; i < events; i++) yield* counters.send(new Count({ id: `s${i % 20}` }));
+        }).pipe(Effect.scoped, Effect.provide(on(TallyingBare.layer(Layer.empty))));
+        const read = stats.rowsRead;
+        const written = stats.rowsWritten!;
+        // The deploy that adds the view: its run reads every counter's events.
+        yield* Effect.gen(function* () {
+          yield* (yield* Counter).send(new Count({ id: "z" }));
+          yield* eventually(
+            () =>
+              [...view().keys()].filter((row) => row.startsWith("entry:")).length === events + 1,
+            "60 seconds",
+          );
+          yield* eventually(() => view().has("bf:done:view%3ATally"), "30 seconds");
+        }).pipe(Effect.scoped, Effect.provide(on(TallyingBefore.layer(Layer.empty))));
+        // Applying each merged row in a call of its own read 12.5 and wrote 8.2.
+        expect((stats.rowsRead - read) / events).toBeLessThan(6);
+        expect((stats.rowsWritten! - written) / events).toBeLessThan(6);
+      });
+    },
+    { timeout: 120_000 },
+  );
+});
+
 describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () => {
   it.live(
     "a key takes a source's rows in seq order when their times are not: a view key's entries",
