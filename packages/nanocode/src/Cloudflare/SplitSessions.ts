@@ -13,7 +13,7 @@ import {
 } from "@alchemy.run/ai/Process";
 import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
-import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Remote from "@distilled.cloud/nanocode";
 import * as RequestContext from "alchemy/RequestContext";
 import { sanitizeKey, type RuntimeContext } from "alchemy/RuntimeContext";
@@ -22,17 +22,16 @@ import type * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
+import { refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
 import { stateStore, type Operation } from "../internal/sessionState.ts";
 import type { Snapshot } from "../internal/splitIndex.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
@@ -96,7 +95,7 @@ const LiveEvent = Schema.Struct({
 });
 type TurnReport = typeof Remote.TurnReport.Type;
 
-type Fetcher = { fetch(request: Request): Promise<Response> };
+const pending = (request_id: string): TurnReport => ({ request_id, status: "running" });
 
 const unfinished = new Set(["queued", "running", "waiting"]);
 
@@ -166,16 +165,16 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       const secret = binding + "Token";
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
-        const runner = yield* options.runner;
+        const target = yield* options.runner;
         yield* worker.bind`${binding}`({
           bindings: [
-            { type: "service", name: binding, service: runner.workerName },
+            { type: "service", name: binding, service: target.workerName },
             ...(keys.length
               ? [
                   {
                     type: "service" as const,
                     name: binding + "Start",
-                    service: runner.workerName,
+                    service: target.workerName,
                     entrypoint: "SessionStart",
                   },
                 ]
@@ -186,7 +185,6 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           ],
         });
       }
-      const env = yield* WorkerEnvironment;
       const token =
         globalThis.__ALCHEMY_RUNTIME__ && (options.token || options.bindToken)
           ? yield* options.token ?? Config.Redacted(secret)
@@ -217,91 +215,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       };
 
       const nameOf = (key: string) => process.processName + "/" + key;
-      const http = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
-      const fetchRunner = (async (input, init) => {
-        const runner = (env as Record<string, Fetcher | undefined>)[binding];
-        if (!runner) throw new Error("Missing service binding " + binding);
-        return runner.fetch(new Request(input, { ...init, redirect: "manual" }));
-      }) as typeof globalThis.fetch;
-      const remote = <A, E>(
-        call: Effect.Effect<A, E, Remote.Credentials | HttpClient.HttpClient>,
-      ) =>
-        Effect.flatMap(credential, (token) =>
-          call.pipe(
-            Effect.provideService(
-              Remote.Credentials,
-              Effect.succeed({ baseUrl: "https://runner", token }),
-            ),
-            Effect.provideService(HttpClient.HttpClient, http),
-            Effect.provideService(FetchHttpClient.Fetch, fetchRunner),
-          ),
-        );
-      // Session state, creation and deletion belong to the Alchemy Worker.
-      const open = async (
-        token: Redacted.Redacted<string> | undefined,
-        key: string,
-        method: "GET" | "POST" | "DELETE",
-        path: string,
-        signal: AbortSignal,
-        body?: unknown,
-      ) => {
-        const start = path === "start";
-        const fetcher = (env as Record<string, Fetcher | undefined>)[
-          start ? binding + "Start" : binding
-        ];
-        if (start) path = "alchemy";
-        if (!fetcher) throw new Error("Missing service binding " + binding);
-        const name = encodeURIComponent(nameOf(key));
-        return fetcher.fetch(
-          new Request(`https://runner/sessions/${name}${path ? `/${path}` : ""}`, {
-            method,
-            signal,
-            redirect: "manual",
-            headers: {
-              accept: "application/json",
-              ...(body === undefined ? {} : { "content-type": "application/json" }),
-              ...(token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` }),
-            },
-            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          }),
-        );
-      };
-
-      const refused = (status: number, text: string) =>
-        status === 401 || status === 403
-          ? harnessError(new AuthorizationError({ status, message: "Nanocode access denied" }))
-          : new HarnessError({ message: `The Nanocode runner answered ${status}: ${text}` });
-      const failure = (cause: unknown) =>
-        cause instanceof HarnessError
-          ? cause
-          : new HarnessError({ message: "Unable to read the Nanocode runner response", cause });
-      const request = (
-        key: string,
-        method: "GET" | "POST" | "DELETE",
-        path: string,
-        body?: unknown,
-      ) =>
-        Effect.flatMap(credential, (token) =>
-          Effect.tryPromise({
-            try: async (signal) => {
-              const response = await open(token, key, method, path, signal, body);
-              const text = await response.text();
-              return {
-                status: response.status,
-                text,
-                json: response.ok && text ? JSON.parse(text) : undefined,
-              };
-            },
-            catch: failure,
-          }),
-        );
-
+      const runner = yield* runnerClient(binding, credential);
+      const { remote } = runner;
       const state = (key: string, operation: Operation) =>
         Effect.gen(function* () {
           if (!options.models) return yield* unsupported("Agent session state on a custom Split");
           const response = yield* operation.op === "model"
-            ? request(key, "GET", "alchemy")
-            : request(key, "POST", "alchemy", operation);
+            ? runner.read(nameOf(key))
+            : runner.write(nameOf(key), operation);
           if (response.status >= 500)
             return yield* storageError(new Error("Nanocode session storage unavailable"));
           if (response.status !== 200) return yield* refused(response.status, response.text);
@@ -328,16 +249,6 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return chosen;
         });
 
-      const remoteFailure = (cause: unknown) =>
-        cause instanceof HarnessError
-          ? cause
-          : cause instanceof Remote.Forbidden
-            ? refused(403, cause.message)
-            : cause instanceof Remote.Unauthorized
-              ? refused(401, cause.message)
-              : cause instanceof Error
-                ? new HarnessError({ message: cause.message, cause })
-                : failure(cause);
       const follow = (key: string, log: SplitLog) =>
         Remote.streamEvents({ session: nameOf(key), after: log.cursor }).pipe(
           remote,
@@ -384,7 +295,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               take: String(history.take ?? 50),
             });
             if (history.after !== undefined) query.set("after", String(history.after));
-            const response = yield* request(key, "GET", "alchemy?" + query);
+            const response = yield* runner.read(nameOf(key), query.toString());
             if (response.status !== 200) return yield* refused(response.status, response.text);
             const { checkpoint, entries, next } = response.json as Snapshot;
             return { log: new SplitLog(size, checkpoint), entries, next };
@@ -418,7 +329,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const last = yield* Stream.runLast(frames);
           if (Option.isSome(last) && last.value.event === "report")
             return yield* Schema.decodeUnknownEffect(Remote.TurnReport)(last.value.data);
-          return { request_id: body.request_id, status: "running" } satisfies TurnReport;
+          return pending(body.request_id);
         });
 
       const submit = (
@@ -429,7 +340,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       ) =>
         Effect.gen(function* () {
           if (keys.length) {
-            const response = yield* request(key, "GET", "alchemy");
+            const response = yield* runner.read(nameOf(key));
             if (response.status === 412)
               return yield* new NotStarted({ process: process.processName, key });
             if (response.status !== 200) return yield* refused(response.status, response.text);
@@ -478,141 +389,128 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
 
       const settle = (key: string, requestId: string) =>
         remote(Remote.getTurn({ session: nameOf(key), requestId })).pipe(
-          Effect.catchTag(["NotFound", "ServiceUnavailable"], () => Effect.succeed(undefined)),
+          Effect.catchTag(["NotFound", "ServiceUnavailable"], () =>
+            Effect.succeed(pending(requestId)),
+          ),
           Effect.mapError(remoteFailure),
           // The prompt deadline covers both submission and waiting for the persisted report.
-          (poll) =>
-            Stream.fromEffectSchedule(
-              poll,
-              Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("5 seconds")]),
-            ),
-          Stream.filter(
-            (report): report is TurnReport =>
-              report !== undefined && !unfinished.has(report.status),
-          ),
-          Stream.runHead,
-          Effect.flatMap(
-            Option.match({
-              onSome: replyOf,
-              onNone: () =>
-                Effect.fail(new HarnessError({ message: `Turn ${requestId} has no final report` })),
-            }),
-          ),
+          Effect.repeat({
+            while: (report) => unfinished.has(report.status),
+            schedule: Schedule.min([
+              Schedule.exponential("500 millis"),
+              Schedule.spaced("5 seconds"),
+            ]),
+          }),
+          Effect.flatMap(replyOf),
         );
 
-      const session = (key: string): Session => {
-        const send: Session["send"] = (text, given) => Effect.asVoid(submit(key, text, given));
-        return {
-          send,
-          steer: (text, given) => Effect.asVoid(submit(key, text, given, "steer")),
-          prompt: (text, given) =>
-            Effect.flatMap(submit(key, text, given, "prompt"), ({ requestId, report }) =>
-              unfinished.has(report.status) ||
-              (report.status === "completed" && report.ok?.message === undefined)
-                ? settle(key, requestId)
-                : replyOf(report),
-            ).pipe(
-              Effect.timeoutOrElse({
-                duration: timeout,
-                orElse: () =>
-                  Effect.fail(new HarnessError({ message: "Nanocode prompt timed out" })),
-              }),
-            ),
-          withdraw: () => Effect.fail(unsupported("withdraw")),
-          interrupt: Effect.gen(function* () {
-            const { log } = yield* snapshot(key);
-            if (!log.active) return;
-            const turn = { session: nameOf(key), requestId: log.active };
-            const current = yield* remote(Remote.getTurn(turn)).pipe(
-              Effect.mapError(remoteFailure),
+      const session = (key: string): Session => ({
+        send: (text, given) => Effect.asVoid(submit(key, text, given)),
+        steer: (text, given) => Effect.asVoid(submit(key, text, given, "steer")),
+        prompt: (text, given) =>
+          Effect.flatMap(submit(key, text, given, "prompt"), ({ requestId, report }) =>
+            unfinished.has(report.status) ||
+            (report.status === "completed" && report.ok?.message === undefined)
+              ? settle(key, requestId)
+              : replyOf(report),
+          ).pipe(
+            Effect.timeoutOrElse({
+              duration: timeout,
+              orElse: () => Effect.fail(new HarnessError({ message: "Nanocode prompt timed out" })),
+            }),
+          ),
+        withdraw: () => Effect.fail(unsupported("withdraw")),
+        interrupt: Effect.gen(function* () {
+          const { log } = yield* snapshot(key);
+          if (!log.active) return;
+          const turn = { session: nameOf(key), requestId: log.active };
+          const current = yield* remote(Remote.getTurn(turn)).pipe(Effect.mapError(remoteFailure));
+          if (current.status !== "running" && current.status !== "waiting") return;
+          yield* remote(Remote.cancelTurn(turn)).pipe(Effect.mapError(remoteFailure));
+        }),
+        status: snapshot(key).pipe(Effect.map(({ log }) => log.state())),
+        state: (declared) => {
+          const value = declared.in(stateStore((action) => Effect.orDie(state(key, action))));
+          const read = <A>(operation: Effect.Effect<A, never, RuntimeContext>) =>
+            Effect.catchDefect(operation, (cause) =>
+              Effect.fail(cause instanceof HarnessError ? cause : storageError(cause)),
             );
-            if (current.status !== "running" && current.status !== "waiting") return;
-            yield* remote(Remote.cancelTurn(turn)).pipe(Effect.mapError(remoteFailure));
-          }),
-          status: snapshot(key).pipe(Effect.map(({ log }) => log.state())),
-          state: (declared) => {
-            const value = declared.in(stateStore((action) => Effect.orDie(state(key, action))));
-            const read = <A>(operation: Effect.Effect<A, never, RuntimeContext>) =>
-              Effect.catchDefect(operation, (cause) =>
-                Effect.fail(cause instanceof HarnessError ? cause : storageError(cause)),
+          return threadStateOf<typeof declared.spec.initial, HarnessError>(read(value), {
+            set: (next) => read(value.set(next)),
+            update: (change) => read(value.update(change)),
+          });
+        },
+        history: (history) =>
+          Effect.map(snapshot(key, history ?? {}), ({ entries, next }) => ({
+            items: entries,
+            next,
+          })),
+        events: ({ after = 0 } = {}) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              let page = yield* snapshot(key, { after, take: 500 });
+              const entries = page.entries;
+              while (page.next !== undefined) {
+                page = yield* snapshot(key, { after: page.next, take: 500 });
+                entries.push(...page.entries);
+              }
+              const log = page.log;
+              const initial: SessionEvent[] = [log.status()];
+              for (const entry of entries)
+                if (entry.seq > after) initial.push({ type: "item", ...entry });
+              initial.push(log.draft());
+              // After eviction the live hub may have lost its recent events.
+              // Catch up from the persisted log before reopening the stream.
+              let first = true;
+              const updates = Stream.suspend(() => {
+                const live = Stream.suspend(() => follow(key, log));
+                if (!first) return Stream.concat(replay(key, log), live);
+                first = false;
+                return live;
+              });
+              // A turn admitted before the runner observes the subscription can
+              // finish without publishing to the live hub. Read only new log rows.
+              const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
+                Stream.flatMap(() => replay(key, log)),
               );
-            return threadStateOf<typeof declared.spec.initial, HarnessError>(read(value), {
-              set: (next) => read(value.set(next)),
-              update: (change) => read(value.update(change)),
-            });
-          },
-          history: (history) =>
-            Effect.map(snapshot(key, history ?? {}), ({ entries, next }) => ({
-              items: entries,
-              next,
-            })),
-          events: ({ after = 0 } = {}) =>
-            Stream.unwrap(
-              Effect.gen(function* () {
-                let page = yield* snapshot(key, { after, take: 500 });
-                const entries = page.entries;
-                while (page.next !== undefined) {
-                  page = yield* snapshot(key, { after: page.next, take: 500 });
-                  entries.push(...page.entries);
-                }
-                const log = page.log;
-                const initial: SessionEvent[] = [log.status()];
-                for (const entry of entries)
-                  if (entry.seq > after) initial.push({ type: "item", ...entry });
-                initial.push(log.draft());
-                // After eviction the live hub may have lost its recent events.
-                // Catch up from the persisted log before reopening the stream.
-                let first = true;
-                const updates = Stream.suspend(() => {
-                  const live = Stream.suspend(() => follow(key, log));
-                  if (!first) return Stream.concat(replay(key, log), live);
-                  first = false;
-                  return live;
-                });
-                // A turn admitted before the runner observes the subscription can
-                // finish without publishing to the live hub. Read only new log rows.
-                const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
-                  Stream.flatMap(() => replay(key, log)),
-                );
-                let retries = 0;
-                let cursor = log.cursor;
-                return Stream.concat(
-                  Stream.fromArray(initial),
-                  Stream.merge(updates, catchUp).pipe(
-                    Stream.filter((update) => update.type !== "item" || update.seq > after),
-                    Stream.retry(
-                      Schedule.spaced("500 millis").pipe(
-                        Schedule.while(({ input }: { input: HarnessError }) => {
-                          if (input.cause instanceof AuthorizationError) return false;
-                          if (cursor !== log.cursor) {
-                            cursor = log.cursor;
-                            retries = 0;
-                          }
-                          return ++retries <= 4;
-                        }),
-                      ),
+              let retries = 0;
+              let cursor = log.cursor;
+              return Stream.concat(
+                Stream.fromArray(initial),
+                Stream.merge(updates, catchUp).pipe(
+                  Stream.filter((update) => update.type !== "item" || update.seq > after),
+                  Stream.retry(
+                    Schedule.spaced("500 millis").pipe(
+                      Schedule.while(({ input }: { input: HarnessError }) => {
+                        if (input.cause instanceof AuthorizationError) return false;
+                        if (cursor !== log.cursor) {
+                          cursor = log.cursor;
+                          retries = 0;
+                        }
+                        return ++retries <= 4;
+                      }),
                     ),
                   ),
-                );
-              }),
-            ),
-          serve: (request, options) => serveSession(session(key), request, options),
-        };
-      };
+                ),
+              );
+            }),
+          ),
+        serve: (request, options) => serveSession(session(key), request, options),
+      });
 
       const service: ProcessService<As> = {
         "~exists": declaration
           ? (key) =>
               Effect.gen(function* () {
                 if (!keys.length) {
-                  const response = yield* request(key, "GET", "alchemy?exists");
+                  const response = yield* runner.read(nameOf(key), "exists");
                   if (response.status !== 200)
                     return yield* refused(response.status, response.text);
                   return response.json.exists === true;
                 }
                 const actor = yield* Actor;
                 if (!actor) return false;
-                const result = yield* request(key, "POST", "start", {
+                const result = yield* runner.start(nameOf(key), {
                   check: true,
                   actor,
                   model: options.model,
@@ -637,13 +535,13 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               (yield* RequestContext.capture.pipe(Effect.provideContext(context!)));
             if (keys.some((k) => !Object.hasOwn(captured, k))) return yield* refused(403, "");
             const actor = Object.fromEntries(keys.map((k) => [k, captured[k]]));
-            const response = yield* request(key, "POST", "start", { actor, model });
+            const response = yield* runner.start(nameOf(key), { actor, model });
             if (response.status !== 204) return yield* refused(response.status, response.text);
           }),
         get: session,
         delete: (key) =>
           options.deleteSessions
-            ? Effect.flatMap(request(key, "DELETE", ""), (answer) =>
+            ? Effect.flatMap(runner.remove(nameOf(key)), (answer) =>
                 answer.status >= 200 && answer.status < 300
                   ? Effect.void
                   : Effect.fail(refused(answer.status, answer.text)),
