@@ -355,7 +355,7 @@ Both styles track changes to deployment variables and support `memo: false` to a
 
 With an explicit list of functions, your stack imports the files that hold them. Every file they import must exist when Alchemy starts. Run Alchemy from the same directory locally and in CI to avoid a push caused only by different paths in the bundle.
 
-In a folder project, passing a `memo` object selects file tracking. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
+Passing a `memo` object selects file tracking in both styles. Patterns start at `rootDir`, or at the folder Alchemy runs from for an explicit list. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
 
 ```typescript
 yield* Convex.Functions("Functions", {
@@ -400,6 +400,12 @@ The resource must return no file while the functions it needs are not live. Alch
 Alchemy does not write the file. The build gives its text to every relative import of `path`, taken from `rootDir` or the folder Alchemy runs from, and does not read a copy on disk. With an explicit list of functions the stack loads your handler files, where the file does not exist, so import it inside an HTTP action with `await import("./manifest.js")`. A query cannot import at run time. A copy of the file left in your functions folder is not read as a module.
 
 The resource can write more files that the functions import, such as a server build. So with a bound file the plan does not build your code. It compares your source files, as it does with a [`memo` object](#when-it-pushes), and the build runs at deploy, after the resource. If the functions import such a file, change `revision` when the file is absent, so the resource runs before the build.
+
+Without patterns, the plan compares the files of `rootDir`, or of the folder Alchemy runs from. A change to an import outside that folder, such as a shared package of a monorepo, is not pushed. List those files in `memo`:
+
+```typescript
+memo: { include: ["src/**", "package.json", "../shared/src/**"], lockfile: true },
+```
 
 ## Push to the right deployment
 

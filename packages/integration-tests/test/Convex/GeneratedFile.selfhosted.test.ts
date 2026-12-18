@@ -143,6 +143,7 @@ const app = (
   code: "c1" | "c2",
   files: string,
   name = "generated",
+  memo?: { include: string[] },
 ) =>
   Effect.gen(function* () {
     const container = yield* containerFor("Backend-generated", backend);
@@ -150,6 +151,7 @@ const app = (
       backend: { url: Output.map(container.id, () => url), adminKey: backend.adminKey },
       functions: [code === "c1" ? codeOne : codeTwo],
       http: Site,
+      ...(memo ? { memo } : {}),
     });
     const made = yield* Maker(`Maker-${name}`, {
       url: functions.url,
@@ -176,11 +178,11 @@ test.provider(
       const proxy = yield* countingProxy(backend);
       yield* Effect.addFinalizer(() => tearDown(stack));
 
-      const deploy = (code: "c1" | "c2", files: string) =>
+      const deploy = (code: "c1" | "c2", files: string, memo?: { include: string[] }) =>
         Effect.gen(function* () {
           proxy.counts.pushes = 0;
           saw.length = 0;
-          yield* stack.deploy(app(backend, proxy.url, code, files));
+          yield* stack.deploy(app(backend, proxy.url, code, files, "generated", memo));
           return {
             pushes: proxy.counts.pushes,
             saw: [...saw],
@@ -217,6 +219,15 @@ test.provider(
       expect(both.pushes).toBe(1);
       expect(both.saw[0]).toBe("c2 manifest(f2)");
       expect(both.live).toBe("c1 manifest(f3)");
+
+      // The plan compares the folder Alchemy runs from. `memo` adds a file outside it.
+      const outside = `${yield* fs.makeTempDirectoryScoped()}/shared.ts`;
+      yield* fs.writeFileString(outside, "export const shared = 1;\n");
+      const memo = { include: [`${import.meta.dirname}/fixtures/effect-modules/src/**`, outside] };
+      yield* deploy("c1", "f3", memo);
+      expect((yield* deploy("c1", "f3", memo)).pushes).toBe(0);
+      yield* fs.writeFileString(outside, "export const shared = 2;\n");
+      expect((yield* deploy("c1", "f3", memo)).pushes).toBe(1);
     }).pipe(Effect.scoped),
   options,
 );

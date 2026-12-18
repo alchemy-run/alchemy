@@ -141,7 +141,7 @@ type PushOptions = {
   env?: Record<string, string | Redacted.Redacted<string>>;
   /**
    * Use false to always push. By default Alchemy compares the built request.
-   * Folder projects can opt into file patterns.
+   * File patterns compare those files instead.
    * @default true
    */
   memo?: MemoOptions | boolean;
@@ -411,7 +411,7 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  *
  * ### Deciding When to Push
  * A change to the target or a variable triggers a push. Alchemy compares the
- * built request, including imports, unless a folder uses file patterns.
+ * built request, including imports, unless `memo` lists file patterns.
  *
  * **Example:** Watch only some files
  * ```typescript
@@ -581,8 +581,12 @@ export type FunctionsDeclaration<
 
 type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
   rootDir?: never;
-  /** Compare the deployed modules and config. Set to false to always push. */
-  memo?: boolean;
+  /**
+   * Compare the deployed modules and config. Set to false to always push.
+   * File patterns compare those files instead, taken from the folder Alchemy
+   * runs from.
+   */
+  memo?: MemoOptions | boolean;
   /**
    * List what `Convex.serve` returned with `{ main: import.meta.url }`.
    * A push replaces all functions, so include every path you want to keep.
@@ -654,12 +658,6 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
       return yield* invalid(
         "functions",
         "A Layer in `functions` is for a hand-written `convex/` folder. For a direct push, pass a list of served functions.",
-      );
-    }
-    if (props.memo !== undefined && typeof props.memo !== "boolean") {
-      return yield* invalid(
-        "memo",
-        "File patterns apply only to a folder. Explicit declarations track the built request.",
       );
     }
     const layers: LayerUses = new Map();
@@ -860,7 +858,7 @@ const prepareDeployment = Effect.fn(function* (
     files,
     generated: generated.length ? generated : undefined,
     // Without a bundle to compare, compare the declarations.
-    declared: generated.length ? props.app : undefined,
+    declared: watchFiles ? props.app : undefined,
     authKit,
     url: urlOf(props),
     revision: props.backend?.dataRevision,

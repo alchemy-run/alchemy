@@ -160,12 +160,6 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
     // @ts-expect-error an Effect cannot supply a folder and a list either
     Effect.succeed({ backend, rootDir: ".", functions: messageFunctions }),
   ),
-  // @ts-expect-error file patterns only make sense for a folder
-  Convex.Functions("Patterns", {
-    backend,
-    functions: messageFunctions,
-    memo: { include: ["src/**"] },
-  }),
   // @ts-expect-error npm components identify their own source
   Convex.Component("counter", { from: Counter.from }),
   // @ts-expect-error the provider's serialized app is not a declaration
