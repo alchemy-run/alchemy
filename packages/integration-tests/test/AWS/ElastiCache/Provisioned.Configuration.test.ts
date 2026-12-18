@@ -48,7 +48,6 @@ test.provider.skipIf(!!process.env.FAST)(
                 phase === "one" ? net.securityGroupId : replacementSecurityGroup.groupId,
               ],
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
               tags:
                 phase === "one"
                   ? {
@@ -127,9 +126,7 @@ test.provider.skipIf(!!process.env.FAST)(
               subnetGroupName: net.subnetGroupName,
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup: 0,
-              ...(tls
-                ? { transitEncryptionEnabled: true, transitEncryptionMode: "preferred" as const }
-                : { transitEncryptionEnabled: false }),
+              transitEncryption: tls ? { mode: "preferred" } : false,
               tags: { fixture: "elasticache-provisioned" },
             });
           }),

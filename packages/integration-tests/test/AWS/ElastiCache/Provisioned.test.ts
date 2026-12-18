@@ -57,10 +57,6 @@ test(
       { replicasPerNodeGroup: 6 },
       { numNodeGroups: 0 },
       { port: 0 },
-      {
-        transitEncryptionEnabled: false,
-        transitEncryptionMode: "preferred" as const,
-      },
     ];
     for (const props of invalid) {
       const error = validateReplicationGroupProps({
@@ -248,7 +244,6 @@ test.provider.skipIf(!!process.env.FAST)(
               subnetGroupName: net.subnetGroupName,
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
               tags: { fixture: "elasticache-provisioned" },
             });
             return { cache };
@@ -343,7 +338,6 @@ test.provider.skipIf(!!process.env.FAST)(
               subnetGroupName: net.subnetGroupName,
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
               port,
             });
             return { cache };
@@ -382,7 +376,6 @@ test.provider.skipIf(!!process.env.FAST)(
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup,
               automaticFailoverEnabled: replicasPerNodeGroup > 0,
-              transitEncryptionEnabled: true,
             });
             return { cache };
           }),
@@ -430,7 +423,6 @@ test.provider.skipIf(!!process.env.FAST)(
             subnetGroupName: net.subnetGroupName,
             securityGroupIds: [net.securityGroupId],
             replicasPerNodeGroup: 0,
-            transitEncryptionEnabled: true,
             finalSnapshotName,
           });
           return { cache };
