@@ -66,6 +66,7 @@ import * as DevOpsInfrastructureProviders from "./DevOpsInfrastructure/Providers
 import * as DevTestLabsProviders from "./DevTestLabs/Providers.ts";
 import * as DigitalTwinsProviders from "./DigitalTwins/Providers.ts";
 import * as DiscoveryProviders from "./Discovery/Providers.ts";
+import { AdapterLive as DnsAdapterLive } from "./Dns/Adapter.ts";
 import * as DnsProviders from "./Dns/Providers.ts";
 import * as DnsResolverProviders from "./DnsResolver/Providers.ts";
 import * as DomainRegistrationProviders from "./DomainRegistration/Providers.ts";
@@ -389,6 +390,8 @@ const makeProviders = () =>
     // The AKS cluster adapter is merged (not just provided) so the
     // cluster-agnostic `Kubernetes.*` workload providers resolve it from
     // the stack context.
+    // `domain.dns: Azure.Dns.Adapter()` on any platform's custom domain.
+    Layer.provideMerge(DnsAdapterLive),
     Layer.provideMerge(AksKubernetesAdapter().pipe(Layer.provide(azureLive))),
     Layer.provideMerge(azureLive),
     Layer.orDie,
