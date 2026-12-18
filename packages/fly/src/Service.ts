@@ -8,10 +8,12 @@ import type {
   Machine as FlyMachine,
 } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { LookupMethod, Resource } from "alchemy/Resource";
@@ -22,6 +24,7 @@ import { yieldDeclared } from "alchemy/Util/effect";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { App, deleteApp, ensureApp } from "./App.ts";
@@ -613,7 +616,8 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *     const users = yield* Fly.bindService(Users);
  *     return {
  *       fetch: Effect.gen(function* () {
- *         return yield* HttpServerResponse.json(yield* users.list());
+ *         const list = yield* users.list();
+ *         return yield* HttpServerResponse.json(list);
  *       }).pipe(Effect.orDie),
  *     };
  *   }),
@@ -668,7 +672,8 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *     const users = yield* Fly.bindService(Users);
  *     return {
  *       fetch: Effect.gen(function* () {
- *         return yield* HttpServerResponse.json(yield* users.list());
+ *         const list = yield* users.list();
+ *         return yield* HttpServerResponse.json(list);
  *       }).pipe(Effect.orDie),
  *     };
  *   }),
@@ -1335,8 +1340,8 @@ const desiredEnv = (
 ): Record<string, string> => ({
   ...toEnv(bindingEnv),
   ...alchemyEnv,
-  PORT: String(port),
   ...toEnv(props.env),
+  PORT: String(port),
 });
 
 const toFlyStatics = (
@@ -1804,14 +1809,34 @@ const ensureServiceApp = Effect.fn(function* (
         : output?.ownsApp === true
           ? output.appName
           : yield* createFlyAppName(id);
+    const existed =
+      output?.ownsApp === true
+        ? true
+        : yield* machines.getApp({ app_name: desired }).pipe(
+            Effect.as(true),
+            Effect.catchTag("NotFound", () => Effect.succeed(false)),
+          );
     const app = yield* ensureApp({
       name: desired,
       network: props.network,
       previousName: output?.ownsApp === true ? output.appName : undefined,
     });
     const appName = app.name ?? desired;
-    yield* syncOwnedAppAddresses(appName, isPublic, props.network);
-    return { appName, ownsApp, isPublic, network: props.network };
+    yield* syncOwnedAppAddresses(appName, isPublic, props.network).pipe(
+      Effect.onExit((exit) =>
+        Exit.isFailure(exit) && !existed
+          ? Effect.uninterruptible(
+              deleteApp(appName).pipe(
+                Effect.tapError((error) =>
+                  Effect.logWarning(`Failed to roll back Fly App ${appName}: ${String(error)}`),
+                ),
+                Effect.ignore,
+              ),
+            )
+          : Effect.void,
+      ),
+    );
+    return { appName, ownsApp, isPublic, network: props.network, createdApp: !existed };
   }
   const appName = appNameOf(props.app) ?? output?.appName;
   if (appName === undefined) {
@@ -1821,7 +1846,7 @@ const ensureServiceApp = Effect.fn(function* (
   }
   const network = networkOf(props);
   yield* ensureFlycastAddress(appName, network);
-  return { appName, ownsApp, isPublic, network };
+  return { appName, ownsApp, isPublic, network, createdApp: false };
 });
 
 export const ServiceProvider = () =>
@@ -1845,11 +1870,11 @@ export const ServiceProvider = () =>
         nuke: { dependsOn: ["Fly.App"] },
 
         diff: Effect.fn(function* ({ news, output }) {
-          if (news === undefined) return;
+          if (news === undefined || Output.isExpr(news) || Effect.isEffect(news)) return;
           const shape = news as Partial<Pick<ServiceProps, "app" | "public" | "network">>;
           const ownsApp = shape.app === undefined;
           yield* validateOwnership(shape);
-          if ("main" in news) {
+          if ("main" in news || "context" in news) {
             const settings: Input<
               Pick<
                 ServiceProps,
@@ -1893,35 +1918,55 @@ export const ServiceProvider = () =>
           if (ownsApp !== (output.ownsApp === true)) {
             return { action: "replace" as const, deleteFirst: false };
           }
-          if (ownsApp && isResolved(news)) {
+          if (ownsApp) {
+            const fields = news as { name?: Input<string>; network?: Input<string> };
+            const resolvedName =
+              fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+            const nameResolved = fields.name === undefined || resolvedName !== undefined;
             const desiredAppName =
-              news.name !== undefined
-                ? sanitizeFlyAppName(news.name, FLY_APP_NAME_MAX_LENGTH)
+              resolvedName !== undefined
+                ? sanitizeFlyAppName(resolvedName, FLY_APP_NAME_MAX_LENGTH)
                 : output.appName;
-            const nameChanged = desiredAppName !== output.appName;
+            const nameChanged = !nameResolved || desiredAppName !== output.appName;
+            const resolvedNetwork =
+              fields.network !== undefined && isResolved(fields.network)
+                ? fields.network
+                : undefined;
+            const networkResolved = fields.network === undefined || resolvedNetwork !== undefined;
             // Fly cannot move an App to another network.
             const networkChanged =
-              normalizeNetwork(news.network) !== normalizeNetwork(output.network);
+              !networkResolved ||
+              normalizeNetwork(resolvedNetwork) !== normalizeNetwork(output.network);
             if (nameChanged || networkChanged) {
               return {
                 action: "replace" as const,
-                // A pinned App name cannot exist twice.
-                deleteFirst: !nameChanged && news.name !== undefined,
+                // A pinned App name cannot exist twice; delete first unless we
+                // know the new name differs from the current App name.
+                deleteFirst:
+                  fields.name !== undefined && (!nameResolved || desiredAppName === output.appName),
               };
             }
           }
-          if (!ownsApp && isResolved(news)) {
-            const desiredAppName = appNameOf(news.app);
-            const appChanged = desiredAppName !== undefined && desiredAppName !== output.appName;
+          if (!ownsApp) {
+            const fields = news as { app?: Input<App>; name?: Input<string> };
+            const resolvedApp =
+              fields.app !== undefined && isResolved(fields.app) ? fields.app : undefined;
+            const appResolved = fields.app === undefined || resolvedApp !== undefined;
+            const desiredAppName = resolvedApp !== undefined ? appNameOf(resolvedApp) : undefined;
+            const appChanged =
+              !appResolved || (desiredAppName !== undefined && desiredAppName !== output.appName);
+            const resolvedName =
+              fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+            const nameResolved = fields.name === undefined || resolvedName !== undefined;
             const desiredName =
-              news.name !== undefined
-                ? sanitizeFlyAppName(news.name)
+              resolvedName !== undefined
+                ? sanitizeFlyAppName(resolvedName)
                 : (output.baseName ?? output.name);
-            const nameChanged = desiredName !== (output.baseName ?? output.name);
+            const nameChanged = !nameResolved || desiredName !== (output.baseName ?? output.name);
             if (appChanged || nameChanged) {
               return {
                 action: "replace" as const,
-                deleteFirst: nameChanged === false && appChanged === false,
+                deleteFirst: false,
               };
             }
           }
@@ -1979,7 +2024,7 @@ export const ServiceProvider = () =>
           return { ...attrs, ownsApp: false };
         }),
 
-        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output }) {
+        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output, previous }) {
           const ownsApp = output?.ownsApp ?? (olds !== undefined && olds.app === undefined);
           const appName = ownsApp
             ? (output?.appName ??
@@ -2006,20 +2051,23 @@ export const ServiceProvider = () =>
             // starting its Machines (an image build in between can take
             // minutes) leaves the App with nothing in it. Report it, so the
             // engine's recovery of the interrupted create deletes it instead
-            // of leaking it. The App's name is derived from this resource's
-            // instance, so an App with that name is this resource's.
+            // of leaking it, while branding unowned explicit Apps as `Unowned`
+            // so foreign Apps are never adopted or stripped of IPs.
             if (!ownsApp || appName === undefined) return undefined;
             const app = yield* machines
               .getApp({ app_name: appName })
               .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-            if (app === undefined || !matchesAlchemyPhysicalName(app.name)) return undefined;
-            return toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
+            if (app === undefined) return undefined;
+            const attrs = toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
               ownsApp,
               isPublic: false,
-              network: output?.network ?? olds?.network,
+              network: output?.network ?? normalizeNetwork(app.network) ?? olds?.network,
               bindingPort: olds?.bindingPort ?? DEFAULT_BINDING_PORT,
-              orgSlug: output?.orgSlug ?? (yield* resolveOrgSlug()),
+              orgSlug: output?.orgSlug ?? app.organization?.slug ?? (yield* resolveOrgSlug()),
             });
+            if (output !== undefined) return attrs;
+            if (previous?.ownsApp === true && previous.appName === appName) return attrs;
+            return matchesAlchemyPhysicalName(app.name) ? attrs : Unowned(attrs);
           }
           return toAttrs(found, output?.code.hash ?? "", {
             ownsApp,
@@ -2053,11 +2101,24 @@ export const ServiceProvider = () =>
           const bound = collectBindingState(bindings ?? []);
           // Before creating anything: every bound Service must be reachable.
           yield* validateTargets(id, networkOf(props), bound.targets);
-          const { appName, ownsApp, isPublic, network } = yield* ensureServiceApp(
+          const { appName, ownsApp, isPublic, network, createdApp } = yield* ensureServiceApp(
             id,
             props,
             output,
           );
+          let replicasStarted = false;
+          if (createdApp) {
+            yield* Effect.addFinalizer((exit) =>
+              Exit.isFailure(exit) && !replicasStarted
+                ? deleteApp(appName).pipe(
+                    Effect.tapError((error) =>
+                      Effect.logWarning(`Failed to roll back Fly App ${appName}: ${String(error)}`),
+                    ),
+                    Effect.ignore,
+                  )
+                : Effect.void,
+            );
+          }
           const name = yield* resolveMachineName(
             id,
             ownsApp ? undefined : props.name,
@@ -2151,6 +2212,7 @@ export const ServiceProvider = () =>
                   session,
                 });
 
+          replicasStarted = true;
           const set = yield* reconcileReplicas({
             id,
             type: "Fly.Service",
@@ -2207,6 +2269,44 @@ export const ServiceProvider = () =>
             secretsVersion: boundSecrets.version,
             orgSlug: yield* resolveOrgSlug(),
           });
+        }, Effect.scoped),
+
+        observe: Effect.fn(function* ({ id, fqn, instanceId, news, previous }) {
+          const props = news;
+          if (props.app !== undefined) {
+            // Precreate is inert for a shared-App Service; defer ownership
+            // verification until `app` and `name` resolve before reconcile.
+            return isResolved(props.app) && isResolved(props.name) ? undefined : Unresolved;
+          }
+          if (!isResolved(props.name)) return Unresolved;
+          const appName =
+            props.name !== undefined
+              ? sanitizeFlyAppName(props.name, FLY_APP_NAME_MAX_LENGTH)
+              : yield* createFlyAppName(id);
+          const app = yield* machines
+            .getApp({ app_name: appName })
+            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+          if (app === undefined) return undefined;
+          const observed: Partial<Service["Attributes"]> = {
+            appName: app.name ?? appName,
+            ownsApp: true,
+            network: normalizeNetwork(app.network),
+            orgSlug: app.organization?.slug,
+          };
+          if (previous?.ownsApp === true && previous.appName === observed.appName) {
+            return observed;
+          }
+          if (matchesAlchemyPhysicalName(app.name)) return observed;
+          const found = yield* observeReplicaSet({
+            appName: observed.appName!,
+            id,
+            type: "Fly.Service",
+            fqn,
+            resourceInstanceId: instanceId,
+            machineIds: [],
+            baseName: yield* resolveMachineName(id, undefined),
+          });
+          return found !== undefined ? observed : Unowned(observed);
         }),
 
         // Create the App and its addresses before any Machine, so two
@@ -2221,6 +2321,10 @@ export const ServiceProvider = () =>
             props.app !== undefined ||
             !isResolved(props.name) ||
             !isResolved(props.network) ||
+            !isResolved(props.public) ||
+            !isResolved(props.port) ||
+            !isResolved(props.count) ||
+            !isResolved(props.region) ||
             !isResolved(props.services) ||
             !isResolved(props.bindingPort);
           // No stub: a failed create then recovers through `read`, which

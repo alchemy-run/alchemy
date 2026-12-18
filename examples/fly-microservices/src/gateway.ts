@@ -25,10 +25,12 @@ export default class Gateway extends Fly.Service<Gateway>()(
         const request = yield* HttpServerRequest;
         const path = new URL(request.url, "http://gateway").pathname;
         if (path === "/users") {
-          return yield* HttpServerResponse.json(yield* users.list());
+          const list = yield* users.list();
+          return yield* HttpServerResponse.json(list);
         }
         if (path === "/orders") {
-          return yield* HttpServerResponse.json(yield* orders.list());
+          const list = yield* orders.list();
+          return yield* HttpServerResponse.json(list);
         }
         return HttpServerResponse.text("try /users or /orders");
       }).pipe(Effect.orDie),

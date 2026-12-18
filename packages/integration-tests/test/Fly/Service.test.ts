@@ -837,6 +837,89 @@ describe.concurrent("Service", () => {
   );
 
   test.provider(
+    "a cyclic Service refuses to adopt a colliding foreign App and preserves its public IP",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const orgSlug = yield* resolveOrgSlug();
+        const foreignName = testName("fly-svc-foreign");
+        const peerName = testName("fly-svc-peer");
+
+        yield* machines.createApp({
+          name: foreignName,
+          org_slug: orgSlug,
+        });
+
+        yield* Effect.gen(function* () {
+          yield* machines.createAppIPAssignment({
+            app_name: foreignName,
+            type: "shared_v4",
+          });
+          expect(yield* addressKinds(foreignName)).toContain("shared_v4");
+
+          const foreignPingLive = Ping.make(
+            {
+              main: new URL("./fixtures/rpc-ping.ts", import.meta.url).href,
+              name: foreignName,
+              public: false,
+              region: "iad",
+              guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+            },
+            Effect.gen(function* () {
+              yield* Fly.bindService(Pong);
+              return { name: () => Effect.succeed("ping") };
+            }),
+          );
+          const foreignPongLive = Pong.make(
+            {
+              main: new URL("./fixtures/rpc-pong.ts", import.meta.url).href,
+              name: peerName,
+              region: "iad",
+              guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+            },
+            Effect.gen(function* () {
+              yield* Fly.bindService(Ping);
+              return { name: () => Effect.succeed("pong") };
+            }),
+          );
+
+          const failed = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const ping = yield* Ping;
+                const pong = yield* Pong;
+                return { ping, pong };
+              }).pipe(Effect.provide(Layer.mergeAll(foreignPingLive, foreignPongLive))),
+            )
+            .pipe(Effect.flip);
+          expect(failed._tag).toBe("OwnedBySomeoneElse");
+
+          // Precreate must never have stripped the foreign App's public IP.
+          expect(yield* addressKinds(foreignName)).toContain("shared_v4");
+
+          yield* stack.destroy();
+          expect(yield* appGone(peerName)).toBe(true);
+        }).pipe(
+          Effect.ensuring(
+            Effect.all(
+              [
+                stack.destroy().pipe(Effect.ignore),
+                machines.deleteApp({ app_name: foreignName, force: true }).pipe(
+                  Effect.catchTag("NotFound", () => Effect.void),
+                  Effect.ignore,
+                ),
+              ],
+              { discard: true },
+            ),
+          ),
+        );
+        expect(yield* appGone(foreignName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 180_000 },
+  );
+
+  test.provider(
     "Services on the same port in one App are rejected before any Machine exists",
     (stack) =>
       Effect.gen(function* () {
