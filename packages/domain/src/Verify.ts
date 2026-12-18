@@ -1127,16 +1127,32 @@ export const report = (
       if (real === undefined || (rule.standing !== "broken" && rule.standing !== "reached"))
         return undefined;
       const wanted = rule.standing === "broken" ? "Broken" : "Reached";
-      const run = (apart: boolean) =>
+      const run = (apart: boolean, through: boolean, answer: number) =>
         Confirm.send(model, rule, rule.trace ?? [], {
           layer: real.layer,
           context: contexts.length === 1 ? contexts[0] : undefined,
+          externals: (options.externals ?? []) as never,
+          tried,
+          answer,
           apart,
+          through,
         });
-      // A reaction is run whole, and then with each command it sends a turn of its own:
-      // the engine does either, by whether something can land between.
-      const whole = yield* run(false);
-      const ended = whole._tag === wanted || whole._tag === "NotSent" ? whole : yield* run(true);
+      // A sequence does not say what an external system answered: each answer the engine
+      // tried is given in turn, as many as the system with the most has.
+      const answers = Math.max(
+        1,
+        ...Object.values(tried?.externals ?? {}).flatMap((ops) =>
+          Object.values(ops).map((one) => one.success.length + one.errors.length),
+        ),
+      );
+      // What the engine found is that some way of running the model does this, so each
+      // way a platform can run the sequence is tried until one does: a reaction whole or
+      // with each command it sends a turn of its own, and one step of what reacts or all.
+      let ended = yield* run(false, false, 0);
+      for (let at = 1; at < answers * 4; at++) {
+        if (ended._tag === wanted || ended._tag === "NotSent") break;
+        ended = yield* run(at % 2 === 1, Math.floor(at / 2) % 2 === 1, Math.floor(at / 4));
+      }
       return ended._tag === wanted
         ? ({ outcome: "confirmed" } as const)
         : ended._tag === "NotSent"

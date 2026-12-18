@@ -141,6 +141,32 @@ it.effect(
 );
 
 it.effect(
+  "what the engine says of the bank is what the real bank does",
+  () =>
+    Effect.gen(function* () {
+      // The same verification, held against the bank as it runs: what the engine reaches
+      // is sent to the real bank, and the real bank is run at random with what it sent.
+      const report = yield* Verify.report(Bank, {
+        apis: [CustomerApi, SupportApi],
+        externals: [FraudCheck, Payments],
+        contexts: [CurrentActor],
+        rewrites: false,
+        real: { layer: BankHandlers.pipe(Layer.provide(MemoryLedgerStore)) },
+      });
+      // A customer ends up with money in an account, in the real bank too.
+      expect(report.rules.find((rule) => rule.name === "Bank.AnAccountHoldsMoney")?.real).toEqual({
+        outcome: "confirmed",
+      });
+      // Forty runs at random, with the fraud check and the payments answering what the
+      // engine tried of them: no run breaks a rule, and none ends badly.
+      expect(report.walked).toMatchObject({ runs: 40, broke: [], failures: [] });
+      expect(report.walked!.sent).toBeGreaterThan(100);
+      expect(report.undone).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);
+
+it.effect(
   "an account keeps its rules",
   () =>
     Verify.aggregate(Account, { lock: "./Bank.lock.json" }).pipe(

@@ -39,6 +39,23 @@ const revived = (value: unknown): unknown => {
   return value;
 };
 
+/**
+ * What a model's rule is given, of a real run: every instance, by aggregate. A view's keys
+ * and what a projection was given are the platform's to build, and a run here does not
+ * hand them: a rule that reads one is told it read `missed`, and is not judged.
+ */
+const handed = (world: Record<string, Array<unknown>>) => {
+  const seen: { missed: string | undefined } = { missed: undefined };
+  const given = new Proxy(world, {
+    get: (target, key) => {
+      if (typeof key !== "string" || key in target) return Reflect.get(target, key);
+      seen.missed ??= key;
+      return [];
+    },
+  });
+  return { given, seen };
+};
+
 /** How a sequence the engine reports ends when the real model is sent the same. */
 export type Sent =
   | { readonly _tag: "Broken" }
@@ -76,6 +93,51 @@ const stepOf = (
 };
 
 /**
+ * The external systems a model asks, each answering with one of the answers the engine
+ * tried: `pick` says which, each time one is asked. A success it gives, an error it fails with.
+ */
+const answering = (
+  externals: ReadonlyArray<AnExternal>,
+  tried: Tried | undefined,
+  pick: <T>(from: ReadonlyArray<T>) => T,
+): Layer.Layer<never> | undefined => {
+  const systems = externals.map((system) =>
+    system.toLayer(
+      Effect.succeed(
+        Object.fromEntries(
+          Object.keys(system.ops).map((op) => [
+            op,
+            () =>
+              Effect.suspend((): Effect.Effect<unknown, unknown> => {
+                const tries = tried?.externals?.[system.systemName]?.[op];
+                const all: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+                  ...(tries?.success ?? []).map((value) => Effect.succeed(revived(value))),
+                  ...(tries?.errors ?? []).map((value) => Effect.fail(revived(value))),
+                ];
+                return all.length === 0
+                  ? Effect.die(`${system.systemName}.${op} has no answer the engine tried`)
+                  : pick(all);
+              }),
+          ]),
+        ),
+      ),
+    ),
+  );
+  return systems.length === 0 ? undefined : Layer.mergeAll(...(systems as [Layer.Layer<never>]));
+};
+
+/** What reacts, built with the systems it asks. */
+const withSystems = (
+  parts: Layer.Layer<never> | undefined,
+  asked: Layer.Layer<never> | undefined,
+): Layer.Layer<never> | undefined =>
+  asked === undefined
+    ? parts
+    : parts === undefined
+      ? asked
+      : (Layer.provideMerge(parts, asked) as Layer.Layer<never>);
+
+/**
  * Send the real model the sequence the engine says breaks a rule, or reaches what the model
  * says can happen: each command as it is written, and one thing that reacts for each
  * reaction the sequence names. The rule is then called on what the instances really hold.
@@ -89,16 +151,39 @@ export const send = (
     readonly layer?: Layer.Any | undefined;
     /** The request context a step's `as` is given as, where the model reads one. */
     readonly context?: unknown;
+    /** The external systems the model asks, and what the engine tried of each. */
+    readonly externals?: ReadonlyArray<AnExternal>;
+    readonly tried?: Tried | undefined;
+    /**
+     * Which of the answers the engine tried each system gives, counted round: a sequence
+     * does not say what was answered, so each is tried in turn.
+     */
+    readonly answer?: number;
     /**
      * Whether each command a reaction sends is a turn of its own. The engine stops a reaction
      * before each command it sends where something lands between, and runs it whole where
      * nothing does: a sequence is a real one if the model follows it either way.
      */
     readonly apart: boolean;
+    /**
+     * Whether a reaction the sequence names is run to its end, with all it sets off. The
+     * engine's step of a saga and a platform's are not cut at the same places, so a
+     * sequence is tried both ways: one thing that reacts for each reaction named, and
+     * everything that reacts.
+     */
+    readonly through?: boolean;
   },
 ): Effect.Effect<Sent> =>
   Effect.suspend(() => {
-    const { layer, context, apart } = options;
+    const { context, apart } = options;
+    const layer = withSystems(
+      options.layer as Layer.Layer<never> | undefined,
+      answering(
+        options.externals ?? [],
+        options.tried,
+        (from) => from[(options.answer ?? 0) % from.length]!,
+      ),
+    );
     const given = model as AModel;
     const steps = trace.map(stepOf);
     const unknown = trace.find((_, at) => steps[at] === undefined);
@@ -115,12 +200,6 @@ export const send = (
       return Effect.succeed<Sent>({
         _tag: "NotSent",
         why: `a rule that is not one of a state or of the model: ${rule.kind}`,
-      });
-    }
-    if (rule.kind !== "aggregate" && given.views.length > 0) {
-      return Effect.succeed<Sent>({
-        _tag: "NotSent",
-        why: "a rule of a model with views, which a real run does not hand it",
       });
     }
     const story = Story.make(
@@ -158,8 +237,11 @@ export const send = (
                     broke = true;
                 }
                 if (settled && whole) {
-                  const held = whole(world as never);
-                  if (rule.kind === "sometimes" ? held : !held) {
+                  const { given: all, seen } = handed(world);
+                  const held = whole(all as never);
+                  if (seen.missed !== undefined) {
+                    failed = `the rule reads ${seen.missed}, a view or what a projection is given, which a real run does not hand it`;
+                  } else if (rule.kind === "sometimes" ? held : !held) {
                     if (rule.kind === "sometimes") reached = true;
                     else broke = true;
                   }
@@ -168,7 +250,12 @@ export const send = (
             let at = 0;
             for (const step of steps) {
               if (step === "reaction") {
-                yield* control.step;
+                if (options.through) {
+                  for (let round = 0; round < 16; round++) {
+                    yield* control.drain;
+                    if ((yield* control.idle) && !(yield* control.step)) break;
+                  }
+                } else yield* control.step;
               } else if (step) {
                 const found = given.commands.find((command) => command.name === step.command);
                 if (!found) {
@@ -317,38 +404,11 @@ export const walks = (
     // An external system answers with one of the answers the engine tried, picked anew each
     // time it is asked: a success it gives, an error it fails with.
     let answer: <T>(from: ReadonlyArray<T>) => T = (from) => from[0]!;
-    const systems = (options.externals ?? []).map((system) =>
-      system.toLayer(
-        Effect.succeed(
-          Object.fromEntries(
-            Object.keys(system.ops).map((op) => [
-              op,
-              () =>
-                Effect.suspend((): Effect.Effect<unknown, unknown> => {
-                  const tries = tried.externals?.[system.systemName]?.[op];
-                  const all: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
-                    ...(tries?.success ?? []).map((value) => Effect.succeed(revived(value))),
-                    ...(tries?.errors ?? []).map((value) => Effect.fail(revived(value))),
-                  ];
-                  return all.length === 0
-                    ? Effect.die(`${system.systemName}.${op} has no answer the engine tried`)
-                    : answer(all);
-                }),
-            ]),
-          ),
-        ),
-      ),
+    // What reacts is built with the systems it asks, each answering anew each time.
+    const layer = withSystems(
+      options.layer as Layer.Layer<never> | undefined,
+      answering(options.externals ?? [], tried, (from) => answer(from)),
     );
-    const parts = options.layer as Layer.Layer<never> | undefined;
-    // What reacts is built with the systems it asks.
-    const asked =
-      systems.length === 0 ? undefined : Layer.mergeAll(...(systems as [Layer.Layer<never>]));
-    const layer =
-      asked === undefined
-        ? parts
-        : parts === undefined
-          ? asked
-          : (Layer.provideMerge(parts, asked) as Layer.Layer<never>);
     const story = Story.make(
       given as never,
       { ...(layer ? { layer } : {}), apart: true } as never,
@@ -399,13 +459,25 @@ export const walks = (
                     }
                   }
                   // What a model says holds where nothing is left to react.
-                  if (!settled || given.views.length > 0) return;
+                  if (!settled) return;
+                  // One that reads a view is not judged: a run does not hand it one.
+                  const whole = (name: string, rule: (given: never) => boolean) => {
+                    const { given: all, seen } = handed(world);
+                    try {
+                      const held = rule(all as never);
+                      if (seen.missed !== undefined) return undefined;
+                      judged.add(name);
+                      return held;
+                    } catch {
+                      return undefined;
+                    }
+                  };
                   for (const [name, rule] of Object.entries(given.invariants)) {
-                    if (!broken.has(name) && call(name, rule, world) === false)
+                    if (!broken.has(name) && whole(name, rule) === false)
                       broken.set(name, [...told]);
                   }
                   for (const [name, rule] of Object.entries(given.sometimes)) {
-                    if (call(name, rule, world) === true) reached.add(name);
+                    if (whole(name, rule) === true) reached.add(name);
                   }
                 });
               // Until nothing is queued and nothing is running: a run that was waiting for its
