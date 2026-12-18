@@ -118,6 +118,38 @@ describe("make().build", () => {
     expect(result.indexHtml).toContain("VITE_BUILD_MARKER");
   }, 120_000);
 
+  it("reports a custom assetsDir as the immutable directory", async () => {
+    const immutableDirectory = await runWithNode(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* writeFixtureProject("VITE_ASSETS_DIR_MARKER");
+        yield* fs.writeFileString(
+          path.join(root, "vite.config.mjs"),
+          `export default { build: { assetsDir: "static" } };\n`,
+        );
+        const framework = yield* make({ root, target: inProcessTarget });
+        return (yield* framework.build({ root })).immutableDirectory;
+      }),
+    );
+    expect(immutableDirectory).toBe("static");
+  }, 120_000);
+
+  it("caches nothing forever when public/ ships files into assetsDir", async () => {
+    const immutableDirectory = await runWithNode(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* writeFixtureProject("VITE_PUBLIC_ASSETS_MARKER");
+        yield* fs.makeDirectory(path.join(root, "public", "assets"), { recursive: true });
+        yield* fs.writeFileString(path.join(root, "public", "assets", "logo.svg"), "<svg/>");
+        const framework = yield* make({ root, target: inProcessTarget });
+        return (yield* framework.build({ root })).immutableDirectory;
+      }),
+    );
+    expect(immutableDirectory).toBeUndefined();
+  }, 120_000);
+
   it("honors an explicit outDir override", async () => {
     const result = await runWithNode(
       Effect.gen(function* () {

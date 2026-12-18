@@ -32,8 +32,32 @@ export interface ViteModule {
 /** The structural slice of a resolved vite config this package reads. */
 export interface ResolvedViteConfigSlice {
   readonly root: string;
+  readonly publicDir?: string;
   readonly build: { readonly outDir: string; readonly assetsDir?: string };
 }
+
+/**
+ * The resolved `build.assetsDir` when Vite alone fills it with
+ * content-hashed files, so hosts may cache it forever. Vite copies
+ * `publicDir` into `outDir` unchanged, so a `public/<assetsDir>` folder
+ * mixes unhashed files in and nothing is returned.
+ */
+export const hashedAssetsDirectory = Effect.fnUntraced(function* (config: {
+  readonly publicDir?: string | undefined;
+  readonly assetsDir?: string | undefined;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (!config.assetsDir) return undefined;
+  if (config.publicDir) {
+    const shadowed = yield* Effect.orElseSucceed(
+      fs.exists(path.join(config.publicDir, config.assetsDir)),
+      () => true,
+    );
+    if (shadowed) return undefined;
+  }
+  return config.assetsDir;
+});
 
 /** The structural slice of a Vite dev server this package reads. */
 export interface ViteDevServer {
@@ -208,14 +232,14 @@ export const make: (
 
     /**
      * Resolve the absolute assets output directory for a build at `root`,
-     * and the content-hashed `build.assetsDir` inside it.
+     * and the content-hashed `build.assetsDir` inside it when known.
      */
     const resolveOutDir = (vite: ViteModule, root: string) =>
       Effect.gen(function* () {
         if (vite.resolveConfig === undefined) {
           return {
             outDir: path.resolve(root, options?.vite?.outDir ?? "dist"),
-            assetsDir: "assets",
+            assetsDir: undefined,
           };
         }
         const resolved = yield* Effect.tryPromise({
@@ -228,7 +252,13 @@ export const make: (
             options?.vite?.outDir !== undefined
               ? path.resolve(root, options.vite.outDir)
               : path.resolve(resolved.root ?? root, resolved.build.outDir),
-          assetsDir: resolved.build.assetsDir ?? "assets",
+          assetsDir: yield* hashedAssetsDirectory({
+            publicDir: resolved.publicDir,
+            assetsDir: resolved.build.assetsDir,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+          ),
         };
       });
 
@@ -343,7 +373,7 @@ export const make: (
 export const readViteOutput = (options: {
   /** Absolute assets output directory (the resolved `build.outDir`). */
   readonly outDir: string;
-  /** The resolved `build.assetsDir`, relative to `outDir`, whose files are content-hashed. */
+  /** The content-hashed `build.assetsDir`, relative to `outDir` (see {@link hashedAssetsDirectory}). */
   readonly assetsDir?: string | undefined;
 }): Effect.Effect<FrameworkCore.BuildOutput, FrameworkError, FileSystem.FileSystem> =>
   Effect.gen(function* () {

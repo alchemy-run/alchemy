@@ -13,6 +13,7 @@ import {
   NODE_SERVE_ENTRY_FILE_NAME,
   makeNodeServeEntrySource,
   pinNodeServeModule,
+  writeNodeServeEntry,
   relativeClientDirExpression,
 } from "../NodeServe.ts";
 
@@ -193,7 +194,7 @@ describe("makeNodeServeEntrySource", () => {
     ));
 
   it("caches nothing forever when hashed assets share the client root", () => {
-    for (const immutableDirectory of ["", ".", "/", "../outside"]) {
+    for (const immutableDirectory of ["", ".", "/", "../outside", "C:\\outside"]) {
       const source = makeNodeServeEntrySource({
         clientDirExpression: `"/srv/client/"`,
         immutableDirectory,
@@ -214,6 +215,7 @@ describe("makeNodeServeEntrySource", () => {
           yield* fs.writeFileString(path.join(root, "index.html"), "<html></html>");
           yield* fs.writeFileString(path.join(root, "sw.js"), "self.version = 1;");
           yield* fs.writeFileString(path.join(root, "assets", "index-DjElJsl_.js"), "1;");
+          yield* fs.writeFileString(path.join(root, "assets", "page.html"), "<html></html>");
           const servePath = path.join(root, NODE_SERVE_ENTRY_FILE_NAME);
           yield* fs.writeFileString(
             servePath,
@@ -244,9 +246,39 @@ describe("makeNodeServeEntrySource", () => {
             "public, max-age=31536000, immutable",
           );
           expect(yield* cacheControl("/sw.js")).toBe("no-cache");
+          expect(yield* cacheControl("/assets/page.html")).toBe("no-cache");
           expect(yield* cacheControl("/")).toBe("no-cache");
           // A missing hashed file falls back to the SPA shell, never cached.
           expect(yield* cacheControl("/assets/missing-AAAAAAAA.js")).toBe("no-cache");
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+    ));
+});
+
+describe("writeNodeServeEntry", () => {
+  it("takes the immutable directory from the build output", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "node-serve-" });
+          const servePath = path.join(root, NODE_SERVE_ENTRY_FILE_NAME);
+          const output = yield* writeNodeServeEntry({
+            output: {
+              clientDirectory: root,
+              immutableDirectory: "static",
+              serverModules: undefined,
+              externalWorkspaces: new Set(),
+            },
+            servePath,
+            serveModuleName: NODE_SERVE_ENTRY_FILE_NAME,
+            clientDirExpression: `fileURLToPath(new URL("./", import.meta.url))`,
+          });
+          expect(output.nodeServe?.immutableDirectory).toBe("static");
+          expect(yield* fs.readFileString(servePath)).toContain(
+            'path.resolve(CLIENT_DIR, "static")',
+          );
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
     ));

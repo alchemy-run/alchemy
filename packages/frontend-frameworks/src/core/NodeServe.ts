@@ -70,9 +70,10 @@ export interface NodeServeEntryOptions {
   readonly notFoundHandling?: NodeServeNotFoundHandling | undefined;
   /**
    * Directory under the client directory whose file names carry a content
-   * hash (Vite's `build.assetsDir`). Its files are sent `immutable`;
-   * every other file is `no-cache`. Defaults to `output.immutableDirectory`
-   * in {@link writeNodeServeEntry}.
+   * hash (Vite's `build.assetsDir`). Its non-HTML files are sent
+   * `immutable`; every other file is `no-cache`. Every file in it must be
+   * content-hashed: an output name without `[hash]` there is pinned too.
+   * Defaults to `output.immutableDirectory` in {@link writeNodeServeEntry}.
    */
   readonly immutableDirectory?: string | undefined;
   /** HTML file served for a 404-page fallback, relative to the client directory. @default "404.html" */
@@ -154,7 +155,10 @@ export const makeNodeServeEntrySource = (options: NodeServeEntryOptions): string
     .normalize((options.immutableDirectory ?? "").replaceAll("\\", "/"))
     .replace(/^\/+|\/+$/g, "");
   const hasImmutable =
-    immutableDirectory !== "" && immutableDirectory !== "." && !immutableDirectory.startsWith("..");
+    immutableDirectory !== "" &&
+    immutableDirectory !== "." &&
+    !immutableDirectory.startsWith("..") &&
+    !NodePath.win32.isAbsolute(options.immutableDirectory ?? "");
 
   const staticBlock = hasStatic
     ? `
@@ -234,7 +238,7 @@ ${
   hasImmutable
     ? `const IMMUTABLE_DIR = path.resolve(CLIENT_DIR, ${JSON.stringify(immutableDirectory)}) + path.sep;
 const cacheControlFor = (filePath, status) =>
-  status === 200 && filePath.startsWith(IMMUTABLE_DIR)
+  status === 200 && filePath.startsWith(IMMUTABLE_DIR) && !/\\.html?$/i.test(filePath)
     ? "public, max-age=31536000, immutable"
     : "no-cache";
 `
