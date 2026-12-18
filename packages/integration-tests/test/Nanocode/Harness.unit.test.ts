@@ -1,6 +1,7 @@
 import * as AI from "@alchemy.run/ai";
 import {
   HarnessLive,
+  Models,
   harness,
   type SessionMetric,
   open,
@@ -175,6 +176,22 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
             },
           );
           yield* Effect.tryPromise(async () => {
+            if (provider === "claude") {
+              const { harnesses } = await session.modelCatalog();
+              expect(Models).toEqual(
+                Object.fromEntries(
+                  harnesses.map(({ id, models }) => [
+                    id,
+                    Object.fromEntries(
+                      models.map((m) => [
+                        m.id,
+                        { provider: id, model: m.id, contextWindow: m.context_window_tokens },
+                      ]),
+                    ),
+                  ]),
+                ),
+              );
+            }
             const result = await session.submit(provider, {
               prompt: "test",
               request_id: "one",

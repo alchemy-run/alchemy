@@ -1,7 +1,9 @@
+import type { Bucket } from "@alchemy.run/cloudflare/R2/Bucket";
 import { AI } from "@alchemy.run/cloudflare/Workers/AI";
 import { DurableObject } from "@alchemy.run/cloudflare/Workers/DurableObject";
 import { Worker, type WorkerBindingProps } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
+import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -15,31 +17,51 @@ export type AgentEgress =
   | { type: "gateway"; id: string; token?: Redacted.Redacted<string>; accountId?: string }
   | { type: "service"; worker: Worker };
 
-export interface AgentProps extends Omit<SplitProps, "main" | "env"> {
-  /** Bearer secret for the single account served by this deployment. */
-  token: Redacted.Redacted<string>;
-  provider: Contracts.ModelProvider;
-  model: string;
-  /** Defaults to the provider API with the key resolved from Effect Config. */
-  egress?: AgentEgress;
-  instructions?: string;
-  maxTokens?: number;
-  /** Provision a private shell and file workspace without network access. */
-  workspace?: boolean;
-  subagents?: boolean;
-  /** Forward host tool calls to a private Worker that returns JSON. */
-  tools?: { worker: Worker; definitions: Contracts.HostTool[] };
-  /** Accept authenticated DELETE requests for individual sessions. */
-  deleteSessions?: boolean;
-}
+export type AgentProps = Omit<SplitProps, "main" | "env" | "authority"> &
+  (
+    | { token: Redacted.Redacted<string>; authority?: never }
+    | { authority: Worker; token?: never }
+  ) & {
+    provider: Contracts.ModelProvider;
+    model: string;
+    /** Defaults to the provider API with the key resolved from Effect Config. */
+    egress?: AgentEgress;
+    instructions?: string;
+    maxTokens?: number;
+    /** Provision a private shell and file workspace without network access. */
+    workspace?:
+      | boolean
+      | {
+          /** Content-addressed files stay in this bucket after a session is deleted. */
+          bucket?: Bucket;
+          /** Minimum size for storing a file in the bucket. */
+          externalThresholdBytes?: number;
+          /** Private Worker exporting the native PythonRunner entrypoint. */
+          python?: Worker;
+        };
+    /** Run JavaScript cells in isolated dynamic Workers. */
+    workerLoader?: boolean;
+    subagents?: boolean | { durable?: boolean; concurrency?: number; budgets?: boolean };
+    /** Private MCP Workers keyed by server name. Each serves /mcp. */
+    mcp?: Record<string, Worker>;
+    /** Private Worker receiving completion metadata at POST /turn. */
+    turnEvents?: Worker;
+    /** Forward host tool calls to a private Worker that returns JSON. */
+    tools?: { worker: Worker; definitions: Contracts.HostTool[]; recover?: boolean };
+    /** Accept authenticated DELETE requests for individual sessions. */
+    deleteSessions?: boolean;
+  };
 
 export type AgentSettings = Pick<
   AgentProps,
-  "provider" | "model" | "instructions" | "maxTokens" | "subagents" | "workspace" | "deleteSessions"
+  "provider" | "model" | "instructions" | "maxTokens" | "subagents" | "deleteSessions"
 > & {
+  workspace?: boolean;
   gateway?: string;
   region?: string;
   tools?: Contracts.HostTool[];
+  recover?: boolean;
+  mcp?: string[];
 };
 
 /**
@@ -61,21 +83,34 @@ export const Agent = (id: string, props: AgentProps) =>
   Effect.gen(function* () {
     const {
       token,
+      authority,
+      mcp,
+      turnEvents,
       provider,
       model,
       instructions,
       maxTokens,
       workspace,
+      workerLoader,
       subagents,
       deleteSessions,
       tools,
       egress = { type: "direct" },
       ...worker
     } = props;
-    if (!Redacted.value(token).trim() || !model.trim())
+    if ((!authority && !Redacted.value(token).trim()) || !model.trim())
       throw new Error("Nanocode requires a nonempty token and model");
     if (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 1))
       throw new Error("Invalid maxTokens");
+    if (subagents && (provider === "pi" || provider === "antigravity"))
+      throw new Error("Native subagents require Claude or Codex");
+    if (
+      typeof subagents === "object" &&
+      subagents.concurrency !== undefined &&
+      (!Number.isSafeInteger(subagents.concurrency) || subagents.concurrency < 1)
+    )
+      throw new Error("Invalid subagent concurrency");
+    const servers = Object.entries(mcp ?? {});
     const region = egress.type === "bedrock" ? egress.region : undefined;
     if (region !== undefined) {
       if (provider !== "claude" || Contracts.wireProvider(provider, model) !== "claude")
@@ -87,12 +122,14 @@ export const Agent = (id: string, props: AgentProps) =>
       model,
       instructions,
       maxTokens,
-      workspace,
+      workspace: !!workspace,
       subagents,
       deleteSessions,
       region,
       gateway: egress.type === "gateway" ? egress.id : undefined,
       tools: tools?.definitions,
+      recover: tools?.recover,
+      mcp: servers.map(([name]) => name),
     };
     const workersAI = model.startsWith("@cf/") || model === "glm-5.3";
     if (workersAI && (provider !== "codex" || egress.type !== "gateway"))
@@ -116,12 +153,27 @@ export const Agent = (id: string, props: AgentProps) =>
               API_KEY:
                 egress.apiKey ?? (yield* Config.Redacted(credentialName(provider, model, region))),
             };
+    const { bucket, externalThresholdBytes, python } =
+      typeof workspace === "object" ? workspace : {};
+    if (
+      externalThresholdBytes !== undefined &&
+      (!bucket || !Number.isSafeInteger(externalThresholdBytes) || externalThresholdBytes < 1)
+    )
+      throw new Error("externalThresholdBytes requires a bucket and a positive integer");
+    const storage = {
+      ...(bucket ? { BLOBS: bucket } : {}),
+      ...(externalThresholdBytes !== undefined
+        ? { BLOB_THRESHOLD: String(externalThresholdBytes) }
+        : {}),
+    };
     const sandbox = workspace
       ? yield* Worker(id + "Sandbox", {
           main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/AgentSandbox"),
           workersDev: false,
           compatibility: worker.compatibility,
           env: {
+            ...storage,
+            ...(python ? { PYTHON: WorkerEntrypoint(python, "PythonRunner") } : {}),
             SESSIONS: DurableObject("AgentSession", {
               scriptName: (yield* Worker.ref(id + "Objects")).workerName,
             }),
@@ -130,9 +182,14 @@ export const Agent = (id: string, props: AgentProps) =>
       : undefined;
     const split = yield* Split(id, {
       ...worker,
+      authority,
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/AgentRunner"),
       env: {
-        TOKEN: token,
+        ...(authority ? { AUTH: authority } : { TOKEN: token }),
+        ...(turnEvents ? { TURN_EVENTS: turnEvents } : {}),
+        ...Object.fromEntries(servers.map(([, server], i) => ["MCP_" + i, server])),
+        ...storage,
+        ...(workerLoader ? { LOADER: WorkerLoader() } : {}),
         SETTINGS: JSON.stringify(settings),
         ...inference,
         ...(sandbox ? { SANDBOX: WorkerEntrypoint(sandbox, "SandboxRunner") } : {}),

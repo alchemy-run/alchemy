@@ -28,7 +28,16 @@ const { runner, objects, sandbox } = yield* Agent("Agent", {
 
 The runner is private by default. Every bearer of the token can operate all
 sessions on this deployment. Set `deleteSessions` only if those callers may
-also delete sessions. Use a custom `Split` runner for multiple accounts.
+also delete sessions. For multiple accounts, replace `token` with
+`authority`, a private Worker. Its `POST /authenticate` handler receives
+`{ token, method, path }` and returns HTTP 200 with a JSON principal such as
+`{ "account": "team-a", "grant": "member-7", "read_only": true }`.
+Use `expires_at` for an expiry time in Unix milliseconds. The runner and
+session objects send `{ account, grant }` to `POST /active` and require HTTP
+204. A read-only principal can read session data but cannot open a socket,
+submit work or delete sessions. Authority-backed sockets and event streams
+check the grant again before forwarding new events. Keep the authority
+available for the lifetime of those connections.
 
 The default route reads the provider key from Effect Config. Set `egress` to
 choose another route.
@@ -44,7 +53,25 @@ With `workspace: true`, a third private Worker runs the SDK shell and file
 workspace. Network access from the sandbox and Code Mode is disabled.
 `tools: { worker, definitions }` sends each tool call as JSON to `POST /call`
 on the supplied Worker. Return a JSON result and deduplicate writes using
-the session and call IDs. Set `subagents: true` to enable native subagents.
+the session and call IDs. Set `tools.recover` to send uncertain calls to
+`POST /recover` without the original input. Return the saved JSON result,
+HTTP 202 for a running call or HTTP 204 for an unknown outcome.
+
+Bind private MCP Workers with `mcp: { catalog: catalogWorker }`. Each serves
+`/mcp` and receives the URI-encoded JSON session authority in
+`x-nanocode-authority`. Keep these endpoints private. The runner sets the
+header, and a public client could forge it. A `turnEvents` Worker receives
+`{ account, session_id, request_id, status }` at `POST /turn` on a best-effort basis.
+
+Use `workspace: { bucket, externalThresholdBytes: 65536 }` to store larger
+files in R2 under `nanocode/<encoded account>/`. The bucket retains shared
+content after session deletion. Set `workspace.python` to a separate Worker
+exporting the SDK's `PythonRunner` entrypoint. This keeps Python assets out of
+the default deployment. Set `workerLoader: true` to isolate JavaScript cells
+in dynamic Workers.
+
+Set `subagents: { durable: true, concurrency: 2, budgets: true }` to enable
+native subagents on Claude or Codex.
 The runner accepts only its configured provider and model.
 
 ## Declare the Workers

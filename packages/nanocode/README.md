@@ -22,6 +22,26 @@ Provide this layer alongside your process's default model and tools. Use
 Use a single writer per database. The Node adapter needs `node:sqlite`.
 Use Node 22.13+ or enable `--experimental-sqlite` on Node 22.5 through 22.12.
 
+For a standalone session, provide the same `HarnessLive` and storage layers
+along with the model and tool layers. Register the harness during initialization,
+then call the session from a request handler.
+
+```ts
+import * as Nanocode from "@alchemy.run/nanocode";
+
+const harness = yield* Nanocode.Harness({ models: [Fast], tools: [SearchIssues] });
+const session = harness.session("issue-42", { instructions: "Find related issues." });
+const reply = yield* session.prompt("Find duplicate reports", { requestId: "delivery-1" });
+```
+
+A session keeps its model, tools and instructions across restarts. Use a new
+name or delete the session to change them. Give each harness in the same
+host a distinct `name`. Use `AI.Process` for tools with middleware or models
+that need a session identity. The [GitHub issue bot](../../examples/cloudflare-nanocode-github)
+uses this API in a Durable Object. For native model layers, pass an entry such
+as `Nanocode.Models.claude["claude-sonnet-5-5"]` to `Nanocode.configuredModel`
+as the second argument.
+
 See the [guide](https://alchemy.run/ai/nanocode) for model dispatch, session
 recovery and native SDK access through `open`, or deploy the
 [Workers AI example](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-nanocode).

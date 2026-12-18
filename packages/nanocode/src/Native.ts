@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import { Contracts } from "nanocode-ts";
 import { authorize, bedrockEndpoint, credentialName } from "./internal/endpoints.ts";
+import { contextWindow } from "./Models.ts";
 import { failure } from "./Runtime.ts";
 
 export interface SessionIdentity {
@@ -121,10 +122,12 @@ export class Native implements ModelOptions {
   readonly config: Omit<Contracts.AgentConfiguration, "scope" | "session_id">;
   readonly dispatch: Dispatch;
   readonly images = true;
+  readonly contextWindow: number | undefined;
   readonly identity: { provider: Contracts.ModelProvider; model: string };
   constructor(options: NativeOptions) {
     const { provider, model } = options;
     this.identity = { provider, model };
+    this.contextWindow = contextWindow(provider, model);
     const wire = Contracts.wireProvider(provider, model);
     const region = options.dispatch ? undefined : options.bedrockRegion;
     if (region !== undefined && (provider !== "claude" || wire !== "claude"))

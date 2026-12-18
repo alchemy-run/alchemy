@@ -13,6 +13,8 @@ export interface SplitProps extends Pick<
 > {
   /** Native Worker module exporting the default fetch handler and SessionRunner. */
   main: string;
+  /** Private service that rechecks grants for active sessions. */
+  authority?: Worker;
 }
 
 /**
@@ -33,13 +35,14 @@ export interface SplitProps extends Pick<
  * });
  * ```
  */
-export const Split = (id: string, props: SplitProps) =>
+export const Split = (id: string, { authority, ...props }: SplitProps) =>
   Effect.gen(function* () {
     const objects = yield* Worker(`${id}Objects`, {
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/SessionObjects"),
       workersDev: false,
       compatibility: props.compatibility,
       env: {
+        ...(authority ? { AUTH: authority } : {}),
         AgentSession: DurableObject("AgentSession"),
         RUNNER: WorkerEntrypoint(yield* Worker.ref(id), "SessionRunner"),
       },

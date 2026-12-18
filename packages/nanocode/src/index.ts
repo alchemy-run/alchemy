@@ -25,3 +25,6 @@ export {
 } from "./Native.ts";
 export type { SessionMetric } from "./internal/telemetry.ts";
 export { mcpHttp } from "./McpHttp.ts";
+
+export { Harness, type StandaloneSession } from "./Standalone.ts";
+export { Models } from "./Models.ts";

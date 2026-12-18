@@ -443,6 +443,9 @@
       "path": "./examples/cloudflare-nanocode/tsconfig.json"
     },
     {
+      "path": "./examples/cloudflare-nanocode-github/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-pi/tsconfig.json"
     },
     {

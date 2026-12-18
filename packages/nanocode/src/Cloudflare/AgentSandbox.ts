@@ -1,12 +1,20 @@
-import { create } from "nanocode-ts/cloudflare/sandbox";
+import { env } from "cloudflare:workers";
+import { create, type Env } from "nanocode-ts/cloudflare/sandbox";
 import interpreter from "nanocode-ts/interpreter.wasm";
 import psh from "nanocode-ts/psh.wasm";
+import { blobs, type BlobEnv } from "../internal/blobs.ts";
 import { denyNetwork } from "../internal/denyNetwork.ts";
 
-const sandbox = create({
+type Python = ReturnType<NonNullable<create.Options["python"]>>;
+type Bindings = Env & BlobEnv & { PYTHON?: Python };
+const threshold = (env as Bindings).BLOB_THRESHOLD;
+const sandbox = create<Bindings>({
+  blobs,
+  externalThresholdBytes: threshold ? Number(threshold) : undefined,
+  python: (bindings) => bindings.PYTHON,
   psh,
   interpreter,
   fetch: denyNetwork,
 });
-export const SandboxRunner: ReturnType<typeof create>["SandboxRunner"] = sandbox.SandboxRunner;
+export const SandboxRunner: create.ReturnType<Bindings>["SandboxRunner"] = sandbox.SandboxRunner;
 export default sandbox.default;

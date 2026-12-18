@@ -1,24 +1,32 @@
 import { env } from "cloudflare:workers";
-import { Contracts, Remote } from "nanocode-ts";
+import { Contracts } from "nanocode-ts";
 import { type App, Forward, Gateway, Split } from "nanocode-ts/cloudflare";
 import type { Service } from "nanocode-ts/cloudflare/sandbox";
+import { active } from "../internal/authority.ts";
+import { blobs, type BlobEnv } from "../internal/blobs.ts";
 import { denyNetwork } from "../internal/denyNetwork.ts";
 import { authorize, bedrockEndpoint } from "../internal/endpoints.ts";
+import { guardEvents } from "../internal/guardEvents.ts";
+import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
 import type { AgentSettings } from "./Agent.ts";
 
-type Env = App.Env & {
-  TOKEN: string;
-  SETTINGS: string;
-  API_KEY?: string;
-  AI?: Parameters<typeof Gateway.create>[0];
-  GATEWAY_TOKEN?: string;
-  EGRESS?: App.PrivateBinding;
-  TOOLS?: App.PrivateBinding;
-  SANDBOX?: Service;
-};
+type Env = App.Env &
+  BlobEnv &
+  Record<`MCP_${number}`, App.PrivateBinding> & {
+    TOKEN?: string;
+    AUTH?: App.PrivateBinding;
+    principal?: App.Principal;
+    TURN_EVENTS?: App.PrivateBinding;
+    SETTINGS: string;
+    API_KEY?: string;
+    AI?: Parameters<typeof Gateway.create>[0];
+    GATEWAY_TOKEN?: string;
+    EGRESS?: App.PrivateBinding;
+    TOOLS?: App.PrivateBinding;
+    SANDBOX?: Service;
+  };
 const settings: AgentSettings = JSON.parse((env as Env).SETTINGS);
-const authenticate = (request: Request, bindings: Env) =>
-  bindings.TOKEN && Remote.bearerToken(request) === bindings.TOKEN ? "owner" : null;
+const children = typeof settings.subagents === "object" ? settings.subagents : undefined;
 
 function egress(bindings: Env): App.PrivateBinding {
   if (bindings.EGRESS) return bindings.EGRESS;
@@ -55,29 +63,34 @@ function egress(bindings: Env): App.PrivateBinding {
 type Runner = ReturnType<typeof Split.create<Env>>;
 const runner: Runner = Split.create<Env>({
   hands: "attached",
-  authenticate,
+  authenticate: (request, bindings) => bindings.principal ?? authenticate(request, bindings),
   egress,
   codeMode: { fetch: denyNetwork },
   instructions: settings.instructions,
-  subagents: settings.subagents ?? false,
-  workspace: settings.workspace ? { sandbox: (bindings) => bindings.SANDBOX } : false,
+  subagents: !!settings.subagents,
+  durableSubagents: children?.durable,
+  maxConcurrentSubagents: children?.concurrency,
+  subagentBudgets: children?.budgets,
+  active,
+  activeCacheMs: 0,
+  mcp: settings.mcp?.length ? mcpServers(settings.mcp) : undefined,
+  onTurnComplete: (env as Env).TURN_EVENTS ? onTurnComplete : undefined,
+  workspace: settings.workspace
+    ? {
+        sandbox: (bindings) => bindings.SANDBOX,
+        blobs: (authority, bindings) => blobs(authority.account_id, bindings),
+        externalThresholdBytes: (env as Env).BLOB_THRESHOLD
+          ? Number((env as Env).BLOB_THRESHOLD)
+          : undefined,
+      }
+    : false,
   tools: settings.tools
     ? {
         definitions: settings.tools,
-        async call(call, bindings, signal) {
-          if (!bindings.TOOLS) throw new Error("Missing tools binding");
-          const response = await bindings.TOOLS.fetch(
-            new Request("https://tools/call", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(call),
-              signal,
-              redirect: "manual",
-            }),
-          );
-          if (!response.ok) throw new Error(`Tool Worker answered ${response.status}`);
-          return response.json();
-        },
+        call: (call, bindings, signal) => hostTool("call", call, bindings, signal),
+        recover: settings.recover
+          ? (call, bindings, signal) => hostTool("recover", call, bindings, signal)
+          : undefined,
       }
     : undefined,
   limits({ provider, model }) {
@@ -92,6 +105,16 @@ export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
     if (request.method !== "DELETE" || !settings.deleteSessions) {
       try {
+        if (
+          bindings.AUTH &&
+          (request.headers.has("upgrade") ||
+            request.headers.get("accept")?.includes("text/event-stream"))
+        ) {
+          const principal = await authenticate(request, bindings);
+          if (!principal) return new Response(null, { status: 401 });
+          const response = await runner.fetch(request, { ...bindings, principal }, ctx);
+          return guardEvents(response, principal, bindings.AUTH);
+        }
         return await runner.fetch(request, bindings, ctx);
       } catch (error) {
         // RPC reads throw on deletion while the object fetch routes return 410.
@@ -100,8 +123,8 @@ export default {
         throw error;
       }
     }
-    const account = authenticate(request, bindings);
-    if (!account) return new Response(null, { status: 401 });
+    const principal = await authenticate(request, bindings);
+    if (!principal || principal.read_only) return new Response(null, { status: 401 });
     const match = /^\/sessions\/([^/]+)$/.exec(new URL(request.url).pathname);
     if (!match) return new Response(null, { status: 404 });
     let name: string;
@@ -111,7 +134,7 @@ export default {
       return new Response(null, { status: 400 });
     }
     if (!name || name.includes("\0")) return new Response(null, { status: 400 });
-    const deleted = await runner.deleteSession(bindings, { account, name });
+    const deleted = await runner.deleteSession(bindings, { account: principal.account, name });
     return new Response(null, { status: deleted ? 204 : 503 });
   },
 };
