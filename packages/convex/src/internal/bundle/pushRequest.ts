@@ -51,7 +51,7 @@ export const buildPushRequest = Effect.fn(function* (
   const sourcesContent = config.bundler?.includeSourcesContent ?? false;
   const functionsDir = path.resolve(rootDir, config.functions);
   const glue = spec ? yield* glueOf(spec) : undefined;
-  const root = glue?.app ?? { modules: yield* directoryEntries(functionsDir, true) };
+  const root = glue?.app ?? { modules: yield* directoryEntries(functionsDir, true, generated) };
   if (!root.modules.length)
     return yield* new InvalidConvexProject({
       path: functionsDir,
@@ -152,7 +152,9 @@ export const buildPushRequest = Effect.fn(function* (
   for (const [definitionPath, source] of pending) {
     const dir = path.resolve(functionsDir, definitionPath);
     const part =
-      typeof source === "string" ? { modules: yield* directoryEntries(source, false) } : source;
+      typeof source === "string"
+        ? { modules: yield* directoryEntries(source, false, generated) }
+        : source;
     componentDefinitions.push({ definitionPath, ...(yield* buildPart(part, dir)) });
   }
   componentDefinitions.sort((a, b) => Order.String(a.definitionPath, b.definitionPath));

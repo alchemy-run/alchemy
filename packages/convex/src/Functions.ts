@@ -839,7 +839,9 @@ const prepareDeployment = Effect.fn(function* (
       "convex-request:" + (yield* hashInput(generated.length ? { input, generated } : input)),
     ),
   );
-  const watchFiles = typeof props.memo === "object";
+  // A resource that makes a file can make more during the deploy, such as a
+  // build that the app imports. Then the plan cannot bundle: it tracks files.
+  const watchFiles = generated.length > 0 || typeof props.memo === "object";
   const app = watchFiles ? undefined : yield* build;
   let files: string | undefined;
   if (watchFiles && props.memo !== false) {
@@ -857,6 +859,8 @@ const prepareDeployment = Effect.fn(function* (
   const hash = yield* hashInput({
     files,
     generated: generated.length ? generated : undefined,
+    // Without a bundle to compare, compare the declarations.
+    declared: generated.length ? props.app : undefined,
     authKit,
     url: urlOf(props),
     revision: props.backend?.dataRevision,

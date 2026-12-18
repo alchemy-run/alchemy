@@ -23,7 +23,10 @@ import {
   startBackend,
 } from "./selfhosted.ts";
 
-const FILE = `${import.meta.dirname}/fixtures/effect-modules/src/generated-file/generated/manifest.js`;
+const GENERATED = `${import.meta.dirname}/fixtures/effect-modules/src/generated-file/generated`;
+const FILE = `${GENERATED}/manifest.js`;
+/** What the maker leaves on disk and the app imports, as a site's build does. */
+const BUILT = `${GENERATED}/built.js`;
 const FINISH_PUSH = "/api/deploy2/finish_push";
 
 const live = (url: string, site: string) =>
@@ -59,6 +62,7 @@ const makerProvider = () =>
   Provider.effect(
     Maker,
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
       return {
         list: () => Effect.succeed([]),
         diff: Effect.fn(function* ({ news, olds }) {
@@ -71,6 +75,8 @@ const makerProvider = () =>
           const found = yield* live(news.url, news.site).pipe(Effect.orDie);
           saw.push(told(found));
           if (maker.fails) return yield* Effect.die(new Error("The maker failed."));
+          yield* fs.makeDirectory(GENERATED, { recursive: true }).pipe(Effect.orDie);
+          yield* fs.writeFileString(BUILT, "export const built = true;\n").pipe(Effect.orDie);
           // The app has no route for the file yet: nothing to make it from.
           if (found.made === undefined) return {};
           return {
@@ -123,7 +129,12 @@ const countingProxy = (backend: SiteBackend) =>
   );
 
 /** Runs while the proxy is up: the teardown talks to the backend through it. */
-const tearDown = (stack: Test.ScratchStack) => stack.destroy().pipe(Effect.ignore);
+const tearDown = (stack: Test.ScratchStack) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* stack.destroy().pipe(Effect.ignore);
+    yield* fs.remove(GENERATED, { recursive: true, force: true }).pipe(Effect.ignore);
+  });
 
 /** With another `name`, the same app is one that Alchemy has no record of. */
 const app = (
@@ -186,6 +197,9 @@ test.provider(
       expect(yield* deploy("c1", "f1")).toEqual({ pushes: 0, saw: [], live: "c1 manifest(f1)" });
       // The build takes the file from the binding.
       expect(yield* fs.exists(FILE)).toBe(false);
+      // A clean checkout lacks what the maker built: the plan compares files, without a bundle.
+      yield* fs.remove(BUILT);
+      expect(yield* deploy("c1", "f1")).toEqual({ pushes: 0, saw: [], live: "c1 manifest(f1)" });
 
       // Only the file changes.
       const site = yield* deploy("c1", "f2");

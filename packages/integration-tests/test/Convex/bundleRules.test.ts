@@ -196,6 +196,10 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         const error = yield* findEntryPoints(broken).pipe(Effect.flip);
         expect(error._tag).toBe("InvalidConvexProject");
         expect(error.message).toContain("broken.ts");
+        // The deploy supplies a generated file: its stale copy on disk is not read.
+        const path = yield* Path.Path;
+        const stale = new Set([path.join(broken, "broken.ts")]);
+        expect(yield* findEntryPoints(broken, stale)).toEqual({ isolate: [], node: [] });
         const nodeHttp = yield* tree({ "http.ts": `"use node";\nexport default {};` });
         expect((yield* findEntryPoints(nodeHttp).pipe(Effect.flip))._tag).toBe(
           "InvalidConvexProject",

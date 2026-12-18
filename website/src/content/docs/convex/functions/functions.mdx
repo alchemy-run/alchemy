@@ -397,7 +397,9 @@ The resource must return no file while the functions it needs are not live. Alch
 
 `pushed: functions.hash` runs the resource again after each push. Use that run for a step that needs the new code live, such as marking an uploaded version as served.
 
-Alchemy does not write the file. The build gives its text to every relative import of `path`, taken from `rootDir` or the folder Alchemy runs from, and does not read a copy on disk. With an explicit list of functions the stack loads your handler files, where the file does not exist, so import it inside an HTTP action with `await import("./manifest.js")`. A query cannot import at run time.
+Alchemy does not write the file. The build gives its text to every relative import of `path`, taken from `rootDir` or the folder Alchemy runs from, and does not read a copy on disk. With an explicit list of functions the stack loads your handler files, where the file does not exist, so import it inside an HTTP action with `await import("./manifest.js")`. A query cannot import at run time. A copy of the file left in your functions folder is not read as a module.
+
+The resource can write more files that the functions import, such as a server build. So with a bound file the plan does not build your code. It compares your source files, as it does with a [`memo` object](#when-it-pushes), and the build runs at deploy, after the resource. If the functions import such a file, change `revision` when the file is absent, so the resource runs before the build.
 
 ## Push to the right deployment
 

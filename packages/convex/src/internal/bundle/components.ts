@@ -9,7 +9,11 @@ import { InvalidConvexProject } from "./errors.ts";
 import type { Entry } from "./esbuild.ts";
 
 /** Read ordinary Convex files, keeping schema and auth separate from the function chunks. */
-export const directoryEntries = Effect.fn(function* (directory: string, isRoot: boolean) {
+export const directoryEntries = Effect.fn(function* (
+  directory: string,
+  isRoot: boolean,
+  generated?: { has(file: string): boolean },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   if (!(yield* fs.exists(directory)))
@@ -43,7 +47,7 @@ export const directoryEntries = Effect.fn(function* (directory: string, isRoot: 
       });
     if (hasTs || hasJs) entries.push({ module: name, file: hasTs ? ts : js, node: false });
   }
-  const found = yield* findEntryPoints(directory);
+  const found = yield* findEntryPoints(directory, generated);
   if (!isRoot && found.node.length)
     return yield* new InvalidConvexProject({
       path: directory,

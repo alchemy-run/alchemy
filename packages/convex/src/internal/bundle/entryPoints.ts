@@ -94,12 +94,20 @@ const walk: (
     return files;
   });
 
-/** The modules of the functions folder `dir`, split by the environment they run in. */
-export const findEntryPoints = Effect.fn(function* (dir: string) {
+/**
+ * The modules of the functions folder `dir`, split by the environment they run
+ * in. A file in `generated` is left out: the deploy supplies its text, and a
+ * copy on disk can be stale.
+ */
+export const findEntryPoints = Effect.fn(function* (
+  dir: string,
+  generated?: { has(file: string): boolean },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const candidates: Array<{ readonly file: string; readonly relPath: string }> = [];
   for (const file of yield* walk(dir)) {
+    if (generated?.has(file)) continue;
     const relPath = path.relative(dir, file).split(path.sep).join("/");
     if (relPath.startsWith("_deps/")) {
       return yield* new InvalidConvexProject({
