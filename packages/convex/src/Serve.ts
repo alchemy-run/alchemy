@@ -5,16 +5,12 @@
  */
 
 import type { ProviderCollectionLike } from "alchemy/Provider";
-import {
-  type BaseRuntimeContext,
-  RuntimeContext,
-  readEnvValue,
-  unwrapRedactedMarker,
-} from "alchemy/RuntimeContext";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import type { Stack } from "alchemy/Stack";
 import { StackContext } from "alchemy/StackContext";
 import { Stage } from "alchemy/Stage";
 import type {
+  FunctionVisibility,
   GenericActionCtx,
   GenericMutationCtx,
   GenericQueryCtx,
@@ -40,20 +36,25 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import type { ModulesOf } from "./Api.ts";
 import {
   Auth,
   type FunctionDeclaration,
   type FunctionKind,
   type Handler,
+  MutationRunner,
+  QueryRunner,
   Reader,
-  Runner,
   Scheduler,
   type ServicesOf,
   Writer,
 } from "./Function.ts";
+import { splitPath } from "./internal/layers/glue.ts";
+import { actionServices, deploymentVariables, runtimeContext } from "./internal/runtime.ts";
 import { fields, validator } from "./Value.ts";
 
 type AnyCtx = GenericQueryCtx<any> &
@@ -69,51 +70,6 @@ const isolateScope = Scope.makeUnsafe();
  * timers. A fiber that yields resumes on a microtask instead of a timer.
  */
 const deterministic = new EffectScheduler.MixedScheduler("sync");
-
-/**
- * The deployment's environment variables, raw. Effect's default provider
- * reads `import.meta`, which Convex's runtime lacks, and lists
- * `process.env`, which Convex only answers by name. So each name is read on
- * its own.
- */
-const deploymentEnvironment = ConfigProvider.make((path) => {
-  // oxlint-disable-next-line node/no-process-env -- the ConfigProvider over Convex's environment, which can only be read by name
-  const value = process.env[path.map(String).join("_")];
-  return Effect.succeed(
-    value === undefined || value === "" ? undefined : ConfigProvider.makeValue(value),
-  );
-});
-
-/**
- * `Config` over the deployment's environment variables:
- * `Config.String("API_URL")` reads `API_URL`, with a value
- * `Convex.Functions` bound from a constructor's `Config` unwrapped.
- */
-const deploymentVariables = ConfigProvider.make((path) =>
-  deploymentEnvironment
-    .load(path)
-    .pipe(
-      Effect.map((node) =>
-        node?.value === undefined
-          ? node
-          : ConfigProvider.makeValue(unwrapRedactedMarker(node.value)),
-      ),
-    ),
-);
-
-/**
- * What Alchemy bindings read at runtime: the variables `Convex.Functions`
- * set on the deployment when it ran the constructors at deploy.
- */
-const runtimeContext: BaseRuntimeContext = {
-  Type: "Convex.Functions",
-  id: "Convex.Functions",
-  env: {},
-  get: <T>(key: string) => readEnvValue<T>(key, deploymentEnvironment),
-  // `yield* output` sets, then gets. The value was set at deploy, so setting
-  // here only names the key.
-  set: (key) => Effect.succeed(key),
-};
 
 /**
  * What a constructor may require beyond its own Layers: the providers of the
@@ -148,7 +104,11 @@ const servicesOf = (
   kind: FunctionDeclaration["kind"],
   ctx: AnyCtx,
 ): Context.Context<ServicesOf<FunctionKind>> => {
-  const auth = Context.make(Auth, ctx.auth);
+  if (kind === "action")
+    return actionServices(ctx as GenericActionCtx<any>) as Context.Context<
+      ServicesOf<FunctionKind>
+    >;
+  const auth = Context.make(Auth, ctx.auth).pipe(Context.add(QueryRunner, ctx.runQuery));
   switch (kind) {
     case "query":
       return Context.add(auth, Reader, ctx.db) as Context.Context<ServicesOf<FunctionKind>>;
@@ -157,16 +117,7 @@ const servicesOf = (
         Context.add(Reader, ctx.db),
         Context.add(Writer, ctx.db as GenericMutationCtx<any>["db"]),
         Context.add(Scheduler, ctx.scheduler!),
-      ) as Context.Context<ServicesOf<FunctionKind>>;
-    case "action":
-      return auth.pipe(
-        Context.add(Scheduler, ctx.scheduler!),
-        Context.add(Runner, {
-          runQuery: (reference, args) => ctx.runQuery!(reference, args),
-          runMutation: (reference, args) => ctx.runMutation!(reference, args),
-          runAction: (reference, args) => ctx.runAction!(reference, args),
-        }),
-        Context.add(RuntimeContext, runtimeContext),
+        Context.add(MutationRunner, ctx.runMutation!),
       ) as Context.Context<ServicesOf<FunctionKind>>;
   }
 };
@@ -203,6 +154,87 @@ const toThrown = (fn: FunctionDeclaration, cause: Cause.Cause<unknown>) =>
     return new Error(Cause.pretty(cause));
   });
 
+type Declaration = FunctionDeclaration & Context.Key<any, any>;
+type Implementation<F extends Declaration> = Layer.Layer<
+  F["Identifier"],
+  ConfigError,
+  DeclarationServices
+>;
+
+export interface ServeOptions {
+  /** Pass `import.meta.url` in the file that exports the served function. */
+  readonly main: string;
+  /** Node.js runs actions only. Keep Node.js code in a separate source file. */
+  readonly runtime?: "default" | "node";
+}
+
+/** @internal */
+export const FunctionSource = Symbol.for("@alchemy.run/convex/FunctionSource");
+
+/** Where a function is served, and what it is. An ordinary Convex function has no schemas. */
+export type FunctionEntry = Pick<FunctionDeclaration, "kind" | "path" | "internal">;
+
+/** A registered function that Alchemy can locate and bundle for a direct push. */
+export interface ServedFunction<F extends FunctionEntry = FunctionEntry, Registered = unknown> {
+  readonly [FunctionSource]: ServeOptions & {
+    readonly fn: F;
+    /** Only a type: what Convex registered, which `Convex.api` takes the arguments and the result from. */
+    readonly registered?: Registered;
+    /** Absent for an ordinary Convex function. */
+    readonly layer?: Layer.Layer<any, ConfigError, DeclarationServices>;
+  };
+}
+
+/** A function made with Convex's own `query`, `mutation` or `action`. */
+export type ConvexFunction =
+  | RegisteredQuery<FunctionVisibility, any, any>
+  | RegisteredMutation<FunctionVisibility, any, any>
+  | RegisteredAction<FunctionVisibility, any, any>;
+
+/** The declarations in a list of served functions, including their literal paths. */
+export type DeclarationsOf<Fns extends ReadonlyArray<ServedFunction>> =
+  Fns[number][typeof FunctionSource]["fn"];
+
+const isConvexFunction = (value: unknown): value is ConvexFunction =>
+  Predicate.hasProperty(value, "isQuery") ||
+  Predicate.hasProperty(value, "isMutation") ||
+  Predicate.hasProperty(value, "isAction");
+
+const kindOf = (fn: ConvexFunction): FunctionKind =>
+  "isQuery" in fn ? "query" : "isMutation" in fn ? "mutation" : "action";
+
+/**
+ * The functions of a list by module and export name, as the files of a
+ * `convex/` folder export them. A test library that loads modules takes it.
+ *
+ * **Example:** Test with `convex-test`
+ * ```typescript
+ * const app = defineTestApp({ schema: Convex.schema(Messages) });
+ * const { api, internal, createTest } = app.defineModules(Convex.modules(functions));
+ *
+ * const t = createTest();
+ * await t.mutation(api.messages.add, { channel: "general", body: "hello" });
+ * ```
+ */
+export const modules = <const Fns extends ReadonlyArray<ServedFunction>>(
+  functions: Fns,
+): ModulesOf<Fns> => {
+  // Maps, so that a module named `constructor` is a module like any other.
+  const byModule = new Map<string, Map<string, ServedFunction>>();
+  for (const served of functions) {
+    const { module, name } = splitPath(served[FunctionSource].fn.path);
+    const exports = byModule.get(module) ?? new Map<string, ServedFunction>();
+    byModule.set(module, exports.set(name, served));
+  }
+  return Object.fromEntries(
+    [...byModule].map(([module, exports]) => [module, Object.fromEntries(exports)]),
+  ) as ModulesOf<Fns>;
+};
+
+/** @internal */
+export const isServedFunction = (value: unknown): value is ServedFunction =>
+  Predicate.hasProperty(value, FunctionSource);
+
 /**
  * Register a declared function with Convex, implemented by `layer`. Export
  * it from a file in `convex/` under the declaration's path: `messages:list`
@@ -226,13 +258,71 @@ const toThrown = (fn: FunctionDeclaration, cause: Cause.Cause<unknown>) =>
  * export const add = Convex.serve(AddMessage, MessagesLive);
  * ```
  *
+ * ### Deploying without a functions folder
+ * Export each function from its source file. List the exports in `functions`
+ * of `Convex.Functions`. The declaration gives the deployed path, so the
+ * TypeScript export may have a different name.
+ *
+ * **Example:** `src/messages.live.ts`
+ * ```typescript
+ * const here = { main: import.meta.url };
+ * export const add = Convex.serve(AddMessage, here, AddMessageLive);
+ * export const list = Convex.serve(ListMessages, here, ListMessagesLive);
+ * export const messageFunctions = [add, list] as const;
+ * ```
+ *
+ * ### Serving ordinary Convex functions
+ * Give a function from a library, or one you have not moved to Effect yet,
+ * the path to serve it under. It runs unchanged. Export it from the file
+ * that supplies `main`.
+ *
+ * **Example:** Convex Auth in `src/auth.ts`
+ * ```typescript
+ * const here = { main: import.meta.url };
+ * const Auth = Convex.Component<AuthApi>("auth", { ...here, from: "@convex-dev/auth/convex.config" });
+ * export const { signOut, refreshSession } = setupConvexAuth({ component: Auth.api });
+ * export const authFunctions = [
+ *   Convex.serve("auth:signOut", here, signOut),
+ *   Convex.serve("auth:refreshSession", here, refreshSession),
+ * ] as const;
+ * ```
+ *
  * @primitive
  * @product Functions
  */
-export const serve = <F extends FunctionDeclaration & Context.Key<any, any>>(
+export function serve<F extends Declaration>(fn: F, layer: Implementation<F>): Served<F>;
+export function serve<F extends Declaration>(
   fn: F,
-  layer: Layer.Layer<F["Identifier"], ConfigError, DeclarationServices>,
-): Served<F> => {
+  options: ServeOptions,
+  layer: Implementation<F>,
+): Served<F> & ServedFunction<F, Served<F>>;
+export function serve<const Path extends string, F extends ConvexFunction>(
+  path: Path,
+  options: ServeOptions,
+  fn: F,
+): F & ServedFunction<FunctionEntry & { readonly path: Path }, F>;
+export function serve<F extends Declaration>(
+  fn: F | string,
+  second: Implementation<F> | ServeOptions,
+  third?: Implementation<F> | ConvexFunction,
+): Served<F> | ConvexFunction {
+  const options = third === undefined || Layer.isLayer(second) ? undefined : second;
+  const layer = third ?? second;
+  if (typeof fn === "string" || !Layer.isLayer(layer)) {
+    if (typeof fn !== "string" || options === undefined || !isConvexFunction(layer)) {
+      throw new Error(
+        "Pass `Convex.serve` a declaration and its Layer, or a path, `{ main }` and a Convex query, mutation or action.",
+      );
+    }
+    if (isServedFunction(layer)) {
+      // The path is kept on the function, so it has one.
+      throw new Error(
+        `This function is already served as "${layer[FunctionSource].fn.path}", so it cannot also be served as "${fn}". Make a second function for the second path.`,
+      );
+    }
+    const entry: FunctionEntry = { path: fn, kind: kindOf(layer), internal: "isInternal" in layer };
+    return Object.defineProperty(layer, FunctionSource, { value: { ...options, fn: entry } });
+  }
   // Built once per isolate, on first use: it reads the deployment's variables.
   let provided: Layer.Layer<F["Identifier"], ConfigError, never> | undefined;
   const program = (ctx: AnyCtx, rawArgs: unknown) =>
@@ -240,7 +330,6 @@ export const serve = <F extends FunctionDeclaration & Context.Key<any, any>>(
       // A binding's constructor reads what it bound at deploy from these.
       // Declaring a resource needs its provider only at deploy.
       provided ??= Layer.provide(
-        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- providers are type-only at runtime: a declaration never calls one
         layer as Layer.Layer<F["Identifier"], ConfigError, Stack | Stage>,
         runtimeServices(),
       );
@@ -270,7 +359,7 @@ export const serve = <F extends FunctionDeclaration & Context.Key<any, any>>(
     throw await Effect.runPromise(toThrown(fn, exit.cause));
   };
 
-  return register(
+  const registered = register(
     fn.kind,
     fn.internal,
   )({
@@ -278,4 +367,8 @@ export const serve = <F extends FunctionDeclaration & Context.Key<any, any>>(
     ...(fn.returns === undefined ? {} : { returns: validator(fn.returns) }),
     handler,
   } as never) as unknown as Served<F>;
-};
+  if (options !== undefined) {
+    Object.defineProperty(registered, FunctionSource, { value: { ...options, fn, layer } });
+  }
+  return registered;
+}

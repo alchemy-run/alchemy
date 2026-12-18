@@ -15,7 +15,7 @@
  *   `package.json` (`type: "module"` so Node classifies the `.js` SSR
  *   bundle as ESM) and a Node HTTP program (`serve-node.mjs`) that serves
  *   `clientDirectory` first, then falls through to that fetch handler on
- *   `PORT` (default 3000), and answers `GET /health`.
+ *   `PORT` (default 3000), and answers `GET /__alchemy/health`.
  * - **`bundle`** — Node resolve conditions (no `workerd`, no `@aws-sdk/`).
  *
  * No Lambda adapter: the serve entry talks to the fetch handler directly.
