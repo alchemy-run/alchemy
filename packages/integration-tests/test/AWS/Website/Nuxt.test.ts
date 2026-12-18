@@ -270,7 +270,7 @@ describe.skipIf(!runLive)(
           const onFunction = yield* deploy("function");
           expect(onFunction.site.serverUrl).toContain(".lambda-url.");
           const configuration = yield* lambda.getFunctionConfiguration({
-            FunctionName: onFunction.site.server.functionName,
+            FunctionName: onFunction.site.server!.functionName,
           });
           expect([...(configuration.VpcConfig?.SubnetIds ?? [])].sort()).toEqual(
             [...onFunction.subnetIds].sort(),
