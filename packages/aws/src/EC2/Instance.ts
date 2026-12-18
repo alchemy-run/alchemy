@@ -961,6 +961,53 @@ export const InstanceProvider = () =>
               }),
             );
 
+      const latestVolumeModification = (volumeId: string) =>
+        ec2.describeVolumesModifications({ VolumeIds: [volumeId] }).pipe(
+          Effect.map(
+            ({ VolumesModifications }) =>
+              [...(VolumesModifications ?? [])].sort(
+                (a, b) => (b.StartTime?.getTime() ?? 0) - (a.StartTime?.getTime() ?? 0),
+              )[0],
+          ),
+          // A volume that was never modified has no modification to report.
+          Effect.catchTag("InvalidVolumeModification.NotFound", () => Effect.undefined),
+        );
+
+      // The new size is usable once the modification leaves `modifying`
+      // (it may keep `optimizing` in the background for hours).
+      const waitForVolumeResize = Effect.fn(function* (
+        volumeId: string,
+        session: Pick<ScopedPlanStatusSession, "note">,
+      ) {
+        yield* latestVolumeModification(volumeId).pipe(
+          Effect.tap((modification) =>
+            session.note(
+              `Waiting for root volume ${volumeId}: ${modification?.ModificationState ?? "unknown"}`,
+            ),
+          ),
+          Effect.flatMap(
+            (
+              modification,
+            ): Effect.Effect<void, RootVolumeUnresolved | RootVolumeStillModifying> => {
+              if (modification?.ModificationState === "failed") {
+                return Effect.fail(
+                  new RootVolumeUnresolved({
+                    message: `resizing root volume ${volumeId} failed: ${modification.StatusMessage ?? "no reason given"}`,
+                  }),
+                );
+              }
+              return modification === undefined || modification.ModificationState === "modifying"
+                ? Effect.fail(new RootVolumeStillModifying({ volumeId }))
+                : Effect.void;
+            },
+          ),
+          Effect.retry({
+            while: (error) => error._tag === "RootVolumeStillModifying",
+            schedule: Schedule.max([Schedule.spaced("2 seconds"), Schedule.recurs(30)]),
+          }),
+        );
+      });
+
       return {
         stables: ["instanceId", "instanceArn", "vpcId", "subnetId"],
         list: () =>
@@ -1363,12 +1410,21 @@ export const InstanceProvider = () =>
               });
             }
             const { Volumes } = yield* ec2.describeVolumes({ VolumeIds: [volumeId] });
-            const observedSize = Volumes?.[0]?.Size;
-            if (observedSize === undefined) {
+            const reportedSize = Volumes?.[0]?.Size;
+            if (reportedSize === undefined) {
               return yield* new RootVolumeUnresolved({
                 message: `root volume ${volumeId} reports no size`,
               });
             }
+            // A modification still in flight already targets its new size;
+            // DescribeVolumes reports the old one until it applies, and a
+            // second ModifyVolume is rejected while it runs.
+            const inFlight = yield* latestVolumeModification(volumeId);
+            const observedSize =
+              inFlight?.ModificationState === "modifying" ||
+              inFlight?.ModificationState === "optimizing"
+                ? Math.max(reportedSize, inFlight.TargetSize ?? reportedSize)
+                : reportedSize;
             if (observedSize > news.rootVolumeSize) {
               return yield* new RootVolumeShrinkUnsupported({
                 volumeId,
@@ -1379,6 +1435,9 @@ export const InstanceProvider = () =>
             }
             if (observedSize < news.rootVolumeSize) {
               yield* ec2.modifyVolume({ VolumeId: volumeId, Size: news.rootVolumeSize });
+            }
+            if (observedSize < news.rootVolumeSize || inFlight?.ModificationState === "modifying") {
+              yield* waitForVolumeResize(volumeId, session);
             }
           }
 
@@ -1457,6 +1516,10 @@ class InstanceLaunchFailed extends Data.TaggedError("InstanceLaunchFailed")<{
 
 class RootVolumeUnresolved extends Data.TaggedError("RootVolumeUnresolved")<{
   message: string;
+}> {}
+
+class RootVolumeStillModifying extends Data.TaggedError("RootVolumeStillModifying")<{
+  volumeId: string;
 }> {}
 
 class RootVolumeShrinkUnsupported extends Data.TaggedError("RootVolumeShrinkUnsupported")<{
