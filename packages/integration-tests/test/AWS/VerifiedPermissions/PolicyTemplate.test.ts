@@ -45,7 +45,7 @@ test.provider(
             templateId: template.policyTemplateId,
             principal: {
               entityType: Redacted.make("PhotoApp::User"),
-              entityId: Redacted.make("alice"),
+              entityId: "alice",
             },
           });
           return { store, template, linked };

@@ -32,7 +32,7 @@ test.provider(
               // so the issuer must be a live OIDC discovery endpoint
               issuer: "https://accounts.google.com",
               tokenSelection: {
-                identityTokenOnly: { clientIds: clientIds.map((id) => Redacted.make(id)) },
+                identityTokenOnly: { clientIds },
               },
             },
           });
@@ -57,9 +57,7 @@ test.provider(
 
       const afterUpdate = yield* findSource(store.policyStoreId, source.identitySourceId);
       const tokenSelection = afterUpdate?.configuration?.openIdConnectConfiguration?.tokenSelection;
-      const observedClientIds = (tokenSelection?.identityTokenOnly?.clientIds ?? []).map((id) =>
-        Redacted.value(id)!,
-      );
+      const observedClientIds = tokenSelection?.identityTokenOnly?.clientIds ?? [];
       expect([...observedClientIds].sort()).toEqual(["alchemy-test-client", "second-client"]);
 
       // destroy

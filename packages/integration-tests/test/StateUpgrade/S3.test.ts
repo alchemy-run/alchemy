@@ -61,7 +61,7 @@ const stageObjects = Effect.fn(function* (bucket: string, stage: string) {
       text: yield* object.Body!.pipe(Stream.decodeText, Stream.mkString),
       etag: object.ETag,
       sse: object.ServerSideEncryption,
-      kmsKeyId: object.SSEKMSKeyId?.pipe(Redacted.value),
+      kmsKeyId: object.SSEKMSKeyId,
     });
   }
   return objects;
@@ -142,7 +142,7 @@ test.provider(
       expect(keyArn).toBeDefined();
       const rule = yield* bucketDefault(bucket);
       expect(rule?.SSEAlgorithm).toBe("aws:kms");
-      expect(rule?.KMSMasterKeyID?.pipe(Redacted.value)).toBe(keyArn);
+      expect(rule?.KMSMasterKeyID).toBe(keyArn);
       const format = yield* s3.getObject({ Bucket: bucket, Key: "__alchemy_store__.json" });
       expect(JSON.parse(yield* format.Body!.pipe(Stream.decodeText, Stream.mkString))).toEqual({
         format: STATE_STORE_FORMAT,
@@ -168,7 +168,7 @@ test.provider(
       // back as the default the released version reset to AES256.
       yield* succeeds(next, deployArgs("two"), on());
       expectSealed(texts(yield* stageObjects(bucket, "two")), twoSecrets);
-      expect((yield* bucketDefault(bucket))?.KMSMasterKeyID?.pipe(Redacted.value)).toBe(keyArn);
+      expect((yield* bucketDefault(bucket))?.KMSMasterKeyID).toBe(keyArn);
 
       // The new version reads back every secret the released one wrote.
       const store = makeS3State({ name });
@@ -251,7 +251,7 @@ test.provider(
       }
       const store = makeS3State({
         name,
-        encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: Redacted.make(key.keyArn) },
+        encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: key.keyArn },
       });
       expect(yield* secretsThroughStore(store, "one")).toEqual(secrets);
 

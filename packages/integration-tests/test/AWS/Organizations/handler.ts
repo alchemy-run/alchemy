@@ -624,7 +624,7 @@ export default OrganizationsTestFunction.make(
           // typed InvalidInputException without ever creating a real
           // handshake.
           const tag = yield* inviteAccountToOrganization({
-            Target: { Id: Redacted.make("not-a-valid-account-id"), Type: "ACCOUNT" },
+            Target: { Id: "not-a-valid-account-id", Type: "ACCOUNT" },
           }).pipe(
             Effect.map(() => "Invited"),
             Effect.catchTag(

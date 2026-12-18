@@ -18,7 +18,7 @@ export interface BlueprintProps {
    * characters. Changing the name replaces the blueprint.
    * @default ${app}-${stage}-${id}
    */
-  blueprintName?: Redacted.Redacted<string>;
+  blueprintName?: string;
   /**
    * The modality the blueprint extracts custom output from: `DOCUMENT`,
    * `IMAGE`, `AUDIO`, or `VIDEO`. Changing the type replaces the blueprint.
@@ -58,7 +58,7 @@ export interface Blueprint extends Resource<
     /**
      * Name of the blueprint.
      */
-    blueprintName: Redacted.Redacted<string>;
+    blueprintName: string;
     /**
      * The stage (`DEVELOPMENT` or `LIVE`) of the blueprint.
      */
@@ -85,7 +85,7 @@ export type BlueprintLookup =
     }
   | {
       /** The name of the existing blueprint. */
-      blueprintName: Redacted.Redacted<string>;
+      blueprintName: string;
     };
 
 /**
@@ -136,7 +136,7 @@ export type BlueprintLookup =
  *
  * **Example:** Reference an existing blueprint
  * ```typescript
- * const invoice = AWS.BedrockDataAutomation.Blueprint.lookup({ blueprintName: Redacted.make("invoice") });
+ * const invoice = AWS.BedrockDataAutomation.Blueprint.lookup({ blueprintName: "invoice" });
  * ```
  *
  * @resource
@@ -151,9 +151,7 @@ export const BlueprintProvider = () =>
         id: string,
         props: Pick<BlueprintProps, "blueprintName">,
       ) {
-        return (
-          props.blueprintName ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }))
-        );
+        return props.blueprintName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
       });
 
       const toAttributes = (blueprint: bda.Blueprint) => ({
@@ -173,7 +171,7 @@ export const BlueprintProvider = () =>
         );
       });
 
-      const findBlueprintArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
+      const findBlueprintArn = Effect.fn(function* (name: string) {
         const summaries = yield* bda.listBlueprints
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);

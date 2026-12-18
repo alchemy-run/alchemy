@@ -13,7 +13,6 @@ import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
-import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
@@ -35,10 +34,10 @@ export interface BucketEncryption {
    */
   sseAlgorithm: "AES256" | "aws:kms" | "aws:kms:dsse";
   /**
-   * KMS key id (or ARN) to use when `sseAlgorithm` is `aws:kms` or
-   * `aws:kms:dsse`. Ignored for `AES256`.
+   * KMS key id, ARN or alias to use when `sseAlgorithm` is `aws:kms` or
+   * `aws:kms:dsse`, e.g. a `KMS.Key`'s `keyArn`. Ignored for `AES256`.
    */
-  kmsMasterKeyId?: Redacted.Redacted<string>;
+  kmsMasterKeyId?: string;
   /**
    * Whether to use an S3 Bucket Key for SSE-KMS to reduce KMS request costs.
    * @default false
@@ -276,7 +275,7 @@ export interface Bucket extends Resource<
     /** Default encryption, as observed. */
     encryption?: {
       sseAlgorithm?: string;
-      kmsMasterKeyId?: Redacted.Redacted<string>;
+      kmsMasterKeyId?: string;
       bucketKeyEnabled: boolean;
       blockedEncryptionTypes: string[];
     };
@@ -528,7 +527,7 @@ export interface BucketLookup {
  * const bucket = yield* S3.Bucket("my-bucket", {
  * -  encryption: {
  * -    sseAlgorithm: "aws:kms",
- * -    kmsMasterKeyId: Redacted.make("arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"),
+ * -    kmsMasterKeyId: "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012",
  * -    bucketKeyEnabled: true,
  * -    blockedEncryptionTypes: ["SSE-C"],
  * -  },
@@ -2283,7 +2282,7 @@ const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   };
 };
 
-/** Whether two rules project to the same settings; `deepEqual` compares the key ID by value. */
+/** Whether two rules project to the same settings. */
 const sameEncryption = (
   a: s3.ServerSideEncryptionRule | undefined,
   b: s3.ServerSideEncryptionRule | undefined,

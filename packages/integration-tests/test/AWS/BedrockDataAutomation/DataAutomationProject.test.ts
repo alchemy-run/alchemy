@@ -88,8 +88,8 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findProject(project.projectArn);
       expect(created).toBeDefined();
-      expect(Redacted.value(created!.projectName)).toBe(project.projectName);
-      expect(created!.projectDescription?.pipe(Redacted.value) ?? "").toBe("alchemy test project");
+      expect(created!.projectName).toBe(project.projectName);
+      expect(created!.projectDescription ?? "").toBe("alchemy test project");
       expect(
         created!.standardOutputConfiguration?.document?.extraction?.granularity?.types,
       ).toEqual(["DOCUMENT", "PAGE"]);

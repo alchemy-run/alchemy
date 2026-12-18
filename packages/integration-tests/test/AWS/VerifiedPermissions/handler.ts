@@ -56,15 +56,15 @@ export default VerifiedPermissionsTestFunction.make(
           const result = yield* authz.isAuthorized({
             principal: {
               entityType: Redacted.make("PhotoApp::User"),
-              entityId: Redacted.make(user),
+              entityId: user,
             },
             action: {
               actionType: Redacted.make("PhotoApp::Action"),
-              actionId: Redacted.make("viewPhoto"),
+              actionId: "viewPhoto",
             },
             resource: {
               entityType: Redacted.make("PhotoApp::Photo"),
-              entityId: Redacted.make("vacation.jpg"),
+              entityId: "vacation.jpg",
             },
           });
           return yield* HttpServerResponse.json({
@@ -79,29 +79,29 @@ export default VerifiedPermissionsTestFunction.make(
               {
                 principal: {
                   entityType: Redacted.make("PhotoApp::User"),
-                  entityId: Redacted.make("alice"),
+                  entityId: "alice",
                 },
                 action: {
                   actionType: Redacted.make("PhotoApp::Action"),
-                  actionId: Redacted.make("viewPhoto"),
+                  actionId: "viewPhoto",
                 },
                 resource: {
                   entityType: Redacted.make("PhotoApp::Photo"),
-                  entityId: Redacted.make("vacation.jpg"),
+                  entityId: "vacation.jpg",
                 },
               },
               {
                 principal: {
                   entityType: Redacted.make("PhotoApp::User"),
-                  entityId: Redacted.make("bob"),
+                  entityId: "bob",
                 },
                 action: {
                   actionType: Redacted.make("PhotoApp::Action"),
-                  actionId: Redacted.make("viewPhoto"),
+                  actionId: "viewPhoto",
                 },
                 resource: {
                   entityType: Redacted.make("PhotoApp::Photo"),
-                  entityId: Redacted.make("vacation.jpg"),
+                  entityId: "vacation.jpg",
                 },
               },
             ],
@@ -135,11 +135,11 @@ export default VerifiedPermissionsTestFunction.make(
                 {
                   action: {
                     actionType: Redacted.make("PhotoApp::Action"),
-                    actionId: Redacted.make("viewPhoto"),
+                    actionId: "viewPhoto",
                   },
                   resource: {
                     entityType: Redacted.make("PhotoApp::Photo"),
-                    entityId: Redacted.make("vacation.jpg"),
+                    entityId: "vacation.jpg",
                   },
                 },
               ],

@@ -162,7 +162,7 @@ export default PersonalizeTestFunction.make(
             eventList: [
               {
                 eventType: "click",
-                itemId: Redacted.make("alchemy-item-1"),
+                itemId: "alchemy-item-1",
                 sentAt: new Date(),
               },
             ],
@@ -217,7 +217,7 @@ export default PersonalizeTestFunction.make(
           const tag = yield* putActionInteractions({
             actionInteractions: [
               {
-                actionId: Redacted.make("alchemy-action-1"),
+                actionId: "alchemy-action-1",
                 userId: Redacted.make("alchemy-user-1"),
                 sessionId: "alchemy-session-1",
                 eventType: "Taken",

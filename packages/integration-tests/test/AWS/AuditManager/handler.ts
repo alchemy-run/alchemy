@@ -156,7 +156,7 @@ export default AuditManagerTestFunction.make(
 
         if (request.method === "GET" && pathname === "/upload-url") {
           const result = yield* getEvidenceFileUploadUrl({
-            fileName: Redacted.make("alchemy-evidence.txt"),
+            fileName: "alchemy-evidence.txt",
           }).pipe(
             Effect.map((r) => ({
               ok: true as const,

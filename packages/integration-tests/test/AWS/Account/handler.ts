@@ -54,7 +54,7 @@ export default AccountTestFunction.make(
               ok: true as const,
               accountId: r.AccountId ?? null,
               accountState: r.AccountState ?? null,
-              hasAccountName: (r.AccountName?.pipe(Redacted.value) ?? "").length > 0,
+              hasAccountName: (r.AccountName ?? "").length > 0,
             })),
             Effect.catchTag("AccessDeniedException", (e) =>
               Effect.succeed({ ok: false as const, tag: e._tag }),

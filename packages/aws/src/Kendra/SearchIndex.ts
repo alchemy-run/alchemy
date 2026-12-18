@@ -8,7 +8,6 @@ import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy
 import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -40,7 +39,7 @@ export interface IndexServerSideEncryption {
    * The identifier of the customer-managed KMS key. Kendra does not support
    * asymmetric keys.
    */
-  kmsKeyId?: Redacted.Redacted<string>;
+  kmsKeyId?: string;
 }
 
 /**

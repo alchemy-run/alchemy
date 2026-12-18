@@ -44,12 +44,12 @@ test.provider(
         const management = all.find(
           (account) =>
             account.name !== undefined &&
-            Redacted.value(account.name).length > 0 &&
+            account.name.length > 0 &&
             account.email !== undefined &&
             Redacted.value(account.email).length > 0,
         );
         expect(management).toBeDefined();
-        expect(Redacted.value(management!.name!).length).toBeGreaterThan(0);
+        expect(management!.name!.length).toBeGreaterThan(0);
         expect(Redacted.value(management!.email!).length).toBeGreaterThan(0);
       }
     }),

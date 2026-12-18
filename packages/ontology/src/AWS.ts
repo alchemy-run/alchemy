@@ -304,7 +304,7 @@ export const DataZoneGlossary = Effect.fn(function* (
      * The glossary's name.
      * @default the ontology's name
      */
-    readonly name?: Redacted.Redacted<string>;
+    readonly name?: string;
     /** What the glossary covers. */
     readonly description?: Redacted.Redacted<string>;
   },
@@ -313,16 +313,16 @@ export const DataZoneGlossary = Effect.fn(function* (
   const glossary = yield* ZoneGlossary(`${name}DataZoneGlossary`, {
     domainId: props.domainId,
     projectId: props.projectId,
-    name: props.name ?? Redacted.make(name),
+    name: props.name ?? name,
     description: props.description,
   });
   for (const term of [...classes.values(), ...properties.values()]) {
     yield* ZoneGlossaryTerm(`${name}-DataZone-${term.name}`, {
       domainId: props.domainId,
       glossaryId: glossary.glossaryId,
-      // DataZone marks a term's name and definitions sensitive; they come
-      // from the ontology here.
-      name: Redacted.make(term.name),
+      // DataZone marks a term's definitions sensitive; they come from the
+      // ontology here.
+      name: term.name,
       shortDescription:
         term.annotations.description === undefined
           ? undefined

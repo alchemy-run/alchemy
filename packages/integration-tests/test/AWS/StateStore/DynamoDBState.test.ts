@@ -60,7 +60,7 @@ const StateStorage = Effect.gen(function* () {
     forceDestroy: true,
     encryption: {
       sseAlgorithm: "aws:kms",
-      kmsMasterKeyId: Redacted.make(key.keyArn),
+      kmsMasterKeyId: key.keyArn,
       bucketKeyEnabled: true,
     },
   });
@@ -979,7 +979,7 @@ test.provider(
         const rule = encryption.ServerSideEncryptionConfiguration?.Rules?.[0];
         expect(rule?.ApplyServerSideEncryptionByDefault?.SSEAlgorithm).toBe("aws:kms");
         const keyId = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
-        expect(keyId?.pipe(Redacted.value)).toBe(keyArn);
+        expect(keyId).toBe(keyArn);
 
         // Teardown lifts the protection to delete it.
         const torn = yield* teardown;
@@ -1243,7 +1243,7 @@ test.provider(
       const keyId = head.SSEKMSKeyId;
       expect({
         encryption: head.ServerSideEncryption,
-        key: keyId?.pipe(Redacted.value),
+        key: keyId,
       }).toEqual({ encryption: "aws:kms", key: storage.kmsKeyId });
 
       yield* stack.destroy();

@@ -46,7 +46,7 @@ export default DataZoneTestFunction.make(
     // owning project; subscription listing requires a project filter).
     const project = yield* DataZone.Project("BindingsProject", {
       domainId: domain.domainId,
-      name: Redacted.make(BINDINGS_PROJECT_NAME),
+      name: BINDINGS_PROJECT_NAME,
       description: Redacted.make("alchemy datazone bindings fixture project"),
     });
     const ProjectId = yield* project.projectId;

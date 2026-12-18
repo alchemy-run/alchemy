@@ -8,7 +8,6 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -224,10 +223,7 @@ export const DomainProvider = () =>
         const pages = yield* datazone.listDomains.pages({}).pipe(Stream.runCollect);
         const summary = Array.from(pages)
           .flatMap((page) => page.items ?? [])
-          .find(
-            (s) =>
-              Redacted.value(s.name) === name && s.status !== "DELETING" && s.status !== "DELETED",
-          );
+          .find((s) => s.name === name && s.status !== "DELETING" && s.status !== "DELETED");
         return summary?.id;
       });
 
@@ -324,7 +320,7 @@ export const DomainProvider = () =>
             return summaries.map((s) => ({
               domainId: s.id,
               domainArn: s.arn ?? domainArnOf(region, accountId, s.id),
-              name: Redacted.value(s.name),
+              name: s.name,
               status: s.status,
               portalUrl: s.portalUrl,
               rootDomainUnitId: undefined as string | undefined,
