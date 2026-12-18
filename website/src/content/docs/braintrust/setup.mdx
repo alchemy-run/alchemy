@@ -47,11 +47,11 @@ Add Braintrust to your profile and paste the key:
 
 <PackageManagers run="alchemy profile edit --add Braintrust" />
 
-It is saved under `~/.alchemy/credentials/<profile>/`. Leave the API URL empty unless you run a self-hosted data plane.
+It is saved under `~/.alchemy/credentials/<profile>/`. Leave the API URL empty unless you run a self-hosted data plane. Then set it to the data plane's origin, such as `https://braintrust.example.com`, with no path.
 
 ## CI
 
-`BRAINTRUST_API_KEY`, set in the environment or in `.env`, is used instead of the profile wherever it's set, in CI or not. In CI (`CI=true`) there are no profiles, so set it there, and `BRAINTRUST_API_URL` for a self-hosted data plane.
+`BRAINTRUST_API_KEY`, set in the environment or in `.env`, is used instead of the profile wherever it's set, in CI or not. In CI (`CI=true`) there are no profiles, so set it there, and `BRAINTRUST_API_URL` (an origin, with no path) for a self-hosted data plane.
 
 See [Profiles](/environments/profiles) for how credentials are stored and switched.
 
