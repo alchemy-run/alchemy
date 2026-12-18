@@ -2,6 +2,7 @@ import * as apiKeys from "@distilled.cloud/e2b/api_keys";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { E2BUnexpectedResponse } from "./Errors.ts";
@@ -69,9 +70,6 @@ const maskOf = (mask: apiKeys.IdentifierMaskingDetails) =>
 const findById = (apiKeyId: string) =>
   apiKeys.listApiKeys({}).pipe(Effect.map((all) => all.find((key) => key.id === apiKeyId)));
 
-const redact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 export const ApiKeyProvider = () =>
   Provider.effect(
     ApiKey,
@@ -105,7 +103,7 @@ export const ApiKeyProvider = () =>
             return {
               apiKeyId: created.id,
               name: created.name,
-              key: redact(created.key),
+              key: toRedacted(created.key),
               mask: maskOf(created.mask),
             };
           }

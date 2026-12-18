@@ -1,6 +1,7 @@
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { reveal } from "alchemy/Util/Redaction";
+import { toRedacted } from "alchemy/Util/Redaction";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -33,9 +34,6 @@ export type StaticConnectionSource = Exclude<
   ConnectionSource,
   Effect.Effect<Redacted.Redacted<string>, never, RuntimeContext>
 >;
-
-const toRedacted = (value: string | Redacted.Redacted<string>): Redacted.Redacted<string> =>
-  typeof value === "string" ? Redacted.make(value) : value;
 
 /**
  * Resolve a {@link ConnectionSource} to its runtime accessor effect.

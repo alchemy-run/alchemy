@@ -2,6 +2,7 @@ import * as boat from "@distilled.cloud/boat-dev/boat";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { boatName, isGeneratedName } from "./internal/Ownership.ts";
@@ -80,9 +81,6 @@ export interface Webhook extends Resource<
  */
 export const Webhook = Resource<Webhook>("Boat.Webhook");
 
-const redact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const observeWebhook = (webhookId: string) =>
   boat.getWebhook({ webhookId }).pipe(
     Effect.map((got): boat.Webhook | undefined => got.webhook),
@@ -128,7 +126,7 @@ export const WebhookProvider = () =>
           if (webhook === undefined || output === undefined) {
             yield* session.note(`Creating webhook ${name}...`);
             const created = yield* boat.createWebhook({ name, url: news.url, events: news.events });
-            return toAttributes(created.webhook, redact(created.secret));
+            return toAttributes(created.webhook, toRedacted(created.secret));
           }
 
           // Sync — name, URL and events, against what Boat reports.

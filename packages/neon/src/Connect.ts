@@ -3,6 +3,7 @@ import * as Output from "alchemy/Output";
 import { defaultProviderMode } from "alchemy/ProviderMode";
 import type { ResourceLike } from "alchemy/Resource";
 import { CurrentRuntimeContext, type RuntimeContext } from "alchemy/RuntimeContext";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -165,7 +166,7 @@ export const ConnectHttp = Layer.effect(
               new Error(`Missing Neon database environment value: ${injected ? injectedKey : key}`),
             );
           }
-          return Redacted.isRedacted(value) ? value : Redacted.make(value);
+          return toRedacted(value);
         });
       const pooledConnectionString = connection(keys.pooledConnectionString, "DATABASE_URL");
       return {

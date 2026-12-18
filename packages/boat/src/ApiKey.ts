@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { boatName, isGeneratedName } from "./internal/Ownership.ts";
@@ -139,9 +140,6 @@ export interface ApiKey extends Resource<
  */
 export const ApiKey = Resource<ApiKey>("Boat.ApiKey");
 
-const redact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const findById = (apiKeyId: string) =>
   boat
     .listApiKeys({})
@@ -236,7 +234,7 @@ export const ApiKeyProvider = () =>
                 : Effect.fail(error),
             ),
           );
-          return attributesOf(created.apiKey, redact(created.secret));
+          return attributesOf(created.apiKey, toRedacted(created.secret));
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* revokeApiKey(output.apiKeyId);
