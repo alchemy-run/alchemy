@@ -954,7 +954,14 @@ describe("Braintrust bindings", { tags }, () => {
             Effect.gen(function* () {
               const version = yield* versionAfter("preview-kept", insertDataset, fetchDataset);
               yield* insertDataset({ events: [{ id: "preview-dropped", input: "q" }] });
-              return yield* previewRestore({ version });
+              // Like a restore, a preview right after an insert can miss it.
+              return yield* previewRestore({ version }).pipe(
+                Effect.repeat({
+                  until: (result) => result.rows_to_delete > 0,
+                  schedule: Schedule.spaced("5 seconds"),
+                  times: 10,
+                }),
+              );
             }),
         );
         expect(preview).toEqual({ rows_to_restore: 0, rows_to_delete: 1 });
@@ -974,8 +981,8 @@ describe("Braintrust bindings", { tags }, () => {
             Effect.gen(function* () {
               const version = yield* versionAfter("restore-kept", insertDataset, fetchDataset);
               yield* insertDataset({ events: [{ id: "restore-dropped", input: "q" }] });
-              // A restore right after an insert misses it for a while (preview
-              // doesn't); restoring the same version again is a no-op once done.
+              // A restore right after an insert misses it for a while;
+              // restoring the same version again is a no-op once done.
               const restored = yield* restore({ version }).pipe(
                 Effect.repeat({
                   until: (result) => result.rows_deleted > 0,
