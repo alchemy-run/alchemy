@@ -85,7 +85,7 @@ export const ScheduledEventExceptionProvider = () =>
       if (
         news.guildId !== olds.guildId ||
         news.eventId !== olds.eventId ||
-        new Date(news.originalStartTime).getTime() !== new Date(olds.originalStartTime).getTime()
+        Date.parse(news.originalStartTime) !== Date.parse(olds.originalStartTime)
       ) {
         return { action: "replace" } as const;
       }

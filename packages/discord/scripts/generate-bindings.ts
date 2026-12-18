@@ -1220,7 +1220,7 @@ for (const m of service.matchAll(/export interface (\w+) \{\n([\s\S]*?)\n\}/g)) 
 }
 const ops = new Map<string, { request: string; output: string; error: string }>();
 for (const m of service.matchAll(
-  /export const (\w+): API\.(?:OperationMethod|PaginatedOperationMethod)<\s*(\w+),\s*([\w<>\[\]| ]+?),\s*(\w+),/g,
+  /export const (\w+): API\.(?:OperationMethod|PaginatedOperationMethod)<\s*(\w+),\s*([\w<>[\]| ]+?),\s*(\w+),/g,
 )) {
   ops.set(m[1]!, { request: m[2]!, output: m[3]!.trim(), error: m[4]! });
 }

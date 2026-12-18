@@ -99,18 +99,12 @@ export const handle = <Os extends ReadonlyArray<CommandOption>, Req = never>(
  * command, a button, a modal) gets `fallback`, by default an ephemeral
  * "Unknown command." reply.
  */
-export const commands = <Handlers extends ReadonlyArray<CommandHandler<any>>, Req = never>(
-  handlers: Handlers,
+export const commands = <R, Req = never>(
+  handlers: ReadonlyArray<CommandHandler<R>>,
   fallback?: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req>,
 ) => {
   const byName = new Map(handlers.map((h) => [h.name, h] as const));
-  return (
-    interaction: Interaction,
-  ): Effect.Effect<
-    InteractionResponse,
-    never,
-    Req | (Handlers[number] extends CommandHandler<infer R> ? R : never)
-  > => {
+  return (interaction: Interaction): Effect.Effect<InteractionResponse, never, R | Req> => {
     const handler =
       interaction.type === 2 && interaction.data?.name !== undefined
         ? byName.get(interaction.data.name)

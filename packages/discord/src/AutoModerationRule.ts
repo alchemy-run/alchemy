@@ -355,20 +355,21 @@ export const AutoModerationRuleProvider = () =>
       yield* discord
         .deleteAutoModerationRule({ guild_id: output.guildId, rule_id: output.ruleId })
         .pipe(
-          Effect.catchTag("NotFound", () => Effect.void),
-          // A Community guild keeps its mention-spam rule: turn it off instead.
-          Effect.catchTag("MentionSpamRuleUndeletable", () =>
-            discord
-              .updateAutoModerationRule({
-                guild_id: output.guildId,
-                rule_id: output.ruleId,
-                body: { enabled: false } as discord.UpdateAutoModerationRuleRequestBody,
-              })
-              .pipe(
-                Effect.catchTag("NotFound", () => Effect.void),
-                Effect.asVoid,
-              ),
-          ),
+          Effect.catchTags({
+            NotFound: () => Effect.void,
+            // A Community guild keeps its mention-spam rule: turn it off instead.
+            MentionSpamRuleUndeletable: () =>
+              discord
+                .updateAutoModerationRule({
+                  guild_id: output.guildId,
+                  rule_id: output.ruleId,
+                  body: { enabled: false } as discord.UpdateAutoModerationRuleRequestBody,
+                })
+                .pipe(
+                  Effect.catchTag("NotFound", () => Effect.void),
+                  Effect.asVoid,
+                ),
+          }),
         );
     }),
 
