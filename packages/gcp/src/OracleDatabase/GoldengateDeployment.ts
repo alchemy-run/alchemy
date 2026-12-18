@@ -91,7 +91,7 @@ export type GoldengateDeploymentProps = {
   /**
    * Region (`us-central1`, `us-east4`, …). Immutable — changing it
    * replaces the deployment.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
