@@ -64,6 +64,27 @@ export interface OrganizationClient {
     organizations.GetOrganizationRateLimitsError,
     RuntimeContext
   >;
+  /**
+   * The roles a group or a member can hold, built-in and custom. Refused
+   * with `MissingScopes` to a key without the `read:rbac_roles` scope.
+   */
+  roles(): Stream.Stream<organizations.RbacRole, organizations.ListRbacRolesError, RuntimeContext>;
+  /** The role with this id, or `undefined`. */
+  role(
+    roleId: string,
+  ): Effect.Effect<
+    organizations.RbacRole | undefined,
+    organizations.GetRbacRoleError,
+    RuntimeContext
+  >;
+  /** What one role allows. */
+  rolePermissions(
+    roleId: string,
+  ): Stream.Stream<
+    organizations.RbacRolePermission,
+    organizations.ListRbacRolePermissionsError,
+    RuntimeContext
+  >;
   /** One workspace's rate limits, the organization's own where it sets none. */
   workspaceRateLimits(
     workspaceId: string,

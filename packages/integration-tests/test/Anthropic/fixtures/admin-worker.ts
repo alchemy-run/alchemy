@@ -78,7 +78,14 @@ export default class AnthropicAdminWorker extends Cloudflare.Worker<AnthropicAdm
               : Array.from(
                   yield* organization.workspaceRateLimits(workspace.id).pipe(Stream.runCollect),
                 );
+          // A key with `api:admin` alone may not read the role catalogue.
+          const roleCatalogue = yield* organization.roles().pipe(
+            Stream.runCollect,
+            Effect.map((found) => `listed:${Array.from(found).length}`),
+            Effect.catchTag("MissingScopes", (error) => Effect.succeed(error._tag)),
+          );
           return {
+            roleCatalogue,
             organizationType: info.type,
             hasName: info.name.length > 0,
             users: users.length,

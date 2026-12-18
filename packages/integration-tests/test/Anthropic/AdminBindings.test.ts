@@ -72,6 +72,7 @@ describe("ReadOrganization", () => {
     "reads the organization, its members, workspaces, keys, invites and rate limits",
     Effect.gen(function* () {
       const body = yield* get<{
+        roleCatalogue: string;
         organizationType: string;
         hasName: boolean;
         users: number;
@@ -88,6 +89,8 @@ describe("ReadOrganization", () => {
         workspaceLimits: number;
       }>(`/organization?workspace=${STANDING_WORKSPACE}`);
       expect(body.organizationType).toBe("organization");
+      // The suite's key has `api:admin` alone: the role catalogue is refused, typed.
+      expect(body.roleCatalogue).toBe("MissingScopes");
       expect(body.hasName).toBe(true);
       expect(body.users).toBeGreaterThan(0);
       expect(body.roles).toContain("admin");

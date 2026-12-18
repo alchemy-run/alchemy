@@ -42,6 +42,13 @@ export interface PluginProps {
    * @default the marketplace's default
    */
   installation?: PluginInstallation;
+  /**
+   * The same choice for single groups, by {@link RbacGroup} id: a group's
+   * setting wins over the organization's for its members. Groups not listed
+   * lose the setting they had.
+   * @default no group has a setting of its own
+   */
+  groupInstallations?: Record<string, PluginInstallation>;
 }
 
 export interface PluginAttributes {
@@ -88,6 +95,16 @@ export interface Plugin extends Resource<
  *   dir: "./plugins/reviewer",
  *   installation: "auto_install",
  *   releaseNotes: "Adds the /review-security command.",
+ * });
+ * ```
+ *
+ * **Example:** Required for one group, available to everyone else
+ * ```typescript
+ * const contractors = yield* Anthropic.RbacGroup("Contractors", {});
+ * yield* Anthropic.Plugin("Reviewer", {
+ *   dir: "./plugins/reviewer",
+ *   installation: "available",
+ *   groupInstallations: { [contractors.rbacGroupId]: "required" },
  * });
  * ```
  *
@@ -212,6 +229,53 @@ export const PluginProvider = () =>
                 anthropicBeta: PLUGINS_BETA,
               })
               .pipe(asAdmin);
+          }
+
+          // Sync — each group's own setting, one call each way.
+          if (news.groupInstallations !== undefined) {
+            const pluginId = plugin.id;
+            const desired = news.groupInstallations;
+            const observed = yield* organizations.listPluginInstallationSettings
+              .items({
+                plugin_id: pluginId,
+                target_type: "rbac_group",
+                anthropicBeta: PLUGINS_BETA,
+              })
+              .pipe(Stream.runCollect, asAdmin);
+            const held = new Map(
+              Array.from(observed).map((setting) => [
+                "rbac_group_id" in setting.target ? String(setting.target.rbac_group_id) : "",
+                setting.installation_preference as string,
+              ]),
+            );
+            yield* Effect.forEach(
+              Object.entries(desired).filter(
+                ([group, preference]) => held.get(group) !== preference,
+              ),
+              ([group, preference]) =>
+                organizations
+                  .setPluginInstallationSetting({
+                    plugin_id: pluginId,
+                    target: group,
+                    installation_preference: preference,
+                    anthropicBeta: PLUGINS_BETA,
+                  })
+                  .pipe(asAdmin),
+            );
+            yield* Effect.forEach(
+              [...held.keys()].filter((group) => group !== "" && !(group in desired)),
+              (group) =>
+                organizations
+                  .removePluginInstallationSetting({
+                    plugin_id: pluginId,
+                    target: group,
+                    anthropicBeta: PLUGINS_BETA,
+                  })
+                  .pipe(
+                    Effect.catchTag("NotFound", () => Effect.void),
+                    asAdmin,
+                  ),
+            );
           }
           return toAttributes(plugin, bundle.contentHash);
         }),

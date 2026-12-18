@@ -47,6 +47,14 @@ export const ReadOrganizationHttp = Layer.succeed(
       invites: (options) => auth.authorizeStream(organizations.listInvites.items(options ?? {})),
       rateLimits: (options) =>
         auth.authorizeStream(organizations.getOrganizationRateLimits.items(options ?? {})),
+      roles: () => auth.authorizeStream(organizations.listRbacRoles.items({})),
+      role: (roleId) =>
+        auth.authorize(organizations.getRbacRole({ rbac_role_id: roleId })).pipe(
+          Effect.map((role): organizations.RbacRole | undefined => role),
+          Effect.catchTag("NotFound", () => Effect.undefined),
+        ),
+      rolePermissions: (roleId) =>
+        auth.authorizeStream(organizations.listRbacRolePermissions.items({ rbac_role_id: roleId })),
       workspaceRateLimits: (workspaceId) =>
         auth.authorizeStream(
           organizations.getWorkspaceRateLimits.items({
