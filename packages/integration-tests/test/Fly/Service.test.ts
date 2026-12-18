@@ -45,7 +45,7 @@ import { expectGeneratedAppName, longAppName } from "./names.ts";
 
 const { test } = Test.make({
   limit: flyApi,
-  providers: Layer.mergeAll(Fly.providers(), Cloudflare.providers()),
+  providers: Layer.mergeAll(Fly.providers(), Cloudflare.providers(), GraphQLLive),
 });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
@@ -359,7 +359,6 @@ describe.concurrent("Service", () => {
             )().pipe(
               Effect.map((id) => !id),
               Effect.catchTag("FlyNotFound", () => Effect.succeed(true)),
-              Effect.provide(GraphQLLive),
             )
           : Effect.succeed(false),
       ),
