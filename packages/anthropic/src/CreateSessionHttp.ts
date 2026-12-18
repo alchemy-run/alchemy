@@ -1,5 +1,6 @@
 import * as sessions from "@distilled.cloud/anthropic/unstable/beta_sessions";
 import type * as Output from "alchemy/Output";
+import { yieldDeclared } from "alchemy/Util/effect";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -15,16 +16,6 @@ import {
 import type { Environment } from "./Environment.ts";
 import { MANAGED_AGENTS_BETA } from "./internal/Ownership.ts";
 import type { MemoryStore } from "./MemoryStore.ts";
-
-/**
- * A resource as the binding was handed it: the declaration (`Notes`) or what
- * yielding it gave. A binding's own arguments are resolved for it; resources
- * inside its props are resolved here, the same way.
- */
-const declaration = <R>(resource: Declaration<R>): Effect.Effect<R> =>
-  // A declaration resolves in the binding's own context, as its arguments do.
-  // A yielded resource is an Effect too, and yields itself.
-  Effect.isEffect(resource) ? (resource as Effect.Effect<R>) : Effect.succeed(resource);
 
 /** `{ store, access }` rather than a store alone. A store is an Effect too, so `in` cannot tell. */
 const isMount = (
@@ -64,13 +55,13 @@ export const CreateSessionHttp = Layer.succeed(
 
     // What every session is given: resolved once here, read per session.
     const vaultIds = yield* Effect.forEach(props?.vaults ?? [], (declared) =>
-      Effect.flatMap(declaration(declared), (vault) =>
+      Effect.flatMap(yieldDeclared(declared), (vault) =>
         (vault.vaultId as Output.Output<string, never>).asEffect(),
       ),
     );
     const mounts = yield* Effect.forEach(props?.memoryStores ?? [], (entry) => {
       const mount: SessionMemoryStore = isMount(entry) ? entry : { store: entry };
-      return Effect.flatMap(declaration(mount.store), (store) =>
+      return Effect.flatMap(yieldDeclared(mount.store), (store) =>
         Effect.map((store.memoryStoreId as Output.Output<string, never>).asEffect(), (storeId) => ({
           storeId,
           access: mount.access,
