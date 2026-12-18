@@ -714,6 +714,7 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "anthropic/index",
+        "anthropic/what-is-anthropic",
         "anthropic/setup",
         "anthropic/keys-and-access",
         "anthropic/agents",

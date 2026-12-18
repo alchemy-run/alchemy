@@ -1628,6 +1628,7 @@ export default defineConfig({
           label: "Anthropic",
           items: [
             { label: "Overview", link: "/anthropic" },
+            { label: "What is the Claude Platform?", link: "/anthropic/what-is-anthropic" },
             { label: "Setup", link: "/anthropic/setup" },
             {
               label: "Accounts & access",

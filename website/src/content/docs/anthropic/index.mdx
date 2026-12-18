@@ -49,7 +49,7 @@ const message = yield* createMessage({
 
 ## Where to start
 
-Connect a workspace in [Setup](/anthropic/setup), then read [Keys and access](/anthropic/keys-and-access) to see which key each resource needs.
+Start with [What is the Claude Platform?](/anthropic/what-is-anthropic). Connect a workspace in [Setup](/anthropic/setup), then read [Keys and access](/anthropic/keys-and-access) to see which key each resource needs.
 
 <HubMap />
 
@@ -62,6 +62,6 @@ These exist in the API and are not resources or bindings:
 - **Google-managed data controls.** They apply only to Claude on Google Cloud.
 - **Organization members.** People join by accepting an `Anthropic.Invite`. Changing a member's organization role or removing them stays in the Console.
 
-These are built and need access the test organization does not have, so their full lifecycle has not been run: service accounts, federation issuers and rules, RBAC groups, telemetry destinations and MCP tunnels (each needs an OAuth token, see [Keys and access](/anthropic/keys-and-access)), dreams (a research preview), and `wag` vault credentials (a private beta).
+These are built and need access the test organization does not have, so their full lifecycle has not been run: service accounts, federation issuers and rules, RBAC groups, telemetry destinations, organization webhooks and MCP tunnels (each needs an OAuth token, see [Keys and access](/anthropic/keys-and-access)), external keys, external storage, spend limits and Claude Code group settings (plan features), dreams (a research preview), and `wag` vault credentials (a private beta).
 
-Not built: external encryption keys, organization webhooks, spend limits, external storage, plugins, Claude Tag targets and Claude Code managed settings.
+Not built: Claude Code plugins and Claude Tag targets.
