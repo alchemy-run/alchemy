@@ -1,3 +1,4 @@
+import * as Model from "@alchemy.run/domain/Model";
 import type { StoredEvent } from "@alchemy.run/domain/Platform";
 import { loose, probe, Story } from "@alchemy.run/domain/Story";
 import * as Verify from "@alchemy.run/domain/Verify";
@@ -144,5 +145,50 @@ it.effect("a relation is held to every choice of the instances recorded", () =>
         said: "Careless.AMemberIsInTheirSeat does not hold of Member/ann and Seat/one",
       },
     ]);
+  }),
+);
+
+it.effect("what a platform stored of the instances named is read where the model is built", () =>
+  Effect.gen(function* () {
+    const commands = [
+      new OpenPurse({ id: "a", amount: 5 }),
+      new FillPurse({ id: "a", amount: 2 }),
+      new OpenPurse({ id: "b", amount: 1 }),
+    ];
+    const byHand = yield* run(Kitty as never, commands);
+    // The same run, read with `Verify.stored` from inside it.
+    let read: ReadonlyArray<Verify.RecordedInstance> = [];
+    let unknown = "";
+    const story = Story.make(Kitty as never, {} as never) as unknown as (
+      ...steps: ReadonlyArray<unknown>
+    ) => Effect.Effect<void, unknown>;
+    yield* story(
+      loose,
+      ...commands.map((command) => Story.when(command as never)),
+      probe(({ internals }) =>
+        Effect.gen(function* () {
+          const here = Effect.provideService(Model.Internals, internals);
+          read = yield* Verify.stored({ Purse: ["a", "b"] }).pipe(here);
+          unknown = yield* Verify.stored({ Wallet: ["a"] }).pipe(
+            here,
+            Effect.flip,
+            Effect.map((error) => error.message),
+          );
+        }).pipe(Effect.mapError(String)),
+      ),
+    ).pipe(
+      Effect.catch((error) =>
+        String(error).includes("committed events no step asserts")
+          ? Effect.void
+          : Effect.fail(error),
+      ),
+    );
+    const told = (instances: ReadonlyArray<Verify.RecordedInstance>) =>
+      instances.map((one) => [one.aggregate, one.id, one.events.map((each) => each.event)]);
+    expect(told(read)).toEqual(told(byHand));
+    expect(read.map((one) => one.events.length)).toEqual([2, 1]);
+    expect(unknown).toBe("Wallet is not an aggregate of the model: it has Purse");
+    // And it is what `recorded` takes.
+    expect((yield* Verify.recorded(Kitty, { instances: read })).breaks).toEqual([]);
   }),
 );

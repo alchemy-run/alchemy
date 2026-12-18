@@ -33,6 +33,7 @@ import type * as ModelSearch from "./Explore/internal/ModelSearch.ts";
 import * as Script from "./Explore/internal/Script.ts";
 import * as Implemented from "./Implemented.ts";
 import type * as Model from "./Model.ts";
+import { Internals } from "./Model.ts";
 import * as Native from "./Native.ts";
 import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
@@ -1209,6 +1210,42 @@ export const recorded = (
         : Effect.fail(new NotRecorded({ message: `\n${Recorded.render(made)}`, report: made })),
     ),
   );
+
+/** What was asked for is not something the platform keeps events of. */
+export class NotStored extends Data.TaggedError("NotStored")<{
+  readonly message: string;
+}> {}
+
+/**
+ * Read what the platform a model runs on stored of the instances named, as
+ * {@link recorded} takes it: each instance's events, oldest first. It runs
+ * where the model is built, on any platform, and asks each aggregate's own
+ * store.
+ *
+ * **Example:** Checking the accounts a platform holds
+ * ```typescript
+ * const instances = yield* Verify.stored({ Account: ["acct-1", "acct-2"] });
+ * yield* Verify.recorded(Bank, { instances });
+ * ```
+ */
+export const stored = Effect.fn(function* (ids: Readonly<Record<string, ReadonlyArray<string>>>) {
+  const internals = yield* Internals;
+  const instances: Array<RecordedInstance> = [];
+  for (const [aggregate, each] of Object.entries(ids)) {
+    const store = internals.aggregates.get(aggregate);
+    if (store === undefined)
+      return yield* new NotStored({
+        message: `${aggregate} is not an aggregate of the model: it has ${[...internals.aggregates.keys()].join(", ")}`,
+      });
+    const events = store.events;
+    if (events === undefined)
+      return yield* new NotStored({
+        message: `${aggregate} is stored by a platform that does not give an instance's events back`,
+      });
+    for (const id of each) instances.push({ aggregate, id, events: yield* events(id) });
+  }
+  return instances;
+});
 
 /** What {@link recordedReport} found, as text. */
 export const renderRecorded = Recorded.render;

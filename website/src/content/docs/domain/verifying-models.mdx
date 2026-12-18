@@ -954,7 +954,14 @@ const instances = [{ aggregate: "Account", id: "acct-1", events }];
 yield* Verify.recorded(Bank, { instances });
 ```
 
-Each event is an `{ event, envelope }` pair, the JSON an aggregate's store holds. Nothing is decided again. The events are folded through the model's own `evolve`, and the rules are held to the state each command left.
+Each event is an `{ event, envelope }` pair, the JSON an aggregate's store holds. Where the model is built, `Verify.stored` reads them from the platform it runs on, for the instances you name.
+
+```typescript
+const instances = yield* Verify.stored({ Account: ["acct-1", "acct-2"] });
+yield* Verify.recorded(Bank, { instances });
+```
+
+Nothing is decided again. The events are folded through the model's own `evolve`, and the rules are held to the state each command left.
 
 ```text
 Bank: 3 events of 1 instance, recorded by 3 commands
