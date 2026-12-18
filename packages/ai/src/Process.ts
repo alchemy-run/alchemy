@@ -919,17 +919,22 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           Effect.flatMap(actingIn(harness), (as) => asSession(as)(inline.handler(parameters))),
       } as AnyTool;
     };
+    const mentions = new Map<Mentionable<unknown>, ReadonlyArray<AnyTool>>();
     const mentioned = (
       ref: Mentionable<unknown>,
     ): Effect.Effect<ReadonlyArray<AnyTool>, never, any> =>
       Effect.gen(function* () {
+        const known = mentions.get(ref);
+        if (known) return known;
         const mention = ref[MentionTypeId];
         names.set(ref, mention.name);
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- what the mention requires is a requirement of the process
         const granted = yield* mention.tools as Effect.Effect<ReadonlyArray<AnyTool>>;
-        if (mention.acts !== true) return granted;
-        encoders.push(captureAs);
-        return granted.map(acting);
+        const acts = mention.acts === true;
+        const resolved = acts ? granted.map(acting) : granted;
+        if (acts) encoders.push(captureAs);
+        mentions.set(ref, resolved);
+        return resolved;
       });
     const expanded = new Map<unknown, unknown>();
     const expandGroup = (tool: unknown): Effect.Effect<unknown, never, any> =>
