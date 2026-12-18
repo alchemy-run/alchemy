@@ -3516,6 +3516,11 @@ const rest: ReadonlyArray<Group> = [
         `Effect.gen(function* () { const cache = yield* Cache.make({ capacity: 2, lookup: (n) => Effect.succeed(n + a), timeToLive: () => "1 second" }); return yield* Cache.get(cache, 1); })`,
         /a duration the prover cannot see/,
       ],
+      // How long an entry is kept is asked at once: a function the prover cannot run then is not read.
+      [
+        `Effect.gen(function* () { const cache = yield* Cache.makeWith((n) => Effect.succeed(n + a), { capacity: 2, timeToLive: (exit, key) => key.nope() }); return yield* Cache.get(cache, 1); })`,
+        /a timeToLive the prover cannot run at once/,
+      ],
       [
         `Effect.map(FiberSet.makeRuntime(), (run) => Fiber.join(run(Effect.succeed(a))))`,
         /calls FiberSet.makeRuntime outside Effect.scoped/,
