@@ -243,17 +243,15 @@ test.provider(
       yield* stack.destroy();
 
       // A repository whose root `.gitignore` anchors `/app/generated/` to the
-      // root and ignores logs except `keep.log`, and whose app ignores a
-      // `data/` folder it cannot read.
+      // root and ignores logs, and whose app re-includes `keep.log` and
+      // ignores a `data/` folder it cannot read. The app's `!keep.log`
+      // overrides the root's `*.log`, as in git (#4525).
       const repo = yield* fs.makeTempDirectoryScoped();
       const appDir = pathe.join(repo, "app");
       yield* fs.makeDirectory(pathe.join(repo, ".git"));
-      yield* fs.writeFileString(
-        pathe.join(repo, ".gitignore"),
-        "/app/generated/\n*.log\n!keep.log\n",
-      );
+      yield* fs.writeFileString(pathe.join(repo, ".gitignore"), "/app/generated/\n*.log\n");
       yield* fs.copy(FIXTURE_DIR, appDir);
-      yield* fs.writeFileString(pathe.join(appDir, ".gitignore"), "data/\n");
+      yield* fs.writeFileString(pathe.join(appDir, ".gitignore"), "!keep.log\ndata/\n");
       const locked = pathe.join(appDir, "data", "postgres");
       yield* fs.makeDirectory(locked, { recursive: true });
       yield* Effect.acquireRelease(fs.chmod(locked, 0o000), () =>
@@ -283,6 +281,36 @@ test.provider(
       const build3 = yield* deploy();
       expect(build3.hash.input).not.toBe(build1.hash.input);
       expect(yield* fs.readFileString(outputFile)).not.toBe(firstOutput);
+
+      yield* stack.destroy();
+    }),
+  { tags: ["unit", "local"], timeout: 60000 },
+);
+
+test.provider(
+  "default memo never hashes .git, even when a .gitignore re-includes it",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* stack.destroy();
+
+      // A build at the repository root whose `.gitignore` re-includes `.git*`.
+      const repo = yield* fs.makeTempDirectoryScoped();
+      yield* fs.copy(FIXTURE_DIR, repo);
+      yield* fs.makeDirectory(pathe.join(repo, ".git"));
+      yield* fs.writeFileString(pathe.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      yield* fs.writeFileString(pathe.join(repo, ".gitignore"), "!.git*\n");
+
+      const deploy = () =>
+        stack.deploy(
+          Command.Build("test-build", { command: "bash build.sh", cwd: repo, outdir: "dist" }),
+        );
+      const build1 = yield* deploy();
+
+      // A commit changes `.git`, not the build's inputs.
+      yield* fs.writeFileString(pathe.join(repo, ".git", "HEAD"), "ref: refs/heads/other\n");
+      const build2 = yield* deploy();
+      expect(build2.hash.input).toBe(build1.hash.input);
 
       yield* stack.destroy();
     }),
