@@ -186,33 +186,36 @@ const findPublicZone = (project: string, domain: string) =>
  * The zone that owns `hostname`: the pinned zone, else the most specific
  * public managed zone whose DNS name contains it.
  */
-const resolveZone = (project: string, pinned: string | undefined, hostname: string) =>
-  Effect.gen(function* () {
-    if (pinned !== undefined) {
-      const zone = yield* getZone(project, pinned);
-      if (zone === undefined) {
-        return yield* new RecordListInvalidProps({
-          message: `Cloud DNS managed zone "${pinned}" was not found in project "${project}".`,
-        });
-      }
-      if (hostname !== zone.dnsName && !hostname.endsWith(`.${zone.dnsName}`)) {
-        return yield* new RecordListInvalidProps({
-          message: `"${hostname}" is not inside managed zone "${zone.name}" (${zone.dnsName}).`,
-        });
-      }
-      return zone;
+const resolveZone = Effect.fn(function* (
+  project: string,
+  pinned: string | undefined,
+  hostname: string,
+) {
+  if (pinned !== undefined) {
+    const zone = yield* getZone(project, pinned);
+    if (zone === undefined) {
+      return yield* new RecordListInvalidProps({
+        message: `Cloud DNS managed zone "${pinned}" was not found in project "${project}".`,
+      });
     }
-    const labels = hostname.split(".");
-    for (let i = 0; i < labels.length - 1; i++) {
-      const zone = yield* findPublicZone(project, labels.slice(i).join("."));
-      if (zone !== undefined) return zone;
+    if (hostname !== zone.dnsName && !hostname.endsWith(`.${zone.dnsName}`)) {
+      return yield* new RecordListInvalidProps({
+        message: `"${hostname}" is not inside managed zone "${zone.name}" (${zone.dnsName}).`,
+      });
     }
-    return yield* new RecordListInvalidProps({
-      message:
-        `No public Cloud DNS managed zone in project "${project}" contains "${hostname}". ` +
-        `Create the zone first or pass "zone" explicitly.`,
-    });
+    return zone;
+  }
+  const labels = hostname.split(".");
+  for (let i = 0; i < labels.length - 1; i++) {
+    const zone = yield* findPublicZone(project, labels.slice(i).join("."));
+    if (zone !== undefined) return zone;
+  }
+  return yield* new RecordListInvalidProps({
+    message:
+      `No public Cloud DNS managed zone in project "${project}" contains "${hostname}". ` +
+      `Create the zone first or pass "zone" explicitly.`,
   });
+});
 
 const getRrset = (project: string, entry: Omit<RecordListEntry, "value">) =>
   dns
@@ -242,13 +245,13 @@ const groupBy = (entries: RecordListEntry[]) => {
  * longer lists. A `CNAME` holds one value, so a differing live value is
  * replaced. A concurrent writer (`Conflict`) re-reads and tries again.
  */
-const syncRrset = (
-  project: string,
-  desired: RecordListEntry[],
-  previous: RecordListEntry[],
-  ttl: number | undefined,
-) =>
-  Effect.gen(function* () {
+const syncRrset = Effect.fn(
+  function* (
+    project: string,
+    desired: RecordListEntry[],
+    previous: RecordListEntry[],
+    ttl: number | undefined,
+  ) {
     const sample = desired[0] ?? previous[0]!;
     const { type } = sample;
     const current = yield* getRrset(project, sample);
@@ -282,13 +285,13 @@ const syncRrset = (
       next.every((value) => live.includes(value));
     if (unchanged) return;
     yield* dns.patchResourceRecordSets({ ...body, ...target });
-  }).pipe(
-    Effect.retry({
-      while: (e) => e._tag === "Conflict",
-      times: 5,
-      schedule: Schedule.exponential(Duration.millis(500)),
-    }),
-  );
+  },
+  Effect.retry({
+    while: (e) => e._tag === "Conflict",
+    times: 5,
+    schedule: Schedule.exponential(Duration.millis(500)),
+  }),
+);
 
 export const RecordListProvider = () =>
   Provider.succeed(RecordList, {

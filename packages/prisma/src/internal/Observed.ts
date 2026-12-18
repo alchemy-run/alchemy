@@ -1,4 +1,3 @@
-import { reveal } from "alchemy/Util/Redaction";
 import * as Redacted from "effect/Redacted";
 import type { DatabaseStatus } from "../Types.ts";
 
@@ -6,16 +5,15 @@ import type { DatabaseStatus } from "../Types.ts";
  * Structural shapes for cloud values that reach shared helpers from more than
  * one source.
  *
- * `Types.ts` narrows discriminants to literals (`type: "database"`) and types
- * secrets as plain strings, while the generated distilled schemas type those
- * fields as `string` and `string | Redacted.Redacted<string>`. Helpers used by
- * both migrated and unmigrated resource files therefore accept the minimum
- * each one actually reads, which both sides satisfy.
+ * `Types.ts` narrows discriminants to literals (`type: "database"`), while the
+ * generated distilled schemas type them as `string`. Helpers used by both
+ * therefore accept the minimum each one actually reads, which both sides
+ * satisfy.
  */
 
 export interface ObservedEndpoint {
   readonly host?: string;
-  readonly connectionString?: string | Redacted.Redacted<string> | undefined;
+  readonly connectionString?: Redacted.Redacted<string> | undefined;
 }
 
 export interface ObservedConnection {
@@ -144,8 +142,9 @@ export interface ObservedProject {
 
 /** Read a possibly-redacted secret as a plain string. */
 export const secretValue = (
-  value: string | Redacted.Redacted<string> | undefined | null,
-): string | undefined => (value === undefined || value === null ? undefined : reveal(value));
+  value: Redacted.Redacted<string> | undefined | null,
+): string | undefined =>
+  value === undefined || value === null ? undefined : Redacted.value(value);
 
 /**
  * Recover the discriminated source union from an observed database's

@@ -4,7 +4,6 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -19,7 +18,7 @@ export interface SecretProps {
    */
   name?: string;
   /** The secret value. Changing it updates the secret in place. */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
   /** What the secret is for. */
   description?: string;
   /**
@@ -87,8 +86,8 @@ export type Secret = Resource<"Daytona.Secret", SecretProps, SecretAttributes, n
  */
 export const Secret = Resource<Secret>("Daytona.Secret");
 
-export const hashSecretValue = (value: string | Redacted.Redacted<string>) =>
-  Effect.sync(() => createHash("sha256").update(reveal(value)).digest("hex"));
+export const hashSecretValue = (value: Redacted.Redacted<string>) =>
+  Effect.sync(() => createHash("sha256").update(Redacted.value(value)).digest("hex"));
 
 export const toSecretAttributes = (s: secrets.Secret2, valueHash: string): SecretAttributes => ({
   secretId: s.id,
@@ -112,7 +111,7 @@ export const findSecretByName = (name: string) =>
 
 export const ensureSecret = Effect.fn(function* (input: {
   readonly name: string;
-  readonly value: string | Redacted.Redacted<string>;
+  readonly value: Redacted.Redacted<string>;
   readonly description?: string | undefined;
   readonly hosts?: string[] | undefined;
   readonly existing?: secrets.Secret2 | undefined;

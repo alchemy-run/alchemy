@@ -90,7 +90,7 @@ export const publish = Effect.fn(function* (
     /** The server's address, such as `https://unity.internal`. */
     readonly url: string;
     /** A token of whoever registers the table, where the server asks for one. */
-    readonly token?: string | Redacted.Redacted<string>;
+    readonly token?: Redacted.Redacted<string>;
     /** The catalog the schema is made in. It must exist. */
     readonly catalog: string;
     /**
