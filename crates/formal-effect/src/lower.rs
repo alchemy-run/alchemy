@@ -36,6 +36,35 @@ pub enum Kind {
     Other,
 }
 
+/// What a function that takes nothing gives, where that is all it does: `() => ({ ... })`,
+/// or one whose whole body returns it. Anything else, as it is.
+fn thunked(node: &Json) -> &Json {
+    let function = matches!(
+        node["type"].as_str(),
+        Some("ArrowFunctionExpression" | "FunctionExpression")
+    ) && node["params"].as_array().is_some_and(|params| params.is_empty());
+    if !function {
+        return node;
+    }
+    let mut body = &node["body"];
+    if body["type"] == "FunctionBody" || body["type"] == "BlockStatement" {
+        match body["body"].as_array().map(Vec::as_slice) {
+            Some([only]) if only["type"] == "ReturnStatement" && !only["argument"].is_null() => {
+                body = &only["argument"];
+            }
+            _ => return node,
+        }
+    }
+    while body["type"] == "ParenthesizedExpression" {
+        body = &body["expression"];
+    }
+    if body["type"] == "ObjectExpression" {
+        body
+    } else {
+        node
+    }
+}
+
 pub struct Declared {
     pub kind: Kind,
     /// The name the declaration gives it: `Domain.Event("Opened", ...)`.
@@ -325,7 +354,9 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                     | Kind::Rewrite
                     | Kind::Compaction => arguments
                         .and_then(|list| list.get(1))
-                        .map(|node| lowering.expr(node)),
+                        // Given as a thunk, `() => ({ ... })`, it is what the thunk gives:
+                        // a declaration is one so that it can name what is declared after it.
+                        .map(|node| lowering.expr(thunked(node))),
                     _ => None,
                 };
                 // The fields it is declared with, where they are written out: an object, or a

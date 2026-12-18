@@ -62,8 +62,17 @@ for (const [name, model] of Object.entries(module)) {
   if (typeof model !== "function" || typeof model.modelName !== "string") continue;
   const apis = Object.values(module).filter((value) => typeof value === "function" && value.model === model);
   if (apis.length === 0) continue;
+  const options = JSON.parse(more ?? "{}");
+  // The engine here is told which external systems answer and who calls: the file's own.
+  // The other commit's verifier takes neither option, and finds them by itself.
+  if (options.declared) {
+    delete options.declared;
+    const of = (kind) => Object.values(module).filter((value) => typeof value === "function" && value.kind === kind);
+    if (of("ExternalSystem").length > 0) options.externals = of("ExternalSystem");
+    if (of("RequestContext").length > 0) options.contexts = of("RequestContext");
+  }
   found[name] = await Effect.runPromise(
-    Verify.report(model, { source: file, apis, ...JSON.parse(more ?? "{}") }).pipe(
+    Verify.report(model, { source: file, apis, ...options }).pipe(
       Effect.map((report) => report.rules.map((rule) => [rule.name.split(".").slice(-2).join("."), rule.standing])),
       Effect.catch((error) => Effect.succeed(String(error.message ?? error).split("\\n")[0].slice(0, 160))),
       Effect.provide(NodeServices.layer),
@@ -127,6 +136,8 @@ interface Ran {
   /** Each model of the file: its rules, or why it was not verified. */
   readonly found: Readonly<Record<string, Rules | string>>;
   readonly cpu: number;
+  /** The clock's time: what whoever runs it waits. */
+  readonly wall?: number;
   readonly failed?: string;
 }
 
@@ -148,18 +159,20 @@ const run = (tree: string, file: string, more: object): Promise<Ran> =>
       const took = (word: string) =>
         Number(new RegExp(`^${word} ([0-9.]+)$`, "m").exec(err)?.[1] ?? 0);
       const cpu = took("user") + took("sys");
+      const wall = took("real");
       if (signal === "SIGKILL")
-        return done({ found: {}, cpu: seconds, failed: `over ${seconds}s` });
+        return done({ found: {}, cpu: seconds, wall: seconds, failed: `over ${seconds}s` });
       const line = out.trim().split("\n").at(-1) ?? "";
       if (!line.startsWith("{"))
         return done({
           found: {},
           cpu,
+          wall,
           failed: (
             err.split("\n").find((text) => /Error|error/.test(text)) ?? "it gave no report"
           ).slice(0, 160),
         });
-      done({ found: JSON.parse(line), cpu });
+      done({ found: JSON.parse(line), cpu, wall });
     });
   });
 
@@ -180,6 +193,11 @@ const tally: Record<Side, Record<string, Record<string, number>>> = {
   exact: blank(),
 };
 const times: Record<Side, Record<string, Array<number>>> = {
+  theirs: { fixtures: [], generated: [] },
+  ours: { fixtures: [], generated: [] },
+  exact: { fixtures: [], generated: [] },
+};
+const walls: Record<Side, Record<string, Array<number>>> = {
   theirs: { fixtures: [], generated: [] },
   ours: { fixtures: [], generated: [] },
   exact: { fixtures: [], generated: [] },
@@ -207,9 +225,12 @@ for (const { set, name } of files) {
   }
   const ran: Record<Side, Ran> = {
     theirs: kept[key] ?? none,
-    ours: only === "theirs" ? none : await run(ours, at(ours), { cache: false }),
+    ours: only === "theirs" ? none : await run(ours, at(ours), { cache: false, declared: true }),
     // As the other commit takes them: whole numbers exact, whatever a command is given.
-    exact: only === "theirs" ? none : await run(ours, at(ours), { cache: false, exact: true }),
+    exact:
+      only === "theirs"
+        ? none
+        : await run(ours, at(ours), { cache: false, declared: true, exact: true }),
   };
   const real = new Set(
     baseline.models
@@ -222,6 +243,8 @@ for (const { set, name } of files) {
   let rules = 0;
   for (const side of sides) {
     times[side][set]!.push(ran[side].cpu);
+    // The other commit's verifier runs on one thread: its processor's time is its clock's.
+    walls[side][set]!.push(ran[side].wall ?? ran[side].cpu);
     const count = (key: string) => (tally[side][set]![key] = (tally[side][set]![key] ?? 0) + 1);
     if (ran[side].failed !== undefined) {
       count("files not verified");
@@ -253,12 +276,14 @@ for (const { set, name } of files) {
         (standing === "proved" && stands === "broken") ||
         (standing === "broken" && stands === "proved")
       )
-        wrong.push(`${name} ${rule}: ${standing} there, ${stands} here: one of them is wrong`);
+        wrong.push(
+          `${name} ${model} ${rule}: ${standing} there, ${stands} here: one of them is wrong`,
+        );
       else if ((standing === "proved" || standing === "broken") && stands !== standing)
-        lost.push(`${name} ${rule}: ${standing} there, ${stands ?? "not reported"} here`);
+        lost.push(`${name} ${model} ${rule}: ${standing} there, ${stands ?? "not reported"} here`);
     }
   }
-  const row = `| ${name.replace(".model.ts", "")} | ${rules} | ${proved.theirs} | ${proved.ours} | ${proved.exact} | ${ran.theirs.cpu.toFixed(1)}s | ${ran.ours.cpu.toFixed(1)}s |`;
+  const row = `| ${name.replace(".model.ts", "")} | ${rules} | ${proved.theirs} | ${proved.ours} | ${proved.exact} | ${ran.theirs.cpu.toFixed(1)}s | ${(ran.ours.wall ?? ran.ours.cpu).toFixed(1)}s | ${ran.ours.cpu.toFixed(1)}s |`;
   rows.push(row);
   process.stderr.write(`${row}\n`);
 }
@@ -281,6 +306,11 @@ const result = {
             median: median(times[side][set]!),
             longest: Math.max(0, ...times[side][set]!),
             total: times[side][set]!.reduce((total, each) => total + each, 0),
+            wall: {
+              median: median(walls[side][set]!),
+              longest: Math.max(0, ...walls[side][set]!),
+              total: walls[side][set]!.reduce((total, each) => total + each, 0),
+            },
           },
         ]),
       ),
@@ -292,9 +322,9 @@ const result = {
 };
 writeFileSync(join(here, "versus.json"), `${JSON.stringify(result, null, 2)}\n`);
 console.log(
-  `| Model file | Rules | Proved at ${result.commit} | Proved here | Proved here, numbers taken as exact | Time at ${result.commit} | Time here |`,
+  `| Model file | Rules | Proved at ${result.commit} | Proved here | Proved here, numbers taken as exact | Time at ${result.commit} | Time here | Processor time here |`,
 );
-console.log("| --- | --- | --- | --- | --- | --- | --- |");
+console.log("| --- | --- | --- | --- | --- | --- | --- | --- |");
 for (const row of rows) console.log(row);
 console.log(JSON.stringify(result, null, 2));
 process.exit(wrong.length > 0 ? 1 : 0);

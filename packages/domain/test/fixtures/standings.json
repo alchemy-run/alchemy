@@ -337,6 +337,11 @@
     "Folio.HoldsOnlyWhatItsSchemaSays": "checked: the proof is not followed through the rule: line 389, `Object.keys(…)` is something only a search runs",
     "models reached": 8
   },
+  "LazyClub.LazyClub": {
+    "AMemberIsInTheirSeat": "proved",
+    "ATakenSeatHasItsMember": "proved",
+    "models reached": 1
+  },
   "Lever.Levers": {
     "Lever.NeverTripped": "broken",
     "Lever.NeverBelowNothing": "broken",

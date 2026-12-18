@@ -20,9 +20,7 @@ const standings = new URL("./fixtures/standings.json", import.meta.url);
 const notRun: Record<string, string> = {
   // A stand-in for an AI process hosted elsewhere: a service nothing in the fixture builds.
   "Concierge.Concierge": "needs Concierge/Helper",
-  // Models written wrong on purpose: neither is one a platform starts.
-  "LazyClub.LazyClub":
-    "the engine does not read it: Member is declared with something that is no object",
+  // A model written wrong on purpose: it is not one a platform starts.
   "Vault.Tampering":
     "Cause([Die(DefinitionError: DropDeposits changes events Slips is given, and Slip",
 };
