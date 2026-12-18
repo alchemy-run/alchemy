@@ -321,7 +321,14 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
   const dockerfile = path.join(snapshot, dockerfilePath);
   const original = yield* fs.readFileString(dockerfile);
   const archive = Effect.fn(function* (serviceId: string) {
-    yield* fs.writeFileString(dockerfile, prefixCacheMounts(original, serviceId));
+    const prefixed = prefixCacheMounts(original, serviceId);
+    if (prefixed !== (yield* fs.readFileString(dockerfile))) {
+      // The snapshot keeps the Dockerfile's mode, which may be read-only.
+      const mode = (yield* fs.stat(dockerfile)).mode & 0o7777;
+      yield* fs.chmod(dockerfile, mode | 0o200);
+      yield* fs.writeFileString(dockerfile, prefixed);
+      yield* fs.chmod(dockerfile, mode);
+    }
     return yield* tarGzipDirectory(snapshot, { preserveMode: true });
   });
   return { codeHash: hash, dockerfilePath, archive };

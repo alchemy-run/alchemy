@@ -104,6 +104,7 @@ layer(BunServices.layer)("Railway local context", (test) => {
             "    npm ci",
           ].join("\n"),
         );
+        yield* fs.chmod(path.join(root, "Dockerfile"), 0o444);
         const hash = yield* hashRailwayLocalContext({ context: root });
 
         const prepared = yield* prepareRailwayLocalContext({ context: root });
