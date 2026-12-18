@@ -5,10 +5,16 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { Agent, AgentProvider } from "./Agent.ts";
 import { AnthropicAuth } from "./AuthProvider.ts";
+import {
+  ClaudeCodeGroupSettings,
+  ClaudeCodeGroupSettingsProvider,
+} from "./ClaudeCodeGroupSettings.ts";
 import { ComplianceSettings, ComplianceSettingsProvider } from "./ComplianceSettings.ts";
 import * as Credentials from "./Credentials.ts";
 import { Deployment, DeploymentProvider } from "./Deployment.ts";
 import { Environment, EnvironmentProvider } from "./Environment.ts";
+import { ExternalKey, ExternalKeyProvider } from "./ExternalKey.ts";
+import { ExternalStorage, ExternalStorageProvider } from "./ExternalStorage.ts";
 import { FederationIssuer, FederationIssuerProvider } from "./FederationIssuer.ts";
 import { FederationRule, FederationRuleProvider } from "./FederationRule.ts";
 import { Invite, InviteProvider } from "./Invite.ts";
@@ -60,6 +66,9 @@ export const providers = () =>
       Memory,
       MemoryStore,
       Skill,
+      ClaudeCodeGroupSettings,
+      ExternalKey,
+      ExternalStorage,
       SpendLimit,
       WebhookEndpoint,
       RbacGroup,
@@ -88,6 +97,9 @@ export const providers = () =>
         MemoryProvider(),
         MemoryStoreProvider(),
         SkillProvider(),
+        ClaudeCodeGroupSettingsProvider(),
+        ExternalKeyProvider(),
+        ExternalStorageProvider(),
         SpendLimitProvider(),
         WebhookEndpointProvider(),
         RbacGroupProvider(),

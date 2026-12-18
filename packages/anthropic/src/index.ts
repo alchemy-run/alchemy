@@ -1,5 +1,6 @@
 export * from "./Agent.ts";
 export * from "./AuthProvider.ts";
+export * from "./ClaudeCodeGroupSettings.ts";
 export * from "./ComplianceSettings.ts";
 export * from "./CountMessageTokens.ts";
 export * from "./CountMessageTokensHttp.ts";
@@ -21,6 +22,8 @@ export * from "./Credentials.ts";
 export * from "./Deployment.ts";
 export * from "./Environment.ts";
 export * from "./Errors.ts";
+export * from "./ExternalKey.ts";
+export * from "./ExternalStorage.ts";
 export * from "./FederationIssuer.ts";
 export * from "./FederationRule.ts";
 export * from "./Invite.ts";
