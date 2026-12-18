@@ -515,13 +515,53 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
       Effect.map((value) => (value ?? "").trim() || DEFAULT_GCP_REGION),
     );
 
-    const configureCredentials = (_profileName: string) =>
+    const looksLikeEmail = (value: string) =>
+      /^[^\s@]+@[^\s@]+$/.test(value.trim()) ? undefined : "An email address";
+
+    /**
+     * Optional, default no: who `GCP.Directory` resources act as in Google
+     * Workspace. A reconfigure keeps and pre-fills the current values.
+     */
+    const promptWorkspace = (current: GcpAuthConfig | undefined) =>
+      Effect.gen(function* () {
+        const manage = yield* Interaction.confirm({
+          message: "Manage Google Workspace users and groups (GCP.Directory)?",
+          initialValue: current?.workspaceAdmin !== undefined,
+        }).pipe(mapPromptCancellation);
+        if (!manage) return {};
+        const admin = yield* Interaction.text({
+          message: "Workspace admin to act as",
+          description: "A Workspace administrator's email, e.g. admin@example.com",
+          ...(current?.workspaceAdmin ? { initialValue: current.workspaceAdmin } : {}),
+          validate: looksLikeEmail,
+        }).pipe(mapPromptCancellation);
+        const serviceAccount = yield* Interaction.text({
+          message: "Service account with domain-wide delegation",
+          description:
+            "Authorized under Admin console > Security > API controls > Domain-wide delegation. Your GCP identity needs roles/iam.serviceAccountTokenCreator on it.",
+          ...(current?.workspaceServiceAccount
+            ? { initialValue: current.workspaceServiceAccount }
+            : {}),
+          validate: looksLikeEmail,
+        }).pipe(mapPromptCancellation);
+        return {
+          workspaceAdmin: admin.trim(),
+          workspaceServiceAccount: serviceAccount.trim(),
+        };
+      });
+
+    const configureCredentials = (_profileName: string, current?: GcpAuthConfig) =>
       configureInteractive(_profileName).pipe(
         // The gcloud flow asks for a region only when gcloud has none.
         Effect.flatMap((config) =>
           config.method === "gcloud"
             ? Effect.succeed<GcpAuthConfig>(config)
             : promptRegion.pipe(Effect.map((region): GcpAuthConfig => ({ ...config, region }))),
+        ),
+        Effect.flatMap((config) =>
+          promptWorkspace(current).pipe(
+            Effect.map((workspace): GcpAuthConfig => ({ ...config, ...workspace })),
+          ),
         ),
         Effect.mapError((e) =>
           AuthError.make({
