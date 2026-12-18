@@ -912,6 +912,34 @@ Verify.replay(Bank, {
 });
 ```
 
+## Check what was recorded
+
+`Verify.model` says what the model's code can do. `Verify.recorded` says whether what a platform stored is something that code could have recorded.
+
+```typescript title="packages/domain/test/Bank.recorded.test.ts"
+// Each instance's events as the platform stored them, oldest first.
+const instances = [{ aggregate: "Account", id: "acct-1", events }];
+yield* Verify.recorded(Bank, { instances });
+```
+
+Each event is an `{ event, envelope }` pair, the JSON an aggregate's store holds. Nothing is decided again. The events are folded through the model's own `evolve`, and the rules are held to the state each command left.
+
+```text
+Bank: 3 events of 1 instance, recorded by 3 commands
+
+  ✗ Account.NeverOverdrawn does not hold of Account/acct-1 after event 3: {"_tag":"Open","customerId":"customer-1","owner":"Ada","balance":-40,"frozen":null,"today":{"day":"1970-01-01","withdrawn":100}}
+
+Not held to what was recorded
+  - what an aggregate says of each change (`transitions`): a rule of one is given the command, and what was recorded holds only its events
+  - what holds in the end (`eventually`): what was recorded does not say whether anything is still to react
+  - Bank.LedgerIsGivenEveryDeposit, which reads Ledger: a view or a projection is built by the platform, and is not what the instances recorded
+  - a rule of the model between two commands: it is held to how everything recorded stands now, since instances are recorded apart and nothing says which of two came first
+```
+
+A break means one of three things. The platform stored something the model didn't decide. The model changed since and no longer reads its own history: an event it doesn't declare, or one its schema rejects, is named. Or a rule that was only **Checked** is false further on than the search looked.
+
+A relation is held to every choice of the instances given, and a model's `invariants` to how everything recorded stands at the end. A rule that reads a view is left out, and listed, because a view is built by the platform and isn't part of what the instances recorded.
+
 ## Verify one aggregate
 
 `Verify.aggregate` proves and searches a single aggregate, with no model around it. It's the fastest check, and the one to write first.

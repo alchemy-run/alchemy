@@ -37,6 +37,7 @@ import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
 import { Story } from "./Story.ts";
 import * as Histories from "./Verify/internal/Histories.ts";
+import * as Recorded from "./Verify/internal/Recorded.ts";
 
 export interface ReplayOptions extends Prove.Reading {
   /** The Apis callers reach the model through: their commands are the ones a sequence is made of. */
@@ -1065,6 +1066,67 @@ export const model = (
         : Effect.fail(new NotVerified({ message: `\n${render(made)}`, report: made })),
     ),
   );
+
+/** What one instance recorded: its aggregate's name, its id, and its events as stored, oldest first. */
+export type RecordedInstance = Recorded.Instance;
+
+/** One place what was recorded is not what the model says can be. */
+export type RecordedBreak = Recorded.Break;
+
+/** What {@link recordedReport} found of what was recorded. */
+export type RecordedReport = Recorded.Report;
+
+/** What was recorded is not what the model says can be. */
+export class NotRecorded extends Data.TaggedError("NotVerified")<{
+  readonly message: string;
+  readonly report: RecordedReport;
+}> {}
+
+/**
+ * Hold the model to what a platform recorded, and say each place they part.
+ *
+ * `Verify.model` says what the model's code can do. This says whether what
+ * was stored is something that code could have recorded: each instance's
+ * events are folded through the model's own `evolve`, and the rules are held
+ * to the state each command left.
+ *
+ * **Example:** Printing what was found
+ * ```typescript
+ * const report = yield* Verify.recordedReport(Bank, { instances });
+ * console.log(Verify.renderRecorded(report));
+ * ```
+ */
+export const recordedReport = (
+  model: Model.Any,
+  options: { readonly instances: ReadonlyArray<RecordedInstance> },
+): Effect.Effect<RecordedReport> => Recorded.check(model, options.instances);
+
+/**
+ * Hold the model to what a platform recorded: an event the model does not
+ * declare or no longer reads, a state its schema does not allow, and a rule
+ * that does not hold of what an instance recorded each fail it.
+ *
+ * **Example:** Checking a day's events against the model
+ * ```typescript
+ * // Each instance's events as the platform stored them, oldest first.
+ * const instances = [{ aggregate: "Account", id: "acct-1", events }];
+ * yield* Verify.recorded(Bank, { instances });
+ * ```
+ */
+export const recorded = (
+  model: Model.Any,
+  options: { readonly instances: ReadonlyArray<RecordedInstance> },
+): Effect.Effect<RecordedReport, NotRecorded> =>
+  recordedReport(model, options).pipe(
+    Effect.flatMap((made) =>
+      made.breaks.length === 0
+        ? Effect.succeed(made)
+        : Effect.fail(new NotRecorded({ message: `\n${Recorded.render(made)}`, report: made })),
+    ),
+  );
+
+/** What {@link recordedReport} found, as text. */
+export const renderRecorded = Recorded.render;
 
 /** A model's report as text. */
 const renderModel = (report: Report): string => {
