@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { FlociFunctionProvider } from "@alchemy.run/aws/Lambda/FlociFunctionProvider";
 import { Function, type FunctionProps } from "@alchemy.run/aws/Lambda/Function";
 import { makeFunctionBundler } from "@alchemy.run/aws/Lambda/FunctionBundle";
@@ -8,12 +9,14 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import { ArtifactStore, createArtifactStore } from "alchemy/Artifacts";
 import { Provider } from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
+import { unzipFiles } from "alchemy/Util/zip";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
@@ -196,4 +199,42 @@ it.live(
       }).pipe(Effect.provide(FlociFunctionProvider().pipe(Layer.provide(services))));
     }).pipe(Effect.provide(NodeServices.layer)),
   { tags: ["unit", "local"] },
+);
+
+it.live(
+  "a dev watcher's bundler installs build.install packages once across code edits",
+  () =>
+    Effect.gen(function* () {
+      // Two builds with the same install inputs, like two hot swaps of one
+      // watcher: only the bundle changes, so npm must run once (#3566).
+      let npmRuns = 0;
+      const spawner = yield* ChildProcessSpawner;
+      const counting = ChildProcessSpawner.of({
+        ...spawner,
+        spawn: (command) => {
+          if (command._tag === "StandardCommand" && command.command === "npm") npmRuns++;
+          return spawner.spawn(command);
+        },
+      });
+      const { bundleCode } = yield* makeFunctionBundler;
+      const build = Effect.fn(
+        function* (file: string) {
+          const { identityHash, buildArchive } = yield* bundleCode("Fn", {
+            main: fileURLToPath(new URL(file, import.meta.url)),
+            handler: "handler",
+            isExternal: true,
+            build: { install: ["uuid"] },
+          });
+          const files = yield* unzipFiles((yield* buildArchive).archive);
+          expect(files["node_modules/uuid/package.json"]).toBeDefined();
+          return identityHash;
+        },
+        Effect.provideService(ChildProcessSpawner, counting),
+      );
+      const first = yield* build("./external-package-handler.ts");
+      const second = yield* build("./async-handler.ts");
+      expect(second).not.toBe(first);
+      expect(npmRuns).toBe(1);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  { tags: ["local"], timeout: 120_000 },
 );
