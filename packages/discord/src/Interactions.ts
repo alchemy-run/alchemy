@@ -133,6 +133,26 @@ export interface InteractionsProps {
  * ) {}
  * ```
  *
+ * ### Typed Command Handlers
+ * **Example:** One handler per command, options typed from its definition
+ * ```typescript
+ * const announce = Discord.command({
+ *   name: "announce",
+ *   description: "Post an announcement",
+ *   options: [{ type: "string", name: "text", description: "What to say", required: true }],
+ * });
+ * yield* Discord.ApplicationCommand("Announce", announce);
+ * yield* Discord.consumeInteractions(
+ *   Discord.commands([
+ *     Discord.handle(announce, ({ options }) =>
+ *       // options.text: string
+ *       Effect.as(send({ content: options.text }), Discord.reply("Posted.", { ephemeral: true })),
+ *     ),
+ *   ]),
+ * );
+ * ```
+ *
+ * ### Answering Later
  * **Example:** Defer, then edit the reply
  * ```typescript
  * yield* Discord.consumeInteractions((interaction) =>

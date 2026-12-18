@@ -7,6 +7,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import { cases, ctx } from "./bindings-cases.ts";
 import { MP3_BEEP, mp3DataUri } from "./fixtures.ts";
 import DiscordBindingsWorker, { Channel, Guild, Hook } from "./fixtures/bindings-worker.ts";
@@ -50,6 +51,9 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 300_000 });
 
 export type Answer = { data?: any; error?: { _tag: string; message: string; code?: number } };
 
+// A call Discord refused with 429 never ran, so it is safe to send again: the
+// suite shares one bot's rate-limit buckets, which the SDK's two in-Worker
+// retries don't always outlast.
 const call = (binding: string, request: unknown) =>
   Effect.gen(function* () {
     const { url } = yield* stack;
@@ -60,7 +64,13 @@ const call = (binding: string, request: unknown) =>
     );
     expect(response.status).toBe(200);
     return (yield* response.json) as Answer;
-  });
+  }).pipe(
+    Effect.repeat({
+      until: (answer) => answer.error?._tag !== "TooManyRequests",
+      schedule: Schedule.spaced("3 seconds"),
+      times: 5,
+    }),
+  );
 
 // Out-of-band setup the scenario needs: a poll and a soundboard sound.
 const setup = Effect.gen(function* () {

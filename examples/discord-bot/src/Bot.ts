@@ -19,28 +19,27 @@ export default class Bot extends Cloudflare.Worker<Bot>()(
     const postDeploy = yield* Discord.ExecuteWebhook(yield* DeployHook);
     yield* Deploys;
 
-    yield* Discord.ApplicationCommand("Ping", { name: "ping", description: "Replies with pong" });
-    yield* Discord.ApplicationCommand("Announce", {
+    const ping = Discord.command({ name: "ping", description: "Replies with pong" });
+    const announceCommand = Discord.command({
       name: "announce",
       description: "Post an announcement",
       defaultMemberPermissions: Discord.Permissions.ManageMessages,
       options: [{ type: "string", name: "text", description: "What to say", required: true }],
     });
+    yield* Discord.ApplicationCommand("Ping", ping);
+    yield* Discord.ApplicationCommand("Announce", announceCommand);
 
-    yield* Discord.consumeInteractions((interaction) =>
-      Effect.gen(function* () {
-        switch (interaction.data?.name) {
-          case "ping":
-            return Discord.reply("pong");
-          case "announce": {
-            const text = String(interaction.data.options?.[0]?.value ?? "");
-            yield* announce({ content: text }).pipe(Effect.orDie);
-            return Discord.reply("Posted.", { ephemeral: true });
-          }
-          default:
-            return Discord.reply("Unknown command.", { ephemeral: true });
-        }
-      }),
+    yield* Discord.consumeInteractions(
+      Discord.commands([
+        Discord.handle(ping, () => Effect.succeed(Discord.reply("pong"))),
+        // options.text is a string: the definition marks it required
+        Discord.handle(announceCommand, ({ options }) =>
+          announce({ content: options.text }).pipe(
+            Effect.as(Discord.reply("Posted.", { ephemeral: true })),
+            Effect.orDie,
+          ),
+        ),
+      ]),
     );
 
     return {

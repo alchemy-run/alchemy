@@ -32,6 +32,7 @@ export * from "./BulkUpdateLobbyMembers.ts";
 export * from "./BulkUpdateLobbyMembersHttp.ts";
 export * from "./Channel.ts";
 export * from "./ChannelFollower.ts";
+export * from "./Commands.ts";
 export * from "./ConsumeEntitlement.ts";
 export * from "./ConsumeEntitlementHttp.ts";
 export * from "./CountScheduledEventUsers.ts";

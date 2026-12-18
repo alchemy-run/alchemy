@@ -34,7 +34,8 @@ export interface BotAttributes {
  *
  * There is one bot per application. The first deploy records the original
  * username and destroy restores it. Discord limits username changes to two
- * per hour, so don't redeploy username changes in a loop.
+ * per hour; past that, deploy and destroy fail with `UsernameRateLimited`, and
+ * the next one after the window converges.
  *
  * ### Configuring the Bot
  * **Example:** Name and avatar
