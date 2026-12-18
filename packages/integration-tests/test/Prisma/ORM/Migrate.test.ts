@@ -3,7 +3,6 @@ import * as Prisma from "@alchemy.run/prisma";
 import * as SQL from "@alchemy.run/sql/Postgres";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as Output from "alchemy/Output";
 import * as Stack from "alchemy/Stack";
 import { State } from "alchemy/State";
 import * as Effect from "effect/Effect";
@@ -70,10 +69,10 @@ const stageWorkspace = Effect.gen(function* () {
 });
 
 /** Out-of-band observation of the migrated database via a raw pg client. */
-const queryTables = (url: string) =>
+const queryTables = (url: Redacted.Redacted<string>) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const sql = yield* SQL.Postgres({ url: Redacted.make(url) });
+      const sql = yield* SQL.Postgres({ url });
       const rows = yield* sql<{ table_name: string }>`
         select table_name from information_schema.tables
         where table_schema = 'public'
@@ -82,10 +81,10 @@ const queryTables = (url: string) =>
     }),
   );
 
-const queryMarker = (url: string) =>
+const queryMarker = (url: Redacted.Redacted<string>) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const sql = yield* SQL.Postgres({ url: Redacted.make(url) });
+      const sql = yield* SQL.Postgres({ url });
       const rows = yield* sql<{ core_hash: string }>`
         select core_hash from prisma_contract.marker where space = 'app'
       `;
@@ -120,7 +119,7 @@ test.provider(
               project,
             });
             const migrate = yield* Prisma.Migrate("app-migrate", {
-              url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+              url: branch.connectionUri,
               contract,
             });
             return { contract, branch, migrate };

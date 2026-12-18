@@ -198,7 +198,7 @@ export const ConnectHttp = Layer.effect(
             port: resolvedPort,
             database: options.database,
             username: options.username,
-            password: Redacted.value(token),
+            password: token,
             ssl,
             url: formatSqlConnectionUrl({
               scheme,
@@ -235,12 +235,13 @@ export const ConnectHttp = Layer.effect(
         };
 
         const ssl = options.ssl ?? true;
+        const password = secret.password === undefined ? undefined : Redacted.make(secret.password);
         return {
           host,
           port: resolvedPort,
           database: options.database,
           username: secret.username,
-          password: secret.password,
+          password,
           ssl,
           url: formatSqlConnectionUrl({
             scheme,
@@ -248,7 +249,7 @@ export const ConnectHttp = Layer.effect(
             port: resolvedPort,
             database: options.database,
             username: secret.username,
-            password: secret.password === undefined ? undefined : Redacted.make(secret.password),
+            password,
             ssl,
             // See the IAM branch — RDS certs chain to a private CA.
             sslMode: "no-verify",

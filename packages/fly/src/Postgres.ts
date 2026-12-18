@@ -18,7 +18,6 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { recordsEqual } from "alchemy/Util/equal";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -146,9 +145,9 @@ export type Postgres = Resource<
      * session-scoped features. Pass to `Drizzle.Postgres` from a laptop
      * Action; from a {@link Service} prefer {@link ConnectPostgres}.
      */
-    connectionUri: string;
+    connectionUri: Redacted.Redacted<string>;
     /** Pooled PgBouncer URI. Prefer {@link ConnectPostgres} from a Service. */
-    pooledConnectionUri: string;
+    pooledConnectionUri: Redacted.Redacted<string>;
     migrationsDir: string | undefined;
     migrationsTable: string | undefined;
     migrationsHashes: Record<string, string>;
@@ -359,8 +358,8 @@ export const isLiveCluster = (cluster: ManagedCluster | undefined): cluster is M
 type AttrFallback = {
   name?: string;
   orgSlug?: string;
-  connectionUri?: string;
-  pooledConnectionUri?: string;
+  connectionUri?: Redacted.Redacted<string>;
+  pooledConnectionUri?: Redacted.Redacted<string>;
   migrationsDir?: string | undefined;
   migrationsTable?: string | undefined;
   migrationsHashes?: Record<string, string>;
@@ -383,8 +382,9 @@ const toAttrs = (
   engine: cluster.engine,
   replicas: cluster.replicas,
   mpgdClusterId: cluster.mpgd_cluster_id,
-  connectionUri: directUri(cluster, credentials) ?? fallback?.connectionUri ?? "",
-  pooledConnectionUri: credentialsUri(credentials) ?? fallback?.pooledConnectionUri ?? "",
+  connectionUri: directUri(cluster, credentials) ?? fallback?.connectionUri ?? Redacted.make(""),
+  pooledConnectionUri:
+    credentialsUri(credentials) ?? fallback?.pooledConnectionUri ?? Redacted.make(""),
   migrationsDir: fallback?.migrationsDir,
   migrationsTable: fallback?.migrationsTable,
   migrationsHashes: fallback?.migrationsHashes ?? {},
@@ -456,8 +456,7 @@ const waitUntilReady = (clusterId: string) =>
 const waitForCredentials = (clusterId: string) =>
   getClusterResponse(clusterId).pipe(
     Effect.flatMap((res) => {
-      const uri = credentialsUri(res?.credentials);
-      if (uri !== undefined && uri.length > 0) {
+      if (credentialsUri(res?.credentials) !== undefined) {
         return Effect.succeed(res);
       }
       return Effect.fail(new PostgresCredentialsPending({ clusterId }));
@@ -489,26 +488,30 @@ const desiredDisk = (size: number | undefined) =>
 const pgMajor = (value: number | string | undefined) =>
   value === undefined ? undefined : String(value);
 
-export const credentialsUri = (credentials: ClusterCredentials | undefined): string | undefined =>
-  reveal(credentials?.pgbouncer_uri);
+export const credentialsUri = (
+  credentials: ClusterCredentials | undefined,
+): Redacted.Redacted<string> | undefined => {
+  const uri = credentials?.pgbouncer_uri;
+  return uri === undefined || Redacted.value(uri).length === 0 ? undefined : uri;
+};
 
 export const directUri = (
   _cluster: ManagedCluster | undefined,
   credentials: ClusterCredentials | undefined,
-): string | undefined => {
+): Redacted.Redacted<string> | undefined => {
   // Derive the direct host from the server-provided PgBouncer URI:
   // `pgbouncer.<hash>.flympg.net` → `direct.<hash>.flympg.net`. The `<hash>`
   // is the cluster's DNS hash, which is NOT any id the cluster API returns —
   // `mpgd_cluster_id` is the `fly-mpg-…` cluster id, and a host synthesized
   // from it does not resolve. Rewriting the observed pooled host is the only
   // reliable derivation.
-  const pooled = reveal(credentials?.pgbouncer_uri);
-  if (pooled === undefined || pooled.length === 0) return undefined;
+  const pooled = credentialsUri(credentials);
+  if (pooled === undefined) return undefined;
   try {
-    const url = new URL(pooled);
+    const url = new URL(Redacted.value(pooled));
     if (!url.hostname.startsWith("pgbouncer.")) return undefined;
     url.hostname = url.hostname.replace(/^pgbouncer\./, "direct.");
-    return url.toString();
+    return Redacted.make(url.toString());
   } catch {
     return undefined;
   }
@@ -517,12 +520,12 @@ export const directUri = (
 const secretVersion = (res: { version?: number; Version?: number } | undefined) =>
   res?.version ?? res?.Version;
 
-const putSecret = (appName: string, name: string, value: string) =>
+const putSecret = (appName: string, name: string, value: Redacted.Redacted<string>) =>
   machines
     .createSecret({
       app_name: appName,
       secret_name: name,
-      value: Redacted.make(value),
+      value,
     })
     .pipe(
       Effect.map(secretVersion),
@@ -530,7 +533,7 @@ const putSecret = (appName: string, name: string, value: string) =>
         machines
           .updateSecrets({
             app_name: appName,
-            values: { [name]: Redacted.make(value) },
+            values: { [name]: value },
           })
           .pipe(Effect.map(secretVersion)),
       ),
@@ -554,7 +557,7 @@ export const attachPostgresSecrets = Effect.fn(function* (
   const creds = yield* getClusterResponse(clusterId).pipe(
     Effect.flatMap((res) => {
       const uri = credentialsUri(res?.credentials);
-      if (uri !== undefined && uri.length > 0) {
+      if (uri !== undefined) {
         return Effect.succeed({
           uri,
           direct: directUri(res?.data, res?.credentials),
@@ -740,13 +743,12 @@ export const PostgresProvider = () =>
       const observed = yield* waitForCredentials(clusterId);
       const cluster = observed?.data ?? current;
       const credentials = observed?.credentials;
-      const migrationUri = directUri(cluster, credentials) ?? credentialsUri(credentials);
+      const connectionUri = directUri(cluster, credentials) ?? credentialsUri(credentials);
 
       const migrationsInput = migrationsInputOf(props);
-      if (migrationsInput && (migrationUri === undefined || migrationUri.length === 0)) {
+      if (migrationsInput && connectionUri === undefined) {
         return yield* new PostgresCredentialsMissing({ clusterId });
       }
-      const connectionUri = migrationUri !== undefined ? Redacted.make(migrationUri) : undefined;
       const migrations =
         migrationsInput && connectionUri !== undefined
           ? yield* runPgMigrations({

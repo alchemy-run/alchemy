@@ -20,6 +20,7 @@ import { adopt, OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -30,10 +31,10 @@ const { test } = Test.make({ providers: providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const expectPooledOrigin = (branch: {
-  pooledConnectionUri: string;
+  pooledConnectionUri: Redacted.Redacted<string>;
   pooledOrigin: PostgresOrigin;
 }) => {
-  const uri = new URL(branch.pooledConnectionUri);
+  const uri = new URL(Redacted.value(branch.pooledConnectionUri));
   expect(branch.pooledOrigin).toMatchObject({
     scheme: uri.protocol === "postgresql:" ? "postgresql" : "postgres",
     host: uri.hostname,
@@ -75,7 +76,7 @@ describe.concurrent(
         expect(found).toBeDefined();
         expect(found?.projectId).toEqual(project.projectId);
         expect(found?.branchName).toEqual(branch.branchName);
-        expect(found?.connectionUri).toContain("postgres");
+        expect(found?.connectionUri.pipe(Redacted.value)).toContain("postgres");
         expectPooledOrigin(branch);
         expectPooledOrigin(found!);
 
@@ -287,7 +288,7 @@ describe.concurrent(
             role_name: recovered.branch.roleName,
             pooled: false,
           });
-          expect(recovered.branch.connectionUri === uri.uri).toBe(true);
+          expect(Redacted.value(recovered.branch.connectionUri) === uri.uri).toBe(true);
           yield* stack.destroy();
           yield* stack.destroy();
           expect(

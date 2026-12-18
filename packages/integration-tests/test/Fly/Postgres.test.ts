@@ -7,6 +7,7 @@ import * as Provider from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import PostgresApi, { Db, MpgIp, MpgSite } from "./fixtures/postgres-api.ts";
@@ -147,7 +148,7 @@ describe.concurrent("Postgres", () => {
         );
         expect(updated.db.clusterId).toEqual(created.db.clusterId);
         expect(updated.db.name).toEqual(created.db.name);
-        expect(created.db.pooledConnectionUri.length).toBeGreaterThan(0);
+        expect(Redacted.value(created.db.pooledConnectionUri).length).toBeGreaterThan(0);
 
         const provider = yield* Provider.findProvider(Fly.Postgres);
         const all = yield* provider.list();

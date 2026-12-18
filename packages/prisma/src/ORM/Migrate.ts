@@ -88,7 +88,7 @@ export type Migrate = Resource<
  * const branch = yield* Neon.Branch("main", { project });
  *
  * yield* Prisma.Migrate("migrate", {
- *   url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+ *   url: branch.connectionUri,
  *   contract,
  * });
  * ```
@@ -107,7 +107,7 @@ export type Migrate = Resource<
  * **Example:** Pinning an environment to a contract ref
  * ```typescript
  * yield* Prisma.Migrate("migrate", {
- *   url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+ *   url: branch.connectionUri,
  *   contract,
  *   to: "production",
  * });

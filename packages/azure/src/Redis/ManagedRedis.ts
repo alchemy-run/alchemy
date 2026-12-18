@@ -322,7 +322,7 @@ export interface ManagedRedis extends Resource<
  *           host,
  *           port: tcpPort,
  *           username: objectId,
- *           password: Redacted.value(token),
+ *           password: token,
  *           tls: true,
  *         });
  *         const count = yield* Redis.run(url, "INCR", ["hits"]);

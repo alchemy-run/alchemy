@@ -159,9 +159,9 @@ export type Branch = Resource<
     /** Observed owner of the selected database. */
     roleName: string;
     /** Postgres connection URI for the branch's primary database. */
-    connectionUri: string;
+    connectionUri: Redacted.Redacted<string>;
     /** Pooled connection URI (uses pgbouncer). */
-    pooledConnectionUri: string;
+    pooledConnectionUri: Redacted.Redacted<string>;
     /**
      * Parsed connection components ready to feed into a Postgres origin
      * — e.g. `Cloudflare.Hyperdrive`'s `origin` prop. Points at the
@@ -520,7 +520,7 @@ export const BranchProvider = () =>
         });
       const previous = branchInfo.branchId === output?.branchId ? output : undefined;
 
-      const connectionUri = Redacted.make(branchInfo.connectionUri);
+      const connectionUri = branchInfo.connectionUri;
       const migrationsInput = migrationsInputOf(news);
       const migrations = migrationsInput
         ? yield* runPgMigrations({
@@ -876,5 +876,5 @@ const fetchConnection = (
       role_name: roleName,
       pooled: true,
     });
-    return { uri: direct.uri, pooled: pooled.uri };
+    return { uri: Redacted.make(direct.uri), pooled: Redacted.make(pooled.uri) };
   });

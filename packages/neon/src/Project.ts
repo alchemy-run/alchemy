@@ -207,9 +207,9 @@ export type Project = Resource<
     /** Observed owner of the selected database. */
     roleName: string;
     /** Postgres connection URI for the default branch + database. */
-    connectionUri: string;
+    connectionUri: Redacted.Redacted<string>;
     /** Pooled connection URI (uses pgbouncer). */
-    pooledConnectionUri: string;
+    pooledConnectionUri: Redacted.Redacted<string>;
     /**
      * Parsed connection components ready to feed into a Postgres origin
      * — e.g. `Cloudflare.Hyperdrive`'s `origin` prop. Points at the
@@ -542,7 +542,7 @@ export const ProjectProvider = () =>
       }
       const previous = projectInfo.projectId === output?.projectId ? output : undefined;
 
-      const connectionUri = Redacted.make(projectInfo.connectionUri);
+      const connectionUri = projectInfo.connectionUri;
       const migrationsInput = migrationsInputOf(news);
       const migrations = migrationsInput
         ? yield* runPgMigrations({
@@ -615,7 +615,7 @@ const resolveConnection = (
       role_name: roleName,
       pooled: true,
     });
-    return { uri: direct.uri, pooled: pooled.uri };
+    return { uri: Redacted.make(direct.uri), pooled: Redacted.make(pooled.uri) };
   });
 
 export class ProjectStateError extends Data.TaggedError("NeonProjectStateError")<{

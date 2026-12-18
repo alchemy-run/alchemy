@@ -92,7 +92,7 @@ export type Contract = Resource<
  * const contract = yield* Prisma.Contract("contract");
  *
  * const migrate = yield* Prisma.Migrate("migrate", {
- *   url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+ *   url: branch.connectionUri,
  *   contract,
  * });
  * ```
@@ -131,7 +131,7 @@ export type Contract = Resource<
  * const branch = yield* Neon.Branch("main", { project });
  *
  * yield* Prisma.Migrate("migrate", {
- *   url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+ *   url: branch.connectionUri,
  *   contract,
  * });
  * ```

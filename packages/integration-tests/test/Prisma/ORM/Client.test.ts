@@ -3,11 +3,9 @@ import * as Prisma from "@alchemy.run/prisma";
 import * as PrismaPostgres from "@alchemy.run/prisma/ORM/Postgres";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -38,12 +36,12 @@ test.provider(
           const branch = yield* Neon.Branch("PrismaPslBranch", { project });
           yield* Prisma.Migrate("psl-migrate", {
             contract,
-            url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+            url: branch.connectionUri,
           });
           return { branch };
         }),
       );
-      const db = yield* makeDatabase(Effect.succeed(Redacted.make(branch.connectionUri)));
+      const db = yield* makeDatabase(Effect.succeed(branch.connectionUri));
       yield* Effect.scoped(
         Effect.gen(function* () {
           const user = yield* db.orm.public.User.create({
@@ -108,12 +106,12 @@ test.provider(
           const branch = yield* Neon.Branch("PrismaVariantBranch", { project });
           yield* Prisma.Migrate("variant-migrate", {
             contract,
-            url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+            url: branch.connectionUri,
           });
           return { branch };
         }),
       );
-      const db = yield* makeVariantDatabase(Effect.succeed(Redacted.make(branch.connectionUri)));
+      const db = yield* makeVariantDatabase(Effect.succeed(branch.connectionUri));
       yield* Effect.scoped(
         Effect.gen(function* () {
           const assignee = yield* db.orm.public.Assignee.create({
@@ -199,16 +197,13 @@ const deployDatabase = (stack: { deploy: <A, E, R>(e: Effect.Effect<A, E, R>) =>
         const project = yield* Neon.Project("PrismaClientProject");
         const branch = yield* Neon.Branch("PrismaClientBranch", { project });
         yield* Prisma.Migrate("client-migrate", {
-          url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+          url: branch.connectionUri,
           contract,
         });
         return { branch };
       }),
     );
-    return yield* PrismaPostgres.Postgres(
-      Effect.succeed(Redacted.make(branch.connectionUri as string)),
-      { contract },
-    );
+    return yield* PrismaPostgres.Postgres(Effect.succeed(branch.connectionUri), { contract });
   });
 
 test.provider(

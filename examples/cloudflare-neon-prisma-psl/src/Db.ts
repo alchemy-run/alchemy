@@ -2,9 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Neon from "@alchemy.run/neon";
 import * as Prisma from "@alchemy.run/prisma";
 import * as Alchemy from "alchemy";
-import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 
 /**
  * A Prisma contract + Neon project + branch. Passing the contract's
@@ -29,7 +27,7 @@ export const NeonDb = Effect.gen(function* () {
   const branch = yield* Neon.Branch("app-branch", { project });
 
   const migrate = yield* Prisma.Migrate("app-migrate", {
-    url: branch.connectionUri.pipe(Output.map(Redacted.make)),
+    url: branch.connectionUri,
     contract,
   });
 
