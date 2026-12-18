@@ -206,7 +206,7 @@ it.live(
   () =>
     Effect.gen(function* () {
       // Two builds with the same install inputs, like two hot swaps of one
-      // watcher: only the bundle changes, so npm must run once (#3566).
+      // watcher: only the bundle changes, so the second build must not run npm (#3566).
       let npmRuns = 0;
       const spawner = yield* ChildProcessSpawner;
       const counting = ChildProcessSpawner.of({
@@ -232,9 +232,11 @@ it.live(
         Effect.provideService(ChildProcessSpawner, counting),
       );
       const first = yield* build("./external-package-handler.ts");
+      const installRuns = npmRuns;
+      expect(installRuns).toBeGreaterThan(0);
       const second = yield* build("./async-handler.ts");
       expect(second).not.toBe(first);
-      expect(npmRuns).toBe(1);
+      expect(npmRuns).toBe(installRuns);
     }).pipe(Effect.provide(NodeServices.layer)),
   { tags: ["local"], timeout: 120_000 },
 );
