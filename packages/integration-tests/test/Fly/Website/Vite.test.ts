@@ -52,38 +52,43 @@ describe.concurrent("Vite", () => {
               index,
               original.replaceAll("Vite SPA fixture", `Vite SPA fixture ${version}`),
             );
-          const deploy = () =>
-            stack.deploy(
-              Effect.gen(function* () {
-                const site = yield* Fly.Website.Vite("Web", {
-                  rootDir,
-                  ...(bluegreen
-                    ? {
-                        deploy: {
-                          strategy: "bluegreen" as const,
-                          healthTimeout: "90 seconds" as const,
-                        },
-                        shutdown: {
-                          signal: "SIGTERM" as const,
-                          timeout: "10 seconds" as const,
-                        },
-                        checks: websiteChecks("/index.html"),
-                        services: websiteServices("/index.html"),
-                      }
-                    : {}),
-                  memo: { include: ["index.html", "src/**", "package.json"] },
-                });
-                return { site };
-              }),
-            );
+          const siteProgram = Effect.gen(function* () {
+            const site = yield* Fly.Website.Vite("Web", {
+              rootDir,
+              ...(bluegreen
+                ? {
+                    deploy: {
+                      strategy: "bluegreen" as const,
+                      healthTimeout: "90 seconds" as const,
+                    },
+                    shutdown: {
+                      signal: "SIGTERM" as const,
+                      timeout: "10 seconds" as const,
+                    },
+                    checks: websiteChecks("/index.html"),
+                    services: websiteServices("/index.html"),
+                  }
+                : {}),
+              memo: { include: ["index.html", "src/**", "package.json"] },
+            });
+            return { site };
+          });
+          const deploy = () => stack.deploy(siteProgram);
           let appName: string | undefined;
           yield* Effect.gen(function* () {
             yield* writeVersion("v1");
+            const initialPlan = yield* stack.plan(siteProgram);
+            expect(initialPlan.resources["Web/Files"]?.downstream).toContain("Web/Service");
             const first = yield* deploy();
             appName = first.site.app!.appName;
             const url = first.site.url!;
             const oldId = first.site.service!.machineId;
             expect(url).toBe(`https://${appName}.fly.dev`);
+            expect(first.site.ip?.ip).toEqual(expect.any(String));
+            expect(first.site.ipv6?.ip).toEqual(expect.any(String));
+            const ips = (yield* machines.listAppIPAssignments({ app_name: appName })).ips ?? [];
+            expect(ips.map((entry) => entry.ip)).toContain(first.site.ip!.ip);
+            expect(ips.map((entry) => entry.ip)).toContain(first.site.ipv6!.ip);
             const firstBody = yield* initialText(`${url}/`);
             expect(firstBody).toContain("Vite SPA fixture v1");
             const observed = yield* machines.getMachine({

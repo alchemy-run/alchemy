@@ -1,0 +1,120 @@
+---
+title: Property
+description: A property is what can be said of a thing. Declare its domain and range, say how many values it has, derive it from other properties, and name the events that state it.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+A **property** is something that can be said of an individual: who holds an account, what its balance is. Each statement of a property is a pair, a subject and a value.
+
+## Relate two kinds of thing
+
+A property goes from its **domain** to its **range**. With a class as the range, its values are individuals:
+
+```typescript title="src/HeldBy.property.ts"
+export class HeldBy extends Ontology.Property("HeldBy", Account, Customer) {}
+```
+
+<DAG
+  nodes={[
+    { id: "a1", label: "a-1", type: "Account", layer: 0 },
+    { id: "a2", label: "a-2", type: "Account", layer: 0 },
+    { id: "sam", label: "sam", type: "Customer", layer: 1 },
+  ]}
+  edges={[
+    { from: "a1", to: "sam", label: "HeldBy" },
+    { from: "a2", to: "sam", label: "HeldBy" },
+  ]}
+  caption="Two pairs of HeldBy. Read the other way round, sam holds two accounts."
+/>
+
+## Give a thing a value
+
+With an Effect Schema as the range, the property's values are data:
+
+```typescript title="src/Balance.property.ts"
+export const Cents = Schema.Int;
+
+export class Balance extends Ontology.Property("Balance", Account, Cents) {}
+```
+
+See [Datatype](/ontology/datatype) for which schemas a range can be.
+
+## Say how many values it has
+
+`functional` says each subject has at most one value. Stating a new value replaces the old one.
+
+```typescript title="src/Balance.property.ts"
+export class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
+  Ontology.functional,
+) {}
+```
+
+A property without it keeps every value stated, so a customer can have several phone numbers.
+
+`inverseFunctional` is the same rule the other way round: each value belongs to at most one subject, as an email address belongs to one customer.
+
+## Read it the other way round
+
+`inverse` goes from the range back to the domain. It is how an expression asks about the accounts a customer holds:
+
+```typescript title="src/PremiumCustomer.class.ts"
+Ontology.min(Ontology.inverse(HeldBy), 3, Account);
+```
+
+To give the inverse a name of its own, declare a property and say it is `inverseOf` the other:
+
+```typescript title="src/Holds.property.ts"
+export class Holds extends Ontology.Property("Holds", Customer, Account).pipe(
+  Ontology.inverseOf(HeldBy),
+) {}
+```
+
+## Derive it from a chain
+
+`compose` follows one property and then another. `superPropertyOf` with a chain derives a property from it: nothing states its pairs.
+
+```typescript title="src/SentBy.property.ts"
+export class SentBy extends Ontology.Property("SentBy", Transfer, Customer).pipe(
+  Ontology.superPropertyOf(Ontology.compose(TransferFrom, HeldBy)),
+) {}
+```
+
+A transfer was sent by whoever holds the account it left.
+
+## Say how its pairs behave
+
+These characteristics add pairs. A `symmetric` property holds both ways, and a `transitive` one carries across: if `a-1` duplicates `a-2` and `a-2` duplicates `a-3`, `a-1` duplicates `a-3`.
+
+```typescript title="src/DuplicateOf.property.ts"
+export class DuplicateOf extends Ontology.Property("DuplicateOf", Account, Account).pipe(
+  Ontology.symmetric,
+  Ontology.transitive,
+) {}
+```
+
+`asymmetric` and `irreflexive` are rules instead: a pair never holds both ways, and nothing is related to itself. A store reports the pairs that break them.
+
+Not every engine can follow a transitive property. See [Data lake](/ontology/data-lake#what-a-lakes-engine-cannot-answer).
+
+## Name the events that state it
+
+In a [Domain](/domain) model, `on` says which event sets the property and what value it gives. The event must be one of the aggregate the property is a property of.
+
+```typescript title="src/HeldBy.property.ts"
+export class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
+  Ontology.functional,
+  Ontology.on(AccountOpened, (event) => event.customerId),
+  Ontology.on(AccountClosed, () => undefined),
+) {}
+```
+
+Returning `undefined` takes the value back. See [Facts](/ontology/facts).
+
+## Describe it
+
+```typescript title="src/HeldBy.property.ts"
+export class HeldBy extends Ontology.Property("HeldBy", Account, Customer, {
+  description: "The customer an account belongs to.",
+}).pipe(Ontology.functional) {}
+```

@@ -14,6 +14,7 @@ import { Disk, DiskProvider } from "./Disk.ts";
 import { DiskUser, DiskUserProvider } from "./DiskUser.ts";
 import { Image, ImageProvider } from "./Image.ts";
 import { DeployerKey, DeployerKeyProvider } from "./internal/DeployerKey.ts";
+import { PostgresDatabase, PostgresDatabaseProvider } from "./PostgresDatabase.ts";
 import { Sandbox, SandboxProvider } from "./Sandbox.ts";
 import { SandboxPortToken, SandboxPortTokenProvider } from "./SandboxPortToken.ts";
 
@@ -46,6 +47,7 @@ export const providers = () =>
       Disk,
       DiskUser,
       Image,
+      PostgresDatabase,
       Sandbox,
       SandboxPortToken,
     ]),
@@ -59,6 +61,7 @@ export const providers = () =>
         DiskProvider(),
         DiskUserProvider(),
         ImageProvider(),
+        PostgresDatabaseProvider(),
         SandboxProvider(),
         SandboxPortTokenProvider(),
       ),

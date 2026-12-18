@@ -163,5 +163,58 @@ describe.skipIf(!!process.env.FAST)(
       }).pipe(logLevel),
       { timeout: 120_000 },
     );
+
+    test(
+      "a call a placeholder object answered reaches the deployed code on a new stub",
+      Effect.gen(function* () {
+        const { url } = yield* stack;
+        const client = yield* HttpClient.HttpClient;
+        const name = yield* Effect.sync(() => `placeholder-${crypto.randomUUID()}`);
+        yield* getJson(client, `${url}/ping`, name, "readiness");
+        // The object aborts the first call with the placeholder's reason. That
+        // breaks the stub the call was made on: every later call on it fails
+        // with the same error without reaching the object, so the retry has
+        // to make a new one. On the old stub this took 85 seconds and failed.
+        const started = yield* Effect.sync(() => Date.now());
+        const answer = yield* withQuery(`${url}/placeholder`, name).pipe(
+          Effect.flatMap((url) => client.get(url, { headers: { "cache-control": "no-cache" } })),
+          Effect.flatMap(HttpClientResponse.filterStatusOk),
+          Effect.flatMap((response) => response.text),
+        );
+        expect(answer).toBe("deployed");
+        expect((yield* Effect.sync(() => Date.now())) - started).toBeLessThan(20_000);
+      }).pipe(logLevel),
+      { timeout: 150_000 },
+    );
+
+    for (const method of [
+      "start",
+      "poll",
+      "resume",
+      "interrupt",
+      "interruptUnsafe",
+      "deferredDone",
+    ]) {
+      test(
+        `the workflow engine retries ${method} on a new stub after the object resets`,
+        Effect.gen(function* () {
+          const { url } = yield* stack;
+          const client = yield* HttpClient.HttpClient;
+          const name = yield* Effect.sync(() => `engine-${method}-${crypto.randomUUID()}`);
+          yield* getJson(client, `${url}/ping`, name, "readiness");
+          // The object resets during the engine's first call, which breaks the
+          // stub it was called on. Retried on that stub, the call failed for
+          // about a minute without reaching the object again.
+          const started = yield* Effect.sync(() => Date.now());
+          const response = yield* withQuery(`${url}/engine/${method}`, name).pipe(
+            Effect.flatMap((url) => client.get(url, { headers: { "cache-control": "no-cache" } })),
+          );
+          const answer = yield* response.text;
+          expect({ status: response.status, answer }).toEqual({ status: 200, answer: "answered" });
+          expect((yield* Effect.sync(() => Date.now())) - started).toBeLessThan(20_000);
+        }).pipe(logLevel),
+        { timeout: 150_000 },
+      );
+    }
   },
 );

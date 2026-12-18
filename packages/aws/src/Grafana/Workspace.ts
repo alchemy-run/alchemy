@@ -4,13 +4,16 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
-import { syncGrafanaTags, toTagRecord, unredact } from "./internal.ts";
+import { syncGrafanaTags, toTagRecord } from "./internal.ts";
 
 export class GrafanaWorkspaceNotReady extends Data.TaggedError("GrafanaWorkspaceNotReady")<{
   readonly message: string;
@@ -22,11 +25,11 @@ export interface WorkspaceProps {
    * A name for the workspace. If omitted, a deterministic physical name is
    * generated.
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description for the workspace.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Whether the workspace can access AWS resources in only the current
    * account (`CURRENT_ACCOUNT`) or throughout an organization
@@ -52,7 +55,7 @@ export interface WorkspaceProps {
    * notification channels. Required when `permissionType` is
    * `CUSTOMER_MANAGED`.
    */
-  workspaceRoleArn?: string;
+  workspaceRoleArn?: Redacted.Redacted<string>;
   /**
    * AWS services the workspace can query as data sources (e.g.
    * `PROMETHEUS`, `CLOUDWATCH`, `XRAY`).
@@ -136,7 +139,7 @@ export const WorkspaceProvider = () =>
     Workspace,
     Effect.gen(function* () {
       const arnFor = (accountId: string, region: string, id: string) =>
-        `arn:aws:grafana:${region}:${accountId}:/workspaces/${id}`;
+        `arn:${partitionOf(region)}:grafana:${region}:${accountId}:/workspaces/${id}`;
 
       const toAttrs = (accountId: string, region: string, ws: grafana.WorkspaceDescription) => ({
         workspaceId: ws.id,
@@ -234,8 +237,8 @@ export const WorkspaceProvider = () =>
           } else {
             // 3. Sync mutable settings via updateWorkspace when drifted.
             const drifted =
-              (news!.name ?? undefined) !== unredact(ws.name) ||
-              (news!.description ?? undefined) !== unredact(ws.description) ||
+              !sameValue(news!.name, ws.name) ||
+              !sameValue(news!.description, ws.description) ||
               JSON.stringify([...(news!.dataSources ?? [])].sort()) !==
                 JSON.stringify([...(ws.dataSources ?? [])].sort());
             if (drifted) {

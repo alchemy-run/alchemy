@@ -1,3 +1,7 @@
+import type {
+  ContainerRuntime,
+  ContainerRuntimeSettings,
+} from "@alchemy.run/docker/ContainerRuntime";
 import type { InlineDockerfile } from "@alchemy.run/docker/Dockerfile";
 import type { DockerfileBuild } from "@alchemy.run/docker/ImageSource";
 import type * as Bundle from "alchemy/Bundle/Bundle";
@@ -170,6 +174,8 @@ export type WorkloadServices = WorkloadServicesRegistry[keyof WorkloadServicesRe
  */
 export interface WorkloadImageSource {
   main?: string;
+  /** Runtime of a bundled `main` (see `BundledImageSource.runtime`). */
+  runtime?: ContainerRuntime;
   handler?: string;
   /**
    * Bundler configuration for `main`, or Docker build args and secrets for
@@ -212,6 +218,12 @@ export interface WorkloadIdentityResult {
   env: Record<string, any>;
   /** Annotations to stamp on the workload's ServiceAccount object. */
   serviceAccountAnnotations?: Record<string, string>;
+  /**
+   * Labels to stamp on the workload's pods (never on its selector). AKS
+   * workload identity only injects credentials into pods labelled
+   * `azure.workload.identity/use: "true"`.
+   */
+  podLabels?: Record<string, string>;
   /** Serializable state persisted on the workload's attributes. */
   // oxlint-disable-next-line typescript/no-redundant-type-constituents -- registry type is `never` until cloud packages augment it
   state: IdentityState | undefined;
@@ -230,6 +242,11 @@ export interface WorkloadIdentityDeleteOptions {
 export interface ImageRegistryResolveOptions {
   /** Logical resource id — keys generated repository names. */
   id: string;
+  /**
+   * The resolved cluster connection, for registries whose pull access is
+   * granted to the cluster (AKS grants its kubelet identity `AcrPull`).
+   */
+  connection?: Connection;
   /** The image-source props bag. */
   source: WorkloadImageSource;
   /** Target image platform (`linux/amd64` / `linux/arm64`). */
@@ -240,6 +257,7 @@ export interface ImageRegistryResolveOptions {
   isExternal?: boolean;
   /** The generated-entry bootstrap wrapped around `main`. */
   bootstrap: (importPath: string) => string;
+  runtime?: ContainerRuntimeSettings;
   /** Tags for registry-owned cloud resources. */
   tags: Record<string, string>;
   /**
@@ -267,6 +285,7 @@ export interface ImageRegistryHashOptions {
   port?: number;
   isExternal?: boolean;
   bootstrap: (importPath: string) => string;
+  runtime?: ContainerRuntimeSettings;
 }
 
 export interface ImageRegistryDeleteOptions {
@@ -310,9 +329,12 @@ export interface ClusterAdapterService {
       options: ImageRegistryDeleteOptions,
     ) => Effect.Effect<void, ProviderError, AdapterLifecycleServices>;
   };
+  /** Bootstrap module for the shared runtime path, including adapter-specific workload identity. */
+  readonly runtimeBootstrap?: string;
   /**
-   * Platform-specific generated container entries for Effect-native
-   * workloads. Defaults to the platform-neutral bootstraps when omitted.
+   * Temporary Bun bootstrap templates for Effect-native workloads. Omit to
+   * use the built-in Bun templates. New bootstrap integrations should use
+   * `runtimeBootstrap` for the shared path.
    */
   readonly bootstrap?: {
     readonly server?: (handler: string) => (importPath: string) => string;

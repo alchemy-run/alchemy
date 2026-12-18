@@ -8,14 +8,16 @@ import type {
   Machine as FlyMachine,
 } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { LookupMethod, Resource } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { packEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { yieldDeclared } from "alchemy/Util/effect";
@@ -51,6 +53,7 @@ import type { MachineGuest, MachineImageRef, MachineService } from "./Machine.ts
 import {
   alchemyMetadataKeys,
   createFlyAppName,
+  FLY_APP_NAME_MAX_LENGTH,
   createFlyResourceName,
   diffMachineMetadata,
   matchesAlchemyPhysicalName,
@@ -220,12 +223,13 @@ export interface ServiceProps extends PlatformProps {
   services?: MachineService[];
   /**
    * Name of the Service's App, which is its `{name}.fly.dev` and
-   * `{name}.flycast` hostname. Globally unique across Fly. If omitted, a
-   * unique name is generated from the stack, stage and logical ID.
-   * Changing it replaces the Service.
+   * `{name}.flycast` hostname. Globally unique across Fly, max 63
+   * characters. If omitted, a unique name is generated from the stack,
+   * stage and logical ID. Changing it replaces the Service.
    *
-   * When `app` is set, this is instead the Machine name (unique per App;
-   * in blue/green mode a base for generation-qualified physical names).
+   * When `app` is set, this is instead the Machine name (unique per App,
+   * max 30 characters; in blue/green mode a base for generation-qualified
+   * physical names).
    */
   name?: string;
   /**
@@ -783,8 +787,10 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * `API_KEY`, which stays in the App untouched. The Machine sees the
  * App's other secrets as they were at deploy; one set later with
  * `fly secrets set` reaches it on the next deploy. A Service in a shared
- * App (`app`) writes the values into the Machine env instead, because
- * Fly gives every App secret to every Machine in the App.
+ * App (`app`) stores its values the same way and deletes them on destroy.
+ * Every Service in a shared App lists only the App's unscoped secrets, so
+ * one Service never sees another's; a Machine Alchemy doesn't manage
+ * (`fly deploy`) still sees every App secret.
  *
  * `Config.Redacted("API_KEY")` is `Redacted<string>`. Unwrap with
  * `Redacted.value` only where you need the raw string.
@@ -839,8 +845,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *
  * ### Guest size
  * `guest` is CPU kind, CPU count, and memory. Default is shared-cpu,
- * 1 CPU, 256 MB. Set `gpuKind` and `gpus` for a GPU. Guest updates in
- * place.
+ * 1 CPU, 256 MB. Guest updates in place.
  *
  * **Example:** Bigger guest
  * ```typescript
@@ -959,7 +964,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *
  * **Example:** ServerHost.run
  * ```typescript
- * import { ServerHost } from "alchemy/Runtime/Process";
+ * import { ServerHost } from "alchemy/Runtime/ServerHost";
  *
  * export default class Worker extends Fly.Service<Worker>()(
  *   "Worker",
@@ -1173,16 +1178,11 @@ const resolveMachineName = (id: string, name: string | undefined, existing?: str
     return yield* createFlyResourceName(id);
   });
 
-const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => {
-  const fly: FlyMachineGuest = {
-    cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
-    cpus: guest?.cpus ?? DEFAULT_CPUS,
-    memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
-  };
-  if (guest?.gpuKind !== undefined) fly.gpu_kind = guest.gpuKind;
-  if (guest?.gpus !== undefined) fly.gpus = guest.gpus;
-  return fly;
-};
+const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => ({
+  cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
+  cpus: guest?.cpus ?? DEFAULT_CPUS,
+  memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
+});
 
 /**
  * Prefix of the App secrets a Service writes. Scoped to its FQN so they
@@ -1213,8 +1213,11 @@ const syncBoundSecrets = Effect.fn(function* (
   fqn: string,
   desired: Record<string, Redacted.Redacted<string>>,
   previous: { secrets: Record<string, BoundSecret>; version: number | undefined },
+  // A Service in a shared App lists the App's other secrets even with none
+  // of its own, so it never sees a sibling Service's scoped secrets.
+  isolate: boolean,
 ) {
-  if (Object.keys(desired).length === 0 && Object.keys(previous.secrets).length === 0) {
+  if (!isolate && Object.keys(desired).length === 0 && Object.keys(previous.secrets).length === 0) {
     return { secrets: {}, others: [], version: previous.version };
   }
   const prefix = yield* boundSecretPrefix(fqn);
@@ -1304,21 +1307,80 @@ const syncBoundSecrets = Effect.fn(function* (
 });
 
 /**
+ * Remove this Service's scoped App secrets from a shared App on destroy.
+ * Keeps any scoped secret still referenced by another live generation of
+ * the same Service (e.g. a same-App replacement).
+ */
+const deleteBoundSecrets = Effect.fn(function* (
+  appName: string,
+  fqn: string,
+  instanceId: string,
+  previousSecrets: Record<string, BoundSecret> | undefined,
+) {
+  const prefix = yield* boundSecretPrefix(fqn);
+  const liveMachines = yield* machines
+    .listMachines({ app_name: appName })
+    .pipe(Effect.catchTag("NotFound", () => Effect.succeed([])));
+  const inUse = new Set<string>();
+  for (const machine of liveMachines) {
+    if (machine.state === "destroyed") continue;
+    const metadata = machine.config?.metadata;
+    if (
+      metadata?.[alchemyMetadataKeys.type] !== "Fly.Service" ||
+      metadata?.[alchemyMetadataKeys.fqn] !== fqn ||
+      metadata?.[alchemyMetadataKeys.instance] === instanceId
+    ) {
+      continue;
+    }
+    for (const process of machine.config?.processes ?? []) {
+      for (const secret of process.secrets ?? []) {
+        if (secret.name !== undefined && secret.name.startsWith(prefix)) {
+          inUse.add(secret.name);
+        }
+      }
+    }
+  }
+  const listed = yield* machines
+    .listSecrets({ app_name: appName, show_secrets: false })
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+  const names = new Set<string>();
+  for (const secret of listed?.secrets ?? []) {
+    if (secret.name?.startsWith(prefix) && !inUse.has(secret.name)) names.add(secret.name);
+  }
+  for (const secret of Object.values(previousSecrets ?? {})) {
+    if (secret.name.startsWith(prefix) && !inUse.has(secret.name)) names.add(secret.name);
+  }
+  if (names.size === 0) return;
+  yield* Effect.forEach(
+    [...names],
+    (secret_name) =>
+      machines
+        .deleteSecret({ app_name: appName, secret_name })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+    { concurrency: "unbounded" },
+  );
+});
+
+/**
  * Fly maps a process's `secrets` entries from a scoped App secret to the
  * env var the program reads, but only with `ignore_app_secrets`, which
  * hides every App secret the process does not list. So the App's other
  * secrets (attachments, `fly secrets set`) are listed under their own
- * names, as they were at deploy.
+ * names, as they were at deploy. In a shared App every Service sets it,
+ * even with no scoped secrets of its own, to hide its siblings' secrets.
  */
-const secretMappings = (bound: {
-  secrets: Record<string, BoundSecret>;
-  others: string[];
-}): FlyMachineConfig["processes"] => {
+const secretMappings = (
+  bound: {
+    secrets: Record<string, BoundSecret>;
+    others: string[];
+  },
+  isolate: boolean,
+): FlyMachineConfig["processes"] => {
   const mapped = Object.entries(bound.secrets).map(([envVar, secret]) => ({
     env_var: envVar,
     name: secret.name,
   }));
-  if (mapped.length === 0) return undefined;
+  if (mapped.length === 0 && !isolate) return undefined;
   const entries = [...mapped, ...bound.others.map((name) => ({ env_var: name, name }))].sort(
     (left, right) => left.env_var.localeCompare(right.env_var),
   );
@@ -1393,9 +1455,7 @@ const sameImage = (machine: FlyMachine, image: string) => {
 const sameGuest = (observed: FlyMachineGuest | undefined, desired: FlyMachineGuest) =>
   (observed?.cpu_kind ?? DEFAULT_CPU_KIND) === desired.cpu_kind &&
   (observed?.cpus ?? DEFAULT_CPUS) === desired.cpus &&
-  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb &&
-  observed?.gpu_kind === desired.gpu_kind &&
-  observed?.gpus === desired.gpus;
+  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb;
 
 const sameEnv = (
   observed: Record<string, string | undefined> | undefined,
@@ -1435,10 +1495,14 @@ const sameProcesses = (
   const normalize = (processes: FlyMachineConfig["processes"]) =>
     (processes ?? []).map((process) => ({
       ...process,
-      secrets: process.secrets?.map((secret) => ({
-        env_var: secret.env_var,
-        name: secret.name || secret.env_var,
-      })),
+      // Fly drops an empty `secrets` list, as a shared-App Service with no
+      // secrets to list sends it.
+      secrets: process.secrets?.length
+        ? process.secrets.map((secret) => ({
+            env_var: secret.env_var,
+            name: secret.name || secret.env_var,
+          }))
+        : undefined,
     }));
   return deepEqual(normalize(observed), normalize(desired), { stripNullish: true });
 };
@@ -1798,7 +1862,7 @@ const ensureServiceApp = Effect.fn(function* (
   if (ownsApp) {
     const desired =
       props.name !== undefined
-        ? sanitizeFlyAppName(props.name)
+        ? sanitizeFlyAppName(props.name, FLY_APP_NAME_MAX_LENGTH)
         : output?.ownsApp === true
           ? output.appName
           : yield* createFlyAppName(id);
@@ -1843,7 +1907,7 @@ export const ServiceProvider = () =>
         nuke: { dependsOn: ["Fly.App"] },
 
         diff: Effect.fn(function* ({ news, output }) {
-          if (news === undefined) return;
+          if (news === undefined || Output.isExpr(news) || Effect.isEffect(news)) return;
           const shape = news as Partial<Pick<ServiceProps, "app" | "public" | "network">>;
           const ownsApp = shape.app === undefined;
           yield* validateOwnership(shape);
@@ -1891,33 +1955,55 @@ export const ServiceProvider = () =>
           if (ownsApp !== (output.ownsApp === true)) {
             return { action: "replace" as const, deleteFirst: false };
           }
-          if (ownsApp && isResolved(news)) {
+          if (ownsApp) {
+            const fields = news as { name?: Input<string>; network?: Input<string> };
+            const resolvedName =
+              fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+            const nameResolved = fields.name === undefined || resolvedName !== undefined;
             const desiredAppName =
-              news.name !== undefined ? sanitizeFlyAppName(news.name) : output.appName;
-            const nameChanged = desiredAppName !== output.appName;
+              resolvedName !== undefined
+                ? sanitizeFlyAppName(resolvedName, FLY_APP_NAME_MAX_LENGTH)
+                : output.appName;
+            const nameChanged = !nameResolved || desiredAppName !== output.appName;
+            const resolvedNetwork =
+              fields.network !== undefined && isResolved(fields.network)
+                ? fields.network
+                : undefined;
+            const networkResolved = fields.network === undefined || resolvedNetwork !== undefined;
             // Fly cannot move an App to another network.
             const networkChanged =
-              normalizeNetwork(news.network) !== normalizeNetwork(output.network);
+              !networkResolved ||
+              normalizeNetwork(resolvedNetwork) !== normalizeNetwork(output.network);
             if (nameChanged || networkChanged) {
               return {
                 action: "replace" as const,
-                // A pinned App name cannot exist twice.
-                deleteFirst: !nameChanged && news.name !== undefined,
+                // A pinned App name cannot exist twice; delete first unless we
+                // know the new name differs from the current App name.
+                deleteFirst:
+                  fields.name !== undefined && (!nameResolved || desiredAppName === output.appName),
               };
             }
           }
-          if (!ownsApp && isResolved(news)) {
-            const desiredAppName = appNameOf(news.app);
-            const appChanged = desiredAppName !== undefined && desiredAppName !== output.appName;
+          if (!ownsApp) {
+            const fields = news as { app?: Input<App>; name?: Input<string> };
+            const resolvedApp =
+              fields.app !== undefined && isResolved(fields.app) ? fields.app : undefined;
+            const appResolved = fields.app === undefined || resolvedApp !== undefined;
+            const desiredAppName = resolvedApp !== undefined ? appNameOf(resolvedApp) : undefined;
+            const appChanged =
+              !appResolved || (desiredAppName !== undefined && desiredAppName !== output.appName);
+            const resolvedName =
+              fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+            const nameResolved = fields.name === undefined || resolvedName !== undefined;
             const desiredName =
-              news.name !== undefined
-                ? sanitizeFlyAppName(news.name)
+              resolvedName !== undefined
+                ? sanitizeFlyAppName(resolvedName)
                 : (output.baseName ?? output.name);
-            const nameChanged = desiredName !== (output.baseName ?? output.name);
+            const nameChanged = !nameResolved || desiredName !== (output.baseName ?? output.name);
             if (appChanged || nameChanged) {
               return {
                 action: "replace" as const,
-                deleteFirst: nameChanged === false && appChanged === false,
+                deleteFirst: false,
               };
             }
           }
@@ -1975,12 +2061,12 @@ export const ServiceProvider = () =>
           return { ...attrs, ownsApp: false };
         }),
 
-        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output }) {
+        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output, previous }) {
           const ownsApp = output?.ownsApp ?? (olds !== undefined && olds.app === undefined);
           const appName = ownsApp
             ? (output?.appName ??
               (olds?.name !== undefined
-                ? sanitizeFlyAppName(olds.name)
+                ? sanitizeFlyAppName(olds.name, FLY_APP_NAME_MAX_LENGTH)
                 : yield* createFlyAppName(id)))
             : (appNameOf(olds?.app) ?? output?.appName);
           const name = yield* resolveMachineName(
@@ -2002,20 +2088,23 @@ export const ServiceProvider = () =>
             // starting its Machines (an image build in between can take
             // minutes) leaves the App with nothing in it. Report it, so the
             // engine's recovery of the interrupted create deletes it instead
-            // of leaking it. The App's name is derived from this resource's
-            // instance, so an App with that name is this resource's.
+            // of leaking it, while branding unowned explicit Apps as `Unowned`
+            // so foreign Apps are never adopted or stripped of IPs.
             if (!ownsApp || appName === undefined) return undefined;
             const app = yield* machines
               .getApp({ app_name: appName })
               .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-            if (app === undefined || !matchesAlchemyPhysicalName(app.name)) return undefined;
-            return toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
+            if (app === undefined) return undefined;
+            const attrs = toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
               ownsApp,
               isPublic: false,
-              network: output?.network ?? olds?.network,
+              network: output?.network ?? normalizeNetwork(app.network) ?? olds?.network,
               bindingPort: olds?.bindingPort ?? DEFAULT_BINDING_PORT,
-              orgSlug: output?.orgSlug ?? (yield* resolveOrgSlug()),
+              orgSlug: output?.orgSlug ?? app.organization?.slug ?? (yield* resolveOrgSlug()),
             });
+            if (output !== undefined) return attrs;
+            if (previous?.ownsApp === true && previous.appName === appName) return attrs;
+            return matchesAlchemyPhysicalName(app.name) ? attrs : Unowned(attrs);
           }
           return toAttrs(found, output?.code.hash ?? "", {
             ownsApp,
@@ -2076,9 +2165,10 @@ export const ServiceProvider = () =>
             if (version !== undefined) secretVersions.push(version);
           }
           const env = desiredEnv(props, bound.env, hosted.alchemyEnv, port);
-          // Redacted values (every bound `Config`) become App secrets, but
-          // only in an App the Service owns: Fly gives every App secret to
-          // every Machine in the App. A plain `env` entry wins over a binding.
+          // Redacted values (every bound `Config` and any `Redacted` `env`
+          // entry) become App secrets under a prefix scoped to this Service,
+          // mapped back to their env var names via `processes[0].secrets` with
+          // `ignore_app_secrets: true`. A plain `env` entry wins over a binding.
           const redacted = Object.keys(env).filter((key) =>
             props.env?.[key] !== undefined
               ? Redacted.isRedacted(props.env[key])
@@ -2086,11 +2176,9 @@ export const ServiceProvider = () =>
           );
           // Move them out of the plain env record before anything else reads it.
           const desiredSecrets: Record<string, Redacted.Redacted<string>> = {};
-          if (ownsApp) {
-            for (const key of redacted) {
-              desiredSecrets[key] = Redacted.make(env[key]!);
-              delete env[key];
-            }
+          for (const key of redacted) {
+            desiredSecrets[key] = Redacted.make(env[key]!);
+            delete env[key];
           }
           const boundSecrets = yield* syncBoundSecrets(
             appName,
@@ -2099,11 +2187,12 @@ export const ServiceProvider = () =>
             output?.appName === appName
               ? { secrets: output.secrets ?? {}, version: output.secretsVersion }
               : { secrets: {}, version: undefined },
+            !ownsApp,
           );
           if (boundSecrets.version !== undefined) secretVersions.push(boundSecrets.version);
           const minSecretsVersion =
             secretVersions.length > 0 ? Math.max(...secretVersions) : undefined;
-          const processes = secretMappings(boundSecrets);
+          const processes = secretMappings(boundSecrets, !ownsApp);
           if (policy.shutdown && !props.isExternal) {
             env.ALCHEMY_FLY_SHUTDOWN_TIMEOUT_MS = String(policy.shutdown.timeoutMs);
           }
@@ -2205,6 +2294,45 @@ export const ServiceProvider = () =>
           });
         }),
 
+        observe: Effect.fn(function* ({ id, fqn, instanceId, news, previous }) {
+          const props = news;
+          if (props.app !== undefined) {
+            // Precreate is inert for a shared-App Service; defer ownership
+            // verification until `app` and `name` resolve before reconcile.
+            const app = props.app as Input<App>;
+            return isResolved(app) && isResolved(props.name) ? undefined : Unresolved;
+          }
+          if (!isResolved(props.name)) return Unresolved;
+          const appName =
+            props.name !== undefined
+              ? sanitizeFlyAppName(props.name, FLY_APP_NAME_MAX_LENGTH)
+              : yield* createFlyAppName(id);
+          const app = yield* machines
+            .getApp({ app_name: appName })
+            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+          if (app === undefined) return undefined;
+          const observed: Partial<Service["Attributes"]> = {
+            appName: app.name ?? appName,
+            ownsApp: true,
+            network: normalizeNetwork(app.network),
+            orgSlug: app.organization?.slug,
+          };
+          if (previous?.ownsApp === true && previous.appName === observed.appName) {
+            return observed;
+          }
+          if (matchesAlchemyPhysicalName(app.name)) return observed;
+          const found = yield* observeReplicaSet({
+            appName: observed.appName!,
+            id,
+            type: "Fly.Service",
+            fqn,
+            resourceInstanceId: instanceId,
+            machineIds: [],
+            baseName: yield* resolveMachineName(id, undefined),
+          });
+          return found !== undefined ? observed : Unowned(observed);
+        }),
+
         // Create the App and its addresses before any Machine, so two
         // Services that bind each other can both resolve the other's App
         // and private address.
@@ -2217,6 +2345,10 @@ export const ServiceProvider = () =>
             props.app !== undefined ||
             !isResolved(props.name) ||
             !isResolved(props.network) ||
+            !isResolved(props.public) ||
+            !isResolved(props.port) ||
+            !isResolved(props.count) ||
+            !isResolved(props.region) ||
             !isResolved(props.services) ||
             !isResolved(props.bindingPort);
           // No stub: a failed create then recovers through `read`, which
@@ -2279,7 +2411,11 @@ export const ServiceProvider = () =>
             volumeIds: volumeIdsOf(output),
             force,
           });
-          if (output.ownsApp === true) yield* deleteApp(appName);
+          if (output.ownsApp === true) {
+            yield* deleteApp(appName);
+          } else {
+            yield* deleteBoundSecrets(appName, fqn, instanceId, output.secrets);
+          }
         }),
       });
     }),

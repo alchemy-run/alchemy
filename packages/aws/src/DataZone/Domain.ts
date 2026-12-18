@@ -8,10 +8,12 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { syncDataZoneTags, toTagRecord, unredact } from "./internal.ts";
+import { managedPolicyArn, partitionOf } from "../Partition.ts";
+import { syncDataZoneTags, toTagRecord } from "./internal.ts";
 
 /**
  * Single sign-on configuration for a DataZone domain via IAM Identity Center.
@@ -193,8 +195,7 @@ const retryWhileRoleAssumeFails = <A, E extends { _tag: string }, R>(
     schedule: Schedule.max([Schedule.fixed("3 seconds"), Schedule.recurs(10)]),
   });
 
-const DOMAIN_EXECUTION_MANAGED_POLICY =
-  "arn:aws:iam::aws:policy/service-role/AmazonDataZoneDomainExecutionRolePolicy";
+const DOMAIN_EXECUTION_MANAGED_POLICY = "service-role/AmazonDataZoneDomainExecutionRolePolicy";
 
 export const DomainProvider = () =>
   Provider.effect(
@@ -224,7 +225,8 @@ export const DomainProvider = () =>
         const summary = Array.from(pages)
           .flatMap((page) => page.items ?? [])
           .find(
-            (s) => unredact(s.name) === name && s.status !== "DELETING" && s.status !== "DELETED",
+            (s) =>
+              Redacted.value(s.name) === name && s.status !== "DELETING" && s.status !== "DELETED",
           );
         return summary?.id;
       });
@@ -257,7 +259,7 @@ export const DomainProvider = () =>
       });
 
       const domainArnOf = (region: string, accountId: string, domainId: string) =>
-        `arn:aws:datazone:${region}:${accountId}:domain/${domainId}`;
+        `arn:${partitionOf(region)}:datazone:${region}:${accountId}:domain/${domainId}`;
 
       const ensureExecutionRole = Effect.fn(function* ({
         id,
@@ -294,10 +296,11 @@ export const DomainProvider = () =>
             ),
           );
 
+        const { partition } = yield* AWSEnvironment.current;
         yield* iam
           .attachRolePolicy({
             RoleName: roleName,
-            PolicyArn: DOMAIN_EXECUTION_MANAGED_POLICY,
+            PolicyArn: managedPolicyArn(partition, DOMAIN_EXECUTION_MANAGED_POLICY),
           })
           .pipe(
             // attaching an already-attached managed policy is a no-op, but
@@ -321,7 +324,7 @@ export const DomainProvider = () =>
             return summaries.map((s) => ({
               domainId: s.id,
               domainArn: s.arn ?? domainArnOf(region, accountId, s.id),
-              name: unredact(s.name),
+              name: Redacted.value(s.name),
               status: s.status,
               portalUrl: s.portalUrl,
               rootDomainUnitId: undefined as string | undefined,
@@ -504,10 +507,11 @@ export const DomainProvider = () =>
           // partially or fully removed role.
           if (output.roleName !== undefined) {
             const roleName = output.roleName;
+            const { partition } = yield* AWSEnvironment.current;
             yield* iam
               .detachRolePolicy({
                 RoleName: roleName,
-                PolicyArn: DOMAIN_EXECUTION_MANAGED_POLICY,
+                PolicyArn: managedPolicyArn(partition, DOMAIN_EXECUTION_MANAGED_POLICY),
               })
               .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
             yield* iam

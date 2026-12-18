@@ -383,7 +383,7 @@ describe.skipIf(!!process.env.FAST)(
           const cfZoneId = yield* cloudflareZoneId;
 
           const hostedZone = AWS.Route53.HostedZone("Zone", { name: R53_ZONE, forceDestroy: true });
-          const { id: hostedZoneId, nameServers } = yield* stack.deploy(hostedZone);
+          const { hostedZoneId, nameServers } = yield* stack.deploy(hostedZone);
           const routerHost = `router.${R53_ZONE}`;
           const siteHost = `docs.${R53_ZONE}`;
           const redirectHost = `old.${R53_ZONE}`;
@@ -440,7 +440,7 @@ describe.skipIf(!!process.env.FAST)(
           expect(sans).toContain(redirectHost);
 
           // Route 53: `A` and `AAAA` alias records at the distribution for the
-          // bound hostnames.
+          // bound hostnames, in the partition's CloudFront hosted zone.
           const recordFor = (name: string, type: "A" | "AAAA") =>
             route53
               .listResourceRecordSets({
@@ -461,6 +461,9 @@ describe.skipIf(!!process.env.FAST)(
             for (const type of ["A", "AAAA"] as const) {
               const record = yield* recordFor(name, type);
               expect(bare(record?.AliasTarget?.DNSName ?? "")).toBe(distributionDomain);
+              expect(record?.AliasTarget?.HostedZoneId).toBe(
+                deployed.router.distribution.hostedZoneId,
+              );
             }
           }
 

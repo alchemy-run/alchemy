@@ -220,7 +220,7 @@ describe.sequential("Instance", { tags: ["provider:aws", "provider:aws:ec2", "li
               imageId,
               instanceType: "t3.micro",
               subnetId: subnet.subnetId,
-              userData,
+              userData: Redacted.make(userData),
               privateIpAddress,
               tags: { Name: "alchemy-replace-instance-test" },
             });
@@ -292,7 +292,7 @@ describe.sequential("Instance", { tags: ["provider:aws", "provider:aws:ec2", "li
               subnetId: subnet.subnetId,
               userData: Output.interpolate`#!/bin/bash
 echo ${queue.queueUrl}
-`,
+`.pipe(Output.map(Redacted.make)),
             });
             return { vpc, queue, instance };
           });
@@ -551,6 +551,22 @@ echo ${queue.queueUrl}
 
         const unchanged = yield* stack.plan(program("one"));
         expect(unchanged.resources.RedactedUserDataInstance?.action).toBe("noop");
+
+        // State written before `userData` became `Redacted` holds the same
+        // script as a plain string; it must not replace the instance.
+        const state = yield* yield* State;
+        const key = { stack: stack.name, stage: stack.stage, fqn: "RedactedUserDataInstance" };
+        const row = yield* state.get(key);
+        if (row?.status !== "created" && row?.status !== "updated") {
+          return yield* Effect.die(new Error("Expected a deployed instance"));
+        }
+        yield* state.set({
+          ...key,
+          value: { ...row, props: { ...row.props, userData: "#!/bin/bash\necho TOKEN=one\n" } },
+        });
+        const upgraded = yield* stack.plan(program("one"));
+        expect(upgraded.resources.RedactedUserDataInstance?.action).not.toBe("replace");
+
         const changed = yield* stack.plan(program("two"));
         expect(changed.resources.RedactedUserDataInstance?.action).toBe("replace");
 
@@ -575,7 +591,7 @@ echo ${queue.queueUrl}
         instanceType: "t3.micro",
         subnetId: subnet.subnetId,
         privateIpAddress: "10.0.1.10",
-        userData: "#!/bin/bash\necho generation-one\n",
+        userData: Redacted.make("#!/bin/bash\necho generation-one\n"),
         ...props,
       });
       return { vpc, subnet, otherVpc, otherSubnet, instance };
@@ -609,7 +625,10 @@ echo ${queue.queueUrl}
           deleteFirst: false,
         });
 
-        const next = fixedIpProgram({ userData: "#!/bin/bash\necho generation-two\n", tags });
+        const next = fixedIpProgram({
+          userData: Redacted.make("#!/bin/bash\necho generation-two\n"),
+          tags,
+        });
         const replacement = yield* stack.plan(next);
         expect(replacement.resources.FixedIpInstance).toMatchObject({
           action: "replace",

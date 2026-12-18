@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@alchemy.run/test";
+import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -103,6 +104,15 @@ describe("Diff", { tags: ["unit", "local"] }, () => {
 
     test("distinguishes Redacted values nested in objects", () => {
       expect(deepEqual({ secret: Redacted.make("a") }, { secret: Redacted.make("b") })).toBe(false);
+    });
+
+    test("compares a Redacted record regardless of key order", () => {
+      expect(deepEqual(Redacted.make({ A: "1", B: "2" }), Redacted.make({ B: "2", A: "1" }))).toBe(
+        true,
+      );
+      expect(deepEqual(Redacted.make({ A: "1", B: "2" }), Redacted.make({ B: "3", A: "1" }))).toBe(
+        false,
+      );
     });
   });
 
@@ -282,6 +292,19 @@ describe("Diff", { tags: ["unit", "local"] }, () => {
     test("deepEqual compares Durations by value", () => {
       expect(deepEqual({ d: Duration.seconds(5) }, { d: Duration.seconds(5) })).toBe(true);
       expect(deepEqual({ d: Duration.seconds(5) }, { d: Duration.seconds(6) })).toBe(false);
+    });
+
+    test("deepEqual compares bigints by value", () => {
+      expect(deepEqual({ b: ByteSize.gigabytes(5) }, { b: ByteSize.bytes(5_000_000_000) })).toBe(
+        true,
+      );
+      expect(deepEqual({ b: ByteSize.gigabytes(5) }, { b: ByteSize.gigabytes(6) })).toBe(false);
+      expect(havePropsChanged({ b: ByteSize.gigabytes(5) }, { b: ByteSize.gigabytes(5) })).toBe(
+        false,
+      );
+      expect(havePropsChanged({ b: ByteSize.gigabytes(5) }, { b: ByteSize.gigabytes(6) })).toBe(
+        true,
+      );
     });
 
     test("deepEqual terminates on cyclic values on either side", () => {

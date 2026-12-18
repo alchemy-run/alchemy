@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -93,4 +94,79 @@ test.provider(
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 120_000 },
+);
+
+test.provider.skipIf(!!process.env.FAST)(
+  "serverless NEG backend with Cloud Armor security policy and IAP",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const policy = yield* GCP.Compute.SecurityPolicy("Waf", {
+            type: "CLOUD_ARMOR",
+          });
+          const neg = yield* GCP.Compute.RegionNetworkEndpointGroup("RunNeg", {
+            networkEndpointType: "SERVERLESS",
+            cloudRun: { service: "placeholder" },
+          });
+          const backend = yield* GCP.Compute.BackendService("Serverless", {
+            protocol: "HTTPS",
+            loadBalancingScheme: "EXTERNAL_MANAGED",
+            backends: [{ group: Output.interpolate`${neg.selfLink}` }],
+            securityPolicy: policy.securityPolicyName,
+            iap: { enabled: true },
+          });
+          return { backend, policyName: policy.securityPolicyName };
+        }),
+      );
+
+      expect(created.backend.securityPolicy).toContain(created.policyName);
+      expect(created.backend.iap?.enabled).toEqual(true);
+
+      const fetched = yield* compute.getBackendServices({
+        project: created.backend.project,
+        backendService: created.backend.name,
+      });
+      expect(fetched.securityPolicy).toContain(`/securityPolicies/${created.policyName}`);
+      expect(fetched.iap?.enabled).toEqual(true);
+      expect(fetched.backends?.[0]?.group).toContain("/networkEndpointGroups/");
+
+      const detached = yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* GCP.Compute.SecurityPolicy("Waf", {
+            type: "CLOUD_ARMOR",
+          });
+          const neg = yield* GCP.Compute.RegionNetworkEndpointGroup("RunNeg", {
+            networkEndpointType: "SERVERLESS",
+            cloudRun: { service: "placeholder" },
+          });
+          return yield* GCP.Compute.BackendService("Serverless", {
+            protocol: "HTTPS",
+            loadBalancingScheme: "EXTERNAL_MANAGED",
+            backends: [{ group: Output.interpolate`${neg.selfLink}` }],
+            securityPolicy: "",
+            iap: { enabled: false },
+          });
+        }),
+      );
+
+      expect(detached.name).toEqual(created.backend.name);
+      expect(detached.securityPolicy).toBeUndefined();
+      expect(detached.iap?.enabled).toEqual(false);
+
+      const fetchedDetached = yield* compute.getBackendServices({
+        project: detached.project,
+        backendService: detached.name,
+      });
+      expect(fetchedDetached.securityPolicy).toBeUndefined();
+      expect(fetchedDetached.iap?.enabled).not.toEqual(true);
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(detached.project, detached.name);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 600_000 },
 );

@@ -87,7 +87,7 @@ export interface PlatformProxyOptions<B extends BindingHooks = BindingHooks> {
    * @default "platform-proxy"
    */
   readonly name?: string;
-  /** @default "2026-08-31" */
+  /** @default "2026-12-16" */
   readonly compatibilityDate?: string;
   readonly compatibilityFlags?: Array<string>;
   /**

@@ -1,3 +1,4 @@
+import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import * as Domain from "@alchemy.run/domain";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -30,6 +31,32 @@ export class BankTotal extends Domain.View("BankTotal", {
   },
 }) {}
 
+export class FeedEntry extends Domain.Event("FeedEntry", { amount: Schema.Number }) {}
+
+/**
+ * Every deposit across the bank as an entry, in one key that every account
+ * feeds. The key numbers its entries in the order it applies them, and each
+ * keeps its deposit's time: accounts seeded at once make the two disagree.
+ */
+export class BankFeed extends Domain.View("BankFeed", {
+  from: [Account],
+  key: Schema.String,
+  keyOf: { Deposited: () => "bank" },
+  events: [FeedEntry],
+  emit: { Deposited: (e: Deposited) => new FeedEntry({ amount: e.amount }) },
+}) {}
+
+/** The feed's entries counted: added after the feed has history, it is backfilled from it. */
+export class FeedTotal extends Domain.View("FeedTotal", {
+  from: [BankFeed],
+  key: Schema.String,
+  state: Schema.Struct({ count: Schema.Number, total: Schema.Number }),
+  initial: { count: 0, total: 0 },
+  evolve: {
+    FeedEntry: (s, e: FeedEntry) => ({ count: s.count + 1, total: s.total + e.amount }),
+  },
+}) {}
+
 /** The benchmark's first deploy: accounts only. */
 export class Before extends Domain.Model("Ledger", { aggregates: [Account] }) {}
 
@@ -57,11 +84,24 @@ export class AfterTotal extends Domain.Model("Ledger", {
   views: [BankTotal],
 }) {}
 
+/** The first deploy of a feed run: accounts, and the feed every account writes. */
+export class BeforeFeed extends Domain.Model("Ledger", {
+  aggregates: [Account],
+  views: [BankFeed],
+}) {}
+
+/** The second deploy of a feed run: a total over the feed's entries. */
+export class AfterFeed extends Domain.Model("Ledger", {
+  aggregates: [Account],
+  views: [BankFeed, FeedTotal],
+}) {}
+
 /** The view a benchmark adds in its second deploy, if any. */
 export type BenchView =
   | { readonly kind: "deposits"; readonly view: typeof Deposits | typeof DepositsV1 }
   | { readonly kind: "summary"; readonly view: typeof Summary }
-  | { readonly kind: "total"; readonly view: typeof BankTotal };
+  | { readonly kind: "total"; readonly view: typeof BankTotal }
+  | { readonly kind: "feed"; readonly view: typeof FeedTotal };
 
 /**
  * The benchmark Worker's routes: `POST /seed/<from>/<count>/<events>` writes
@@ -75,17 +115,29 @@ export const benchWorker = (version: string, added?: BenchView) =>
     const accounts = yield* Account;
     const deposits = added?.kind === "deposits" ? yield* added.view : undefined;
     const summary = added?.kind === "summary" ? yield* added.view : undefined;
-    const total = added?.kind === "total" ? yield* added.view : undefined;
+    const total = added?.kind === "total" || added?.kind === "feed" ? yield* added.view : undefined;
     // Idempotent: a retried seed request doesn't deposit twice.
     const deposit = (account: string, amount: number) =>
-      accounts.send(new Deposit({ id: account, amount }), {
-        commandId: `seed-${account}-${amount}`,
-      });
+      accounts
+        .send(new Deposit({ id: account, amount }), {
+          commandId: `seed-${account}-${amount}`,
+        })
+        .pipe(Effect.orDie);
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const path = new URL(request.url, "http://localhost").pathname.split("/");
         if (path[1] === "version") return HttpServerResponse.text(version);
+        // `GET /move/<key>`: where the move of account `<key>` has got to (Domain version 1).
+        if (path[1] === "move") {
+          const env = (yield* WorkerEnvironment) as Record<string, any>;
+          const shared = env["Ledger.Domain"];
+          if (shared === undefined) return yield* HttpServerResponse.json(null);
+          const stub = shared.getByName(`Ledger.AccountAggregate/${path[2]!}`);
+          return yield* HttpServerResponse.json(
+            yield* Effect.promise(() => stub.domainMoveState() as Promise<unknown>),
+          );
+        }
         if (path[1] === "view") {
           const key = path[2]!;
           const state: unknown = deposits
