@@ -1,5 +1,8 @@
+import * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import { Base64 } from "effect/encoding";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -130,17 +133,13 @@ const parseMacaroon = (b: Uint8Array) => {
   };
 };
 
-const hmac = (key: Uint8Array, data: Uint8Array) =>
-  Effect.promise(async () => {
-    const k = await crypto.subtle.importKey(
-      "raw",
-      new Uint8Array(key),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-    return new Uint8Array(await crypto.subtle.sign("HMAC", k, new Uint8Array(data)));
-  });
+/** HMAC over Web Crypto. `SecureRandom` backs key generation, which this never does. */
+const MacLive = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
+const hmacSha256 = Effect.fn(function* (key: Uint8Array, data: Uint8Array) {
+  const mac = yield* Mac.Mac;
+  return yield* mac.sign(yield* Mac.key(Mac.hmacSha256, key), data);
+});
 
 type Macaroon = NonNullable<ReturnType<typeof parseMacaroon>>;
 
@@ -148,7 +147,7 @@ const attenuateMacaroon = Effect.fn(function* (macaroon: Macaroon, caveats: read
   const entries = caveats.map(caveatEntry);
   let tail = macaroon.tail;
   for (const entry of entries) {
-    tail = yield* hmac(tail, Uint8Array.from([...arrayHeader(2), ...entry]));
+    tail = yield* hmacSha256(tail, Uint8Array.from([...arrayHeader(2), ...entry]));
   }
   return Uint8Array.from([
     ...macaroon.head,
@@ -200,7 +199,12 @@ export const attenuate = Effect.fn(function* (
   const permissions = yield* Effect.forEach(
     macaroons.filter((m) => m.location === PERMISSION_LOCATION),
     (m) => attenuateMacaroon(m, caveats),
+  ).pipe(
+    Effect.provide(MacLive),
+    // Web Crypto refusing an HMAC leaves the token as it is, like a legacy token.
+    Effect.catchTag("CryptoError", () => Effect.succeed(undefined)),
   );
+  if (permissions === undefined) return Option.none<Redacted.Redacted<string>>();
   const discharges = macaroons.filter((m) => m.location !== PERMISSION_LOCATION);
   const encoded = [...permissions, ...discharges.map((m) => m.bytes)];
   return Option.some(
