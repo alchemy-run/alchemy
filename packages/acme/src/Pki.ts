@@ -106,10 +106,10 @@ const algorithmOfPkcs8 = (der: Uint8Array): KeyAlgorithm => {
 
 /** Import a PKCS#8 PEM private key (ES256 or RS256, detected from the DER). */
 export const importPrivateKey = (
-  pem: Redacted.Redacted<string> | string,
+  pem: Redacted.Redacted<string>,
 ): Effect.Effect<{ readonly key: CryptoKey; readonly algorithm: KeyAlgorithm }, PkiError> =>
   tryPromise("Importing the certificate key failed.", async () => {
-    const text = Redacted.isRedacted(pem) ? Redacted.value(pem) : pem;
+    const text = Redacted.value(pem);
     const der = fromPem(text);
     const algorithm = algorithmOfPkcs8(der);
     const key = await crypto.subtle.importKey(
@@ -124,7 +124,7 @@ export const importPrivateKey = (
 
 /** The private JWK of a PKCS#8 PEM key (for revocation signed by the certificate key). */
 export const privateKeyToJwk = (
-  pem: Redacted.Redacted<string> | string,
+  pem: Redacted.Redacted<string>,
 ): Effect.Effect<Redacted.Redacted<string>, PkiError> =>
   importPrivateKey(pem).pipe(
     Effect.flatMap(({ key }) =>

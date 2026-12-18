@@ -285,9 +285,6 @@ export interface DiskLookup {
  */
 export const Disk = Resource<Disk>("Archil.Disk");
 
-const unwrap = (value: Redacted.Redacted<string> | string | undefined) =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 /** The `mounts` entry Archil's create call takes for a storage backend. */
 export const toMountConfig = (storage: DiskStorage): archil.MountConfig => {
   switch (storage.type) {
@@ -296,20 +293,15 @@ export const toMountConfig = (storage: DiskStorage): archil.MountConfig => {
         type: "s3",
         bucketName: storage.bucketName,
         bucketPrefix: storage.bucketPrefix,
-        accessKeyId: unwrap(storage.accessKeyId),
-        secretAccessKey: unwrap(storage.secretAccessKey),
-        sessionToken: unwrap(storage.sessionToken),
-      } as archil.MountConfig;
+        accessKeyId: storage.accessKeyId,
+        secretAccessKey: storage.secretAccessKey,
+        sessionToken: storage.sessionToken,
+      };
     case "gcs":
     case "r2":
     case "s3-compatible":
-      return {
-        ...storage,
-        accessKeyId: unwrap(storage.accessKeyId),
-        secretAccessKey: unwrap(storage.secretAccessKey),
-      } as archil.MountConfig;
     case "azure-blob":
-      return { ...storage, clientSecret: unwrap(storage.clientSecret) } as archil.MountConfig;
+      return storage;
   }
 };
 

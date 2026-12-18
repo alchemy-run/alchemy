@@ -2,6 +2,7 @@ import * as Azure from "@alchemy.run/azure";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as hdinsight from "@distilled.cloud/azure/hdinsight";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
@@ -77,11 +78,7 @@ test.provider.skip(
         clusterName: cluster.clusterName,
       });
       const password = gateway.restAuthCredential_password;
-      expect(
-        password === undefined || typeof password === "string"
-          ? password
-          : Redacted.value(password),
-      ).toEqual(Redacted.value(newPassword));
+      expect(reveal(password)).toEqual(Redacted.value(newPassword));
 
       yield* stack.destroy();
       expect(yield* waitGone(getCluster(group.resourceGroupName, cluster.clusterName))).toEqual(

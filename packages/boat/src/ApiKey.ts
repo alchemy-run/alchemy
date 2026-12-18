@@ -139,9 +139,6 @@ export interface ApiKey extends Resource<
  */
 export const ApiKey = Resource<ApiKey>("Boat.ApiKey");
 
-const redact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const findById = (apiKeyId: string) =>
   boat
     .listApiKeys({})
@@ -236,7 +233,7 @@ export const ApiKeyProvider = () =>
                 : Effect.fail(error),
             ),
           );
-          return attributesOf(created.apiKey, redact(created.secret));
+          return attributesOf(created.apiKey, created.secret);
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* revokeApiKey(output.apiKeyId);

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../Utils/SourceChange.ts";
 
 const { test } = Test.make({ providers: E2B.providers() });
 
@@ -126,4 +127,20 @@ test.provider(
       yield* stack.destroy();
     }),
   { tags: ["provider:e2b", "provider:e2b:template", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "a program template updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change", import.meta.url),
+        resource: "SourceChangeTemplate",
+      });
+      expect(updated.templateId).toBe(created.templateId);
+      expect(updated.sourceHash).not.toBe(created.sourceHash);
+      yield* stack.destroy();
+    }).pipe(Effect.asVoid),
+  { tags: ["provider:e2b", "provider:e2b:template", "live"], timeout: 600_000 },
 );

@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { containerInstances } from "../limits.ts";
 import { AsyncAciContainer, AsyncContainer } from "./fixtures/async-stack.ts";
 import EffectContainer from "./fixtures/effect-container.ts";
@@ -364,3 +365,19 @@ describe.sequential("effect program", () => {
     { tags: ["provider:azure", "provider:azure:containerinstance", "live"], timeout: 900_000 },
   );
 });
+
+test.provider(
+  "Effect-native container group updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change", import.meta.url),
+        resource: "SourceChangeContainer",
+      });
+      expect(updated.containerGroupName).toBe(created.containerGroupName);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:azure", "provider:azure:containerinstance", "live"], timeout: 900_000 },
+);

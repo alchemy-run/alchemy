@@ -96,9 +96,6 @@ export const parentChanged = (
   !sameName(news.resourceGroup, output.resourceGroup) ||
   !sameName(news.privateCloud, output.privateCloud);
 
-export const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 /**
  * Salted SHA-256 fingerprint of write-only secrets, so a change can be
  * detected without persisting the secrets themselves.
@@ -125,6 +122,3 @@ export const sameFingerprint = (
 ) =>
   (a === undefined && b === undefined) ||
   (a !== undefined && b !== undefined && Redacted.value(a) === Redacted.value(b));
-
-export const unredact = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);

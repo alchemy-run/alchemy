@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -48,8 +48,8 @@ const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 // Read a schema out-of-band; `undefined` when gone.
 const getSchema = (zoneId: string, schemaId: string) =>
-  apiGateway.getUserSchema({ zoneId, schemaId }).pipe(
-    Effect.map((schema): apiGateway.GetUserSchemaResponse | undefined => schema),
+  apiSecurity.getSchemaValidationLegacySchema({ zoneId, schemaId }).pipe(
+    Effect.map((schema): apiSecurity.GetSchemaValidationLegacySchemaResponse | undefined => schema),
     Effect.catchTag("SchemaNotFound", () => Effect.succeed(undefined)),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -60,14 +60,14 @@ const getSchema = (zoneId: string, schemaId: string) =>
 
 // Purge schemas left over from interrupted runs so each test starts clean.
 const purgeSchemasNamed = (zoneId: string, name: string) =>
-  apiGateway.listUserSchemas.items({ zoneId, omitSource: true }).pipe(
+  apiSecurity.listSchemaValidationLegacySchemas.items({ zoneId, omitSource: true }).pipe(
     Stream.runCollect,
     Effect.flatMap((chunk) =>
       Effect.forEach(
         Array.from(chunk).filter((schema) => schema.name === name),
         (schema) =>
-          apiGateway
-            .deleteUserSchema({ zoneId, schemaId: schema.schemaId })
+          apiSecurity
+            .deleteSchemaValidationLegacySchema({ zoneId, schemaId: schema.schemaId })
             .pipe(Effect.catchTag("SchemaNotFound", () => Effect.void)),
       ),
     ),

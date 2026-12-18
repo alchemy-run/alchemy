@@ -18,7 +18,7 @@ export interface RegistryProps {
   /** User name for the registry. */
   username: string;
   /** Password or access token for the registry. Updated in place. */
-  password: string | Redacted.Redacted<string>;
+  password: Redacted.Redacted<string>;
   /** Project or namespace within the registry, if it has them. */
   project?: string;
   /** IAM role Daytona assumes for mTLS to the registry (ECR). */

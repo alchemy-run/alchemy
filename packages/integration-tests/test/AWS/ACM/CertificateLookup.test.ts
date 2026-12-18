@@ -4,7 +4,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as acm from "@distilled.cloud/aws/acm";
 import { Region as AwsRegion } from "@distilled.cloud/aws/Region";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { testName } from "../../names.ts";
@@ -83,7 +85,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-certificate", {
-            value: AWS.ACM.Certificate.lookup({ domainName: `${name}.example.com` }).certificateArn,
+            value: Redacted.make(
+              AWS.ACM.Certificate.lookup({ domainName: `${name}.example.com` }).certificateArn,
+            ),
           }),
         ),
         ["LookupNotFoundError"],
@@ -108,8 +112,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-certificate-consumer", {
-              value: AWS.ACM.Certificate.lookup({ certificateArn: attrs.certificateArn })
-                .certificateArn,
+              value: AWS.ACM.Certificate.lookup({
+                certificateArn: attrs.certificateArn,
+              }).certificateArn.pipe(Output.map(Redacted.make)),
             });
           }),
         ),

@@ -2,12 +2,12 @@ import { Sandboxes, type SandboxHandle } from "@alchemy.run/ai/Sandbox";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Connection } from "@earendil-works/pi-env";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { EnvError, type EnvTarget } from "./Env.ts";
 import { openDaemon } from "./internal/daemon.ts";
 import { StreamConnection } from "./internal/pienv.ts";
-import { messageOf } from "./internal/promise.ts";
 
 /** pi-env, the daemon that serves Pi's file and shell operations inside the sandbox. */
 const PI_ENV = {

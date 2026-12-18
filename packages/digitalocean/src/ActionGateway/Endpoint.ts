@@ -116,7 +116,7 @@ export const Endpoint = Resource<Endpoint>("DigitalOcean.ActionGateway.Endpoint"
 
 const physicalName = (id: string) => createPhysicalName({ id, maxLength: 63 });
 
-const specOf = (props: EndpointProps): DO.EndpointVersionSpec => ({
+const specOf = (props: EndpointProps): DO.EndpointVersionSpecInput => ({
   actor_id: props.actorId,
   tools: props.tools,
   policy:

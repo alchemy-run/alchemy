@@ -2,8 +2,11 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type {
   Auth as ConvexAuth,
   FunctionReference,
+  FunctionReturnType,
+  GenericActionCtx,
   GenericDatabaseReader,
   GenericDatabaseWriter,
+  OptionalRestArgs,
   Scheduler as ConvexScheduler,
   UserIdentity,
 } from "convex/server";
@@ -51,6 +54,23 @@ export interface RunnerShape {
 export class Runner extends Context.Service<Runner, RunnerShape>()("Convex.Runner") {}
 
 /**
+ * Runs a query by its reference, in the transaction of the caller. Every
+ * kind of function has it. See {@link callQuery}.
+ */
+export class QueryRunner extends Context.Service<QueryRunner, GenericActionCtx<any>["runQuery"]>()(
+  "Convex.QueryRunner",
+) {}
+
+/**
+ * Runs a mutation by its reference. A mutation and an action have it. See
+ * {@link callMutation}.
+ */
+export class MutationRunner extends Context.Service<
+  MutationRunner,
+  GenericActionCtx<any>["runMutation"]
+>()("Convex.MutationRunner") {}
+
+/**
  * What each kind of function may use. A query only reads; a mutation reads,
  * writes and schedules, all in one transaction; an action calls other
  * functions, schedules, and calls the clients of Alchemy bindings, which is
@@ -58,10 +78,10 @@ export class Runner extends Context.Service<Runner, RunnerShape>()("Convex.Runne
  * type-check.
  */
 export type ServicesOf<Kind extends FunctionKind> = Kind extends "query"
-  ? Reader | Auth
+  ? Reader | Auth | QueryRunner
   : Kind extends "mutation"
-    ? Reader | Writer | Scheduler | Auth
-    : Runner | Scheduler | Auth | RuntimeContext;
+    ? Reader | Writer | Scheduler | Auth | QueryRunner | MutationRunner
+    : Runner | Scheduler | Auth | RuntimeContext | QueryRunner | MutationRunner;
 
 type ValueOf<S> = S extends Codec ? S["Type"] : void;
 type FailureOf<S> = S extends Codec ? S["Type"] : never;
@@ -130,6 +150,30 @@ class CallRejected extends Data.TaggedError("CallRejected")<{ readonly cause: un
 
 const referenceTo = (fn: FunctionDeclaration) => makeFunctionReference<FunctionKind>(fn.path);
 
+/** Convex's own reference to a declared function, with the types that Convex sends. */
+export type ReferenceTo<F extends FunctionDeclaration> = FunctionReference<
+  F["kind"],
+  F["internal"] extends true ? "internal" : "public",
+  F["args"]["Encoded"],
+  F["returns"] extends Codec ? F["returns"]["Encoded"] : null
+>;
+
+/**
+ * Convex's own reference to a declared function, as `internal.users.create`
+ * is in an app with generated code. Give it to a library that calls your
+ * function. In a handler, use {@link run} or {@link schedule}.
+ *
+ * **Example:** Convex Auth creates the user with a function of the app
+ * ```typescript
+ * setupUsernamePassword(auth, options).attachUserCallbacks({
+ *   createUser: Convex.reference(CreateUser),
+ * });
+ * ```
+ */
+export const reference = <F extends FunctionDeclaration>(fn: F) =>
+  // Convex names an internal function the same way: the visibility is only a type.
+  makeFunctionReference(fn.path) as FunctionReference<any, any> as ReferenceTo<F>;
+
 /** A thrown `ConvexError`, recognised by name like Convex's own client does. */
 export const convexErrorData = (error: unknown): Option.Option<unknown> =>
   typeof error === "object" &&
@@ -170,8 +214,69 @@ export const encodeArgs = <F extends FunctionDeclaration>(fn: F, args: Args<F>) 
   Schema.encodeEffect(fn.args)(args) as Effect.Effect<Record<string, Value>, Schema.SchemaError>;
 
 /**
- * Call a query, mutation or action from an action, typed by its declaration.
- * Each call is its own transaction.
+ * The answer of a call of `fn`: its decoded result, or its typed failure from
+ * the data of a thrown `ConvexError`. Any other throw is a defect.
+ * @internal
+ */
+export const answerOf = <F extends FunctionDeclaration>(
+  fn: F,
+  call: () => Promise<unknown>,
+): Effect.Effect<Success<F>, Failure<F>> =>
+  Effect.tryPromise({ try: call, catch: (cause) => new CallRejected({ cause }) }).pipe(
+    Effect.catchTag("CallRejected", ({ cause }) =>
+      Option.match(convexErrorData(cause), {
+        onNone: () => Effect.die(cause),
+        onSome: (data) => decodeFailure(fn, data, cause),
+      }),
+    ),
+    Effect.flatMap((value) => decodeSuccess(fn, value)),
+  );
+
+/**
+ * The service that runs a function of `Kind`. A query has the one for a
+ * query, a mutation also the one for a mutation, and an action all three.
+ */
+export type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
+  ? QueryRunner
+  : Kind extends "mutation"
+    ? MutationRunner
+    : Runner;
+
+/**
+ * Call `fn` at `reference` with the runner of its kind.
+ * @internal
+ */
+export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
+  fn: F,
+  reference: FunctionReference<any, any>,
+  args: Args<F>,
+) {
+  const encoded = yield* encodeArgs(fn, args);
+  switch (fn.kind) {
+    case "query": {
+      const runQuery = yield* QueryRunner;
+      return yield* answerOf(fn, () => runQuery(reference, encoded));
+    }
+    case "mutation": {
+      const runMutation = yield* MutationRunner;
+      return yield* answerOf(fn, () => runMutation(reference, encoded));
+    }
+    case "action": {
+      const runner = yield* Runner;
+      return yield* answerOf(fn, () => runner.runAction(reference, encoded));
+    }
+  }
+});
+
+/**
+ * Call a function of the app, typed by its declaration. A query can call a
+ * query, a mutation also a mutation, and an action all three, as in Convex.
+ * A call from a query or a mutation is a part of its transaction. From an
+ * action, each call is its own transaction.
+ *
+ * Inside a query or a mutation, shared code is cheaper as an Effect that
+ * both handlers yield. Call a function there when you need its own
+ * transaction step, such as a mutation whose failure you catch.
  *
  * **Example:** Read, then write, from an action
  * ```typescript
@@ -179,31 +284,51 @@ export const encodeArgs = <F extends FunctionDeclaration>(fn: F, args: Args<F>) 
  * yield* Convex.run(AddMessage, { channel: "general", body: "summary" });
  * ```
  */
-export const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, args: Args<F>) {
-  const runner = yield* Runner;
-  const encoded = yield* encodeArgs(fn, args);
-  const reference = referenceTo(fn);
-  const value = yield* Effect.tryPromise({
-    try: () =>
-      fn.kind === "query"
-        ? runner.runQuery(reference as FunctionReference<"query">, encoded)
-        : fn.kind === "mutation"
-          ? runner.runMutation(reference as FunctionReference<"mutation">, encoded)
-          : runner.runAction(reference as FunctionReference<"action">, encoded),
-    catch: (cause) => new CallRejected({ cause }),
-  }).pipe(
-    Effect.catchTag("CallRejected", ({ cause }) =>
-      Option.match(convexErrorData(cause), {
-        onNone: () => Effect.die(cause),
-        onSome: (data) => decodeFailure(fn, data, cause),
-      }),
-    ),
-  );
-  return yield* decodeSuccess(fn, value);
-}) as <F extends FunctionDeclaration>(
+export const run = (<F extends FunctionDeclaration>(fn: F, args: Args<F>) =>
+  // The kind of the declaration picks the runner. The types of the generic call cannot follow that.
+  runAt(fn, referenceTo(fn), args)) as <F extends FunctionDeclaration>(
   fn: F,
   args: Args<F>,
-) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, Runner>;
+) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
+
+/**
+ * Call a query by its reference, such as a function of a component. The
+ * arguments and the result are Convex values: no Effect schema encodes or
+ * decodes them. A call that throws is a defect.
+ *
+ * **Example:** Read from a component
+ * ```typescript
+ * const count = yield* Convex.callQuery(Counter.api.public.count, { name: "hits" });
+ * ```
+ */
+export const callQuery = <Reference extends FunctionReference<"query", "public" | "internal">>(
+  reference: Reference,
+  ...args: OptionalRestArgs<Reference>
+): Effect.Effect<FunctionReturnType<Reference>, never, QueryRunner> =>
+  QueryRunner.use((runQuery) => Effect.promise(() => runQuery(reference, ...args)));
+
+/**
+ * Call a mutation by its reference, from a mutation or an action. See
+ * {@link callQuery}.
+ */
+export const callMutation = <
+  Reference extends FunctionReference<"mutation", "public" | "internal">,
+>(
+  reference: Reference,
+  ...args: OptionalRestArgs<Reference>
+): Effect.Effect<FunctionReturnType<Reference>, never, MutationRunner> =>
+  MutationRunner.use((runMutation) => Effect.promise(() => runMutation(reference, ...args)));
+
+/** Call an action by its reference, from an action. See {@link callQuery}. */
+export const callAction = <Reference extends FunctionReference<"action", "public" | "internal">>(
+  reference: Reference,
+  ...args: OptionalRestArgs<Reference>
+): Effect.Effect<FunctionReturnType<Reference>, never, Runner> =>
+  Runner.use((runner) =>
+    Effect.promise(
+      () => runner.runAction(reference, args[0] ?? {}) as Promise<FunctionReturnType<Reference>>,
+    ),
+  );
 
 export interface ScheduleOptions {
   /** How long to wait. @default 0 */

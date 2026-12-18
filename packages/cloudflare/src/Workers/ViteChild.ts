@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import * as NodeV8 from "node:v8";
 import { AlchemyContext, dotAlchemyDirectory } from "alchemy/AlchemyContext";
 import { BundleError } from "alchemy/Bundle/Bundle";
+import * as DevTrust from "alchemy/Local/DevTrust";
 import {
   fromProcessEnv,
   RPC_SERVER_ENVIRONMENT_KEY,
@@ -9,6 +10,7 @@ import {
 } from "alchemy/Local/RpcServerEnvironment";
 import { Stack } from "alchemy/Stack";
 import { unwrapRedacted } from "alchemy/Util";
+import { optionalEnv } from "alchemy/Util/Env";
 import { nodeLoaderArgs } from "alchemy/Util/Node";
 import { moduleExtension } from "alchemy/Util/Node";
 import { pipedColorEnv } from "alchemy/Util/Terminal";
@@ -94,10 +96,7 @@ export const startViteChild = (
     const stack = yield* Effect.serviceOption(Stack);
     const base = yield* fromProcessEnv.pipe(
       Effect.catchTag("ConfigError", (): Effect.Effect<RpcServerEnvironment> =>
-        Effect.succeed({
-          profile: process.env.ALCHEMY_PROFILE,
-          envFile: undefined,
-        }),
+        Effect.map(optionalEnv("ALCHEMY_PROFILE"), (profile) => ({ profile, envFile: undefined })),
       ),
       Effect.orDie,
     );
@@ -121,15 +120,18 @@ export const startViteChild = (
       childEnvironment.alchemyContext?.dotAlchemy ?? (yield* dotAlchemyDirectory),
     );
     const childEnv: Record<string, string | undefined> = {
-      ...process.env,
+      // Under `alchemy dev`, one bundle of every CA the session trusts as of
+      // now, so the dev server's Node process sees a CA minted after the
+      // sidecar started. Removed with the child's scope, after the child.
+      ...(yield* DevTrust.nodeEnv()),
       ALCHEMY_DIR: dotAlchemy,
       [RPC_SERVER_ENVIRONMENT_KEY]: JSON.stringify(childEnvironment),
+      // The parent CLI process sets NODE_ENV for its own React/renderer
+      // needs; that hack must not leak into the user's dev server (Vite
+      // derives its default mode from NODE_ENV, so an inherited value would
+      // silently override the project's own mode).
+      NODE_ENV: undefined,
     };
-    // The parent CLI process sets NODE_ENV for its own React/renderer
-    // needs; that hack must not leak into the user's dev server (Vite
-    // derives its default mode from NODE_ENV, so an inherited value would
-    // silently override the project's own mode).
-    delete childEnv.NODE_ENV;
     const child = yield* spawner.spawn(
       ChildProcess.make(
         nodeExecPath ?? process.execPath,
@@ -140,7 +142,7 @@ export const startViteChild = (
           stdout: "pipe",
           stderr: "pipe",
           env: childEnv,
-          extendEnv: false,
+          extendEnv: true,
           // SIGTERM lets the child close its runtime, whose finalizer removes
           // the Docker containers its Workers started (`ctx.container`);
           // SIGKILL would leave them running.
@@ -251,7 +253,7 @@ export const runViteBuildChild = (
             // NODE_ENV=test) would otherwise bake `import.meta.env.DEV`
             // into the server bundle (e.g. SolidStart then ships its
             // dev-only manifest and every SSR request 500s).
-            env: { ...pipedColorEnv(), NODE_ENV: "production" },
+            env: { ...(yield* pipedColorEnv), NODE_ENV: "production" },
             killSignal: "SIGKILL",
           },
         ),

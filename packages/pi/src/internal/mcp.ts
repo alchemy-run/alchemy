@@ -1,10 +1,10 @@
 import type { JsonValue } from "@earendil-works/chord";
 import type { JsonObject, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
+import { messageOf } from "alchemy/Util/error";
 import type { McpClient } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { messageOf } from "./promise.ts";
 
 /** A server's tool as the model names it: `mcp__<server>__<tool>`. */
 export const mcpToolName = (server: string, tool: string): string => `mcp__${server}__${tool}`;

@@ -1,15 +1,15 @@
 import type {
-  BatchRecordError,
-  BatchRecordRequest,
-  BatchRecordResponse,
+  BulkApplyRecordsError,
+  BulkApplyRecordsRequest,
+  BulkApplyRecordsResponse,
   CreateRecordError,
   CreateRecordRequest,
   CreateRecordResponse,
   DeleteRecordError,
   DeleteRecordResponse,
-  PatchRecordError,
-  PatchRecordRequest,
-  PatchRecordResponse,
+  EditRecordError,
+  EditRecordRequest,
+  EditRecordResponse,
   UpdateRecordError,
   UpdateRecordRequest,
   UpdateRecordResponse,
@@ -98,10 +98,10 @@ export type CreateRecordRequestInput = Omit<CreateRecordRequest, "zoneId">;
 export type UpdateRecordRequestInput = Omit<UpdateRecordRequest, "zoneId" | "dnsRecordId">;
 
 /** Patch-record request, minus the zone id and record id. */
-export type PatchRecordRequestInput = Omit<PatchRecordRequest, "zoneId" | "dnsRecordId">;
+export type PatchRecordRequestInput = Omit<EditRecordRequest, "zoneId" | "dnsRecordId">;
 
 /** Batch-records request, minus the zone id (bound at `WriteDnsBinding(zone)` time). */
-export type BatchRecordRequestInput = Omit<BatchRecordRequest, "zoneId">;
+export type BatchRecordRequestInput = Omit<BulkApplyRecordsRequest, "zoneId">;
 
 /**
  * Mutating DNS record operations. Backed by the `DNS Write` permission group.
@@ -121,7 +121,7 @@ export interface WriteDnsClient {
   patchDnsRecord(
     dnsRecordId: string,
     request: PatchRecordRequestInput,
-  ): Effect.Effect<PatchRecordResponse, PatchRecordError, RuntimeContext>;
+  ): Effect.Effect<EditRecordResponse, EditRecordError, RuntimeContext>;
   /** Delete a DNS record by id. */
   deleteDnsRecord(
     dnsRecordId: string,
@@ -129,5 +129,5 @@ export interface WriteDnsClient {
   /** Apply a batch of create / update / patch / delete operations atomically. */
   batchDnsRecords(
     request: BatchRecordRequestInput,
-  ): Effect.Effect<BatchRecordResponse, BatchRecordError, RuntimeContext>;
+  ): Effect.Effect<BulkApplyRecordsResponse, BulkApplyRecordsError, RuntimeContext>;
 }

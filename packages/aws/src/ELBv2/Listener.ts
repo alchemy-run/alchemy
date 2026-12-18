@@ -124,11 +124,11 @@ export interface Listener extends Resource<
      * Lets `alchemy drift` detect out-of-band changes.
      */
     configuration?: {
-      defaultActions: unknown[];
+      defaultActions: elbv2.Action[];
       certificateArn?: string;
       sslPolicy?: string;
       alpnPolicy?: string[];
-      mutualAuthentication?: unknown;
+      mutualAuthentication?: elbv2.MutualAuthenticationAttributes;
       sniCertificateArns?: string[];
     };
   },

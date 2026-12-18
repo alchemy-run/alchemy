@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * An ontology in DataHub: its classes and properties are the terms of a
  * business glossary there.
@@ -55,7 +56,7 @@ export const publish = Effect.fn(function* (
     /** The metadata service's address, such as `https://datahub.internal:8080`. */
     readonly url: string;
     /** A personal access token, where the service asks for one. */
-    readonly token?: string | Redacted.Redacted<string>;
+    readonly token?: Redacted.Redacted<string>;
     /** What the glossary covers. */
     readonly description?: string;
   },
@@ -63,10 +64,7 @@ export const publish = Effect.fn(function* (
   const client = yield* HttpClient.HttpClient;
   const { name, namespace, classes, properties } = termOf(ontology);
   const base = options.url.replace(/\/+$/, "");
-  const token =
-    options.token !== undefined && Redacted.isRedacted(options.token)
-      ? Redacted.value(options.token)
-      : options.token;
+  const token = reveal(options.token);
 
   const call = Effect.fn(function* (what: string, request: HttpClientRequest.HttpClientRequest) {
     const refused = (cause: unknown, detail?: string) =>

@@ -97,13 +97,28 @@ describe("makeNodeTarget", () => {
               const manifest = JSON.parse(
                 yield* fs.readFileString(path.join(root, "dist/server/vinext-server.json")),
               );
+              // vinext 1.4 moved per-build values out of the server chunks into one
+              // leaf module at the server output root, which both builds' chunks import.
+              const buildValuesPath = path.join(root, "dist/server/__vinext_build_values.js");
+              const buildValues = (yield* fs.exists(buildValuesPath))
+                ? yield* fs.readFileString(buildValuesPath)
+                : undefined;
               for (const entry of ["index.js", "entry.js"]) {
                 const code = yield* fs.readFileString(path.join(root, "dist/server", entry));
-                expect(code).toContain(buildId);
-                expect(code).toContain(manifest.prerenderSecret);
+                const values = buildValues ?? code;
+                expect(values).toContain(buildId);
+                expect(values).toContain(manifest.prerenderSecret);
               }
+              if (buildValues !== undefined) {
+                // The hybrid Pages build must land beside the App build, not in a nested outDir.
+                expect(yield* fs.exists(path.join(root, "dist/server/server"))).toBe(false);
+              }
+              // vinext 1.4 ships one copy beside the RSC entry, which the nested ssr bundle imports.
+              const nestedAssets = path.join(root, "dist/server/ssr/vinext-client-assets.js");
               const assets = yield* fs.readFileString(
-                path.join(root, "dist/server/ssr/vinext-client-assets.js"),
+                (yield* fs.exists(nestedAssets))
+                  ? nestedAssets
+                  : path.join(root, "dist/server/vinext-client-assets.js"),
               );
               expect(assets).not.toContain('"clientEntry":null');
             }
@@ -167,12 +182,13 @@ describe("makeNodeTarget", () => {
     expect(node.bundle?.external ?? []).not.toContain("@aws-sdk/");
   });
 
-  it("writes a startProdServer serve entry with /health, not a Worker fetch handler", () => {
+  it("writes a startProdServer serve entry with /__alchemy/health, not a Worker fetch handler", () => {
     const source = makeVinextServeEntrySource();
     expect(SERVER_ENTRY_NAME).toBe("server/serve-node.mjs");
     expect(source).toContain('from "vinext/server/prod-server"');
     expect(source).toContain("startProdServer");
-    expect(source).toContain("/health");
+    expect(source).toContain("/__alchemy/health");
+    expect(source).not.toContain('"/health"');
     expect(source).toContain("process.env.PORT");
     expect(source).not.toContain("vinext/server/fetch-handler");
     expect(source).not.toContain("aws-lambda");

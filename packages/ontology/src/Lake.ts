@@ -40,7 +40,7 @@ import {
   typeOfSchema,
   type ValueType,
 } from "./SqlCompile.ts";
-import { StoreError } from "./Store.ts";
+import { type Change, StoreError } from "./Store.ts";
 import type { Ontology, StoreKey, Terms } from "./Vocabulary.ts";
 
 /**
@@ -739,7 +739,8 @@ export const eventsToLayer = <
     options.batch ? { batch: options.batch } : {},
   ) as Layer.Layer<DomainProjection.Identifier<P>, never, Writer>;
 
-const insert = (facts: string, dialect: Dialect, row: Row, seq: string, from = "") => {
+/** A row's term, subject, op and value, as SQL writes each. */
+const cellsOf = (dialect: Dialect, row: Row): ReadonlyArray<string> => {
   const boolean =
     row.boolean === null
       ? "NULL"
@@ -751,11 +752,74 @@ const insert = (facts: string, dialect: Dialect, row: Row, seq: string, from = "
           ? "TRUE"
           : "FALSE";
   const number = (n: number | null) => (n === null || !Number.isFinite(n) ? "NULL" : String(n));
-  return (
-    `INSERT INTO ${facts} ("term", "subject", "op", "text", "integer", "decimal", "boolean", "seq", "at") ` +
-    `SELECT ${text(row.term)}, ${text(row.subject)}, ${text(row.op)}, ${row.text === null ? "NULL" : text(row.text)}, ` +
-    `${number(row.integer)}, ${number(row.decimal)}, ${boolean}, ${seq}, ${number(row.at)}${from}`
-  );
+  return [
+    text(row.term),
+    text(row.subject),
+    text(row.op),
+    row.text === null ? "NULL" : text(row.text),
+    number(row.integer),
+    number(row.decimal),
+    boolean,
+  ];
+};
+
+const columns = `("term", "subject", "op", "text", "integer", "decimal", "boolean", "seq", "at")`;
+
+const insert = (facts: string, dialect: Dialect, row: Row, seq: string, from = "") =>
+  `INSERT INTO ${facts} ${columns} SELECT ${cellsOf(dialect, row).join(", ")}, ${seq}, ${row.at}${from}`;
+
+/**
+ * The statements that append many rows after every row there is, in the
+ * order given: one statement for as many rows as an engine takes in one.
+ */
+const insertAfter = (facts: string, dialect: Dialect, rows: ReadonlyArray<Row>) => {
+  const names = ["term", "subject", "op", "text", "integer", "decimal", "boolean"];
+  // A column of nothing but NULL has no type of its own, which these engines ask for.
+  // MySQL and SQLite ask for none, and ClickHouse finds the one that holds every row's.
+  const types =
+    dialect === "mysql" || dialect === "sqlite" || dialect === "clickhouse"
+      ? undefined
+      : (["string", "string", "string", "string", "integer", "decimal", "boolean"] as const).map(
+          (type) => columnType(type, dialect),
+        );
+  const top = `CROSS JOIN (SELECT COALESCE(MAX("seq"), 0) AS "top" FROM ${facts}) m`;
+  const statement = (selects: ReadonlyArray<string>) =>
+    dialect === "sqlite"
+      ? // SQLite takes few SELECTs in a union, and any number of rows of values, which it numbers.
+        `INSERT INTO ${facts} ${columns} ` +
+        `SELECT ${names.map((_, index) => `v.column${index + 1}`).join(", ")}, m."top" + v.column8, v.column9 ` +
+        `FROM (VALUES ${selects.join(", ")}) v ${top}`
+      : `INSERT INTO ${facts} ${columns} ` +
+        `SELECT ${names.map((name) => `v.${quoted(name)}`).join(", ")}, m."top" + v."n", v."at" ` +
+        `FROM (${selects.join(" UNION ALL ")}) v ${top}`;
+  const out: Array<string> = [];
+  let selects: Array<string> = [];
+  let size = 0;
+  for (const row of rows) {
+    const cells = cellsOf(dialect, row);
+    const first = selects.length === 0;
+    const select =
+      dialect === "sqlite"
+        ? `(${cells.join(", ")}, ${selects.length + 1}, ${row.at})`
+        : first
+          ? `SELECT ${cells
+              .map(
+                (cell, index) =>
+                  `${types === undefined ? cell : `CAST(${cell} AS ${types[index]})`} AS ${quoted(names[index]!)}`,
+              )
+              .join(", ")}, 1 AS "n", ${row.at} AS "at"`
+          : `SELECT ${cells.join(", ")}, ${selects.length + 1}, ${row.at}`;
+    selects.push(select);
+    size += select.length;
+    // The shortest statement an engine takes is Redshift's, of 100,000 characters.
+    if (size > 48_000 || selects.length === 500) {
+      out.push(statement(selects));
+      selects = [];
+      size = 0;
+    }
+  }
+  if (selects.length > 0) out.push(statement(selects));
+  return out;
 };
 
 /**
@@ -803,16 +867,23 @@ export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompila
       return {
         write: Effect.fn(function* (rows: ReadonlyArray<Row>) {
           yield* setup;
+          const facts = options.from ?? quoted(table);
+          // As many rows a statement as a database takes in one.
+          let values: Array<string> = [];
+          let size = 0;
+          const flush = () => {
+            const text = `INSERT INTO ${facts} ${columns} VALUES ${values.join(", ")}`;
+            values = [];
+            size = 0;
+            return sql.unsafe(render(text, dialect)).pipe(Effect.mapError(refused));
+          };
           for (const row of rows) {
-            yield* sql
-              .unsafe(
-                render(
-                  insert(options.from ?? quoted(table), dialect, row, String(row.seq)),
-                  dialect,
-                ),
-              )
-              .pipe(Effect.mapError(refused));
+            const one = `(${cellsOf(dialect, row).join(", ")}, ${row.seq}, ${row.at})`;
+            values.push(one);
+            size += one.length;
+            if (size > 48_000 || values.length === 500) yield* flush();
           }
+          if (values.length > 0) yield* flush();
         }),
       };
     }),
@@ -882,20 +953,47 @@ const over = Effect.fn(function* <Name extends string>(
         ...order,
         at: DateTime.toEpochMillis(at),
       }));
+      const noValue = (property: NamedProperty<string, any, any>) =>
+        new StoreError({ message: `${property.name} cannot be given no value.` });
+      const computed = (cls: NamedClass<string, any>) =>
+        new StoreError({
+          message: `${cls.name} is computed from an expression: nothing can be said to be of it.`,
+        });
       return {
+        apply: Effect.fn(function* (changes: ReadonlyArray<Change>) {
+          const at = yield* now;
+          const rows: Array<Row> = [];
+          for (const change of changes) {
+            switch (change._tag) {
+              case "Assert":
+                if (change.value === undefined) return yield* noValue(change.property);
+                rows.push(lake.stated(change.property, change.subject, change.value, at));
+                break;
+              case "Retract":
+                rows.push(lake.retracted(change.property, change.subject, change.value, at));
+                break;
+              case "Declare":
+                if (compiled.declaredIn(change.class) === undefined) {
+                  return yield* computed(change.class);
+                }
+                rows.push(lake.declared(change.class, change.individual, true, at));
+                break;
+              case "Undeclare":
+                rows.push(lake.declared(change.class, change.individual, false, at));
+            }
+          }
+          // Each statement's rows follow the rows of the one before.
+          yield* Effect.forEach(insertAfter(lake.facts, dialect, rows), run, { discard: true });
+        }),
         assert: (property, subject, value) =>
           value === undefined
-            ? Effect.fail(new StoreError({ message: `${property.name} cannot be given no value.` }))
+            ? property.pipe(noValue, Effect.fail)
             : Effect.flatMap(now, (at) => append(lake.stated(property, subject, value, at))),
         retract: (property, subject, value) =>
           Effect.flatMap(now, (at) => append(lake.retracted(property, subject, value, at))),
         declare: (cls, individual) =>
           compiled.declaredIn(cls) === undefined
-            ? Effect.fail(
-                new StoreError({
-                  message: `${cls.name} is computed from an expression: nothing can be said to be of it.`,
-                }),
-              )
+            ? cls.pipe(computed, Effect.fail)
             : Effect.flatMap(now, (at) => append(lake.declared(cls, individual, true, at))),
         undeclare: (cls, individual) =>
           Effect.flatMap(now, (at) => append(lake.declared(cls, individual, false, at))),
