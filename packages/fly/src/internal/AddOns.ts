@@ -80,7 +80,7 @@ export const getOrganization = (slug: string) =>
 
 /** Whether the organization agreed to the add-on provider's terms of service. */
 export const agreedToProviderTos = (slug: string, providerName: string) =>
-  Query.fn(() => Fly.organization({ slug }).agreedToProviderTos({ providerName }))().pipe();
+  Query.fn(() => Fly.organization({ slug }).agreedToProviderTos({ providerName }))();
 
 export const createExtensionTosAgreement = (input: CreateExtensionTosAgreementInput) =>
   Query.fn(() => ({
