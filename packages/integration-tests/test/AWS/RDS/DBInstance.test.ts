@@ -548,8 +548,8 @@ lifecycle(1, process.env.RDS_TEST_LIFECYCLE)(
     Effect.gen(function* () {
       yield* stack.destroy();
       const identifier = stageIdentifier(stack.stage, "alchemy-pitr");
-      const restoredId = `${identifier}-restored`;
-      const displacedId = `${identifier}-old`;
+      const restoredId = stageIdentifier(stack.stage, "alchemy-pitr-restored");
+      const displacedId = stageIdentifier(stack.stage, "alchemy-pitr-old");
 
       const describeInstance = (id: string) =>
         rds.describeDBInstances({ DBInstanceIdentifier: id }).pipe(
