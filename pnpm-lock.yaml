@@ -399,10 +399,10 @@ catalogs:
       version: 4.3.3
     '@tanstack/devtools-vite':
       specifier: latest
-      version: 0.8.7
+      version: 0.8.8
     '@tanstack/react-devtools':
       specifier: latest
-      version: 0.10.15
+      version: 0.10.17
     '@tanstack/react-router':
       specifier: ^1.170.46
       version: 1.170.46
@@ -5981,6 +5981,37 @@ importers:
         specifier: 'catalog:'
         version: 8.20.4
 
+  examples/discord-bot:
+    dependencies:
+      '@alchemy.run/cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/cloudflare
+      '@alchemy.run/discord':
+        specifier: workspace:*
+        version: link:../../packages/discord
+      '@cloudflare/workers-types':
+        specifier: 5.20261216.1
+        version: 5.20261216.1
+      '@distilled.cloud/discord':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/discord
+      '@effect/platform-bun':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
   examples/docker-postgres:
     dependencies:
       '@alchemy.run/docker':
@@ -11369,6 +11400,28 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
 
+  packages/discord:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
+      '@distilled.cloud/discord':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/discord
+    devDependencies:
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
   packages/docker:
     dependencies:
       rolldown:
@@ -12219,7 +12272,7 @@ importers:
         version: 4.3.3(vite@8.3.8(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
       '@tanstack/react-devtools':
         specifier: 'catalog:'
-        version: 0.10.15(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.10.17(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-router':
         specifier: 'catalog:'
         version: 1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -12259,7 +12312,7 @@ importers:
         version: 0.5.20(tailwindcss@4.3.3)
       '@tanstack/devtools-vite':
         specifier: 'catalog:'
-        version: 0.8.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(vite@8.3.8(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 0.8.8(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(vite@8.3.8(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
       '@types/node':
         specifier: catalog:tanstack-start-legacy
         version: 22.20.1
@@ -12672,6 +12725,9 @@ importers:
       '@alchemy.run/digitalocean':
         specifier: workspace:*
         version: link:../digitalocean
+      '@alchemy.run/discord':
+        specifier: workspace:*
+        version: link:../discord
       '@alchemy.run/docker':
         specifier: workspace:*
         version: link:../docker
@@ -12810,6 +12866,9 @@ importers:
       '@distilled.cloud/digitalocean':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/digitalocean
+      '@distilled.cloud/discord':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/discord
       '@distilled.cloud/e2b':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/e2b
@@ -12959,10 +13018,10 @@ importers:
         version: 4.3.3(vite@8.3.8(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
       '@tanstack/devtools-vite':
         specifier: 'catalog:'
-        version: 0.8.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(vite@8.3.8(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
+        version: 0.8.8(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(vite@8.3.8(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
       '@tanstack/react-devtools':
         specifier: 'catalog:'
-        version: 0.10.15(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.10.17(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-router':
         specifier: 'catalog:'
         version: 1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -24940,8 +24999,8 @@ packages:
       csstype:
         optional: true
 
-  '@tanstack/devtools-bundler-core@0.1.4':
-    resolution: {integrity: sha512-NaDbpESGyGLV4XPbLsL1b7XeGnYovbnRjoTZ9LoAwllaaposdcrgtBsAcbdr0n4p+mltEVrUB6AFpvAmjj0VGQ==}
+  '@tanstack/devtools-bundler-core@0.1.5':
+    resolution: {integrity: sha512-a/Gru04UJk3Hsd9AXB1RY8ocv5MOqTcntdCMuDyb81B5g76J6LlJfOYkbrTN8OMM1c+Cifk54/KEz/Fr+jGdnw==}
     engines: {node: '>=18'}
 
   '@tanstack/devtools-client@0.0.8':
@@ -24957,14 +25016,14 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  '@tanstack/devtools-vite@0.8.7':
-    resolution: {integrity: sha512-usKCkvLFmm/4JUIPRO7a+inv2pHeB0MtJ/P+CgWhiAeJQHq/Sx9XJSb1nvGELIg4VSDFsuPSQ2FqxQSZONV2kQ==}
+  '@tanstack/devtools-vite@0.8.8':
+    resolution: {integrity: sha512-6awOQOq8jogBG23dL6W2QFKONkPrTPGlrHatXKp3kQF7ZPxHDskxaKmKVvhKDicFAfLHYI63SWXQtCTcZhaAQA==}
     engines: {node: '>=18'}
     peerDependencies:
       vite: ^6.0.0 || ^7.0.0 || ^8.0.0
 
-  '@tanstack/devtools@0.17.0':
-    resolution: {integrity: sha512-k0ElL62mtlJQ9hY8eSEBH67rG8my0a3WBEoYLH+RaKygqGrkuhtBVEf0WkgxooVsTY9inmBDrjDRL0VY5kUoYw==}
+  '@tanstack/devtools@0.17.2':
+    resolution: {integrity: sha512-Ga64Q5aClZPe7GyhhfHFjs4y5jqB5AVW+1xY5IVwyx2dyY1QF9W8CjbRtNgRK7I2qeqNKPmN9TB1oSeFYX3SMw==}
     engines: {node: '>=18'}
 
   '@tanstack/directive-functions-plugin@1.134.5':
@@ -24980,8 +25039,8 @@ packages:
   '@tanstack/query-core@5.103.1':
     resolution: {integrity: sha512-rms8HqTGp6zA00dM+cUQ2eBcgzNJefuu5CAMB37i/6MiGT1zulPOytCFu2a0qjLqVR2n1jENPj9woqFQNuCzWA==}
 
-  '@tanstack/react-devtools@0.10.15':
-    resolution: {integrity: sha512-/PmIRlJfGDfkdgHIEUSw9Q8Eb+2o15MVhFzfujdbR9gj9DR/dDDctz7mWNp1bzy//WYaLFIisXC6SUGtcFPeZA==}
+  '@tanstack/react-devtools@0.10.17':
+    resolution: {integrity: sha512-rOyrMvzGxFvZda6RibQMAQ/1+Duifcvhhfg73rC+ZSB1z//NOAhDZ+qMq0xnul1fsFlzTpW7llFUNpnvxoxbsg==}
     engines: {node: '>=18'}
     peerDependencies:
       '@types/react': '>=16.8'
@@ -46440,7 +46499,7 @@ snapshots:
       - preact
       - react
 
-  '@tanstack/devtools-bundler-core@0.1.4(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)':
+  '@tanstack/devtools-bundler-core@0.1.5(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)':
     dependencies:
       '@tanstack/devtools-client': 0.0.8
       '@tanstack/devtools-event-bus': 0.4.3
@@ -46468,9 +46527,9 @@ snapshots:
 
   '@tanstack/devtools-event-client@0.5.0': {}
 
-  '@tanstack/devtools-vite@0.8.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(vite@8.3.8(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))':
+  '@tanstack/devtools-vite@0.8.8(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(vite@8.3.8(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))':
     dependencies:
-      '@tanstack/devtools-bundler-core': 0.1.4(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
+      '@tanstack/devtools-bundler-core': 0.1.5(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
       '@tanstack/devtools-client': 0.0.8
       '@tanstack/devtools-event-bus': 0.4.3
       chalk: 5.6.2
@@ -46481,9 +46540,9 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@tanstack/devtools-vite@0.8.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(vite@8.3.8(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))':
+  '@tanstack/devtools-vite@0.8.8(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(vite@8.3.8(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))':
     dependencies:
-      '@tanstack/devtools-bundler-core': 0.1.4(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
+      '@tanstack/devtools-bundler-core': 0.1.5(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
       '@tanstack/devtools-client': 0.0.8
       '@tanstack/devtools-event-bus': 0.4.3
       chalk: 5.6.2
@@ -46494,7 +46553,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@tanstack/devtools@0.17.0(csstype@3.2.3)':
+  '@tanstack/devtools@0.17.2(csstype@3.2.3)':
     dependencies:
       '@neodrag/core': 3.0.0-next.11
       '@tanstack/devtools-client': 0.0.8
@@ -46524,9 +46583,9 @@ snapshots:
 
   '@tanstack/query-core@5.103.1': {}
 
-  '@tanstack/react-devtools@0.10.15(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@tanstack/react-devtools@0.10.17(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@tanstack/devtools': 0.17.0(csstype@3.2.3)
+      '@tanstack/devtools': 0.17.2(csstype@3.2.3)
       '@types/react': 19.3.0
       '@types/react-dom': 19.3.0(@types/react@19.3.0)
       react: 19.3.1
