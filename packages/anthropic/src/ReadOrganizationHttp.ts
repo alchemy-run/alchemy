@@ -55,6 +55,10 @@ export const ReadOrganizationHttp = Layer.succeed(
         ),
       rolePermissions: (roleId) =>
         auth.authorizeStream(organizations.listRbacRolePermissions.items({ rbac_role_id: roleId })),
+      effectiveSpendLimits: (options) =>
+        auth.authorizeStream(organizations.listEffectiveSpendLimits.items(options ?? {})),
+      validateExternalKey: (externalKeyId) =>
+        auth.authorize(organizations.validateExternalKey({ external_key_id: externalKeyId })),
       workspaceRateLimits: (workspaceId) =>
         auth.authorizeStream(
           organizations.getWorkspaceRateLimits.items({

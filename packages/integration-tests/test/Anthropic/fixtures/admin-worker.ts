@@ -15,7 +15,9 @@ export const AdminWorkerToken = Random("AdminWorkerToken", { bytes: 32 });
 
 const BindingsLive = Layer.mergeAll(
   Anthropic.CreateWorkspaceHttp,
+  Anthropic.ReadAnalyticsHttp,
   Anthropic.ReadOrganizationHttp,
+  Anthropic.ReadPluginsHttp,
   Anthropic.ReadUsageHttp,
   Anthropic.UpdateApiKeyHttp,
 );
@@ -31,6 +33,8 @@ export default class AnthropicAdminWorker extends Cloudflare.Worker<AnthropicAdm
   Effect.gen(function* () {
     const organization = yield* Anthropic.ReadOrganization();
     const usage = yield* Anthropic.ReadUsage();
+    const analytics = yield* Anthropic.ReadAnalytics();
+    const plugins = yield* Anthropic.ReadPlugins();
     const updateApiKey = yield* Anthropic.UpdateApiKey();
     const workspaces = yield* Anthropic.CreateWorkspace();
     const token = yield* Output.named(
@@ -43,6 +47,24 @@ export default class AnthropicAdminWorker extends Cloudflare.Worker<AnthropicAdm
         Stream.filter((workspace) => workspace.name === name && workspace.archived_at === null),
         Stream.runHead,
         Effect.map((found) => (found._tag === "Some" ? found.value : undefined)),
+      );
+
+    /** How a read ended: how many items it gave, or the error's tag. */
+    const outcome = <A, E extends { readonly _tag: string }>(
+      stream: Stream.Stream<A, E, RuntimeContext>,
+    ) =>
+      stream.pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.map(() => "listed"),
+        Effect.catch((error) => Effect.succeed(error._tag)),
+      );
+    const answered = <A, E extends { readonly _tag: string }>(
+      effect: Effect.Effect<A, E, RuntimeContext>,
+    ) =>
+      effect.pipe(
+        Effect.map(() => "answered"),
+        Effect.catch((error) => Effect.succeed(error._tag)),
       );
 
     const routes: Record<string, (url: URL) => Effect.Effect<unknown, unknown, RuntimeContext>> = {
@@ -103,6 +125,47 @@ export default class AnthropicAdminWorker extends Cloudflare.Worker<AnthropicAdm
             batchGroups: batch.map((limit) => limit.group.type),
             batchLimitTypes: batch.flatMap((limit) => limit.limits.map((value) => value.type)),
             workspaceLimits: workspaceLimits.length,
+          };
+        }),
+      "/analytics": () =>
+        Effect.gen(function* () {
+          const date = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+          const starting_at = `${date}T00:00:00Z`;
+          return {
+            summaries: yield* outcome(analytics.summaries({ starting_date: date })),
+            users: yield* outcome(analytics.users({ date })),
+            chatProjects: yield* outcome(analytics.chatProjects({ date })),
+            sessionProjects: yield* outcome(analytics.sessionProjects({ date })),
+            connectors: yield* outcome(analytics.connectors({ date })),
+            plugins: yield* outcome(analytics.plugins({ date })),
+            skills: yield* outcome(analytics.skills({ date })),
+            artifacts: yield* outcome(analytics.artifacts({ date })),
+            usageReport: yield* outcome(analytics.usageReport({ starting_at })),
+            costReport: yield* outcome(analytics.costReport({ starting_at })),
+            userUsageReport: yield* outcome(analytics.userUsageReport({ starting_at })),
+            userCostReport: yield* outcome(analytics.userCostReport({ starting_at })),
+          };
+        }),
+      "/plugins": () =>
+        Effect.gen(function* () {
+          const missing = "plugin_011CZkZDLs7fYzm1hXNPeRjv";
+          return {
+            list: yield* outcome(plugins.list()),
+            versions: yield* outcome(plugins.versions(missing)),
+            version: yield* answered(plugins.version(missing, "1.0.0")),
+            download: yield* outcome(plugins.download(missing, "1.0.0")),
+            shares: yield* outcome(plugins.shares(missing)),
+            marketplaces: yield* outcome(plugins.marketplaces()),
+            validateRepository: yield* answered(
+              plugins.validateRepository("https://github.com/anthropics/claude-code"),
+            ),
+            validateArchive: yield* answered(
+              plugins.validateArchive(new Uint8Array([80, 75, 5, 6])),
+            ),
+            effectiveSpendLimits: yield* outcome(organization.effectiveSpendLimits()),
+            validateExternalKey: yield* answered(
+              organization.validateExternalKey("extkey_011CZkZDLs7fYzm1hXNPeRjv"),
+            ),
           };
         }),
       "/usage": () =>

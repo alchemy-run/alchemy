@@ -220,6 +220,18 @@ describe("CreateUserProfile", () => {
   );
 });
 
+describe("ReadEligibilityLists", () => {
+  test(
+    "asks for a policy's lists",
+    Effect.gen(function* () {
+      const body = yield* get<Record<string, string>>("/eligibility");
+      // Anthropic has approved this organization for no policy's lists.
+      expect(body).toEqual({ list: "NotFound", get: "missing", download: "NotFound" });
+    }),
+    { tags, timeout: 120_000 },
+  );
+});
+
 describe("CreateVault", () => {
   test(
     "creates a vault tagged with its host, adds a credential, lists, archives and deletes it",

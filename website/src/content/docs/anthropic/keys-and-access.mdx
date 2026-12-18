@@ -83,7 +83,7 @@ const sessions = yield* Anthropic.CreateSession(Writer, Sandbox);
 
 Because a key has no scopes and the API cannot create a narrower one, every binding on a host shares that one key, and the host can do anything in the key's workspace. Deploy with the key of the workspace the host should act in.
 
-`Anthropic.ReadOrganization`, `ReadUsage`, `UpdateApiKey` and `CreateWorkspace` bind the Admin API key instead.
+`Anthropic.ReadOrganization`, `ReadUsage`, `ReadAnalytics`, `ReadPlugins`, `UpdateApiKey` and `CreateWorkspace` bind the Admin API key instead.
 
 :::caution
 An Admin API key can change every workspace and member of the organization. Bind it only into a host you trust with that, and keep that host's routes behind your own authentication.

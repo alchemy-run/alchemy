@@ -85,6 +85,28 @@ export interface OrganizationClient {
     organizations.ListRbacRolePermissionsError,
     RuntimeContext
   >;
+  /**
+   * What each member may spend and has spent this period, after the
+   * organization's, a group's and their own limit are combined.
+   */
+  effectiveSpendLimits(
+    options?: Pick<organizations.ListEffectiveSpendLimitsRequest, "user_ids__" | "period__">,
+  ): Stream.Stream<
+    organizations.SpendSummary,
+    organizations.ListEffectiveSpendLimitsError,
+    RuntimeContext
+  >;
+  /**
+   * Asks Anthropic to use an external key now, and reports whether your
+   * key management service let it.
+   */
+  validateExternalKey(
+    externalKeyId: string,
+  ): Effect.Effect<
+    organizations.ValidateExternalKeyResponse,
+    organizations.ValidateExternalKeyError,
+    RuntimeContext
+  >;
   /** One workspace's rate limits, the organization's own where it sets none. */
   workspaceRateLimits(
     workspaceId: string,

@@ -137,6 +137,56 @@ describe("ReadUsage", () => {
   );
 });
 
+describe("ReadAnalytics", () => {
+  test(
+    "asks for every activity report",
+    Effect.gen(function* () {
+      const body = yield* get<Record<string, string>>("/analytics");
+      // The suite's key has `api:admin` alone: every report wants `read:analytics`.
+      const reports = [
+        "summaries",
+        "users",
+        "chatProjects",
+        "sessionProjects",
+        "connectors",
+        "plugins",
+        "skills",
+        "artifacts",
+        "usageReport",
+        "costReport",
+        "userUsageReport",
+        "userCostReport",
+      ];
+      expect(body).toEqual(Object.fromEntries(reports.map((name) => [name, "MissingScopes"])));
+    }),
+    { tags, timeout: 120_000 },
+  );
+});
+
+describe("ReadPlugins", () => {
+  test(
+    "asks for plugins, marketplaces, spend and an external key's state",
+    Effect.gen(function* () {
+      const body = yield* get<Record<string, string>>("/plugins");
+      // The suite's key has no plugin scope, the organization is not one
+      // that has spend limits, and the external key does not exist.
+      expect(body).toEqual({
+        list: "MissingScopes",
+        versions: "MissingScopes",
+        version: "MissingScopes",
+        download: "MissingScopes",
+        shares: "MissingScopes",
+        marketplaces: "MissingScopes",
+        validateRepository: "MissingScopes",
+        validateArchive: "MissingScopes",
+        effectiveSpendLimits: "OrganizationTypeNotSupported",
+        validateExternalKey: "NotFound",
+      });
+    }),
+    { tags, timeout: 120_000 },
+  );
+});
+
 describe("UpdateApiKey", () => {
   test(
     "updates an API key in place",

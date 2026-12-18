@@ -28,6 +28,7 @@ const BindingsLive = Layer.mergeAll(
   Anthropic.CreateVaultHttp,
   Anthropic.PollWorkHttp,
   Anthropic.ReadAgentHttp,
+  Anthropic.ReadEligibilityListsHttp,
   Anthropic.ReadFilesHttp,
   Anthropic.ReadMemoryStoreHttp,
   Anthropic.ReadModelsHttp,
@@ -57,6 +58,7 @@ export default class AnthropicDataWorker extends Cloudflare.Worker<AnthropicData
     const writer = yield* Anthropic.WriteFiles();
     const files = yield* Anthropic.ReadWriteFiles();
     const profiles = yield* Anthropic.CreateUserProfile();
+    const eligibility = yield* Anthropic.ReadEligibilityLists();
     const vaults = yield* Anthropic.CreateVault();
     const credentials = yield* Anthropic.WriteVault(DataVault);
     const agent = yield* Anthropic.ReadAgent(DataAgent);
@@ -247,6 +249,28 @@ export default class AnthropicDataWorker extends Cloudflare.Worker<AnthropicData
             listed: Array.from(listed).some((profile) => profile.id === created.id),
             actionUrl,
             gone: (yield* profiles.get(created.id)) === undefined,
+          };
+        }),
+      "/eligibility": () =>
+        Effect.gen(function* () {
+          const missing = "elist_011CZkZDLs7fYzm1hXNPeRjv";
+          const tag = (error: { readonly _tag: string }) => Effect.succeed(error._tag);
+          return {
+            list: yield* eligibility.list("usage_policy").pipe(
+              Stream.take(1),
+              Stream.runCollect,
+              Effect.map(() => "listed"),
+              Effect.catch(tag),
+            ),
+            get: yield* eligibility.get(missing).pipe(
+              Effect.map((found) => (found === undefined ? "missing" : "found")),
+              Effect.catch(tag),
+            ),
+            download: yield* eligibility.download(missing).pipe(
+              Stream.runCollect,
+              Effect.map(() => "downloaded"),
+              Effect.catch(tag),
+            ),
           };
         }),
       "/vaults": () =>

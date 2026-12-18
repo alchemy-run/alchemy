@@ -30,14 +30,6 @@ const INTERNAL: ReadonlyArray<readonly [pattern: RegExp, reason: string]> = [
   [/GoogleManaged/, "Claude on Google Cloud only"],
   [/^(updateUser|removeUser|signOutUser)$/, "acts on a person's own account; left to the Console"],
   [/^createEnrollmentUrl$/, "superseded by createUserProfileActionUrl"],
-  [
-    /^getAnalytics(Artifacts|ChatProjects|Connectors|Plugins|Skills|Summaries|Users|CostReport|UsageReport|UserCostReport|UserUsageReport)$/,
-    "claude.ai product analytics; needs the read:analytics scope",
-  ],
-  [
-    /^(listPluginMarketplaces|validatePluginMarketplaceArchive|validatePluginMarketplaceRepository|listPlugins|listPluginVersions|getPluginVersion|getPluginVersionContent|listPluginShares)$/,
-    "plugin marketplace reads, validation and per-target installation settings: not built",
-  ],
   [/^(listBundles|getSlackWorkspace)$/, "found by id, or by its Slack id through the list"],
   [/^getBundleTarget$/, "a bundle's targets are read through their list"],
   [/^getSlackChannel$/, "a channel's settings are found by its Slack ids"],
@@ -45,8 +37,6 @@ const INTERNAL: ReadonlyArray<readonly [pattern: RegExp, reason: string]> = [
     /^(listTelemetryDestinationWorkspaces|addTelemetryDestinationWorkspace|removeTelemetryDestinationWorkspace|testTelemetryDestination)$/,
     "a destination's workspaces are set whole through the TelemetryDestination resource",
   ],
-  [/^(listEffectiveSpendLimits)$/, "computed view of spend limits: not built"],
-  [/^(validateExternalKey)$/, "one-off check of an external key: not built"],
   [/^(listFederationRuleWorkspaces)$/, "read through the FederationRule's own workspace_ids"],
   [
     /^(listWorkspacesForServiceAccount|addWorkspaceToServiceAccount|removeWorkspaceFromServiceAccount|listServiceAccountWorkspaceMembers)$/,
@@ -61,12 +51,8 @@ const INTERNAL: ReadonlyArray<readonly [pattern: RegExp, reason: string]> = [
   [/^deleteSkillVersion$/, "a skill's versions go with the skill"],
   [/^deleteAdminApiKey$/, "deletes an Admin API key: deliberately not bound into a host"],
   [
-    /(Connector|ProjectTag|SessionProjects)/,
+    /(Connector|ProjectTag)/,
     "claude.ai apps administration (connectors, project tags), not the developer platform",
-  ],
-  [
-    /EligibilityList/,
-    "program eligibility lists Anthropic publishes: read-only reference data, not built",
   ],
   [
     /^(listVaults|listSkills|listAgents|listEnvironments|listMemoryStores|listDeployments|listUserProfiles)$/,
