@@ -56,6 +56,7 @@ for (const file of [...files, join(source, "LICENSE-APACHE"), join(source, "LICE
 const entries = [
   ".",
   "./models",
+  "./client",
   "./node",
   "./cloudflare",
   "./cloudflare/objects",
