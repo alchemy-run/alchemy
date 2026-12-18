@@ -7,9 +7,11 @@ import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Retry from "@distilled.cloud/fly-io/Retry";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../names.ts";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
 
@@ -22,30 +24,44 @@ const image =
 const nextImage =
   "docker-hub-mirror.fly.io/library/nginx@sha256:ef8676b33d681f272ba429b27658bdd7e640963279714c96bddf1dc76307f7b6";
 
-const workload = (sidecarVersion: string, includeObsolete = true): MachineContainer[] => [
-  {
-    name: "web",
-    image,
-    env: { ROLE: "web" },
-    healthChecks: [
-      {
-        name: "web-tcp",
-        kind: "readiness" as const,
-        tcp: { port: 80 },
-        interval: 5,
-        timeout: 2,
-      },
-    ],
-  },
-  {
-    name: "sidecar",
-    image: sidecarVersion === "two" ? nextImage : image,
-    cmd: ["sh", "-c", "sleep 300"],
-    env: { ROLE: "sidecar", VERSION: sidecarVersion },
-    dependsOn: [{ name: "web", condition: "healthy" as const }],
-  },
-  ...(includeObsolete ? [{ name: "obsolete", image, cmd: ["sh", "-c", "sleep 300"] }] : []),
-];
+const workload = (
+  sidecarVersion: string,
+  includeObsolete = true,
+  reorderedHealthChecks = false,
+): MachineContainer[] => {
+  const webChecks = [
+    {
+      name: "http",
+      kind: "readiness" as const,
+      http: { port: 80, method: "GET", path: "/", scheme: "http" as const },
+      interval: 5,
+      timeout: 2,
+    },
+    {
+      name: "web-tcp",
+      kind: "liveness" as const,
+      tcp: { port: 80 },
+      interval: 5,
+      timeout: 2,
+    },
+  ];
+  return [
+    {
+      name: "web",
+      image,
+      env: { ROLE: "web" },
+      healthChecks: reorderedHealthChecks ? [webChecks[1]!, webChecks[0]!] : webChecks,
+    },
+    {
+      name: "sidecar",
+      image: sidecarVersion === "two" ? nextImage : image,
+      cmd: ["sh", "-c", "sleep 300"],
+      env: { ROLE: "sidecar", VERSION: sidecarVersion },
+      dependsOn: [{ name: "web", condition: "healthy" as const }],
+    },
+    ...(includeObsolete ? [{ name: "obsolete", image, cmd: ["sh", "-c", "sleep 300"] }] : []),
+  ];
+};
 
 const waitUntilGone = (appName: string, machineId: string) =>
   machines
@@ -343,9 +359,91 @@ describe.concurrent("Machine", () => {
         const oldGone = yield* waitUntilGone(created.appName, created.machineId);
         expect(oldGone).toEqual("gone");
 
+        // Moving regions while keeping the same pinned name in the same App must delete first.
+        const movePinnedProgram = Effect.gen(function* () {
+          const app = yield* Fly.App("ReplaceSite");
+          return yield* Fly.Machine("ReplaceWeb", {
+            app,
+            name: nextName,
+            region: "fra",
+            image: "nginx:alpine",
+            guest: { cpus: 1, memoryMb: 256 },
+          });
+        });
+        const movePinnedPlan = yield* stack.plan(movePinnedProgram);
+        expect(movePinnedPlan.resources.ReplaceWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: true,
+        });
+        const movedPinned = yield* stack.deploy(movePinnedProgram);
+        expect(movedPinned.machineId).not.toEqual(replaced.machineId);
+        expect(movedPinned.name).toEqual(nextName);
+        expect(movedPinned.region).toEqual("fra");
+        const movedLive = yield* machines.getMachine({
+          app_name: movedPinned.appName,
+          machine_id: movedPinned.machineId,
+        });
+        expect(movedLive.name).toEqual(nextName);
+        expect(movedLive.region).toEqual("fra");
+
+        // Renaming to a different explicit name can create first.
+        const renamePlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("ReplaceSite");
+            return yield* Fly.Machine("ReplaceWeb", {
+              app,
+              name: testName("fly-mach-alt"),
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+          }),
+        );
+        expect(renamePlan.resources.ReplaceWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: false,
+        });
+
+        // Switching to a pending App while keeping the same pinned name can create first.
+        const switchAppPinnedPlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const pendingApp = yield* Fly.App("ReplacePendingSite");
+            return yield* Fly.Machine("ReplaceWeb", {
+              app: pendingApp,
+              name: nextName,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+          }),
+        );
+        expect(switchAppPinnedPlan.resources.ReplaceWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: false,
+        });
+
+        // An unresolved pinned name in the same App may collide with the current name, so delete first.
+        const unresolvedNamePlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("ReplaceSite");
+            const pendingApp = yield* Fly.App("ReplacePendingName");
+            return yield* Fly.Machine("ReplaceWeb", {
+              app,
+              name: pendingApp.appName,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+          }),
+        );
+        expect(unresolvedNamePlan.resources.ReplaceWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: true,
+        });
+
         yield* stack.destroy();
 
-        const gone = yield* waitUntilGone(replaced.appName, replaced.machineId);
+        const gone = yield* waitUntilGone(movedPinned.appName, movedPinned.machineId);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {
@@ -361,19 +459,24 @@ describe.concurrent("Machine", () => {
         yield* stack.destroy();
 
         const guestPath = "/etc/app/config.json";
-        const program = (contents: string) =>
+        const extraPath = "/etc/app/extra.txt";
+        const program = (contents: string, reordered = false) =>
           Effect.gen(function* () {
             const app = yield* Fly.App("FilesSite");
+            const files = [
+              { guestPath, rawValue: btoa(contents) },
+              { guestPath: extraPath, rawValue: btoa("extra") },
+            ];
             return yield* Fly.Machine("FilesWeb", {
               app,
               region: "iad",
               image: "nginx:alpine",
               guest: { cpus: 1, memoryMb: 256 },
-              files: [{ guestPath, rawValue: btoa(contents) }],
+              files: reordered ? [files[1]!, files[0]!] : files,
             });
           });
-        const read = (target: { app_name: string; machine_id: string }) =>
-          machines.execMachine({ ...target, command: ["cat", guestPath], timeout: 10 }).pipe(
+        const read = (target: { app_name: string; machine_id: string }, filePath = guestPath) =>
+          machines.execMachine({ ...target, command: ["cat", filePath], timeout: 10 }).pipe(
             Effect.repeat({
               schedule: Schedule.spaced("2 seconds"),
               times: 8,
@@ -387,17 +490,31 @@ describe.concurrent("Machine", () => {
         // Exactly what was sent: a field Fly added here would read as drift
         // and rewrite the Machine on every later update.
         const observed = yield* machines.getMachine(target);
-        expect(observed.config?.files).toEqual([{ guest_path: guestPath, raw_value: btoa(first) }]);
+        expect(observed.config?.files).toEqual([
+          { guest_path: guestPath, raw_value: btoa(first) },
+          { guest_path: extraPath, raw_value: btoa("extra") },
+        ]);
         expect((yield* read(target)).stdout).toEqual(first);
+        expect((yield* read(target, extraPath)).stdout).toEqual("extra");
 
         const plan = yield* stack.plan(program(first));
         expect(plan.resources.FilesWeb?.action).toEqual("noop");
+
+        // Reordering files must neither plan an update nor restart the Machine.
+        const reorderedPlan = yield* stack.plan(program(first, true));
+        expect(reorderedPlan.resources.FilesWeb?.action).toEqual("noop");
+        const reordered = yield* stack.deploy(program(first, true), { force: true });
+        expect(reordered.machineId).toEqual(created.machineId);
+        expect((yield* machines.getMachine(target)).instance_id).toEqual(observed.instance_id);
 
         const second = '{"version":2}';
         const updated = yield* stack.deploy(program(second));
         expect(updated.machineId).toEqual(created.machineId);
         const after = yield* machines.getMachine(target);
-        expect(after.config?.files).toEqual([{ guest_path: guestPath, raw_value: btoa(second) }]);
+        expect(after.config?.files).toEqual([
+          { guest_path: guestPath, raw_value: btoa(second) },
+          { guest_path: extraPath, raw_value: btoa("extra") },
+        ]);
         expect((yield* read(target)).stdout).toEqual(second);
 
         yield* stack.destroy();
@@ -624,21 +741,42 @@ describe.concurrent("Machine", () => {
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
-        const deploy = (version: string, includeObsolete = true) =>
-          stack.deploy(
-            Effect.gen(function* () {
-              const app = yield* Fly.App("MultiContainerSite");
-              return yield* Fly.Machine("Group", {
-                app,
-                region: "fra",
-                guest: { cpus: 1, memoryMb: 256 },
-                env: { COMMON: "machine", ROLE: "machine" },
-                containers: workload(version, includeObsolete),
-                mounts: [{ path: "/data", sizeGb: 1, encrypted: true }],
-              });
-            }),
-          );
-        const first = yield* deploy("one");
+        const program = (
+          version: string,
+          options: {
+            includeObsolete?: boolean;
+            reorderedHealthChecks?: boolean;
+            region?: string;
+          } = {},
+        ) =>
+          Effect.gen(function* () {
+            const app = yield* Fly.App("MultiContainerSite");
+            return yield* Fly.Machine("Group", {
+              app,
+              ...(options.region === undefined ? {} : { region: options.region }),
+              guest: { cpus: 1, memoryMb: 256 },
+              env: { COMMON: "machine", ROLE: "machine" },
+              containers: workload(
+                version,
+                options.includeObsolete ?? true,
+                options.reorderedHealthChecks ?? false,
+              ),
+              mounts: [{ path: "/data", sizeGb: 1, encrypted: true }],
+            });
+          });
+        const deploy = (
+          version: string,
+          options: {
+            includeObsolete?: boolean;
+            reorderedHealthChecks?: boolean;
+            region?: string;
+            force?: boolean;
+          } = {},
+        ) =>
+          options.force
+            ? stack.deploy(program(version, options), { force: true })
+            : stack.deploy(program(version, options));
+        const first = yield* deploy("one", { region: "fra" });
         expect(first.state).toEqual("started");
         const target = { app_name: first.appName, machine_id: first.machineId };
         const observed = yield* machines.getMachine(target);
@@ -699,15 +837,29 @@ describe.concurrent("Machine", () => {
         });
         expect(written.stdout).toContain("persistent");
 
-        const unchanged = yield* deploy("one");
+        // Reordering container healthChecks must neither plan an update nor restart the Machine.
+        const reorderedPlan = yield* stack.plan(
+          program("one", { region: "fra", reorderedHealthChecks: true }),
+        );
+        expect(reorderedPlan.resources.Group?.action).toEqual("noop");
+        const unchanged = yield* deploy("one", {
+          region: "fra",
+          reorderedHealthChecks: true,
+          force: true,
+        });
         expect(unchanged.machineId).toEqual(first.machineId);
         const same = yield* machines.getMachine(target);
         expect(same.instance_id).toEqual(observed.instance_id);
 
-        const updated = yield* deploy("two", false);
+        // Omitting region on a subsequent update keeps the deployed "fra" region and volume in place.
+        const omittedRegionPlan = yield* stack.plan(program("one"));
+        expect(omittedRegionPlan.resources.Group?.action).toEqual("noop");
+        const updated = yield* deploy("two", { includeObsolete: false });
         expect(updated.machineId).toEqual(first.machineId);
+        expect(updated.region).toEqual("fra");
         expect(updated.mounts[0]?.volumeId).toEqual(first.mounts[0]?.volumeId);
         const after = yield* machines.getMachine(target);
+        expect(after.region).toEqual("fra");
         expect(after.config?.containers?.map((container) => container.name)).toEqual([
           "web",
           "sidecar",
@@ -895,6 +1047,14 @@ describe.concurrent("Machine", () => {
             ],
           ],
           ["undeclared dependency", [{ name: "web", image, dependsOn: [{ name: "absent" }] }]],
+          ["self-dependency", [{ name: "web", image, dependsOn: [{ name: "web" }] }]],
+          [
+            "dependency cycle",
+            [
+              { name: "web", image, dependsOn: [{ name: "sidecar" }] },
+              { name: "sidecar", image, dependsOn: [{ name: "web" }] },
+            ],
+          ],
           [
             "exec override",
             // @ts-expect-error Fly accepts container exec without running it
@@ -940,6 +1100,29 @@ describe.concurrent("Machine", () => {
           )
           .pipe(Effect.flip);
         expect(failed).toMatchObject({ _tag: "Fly.InvalidDeployment" });
+        const upperDigest = image.replace(
+          /@sha256:([a-f0-9]{64})$/,
+          (_, hex: string) => `@sha256:${hex.toUpperCase()}`,
+        );
+        const failedUpper = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("InvalidContainerSite");
+              return yield* Fly.Machine("Group", {
+                app,
+                region: "iad",
+                guest: { cpus: 1, memoryMb: 256 },
+                containers: [{ name: "web", image: upperDigest }],
+                checks: { ready: { type: "tcp", port: 80 } },
+                deploy: { strategy: "bluegreen" },
+              });
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(failedUpper).toMatchObject({
+          _tag: "Fly.InvalidDeployment",
+          message: expect.stringContaining("lowercase"),
+        });
         // Fly accepts Machine-level files beside containers and writes them
         // into none of them.
         const withFiles = yield* stack
@@ -970,6 +1153,242 @@ describe.concurrent("Machine", () => {
     {
       tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
       timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "keeps region when omitted and plans field-wise replacements with safe deleteFirst",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("RegionSite");
+            return yield* Fly.Machine("RegionWeb", {
+              app,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+          }),
+        );
+        expect(created.region).toEqual("fra");
+
+        // Omitting region on update preserves the deployed region instead of forcing replace.
+        const omittedPlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("RegionSite");
+            return yield* Fly.Machine("RegionWeb", {
+              app,
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+          }),
+        );
+        expect(omittedPlan.resources.RegionWeb?.action).toEqual("noop");
+
+        // An in-place App update keeps appName stable; the Machine stays noop.
+        const appUpdatePlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("RegionSite", { enableSubdomains: true });
+            return yield* Fly.Machine("RegionWeb", {
+              app,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+          }),
+        );
+        expect(appUpdatePlan.resources.RegionSite?.action).toEqual("update");
+        expect(appUpdatePlan.resources.RegionWeb?.action).toEqual("noop");
+
+        // Adding a binding on unchanged Machine props still plans an update.
+        const bindingChangePlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("RegionSite");
+            const machine = yield* Fly.Machine("RegionWeb", {
+              app,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+            yield* machine.bind("ExtraEnv", { env: { BOUND: "1" } });
+            return machine;
+          }),
+        );
+        expect(bindingChangePlan.resources.RegionWeb?.action).toEqual("update");
+
+        // An unresolved region plans a create-first replacement when the name is unpinned.
+        const unresolvedRegionPlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("RegionSite");
+            const pending = yield* Fly.App("RegionPendingRegion");
+            return yield* Fly.Machine("RegionWeb", {
+              app,
+              region: pending.appName,
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+          }),
+        );
+        expect(unresolvedRegionPlan.resources.RegionWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: false,
+        });
+
+        // Published UDP services are allowed in blue/green when readiness checks exist.
+        const udpService = {
+          protocol: "udp",
+          internalPort: 5353,
+          ports: [{ port: 5353 }],
+        };
+        const udpBlueGreenPlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("RegionSite");
+            return yield* Fly.Machine("RegionWeb", {
+              app,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+              services: [udpService],
+              checks: { ready: { type: "tcp", port: 80 } },
+              deploy: { strategy: "bluegreen" },
+            });
+          }),
+        );
+        expect(udpBlueGreenPlan.resources.RegionWeb?.action).toEqual("update");
+
+        const udpMissingChecks = yield* stack
+          .plan(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("RegionSite");
+              return yield* Fly.Machine("RegionWeb", {
+                app,
+                region: "fra",
+                image: "nginx:alpine",
+                guest: { cpus: 1, memoryMb: 256 },
+                services: [udpService],
+                deploy: { strategy: "bluegreen" },
+              });
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(udpMissingChecks).toMatchObject({
+          _tag: "Fly.InvalidDeployment",
+          message: "Blue/green deployments require readiness checks.",
+        });
+
+        const udpUncheckedTcp = yield* stack
+          .plan(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("RegionSite");
+              return yield* Fly.Machine("RegionWeb", {
+                app,
+                region: "fra",
+                image: "nginx:alpine",
+                guest: { cpus: 1, memoryMb: 256 },
+                services: [
+                  udpService,
+                  { protocol: "tcp", internalPort: 80, ports: [{ port: 80 }] },
+                ],
+                checks: { ready: { type: "tcp", port: 80 } },
+                deploy: { strategy: "bluegreen" },
+              });
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(udpUncheckedTcp).toMatchObject({
+          _tag: "Fly.InvalidDeployment",
+          message:
+            "Every published TCP service needs a service health check for blue/green deployment.",
+        });
+
+        // An unresolved sibling prop alone plans an in-place update, not a replacement.
+        const unresolvedEnvPlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("RegionSite");
+            const pending = yield* Fly.App("RegionPendingSibling");
+            return yield* Fly.Machine("RegionWeb", {
+              app,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+              env: { PENDING_APP: pending.appName },
+            });
+          }),
+        );
+        expect(unresolvedEnvPlan.resources.RegionWeb?.action).toEqual("update");
+
+        // A region change still plans replace (create-first for unpinned names) despite unresolved env.
+        const unresolvedEnvWithRegionPlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("RegionSite");
+            const pending = yield* Fly.App("RegionPendingSibling");
+            return yield* Fly.Machine("RegionWeb", {
+              app,
+              region: "iad",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+              env: { PENDING_APP: pending.appName },
+            });
+          }),
+        );
+        expect(unresolvedEnvWithRegionPlan.resources.RegionWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: false,
+        });
+
+        // Switching to a pending App plans replace with deleteFirst: false.
+        const unresolvedAppPlan = yield* stack.plan(
+          Effect.gen(function* () {
+            const pending = yield* Fly.App("RegionPendingParent");
+            return yield* Fly.Machine("RegionWeb", {
+              app: pending,
+              region: "fra",
+              image: "nginx:alpine",
+              guest: { cpus: 1, memoryMb: 256 },
+            });
+          }),
+        );
+        expect(unresolvedAppPlan.resources.RegionWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: false,
+        });
+
+        // Moving regions with an unpinned name creates the new Machine first.
+        const moveUnpinnedProgram = Effect.gen(function* () {
+          const app = yield* Fly.App("RegionSite");
+          return yield* Fly.Machine("RegionWeb", {
+            app,
+            region: "iad",
+            image: "nginx:alpine",
+            guest: { cpus: 1, memoryMb: 256 },
+          });
+        });
+        const moveUnpinnedPlan = yield* stack.plan(moveUnpinnedProgram);
+        expect(moveUnpinnedPlan.resources.RegionWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: false,
+        });
+        const movedUnpinned = yield* stack.deploy(moveUnpinnedProgram);
+        expect(movedUnpinned.machineId).not.toEqual(created.machineId);
+        expect(movedUnpinned.region).toEqual("iad");
+        expect(yield* waitUntilGone(created.appName, created.machineId)).toEqual("gone");
+
+        yield* stack.destroy();
+        expect(yield* waitUntilGone(movedUnpinned.appName, movedUnpinned.machineId)).toEqual(
+          "gone",
+        );
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 180_000,
     },
   );
 });
