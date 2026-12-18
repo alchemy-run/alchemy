@@ -1184,29 +1184,38 @@ For an aggregate that compacts, pass its compactions in `compactions`, each with
 
 A rewrite's proof first works out which parts of the state it can change, then lets the rewritten state differ from the recorded one there and nowhere else. `ForgetOwner` can change the owner, so every rule about the balance is proved. A rewrite that changes what a rule reads is often not proved, because the proof doesn't know how far the two states can drift apart. `Verify.model` then looks for a sequence that breaks it.
 
-`Explore` searches a model:
+Ask the report what the commands come to with `reach`:
 
-```typescript title="packages/domain/test/Bank.explore.test.ts"
-import * as Explore from "@alchemy.run/domain/Explore";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import { Bank } from "../src/Bank.model.ts";
-import { CustomerApi } from "../src/CustomerApi.api.ts";
-import { SupportApi } from "../src/SupportApi.api.ts";
-
-it.effect("print what two commands can reach", () =>
-  Effect.gen(function* () {
-    const report = yield* Explore.report(Bank, {
-      source: new URL("../src/Bank.model.ts", import.meta.url),
-      apis: [CustomerApi, SupportApi],
-    });
-    console.log(Explore.render(report));
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+const report = yield* Verify.report(Bank, {
+  apis: [CustomerApi, SupportApi],
+  externals: [FraudCheck, Payments],
+  contexts: [CurrentActor],
+  reach: true,
+});
+console.log(Verify.render(report));
 ```
 
-An outcome no sequence reaches is worth a look. It's either out of reach in two commands, or a rejection the model can never give.
+It runs every sequence of up to two commands the callers can send, with everything that reacts to them, and lists each event a command says it records, each rejection it says it gives and each state an aggregate's schema names, with the shortest sequence that gets there:
+
+```text
+What the commands come to: in every sequence of up to 2 commands
+  reached 32 of 48 outcomes
+  Account.OpenAccount → AccountOpened
+      RegisterCustomer {"_tag":"RegisterCustomer","customerId":"customer-1","name":"name-1","username":"usernameclaim-1"} as {"_tag":"Customer","customerId":"customer-1"}
+        ↳ MainAccountProvisioning
+  Transfer.ApproveTransfer ✗ NotPermitted
+      ApproveTransfer {"_tag":"ApproveTransfer","transferId":"transfer-1"} as {"_tag":"Customer","customerId":"customer-1"}
+  ...
+  not reached in 2 commands: a longer sequence gets there, or the model never gives it
+    Account.WithdrawMoney → MoneyWithdrawn
+    Account.WithdrawMoney ✗ Frozen
+    ...
+  states reached: Account.Unopened, Account.Open, Account.Closed, ...; not reached: Transfer.Completed
+  never accepted: WithdrawMoney, ...: no sequence has them record an event
+```
+
+An outcome no sequence reaches is worth a look. It's either out of reach in two commands, or a rejection the model can never give. `reach: { depth: 3 }` runs longer sequences. What isn't reached is told and doesn't fail `Verify.model`: `report.reached` holds it for a test to assert on.
 
 ## What a pass does not say
 

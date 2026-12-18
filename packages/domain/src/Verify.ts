@@ -504,6 +504,45 @@ const ASSUMPTIONS = [
 
 const count = (n: number): string => n.toLocaleString("en-US");
 
+/** What the commands came to, as lines of a report. */
+const reachLines = (reach: Reach): ReadonlyArray<string> => {
+  const commands = `${count(reach.depth)} ${reach.depth === 1 ? "command" : "commands"}`;
+  const arrow = (one: Outcome) =>
+    `${one.aggregate === undefined ? "" : `${one.aggregate}.`}${one.command} ${one.kind === "records" ? "→" : "✗"} ${one.tag}`;
+  const got = reach.outcomes.filter((one) => one.steps !== undefined);
+  const missed = reach.outcomes.filter((one) => one.steps === undefined);
+  const out = [
+    "",
+    `What the commands come to: ${
+      reach.complete
+        ? `in every sequence of up to ${commands}`
+        : `in the ${count(reach.states)} models looked at, of sequences of up to ${commands}`
+    }`,
+    `  reached ${got.length} of ${reach.outcomes.length} outcomes`,
+  ];
+  for (const one of got) out.push(`  ${arrow(one)}`, ...one.steps!.map((step) => `      ${step}`));
+  if (missed.length > 0)
+    out.push(
+      `  not reached${reach.complete ? ` in ${commands}` : ""}: a longer sequence gets there, or the model never gives it`,
+      ...missed.map((one) => `    ${arrow(one)}`),
+    );
+  const states = reach.aggregates.filter((one) => one.steps !== undefined);
+  const never = reach.aggregates.filter((one) => one.steps === undefined);
+  if (reach.aggregates.length > 0)
+    out.push(
+      `  states reached: ${states.map((one) => `${one.aggregate}.${one.tag}`).join(", ")}${
+        never.length > 0
+          ? `; not reached: ${never.map((one) => `${one.aggregate}.${one.tag}`).join(", ")}`
+          : ""
+      }`,
+    );
+  if (reach.dead.length > 0)
+    out.push(
+      `  never accepted: ${reach.dead.join(", ")}: no sequence has ${reach.dead.length === 1 ? "it" : "them"} record an event`,
+    );
+  return out;
+};
+
 const rulesOf = (explored: Explore.ModelReport): ReadonlyArray<ReplayRule> => [
   ...explored.invariants.map((rule): ReplayRule => ({
     name: `${rule.aggregate}.${rule.name}`,
@@ -1014,9 +1053,88 @@ export interface Kept {
   readonly unproved: ReadonlyArray<string>;
 }
 
+/** Something a command can come to, and the shortest sequence found that gets there. */
+export interface Outcome {
+  /** The aggregate that handles the command: `undefined` for one a decision implements. */
+  readonly aggregate: string | undefined;
+  readonly command: string;
+  readonly kind: "records" | "rejects";
+  readonly tag: string;
+  /** The steps of the sequence: `undefined` where none that was run gets there. */
+  readonly steps: ReadonlyArray<string> | undefined;
+}
+
+/** What `Options.reach` found: see `Report.reached`. */
+export interface Reach {
+  /** The most commands in a sequence. */
+  readonly depth: number;
+  /** The models the sequences reached, each counted once. */
+  readonly states: number;
+  /** Every sequence of up to `depth` commands was run. */
+  readonly complete: boolean;
+  /** Each event a command says it records and each rejection it says it gives, and any other it gave. */
+  readonly outcomes: ReadonlyArray<Outcome>;
+  /** Each state an aggregate's schema names, and how an instance comes to be in it. */
+  readonly aggregates: ReadonlyArray<{
+    readonly aggregate: string;
+    readonly tag: string;
+    readonly steps: ReadonlyArray<string> | undefined;
+  }>;
+  /** The commands no sequence had accepted: none recorded an event. */
+  readonly dead: ReadonlyArray<string>;
+}
+
+/** What the engine reached, read against what the model declares. */
+const reachOf = (model: Model.Any, found: NonNullable<Native.Report["reach"]>): Reach => {
+  const key = (one: Omit<Native.Reached, "trace">) =>
+    `${one.by ?? ""} ${one.command} ${one.kind} ${one.tag}`;
+  const reached = new Map(found.reached.map((one) => [key(one), one.trace]));
+  // What the model declares comes first, in the order it does: then what it gave besides.
+  const all = [...Native.declared(model), ...found.reached];
+  const each = all.filter((one, at) => all.findIndex((other) => key(other) === key(one)) === at);
+  const outcomes = each.flatMap((one): ReadonlyArray<Outcome> =>
+    one.kind === "state"
+      ? []
+      : [
+          {
+            aggregate: one.by ?? undefined,
+            command: one.command,
+            kind: one.kind,
+            tag: one.tag,
+            steps: reached.get(key(one)),
+          },
+        ],
+  );
+  const commands = [...new Set(outcomes.map((one) => one.command))];
+  return {
+    depth: found.depth,
+    states: found.states,
+    complete: found.complete,
+    outcomes,
+    aggregates: each.flatMap((one) =>
+      one.kind === "state" && one.by !== null
+        ? [{ aggregate: one.by, tag: one.tag, steps: reached.get(key(one)) }]
+        : [],
+    ),
+    dead: commands.filter(
+      (command) =>
+        !outcomes.some(
+          (one) => one.command === command && one.kind === "records" && one.steps !== undefined,
+        ),
+    ),
+  };
+};
+
 export interface Report {
   readonly model: string;
   readonly rules: ReadonlyArray<Rule>;
+  /**
+   * With `Options.reach`: what the commands come to in every sequence of up
+   * to its `depth`. An outcome with no `steps` was reached by none: it needs
+   * a longer sequence, or the model can never give it. This is told, and
+   * does not fail a verification.
+   */
+  readonly reached?: Reach;
   /** Each rewrite and compaction of the model, and whether it keeps the rules of its aggregate. */
   readonly changes: ReadonlyArray<Kept>;
   /**
@@ -1151,6 +1269,7 @@ export const report = (
       tried,
       assumed,
       refuted,
+      reach,
       questions: _questions,
       ...search
     } = yield* Native.check(model, {
@@ -1274,6 +1393,7 @@ export const report = (
       model: model.modelName,
       rules,
       changes,
+      ...(reach === undefined ? {} : { reached: reachOf(model, reach) }),
       ...(walked === undefined
         ? {}
         : {
@@ -1544,6 +1664,7 @@ const renderModel = (report: Report): string => {
     if (rule.standing === "checked" && rule.unproved !== undefined)
       out.push(...rule.unproved.split("\n").map((line) => `      ${line}`));
   }
+  if (report.reached !== undefined) out.push(...reachLines(report.reached));
   if (report.changes.length > 0) {
     out.push("", "What changes what was recorded");
     for (const change of report.changes) {

@@ -701,6 +701,7 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
     if let Some(ty) = &defined.state {
         next = crate::model::kept(ty, &next, names);
     }
+    came(model, Some(aggregate), aggregate, Kind::State, &next);
     let instance = Arc::make_mut(&mut state.instances[at]);
     instance.state = next;
     if model.versioned {
@@ -1151,10 +1152,16 @@ fn apply(
         ],
         contexts,
     )? {
-        Err(rejection) => return Ok(Outcome::Rejected(rejection)),
+        Err(rejection) => {
+            came(model, Some(aggregate), tag, Kind::Rejects, &rejection);
+            return Ok(Outcome::Rejected(rejection));
+        }
         Ok(Value::Arr(events)) => events,
         // A rejection is returned, not thrown: nothing is recorded.
-        Ok(rejection @ Value::Obj(_)) => return Ok(Outcome::Rejected(rejection)),
+        Ok(rejection @ Value::Obj(_)) => {
+            came(model, Some(aggregate), tag, Kind::Rejects, &rejection);
+            return Ok(Outcome::Rejected(rejection));
+        }
         Ok(_) => {
             return Err(no(
                 "decide gives something that is no list of events and no rejection",
@@ -1163,6 +1170,9 @@ fn apply(
     };
     if !events.is_empty() {
         commit(model, state, aggregate, &id, &events)?;
+        for event in events.iter() {
+            came(model, Some(aggregate), tag, Kind::Records, event);
+        }
         if !model.checks.is_empty() {
             if let Ok(at) = state
                 .instances
@@ -1226,9 +1236,15 @@ fn apply_decision(
     }
     let args = vec![object(read), command.clone(), clock(model, state, "now")];
     let recorded = match decided(model, &decision.decide, args, contexts)? {
-        Err(rejection) => return Ok(Outcome::Rejected(rejection)),
+        Err(rejection) => {
+            came(model, None, decision.command.tag, Kind::Rejects, &rejection);
+            return Ok(Outcome::Rejected(rejection));
+        }
         Ok(Value::Arr(recorded)) => recorded,
-        Ok(rejection @ Value::Obj(_)) => return Ok(Outcome::Rejected(rejection)),
+        Ok(rejection @ Value::Obj(_)) => {
+            came(model, None, decision.command.tag, Kind::Rejects, &rejection);
+            return Ok(Outcome::Rejected(rejection));
+        }
         Ok(_) => {
             return Err(no(
                 "a decision gives something that is no list of what it records and no rejection",
@@ -1249,6 +1265,9 @@ fn apply_decision(
             .collect();
         if !events.is_empty() {
             commit(model, state, *aggregate, &ids[slot], &events)?;
+            for event in &events {
+                came(model, None, decision.command.tag, Kind::Records, event);
+            }
         }
     }
     if !model.checks.is_empty() && !recorded.is_empty() {
@@ -1499,6 +1518,30 @@ fn ready(model: &Model, state: &State, task: &Task) -> bool {
 thread_local! {
     /// The aggregate rules the command being applied broke, each by its place among the model's.
     static BROKE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// What the commands applied since the last was taken came to, where that is asked for.
+    static CAME: std::cell::RefCell<Vec<Came>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What a command came to: who handles it (none for a decision's), the command, what
+/// came of it, and the tag of the event, the rejection, or the state an instance is in.
+pub(super) type Came = (Option<Sym>, Sym, Kind, Arc<str>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Kind {
+    Records,
+    Rejects,
+    /// An instance of the aggregate came to be in this state.
+    State,
+}
+
+/// Note what a command came to, for a search that reports what was reached.
+fn came(model: &Model, by: Option<Sym>, command: Sym, kind: Kind, what: &Value) {
+    if !model.reach {
+        return;
+    }
+    if let Some(tag) = model.program.tag_of(what) {
+        CAME.with(|all| all.borrow_mut().push((by, command, kind, tag)));
+    }
 }
 
 /// The rules the engine could not run somewhere it looked at them, by name, with what stopped
@@ -1574,6 +1617,7 @@ fn look(
 /// Forget what the last command broke: before another is applied.
 fn afresh() {
     BROKE.with(|broke| broke.borrow_mut().clear());
+    CAME.with(|all| all.borrow_mut().clear());
 }
 
 /// What the command that made the last of `next` broke.
@@ -1582,6 +1626,16 @@ fn taken(out: &mut Expanded) {
     BROKE.with(|broke| {
         out.broke
             .extend(broke.borrow_mut().drain(..).map(|rule| (rule, at)))
+    });
+    let label = out.next[at].1.clone();
+    refused(out, &label);
+}
+
+/// What the commands just applied came to, by the step that applied them.
+fn refused(out: &mut Expanded, label: &Arc<str>) {
+    CAME.with(|all| {
+        out.came
+            .extend(all.borrow_mut().drain(..).map(|one| (one, label.clone())))
     });
 }
 
@@ -1890,6 +1944,8 @@ pub(super) struct Expanded {
     pub(super) broke: Vec<(usize, usize)>,
     pub(super) transitions: usize,
     pub(super) unread: Vec<String>,
+    /// What each command applied came to, and the step that applied it.
+    pub(super) came: Vec<(Came, Arc<str>)>,
 }
 
 /// When a rule of the model is looked at, and what is looked for.
@@ -2065,6 +2121,7 @@ impl Search<'_> {
             broke: Vec::new(),
             transitions: 0,
             unread: Vec::new(),
+            came: Vec::new(),
         };
         let note = |stop: Stop, unread: &mut Vec<String>| {
             if let Stop::Unread(what) = stop {
@@ -2208,7 +2265,11 @@ impl Search<'_> {
                     To::Decision(at) => apply_decision(model, &mut next, *at, command, contexts),
                 };
                 match applied {
-                    Ok(Outcome::Rejected(_)) => {}
+                    Ok(Outcome::Rejected(_)) => {
+                        if model.reach {
+                            refused(&mut out, &Arc::from(format!("{label}{who}")));
+                        }
+                    }
                     Ok(_) => {
                         out.next.push((next, Arc::from(format!("{label}{who}")), true));
                         taken(&mut out);
@@ -2433,6 +2494,8 @@ impl Engine for Explicit {
         let mut strayed: Vec<Option<u32>> = model.checks.iter().map(|_| None).collect();
         let mut unread: Vec<String> = model.unbuilt.clone();
         let (mut settled, mut transitions, mut complete) = (0usize, 0usize, true);
+        // What each command came to, with the model it was first sent from and the step.
+        let mut reached: Vec<(Came, u32, Arc<str>)> = Vec::new();
 
         let start = State::default();
         seen.insert(print_of(&start), 0);
@@ -2461,7 +2524,7 @@ impl Engine for Explicit {
                     .enumerate()
                     .all(|(place, at)| strayed[*at].is_some() || settled_at(broken.len() + place))
         };
-        if model.open && done(&broken, &strayed) {
+        if model.open && !model.reach && done(&broken, &strayed) {
             level.clear();
         }
         'search: loop {
@@ -2489,6 +2552,11 @@ impl Engine for Explicit {
                         for text in found.unread {
                             if !unread.contains(&text) {
                                 unread.push(text);
+                            }
+                        }
+                        for (one, label) in found.came {
+                            if !reached.iter().any(|(known, ..)| *known == one) {
+                                reached.push((one, *at, label));
                             }
                         }
                         let made = found.next.into_iter().zip(found.prints).enumerate();
@@ -2524,12 +2592,14 @@ impl Engine for Explicit {
                             }
                         }
                     }
-                    if !(broken.is_empty() && strayed.is_empty())
+                    // A search for what is reached goes on to the depth, whatever is broken.
+                    if !model.reach
+                        && !(broken.is_empty() && strayed.is_empty())
                         && broken.iter().chain(&strayed).all(Option::is_some)
                     {
                         break 'search;
                     }
-                    if model.open && done(&broken, &strayed) {
+                    if model.open && !model.reach && done(&broken, &strayed) {
                         break 'search;
                     }
                     if seen.len() >= model.limit {
@@ -2575,6 +2645,40 @@ impl Engine for Explicit {
             refuted: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
+            reach: None,
+            reached: model
+                .aggregates
+                .iter()
+                // A new instance is in its first state before any command.
+                .filter(|_| model.reach)
+                .filter_map(|defined| {
+                    let tag = model.program.tag_of(&defined.initial)?;
+                    let name = model.program.names.text(defined.name).to_string();
+                    Some(crate::model::Reached {
+                        by: Some(name.clone()),
+                        command: name,
+                        kind: "state",
+                        tag: tag.to_string(),
+                        trace: Vec::new(),
+                    })
+                })
+                .chain(reached.into_iter().map(|((by, command, kind, tag), at, label)| {
+                    let names = &model.program.names;
+                    let mut steps = trace(at);
+                    steps.push(label.to_string());
+                    crate::model::Reached {
+                        by: by.map(|by| names.text(by).to_string()),
+                        command: names.text(command).to_string(),
+                        kind: match kind {
+                            Kind::Records => "records",
+                            Kind::Rejects => "rejects",
+                            Kind::State => "state",
+                        },
+                        tag: tag.to_string(),
+                        trace: steps,
+                    }
+                }))
+                .collect(),
         }
     }
 }

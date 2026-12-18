@@ -192,6 +192,15 @@ export interface Options {
    */
   readonly proofs?: boolean;
   /**
+   * Also report what the commands come to: each event a command records, each
+   * rejection it is refused with and each state an instance comes to be in,
+   * with the shortest sequence found that gets there. This is a search of
+   * its own, of every sequence of up to `depth` commands the callers can send:
+   * it leaves nothing out for the rules, and goes on past what breaks one.
+   * @default false
+   */
+  readonly reach?: boolean | { /** @default 2 */ readonly depth?: number };
+  /**
    * The ways of proving to try, each by the engine's name for it: `own`,
    * `relations`, `whole`, `each`, `across`, `tally`, `settled`, `kinds`,
    * `decisions`. Left out, all of them are, which is what to check a model
@@ -304,6 +313,14 @@ export interface Report {
    * the engine wrote it, and nothing is proved by it.
    */
   readonly refuted?: ReadonlyArray<string>;
+  /** With `Options.reach`: what a search of everything the callers can send came to. */
+  readonly reach?: {
+    readonly depth: number;
+    readonly states: number;
+    /** Every model within the depth was looked at. */
+    readonly complete: boolean;
+    readonly reached: ReadonlyArray<Reached>;
+  };
   /**
    * What a search sends: each command a caller can send, with the values tried
    * for each field of its input, and who sends them.
@@ -336,6 +353,78 @@ export interface Report {
 }
 
 /** The engine could not be started, or could not read the model. */
+/**
+ * Something a command can come to: an event it records, a rejection it is
+ * refused with, or a state an instance of the aggregate comes to be in.
+ */
+export interface Reached {
+  /** The aggregate that handles the command: `null` for one a decision implements. */
+  readonly by: string | null;
+  /** The command, by its tag: the aggregate again for a state. */
+  readonly command: string;
+  readonly kind: "records" | "rejects" | "state";
+  readonly tag: string;
+  /** The shortest sequence found that gets there. */
+  readonly trace: ReadonlyArray<string>;
+}
+
+/**
+ * Everything the model declares a command can come to, and every state an
+ * aggregate's schema names: what `Report.reach` is read against.
+ */
+export const declared = (model: Model.Any): ReadonlyArray<Omit<Reached, "trace">> => {
+  const definitions = (
+    model as unknown as {
+      readonly definitions: {
+        readonly aggregates: ReadonlyArray<{
+          readonly aggregateName: string;
+          readonly definition: {
+            readonly commands: ReadonlyArray<Named>;
+            readonly state?: { readonly ast?: unknown };
+          };
+        }>;
+        readonly decisions: ReadonlyArray<{ readonly command: Named }>;
+      };
+    }
+  ).definitions;
+  const of = (by: string | null, command: Named): ReadonlyArray<Omit<Reached, "trace">> => [
+    ...(command.events ?? []).map((event) => ({
+      by,
+      command: command.tag,
+      kind: "records" as const,
+      tag: event.tag,
+    })),
+    ...(command.rejects ?? []).flatMap((rejection) =>
+      rejection.tag === undefined
+        ? []
+        : [{ by, command: command.tag, kind: "rejects" as const, tag: rejection.tag }],
+    ),
+  ];
+  /** The tags a state's schema names: one for each member that has a literal `_tag`. */
+  const tags = (type: Type | undefined): ReadonlyArray<string> =>
+    type === undefined
+      ? []
+      : type.t === "union"
+        ? type.of.flatMap(tags)
+        : type.t === "struct" &&
+            type.fields._tag?.t === "lit" &&
+            typeof type.fields._tag.value === "string"
+          ? [type.fields._tag.value]
+          : [];
+  return [
+    ...definitions.aggregates.flatMap((aggregate) => [
+      ...aggregate.definition.commands.flatMap((command) => of(aggregate.aggregateName, command)),
+      ...tags(typeOf(aggregate.definition.state?.ast)).map((tag) => ({
+        by: aggregate.aggregateName,
+        command: aggregate.aggregateName,
+        kind: "state" as const,
+        tag,
+      })),
+    ]),
+    ...definitions.decisions.flatMap((decision) => of(null, decision.command)),
+  ];
+};
+
 export class NativeError extends Data.TaggedError("NativeError")<{ readonly reason: string }> {}
 
 /** What a view or a projection reads: an aggregate, or a view. */
@@ -641,7 +730,8 @@ interface Keyed {
 interface Named {
   readonly name: string;
   readonly tag: string;
-  readonly rejects?: ReadonlyArray<{ readonly name: string }>;
+  readonly events?: ReadonlyArray<{ readonly tag: string }>;
+  readonly rejects?: ReadonlyArray<{ readonly name: string; readonly tag?: string }>;
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
@@ -935,6 +1025,9 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     depth: options.depth === "any" ? ANY : (options.depth ?? (derive ? ANY : 2)),
     ...(derive ? { derive: true } : {}),
     ...(derive && options.depth === undefined ? { open: true } : {}),
+    ...(options.reach === undefined || options.reach === false
+      ? {}
+      : { reach: options.reach === true ? 2 : (options.reach.depth ?? 2) }),
     ...(options.engine === undefined ? {} : { engine: options.engine }),
     ...(options.limit === undefined ? {} : { limit: options.limit }),
     ...(options.faults === undefined ? {} : { faults: options.faults }),

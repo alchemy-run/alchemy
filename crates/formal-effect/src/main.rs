@@ -284,8 +284,10 @@ fn main() {
     if model.open && proved.iter().any(|held| *held) {
         model.settled = proved.iter().map(|held| !*held).collect();
         model.relevant = None;
+        let limit = model.limit;
         model.limit = model.limit.min(SECOND_LOOK);
         let again = engine::named(None).map(|explicit| explicit.check(&model)).ok();
+        model.limit = limit;
         lap("looked again");
         for (at, found) in again.iter().flat_map(|again| again.rules.iter().enumerate()) {
             if !proved.get(at).copied().unwrap_or(false) || found.standing != "broken" {
@@ -361,6 +363,36 @@ fn main() {
         }
     }
     report.tried = tried;
+    // What everything the callers can send comes to is a search of its own: one that
+    // leaves nothing out for the rules, and goes to the depth whatever it finds broken.
+    if let Some(depth) = request.reach {
+        model.reach = true;
+        model.depth = depth;
+        model.open = false;
+        model.relevant = None;
+        model.settled = vec![true; model.settled.len()];
+        if let Ok(explicit) = engine::named(None) {
+            let whole = explicit.check(&model);
+            let mut reached: Vec<model::Reached> = Vec::new();
+            for one in whole.reached {
+                let known = reached.iter().any(|other| {
+                    (&other.by, &other.command, other.kind, &other.tag)
+                        == (&one.by, &one.command, one.kind, &one.tag)
+                });
+                if !known {
+                    reached.push(one);
+                }
+            }
+            report.reach = Some(model::Reach {
+                depth: model.depth,
+                states: whole.states,
+                complete: whole.complete,
+                reached,
+            });
+        }
+        model.reach = false;
+        lap("searched for what is reached");
+    }
     for said in prove::unread_by_the_solver() {
         refuted.push(format!(
             "the solver could not read a question it was asked, and nothing is proved by it: {said}: that is a fault of the engine to report"

@@ -104,6 +104,9 @@ pub struct Request {
     /// and everything the model says can happen was reached.
     #[serde(default)]
     pub open: bool,
+    /// Report what the commands sent come to, in sequences of up to this many: see [`Reached`].
+    #[serde(default)]
+    pub reach: Option<u32>,
     /// What each request context's schema says it is, whole, by its class's name.
     #[serde(default, rename = "contextShapes")]
     pub context_shapes: BTreeMap<String, serde_json::Value>,
@@ -477,6 +480,8 @@ pub struct Model {
     pub limit: usize,
     /// Search only for what is not known yet.
     pub open: bool,
+    /// Note what each command applied comes to.
+    pub reach: bool,
     /// What a proof settled, by each rule's place in a report: nothing more is looked for.
     pub settled: Vec<bool>,
     /// The aggregates, decisions and sagas that can come to something a rule still open
@@ -579,6 +584,35 @@ pub struct Report {
     /// of its fields, and who sends them.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub tried: serde_json::Value,
+    /// What the commands sent came to, where the request asks: each event a command
+    /// recorded, each rejection it was refused with and each state an instance came to be
+    /// in, with the shortest sequence found that gets there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
+    #[serde(skip)]
+    pub reached: Vec<Reached>,
+}
+
+/// What a search of everything the callers can send came to.
+#[derive(Serialize)]
+pub struct Reach {
+    pub depth: u32,
+    pub states: usize,
+    /// Every model within the depth was looked at.
+    pub complete: bool,
+    pub reached: Vec<Reached>,
+}
+
+#[derive(Serialize)]
+pub struct Reached {
+    /// The aggregate that handles the command: none for one a decision implements.
+    pub by: Option<String>,
+    /// The command, by its tag: the aggregate again where this is a state it came to.
+    pub command: String,
+    /// `records`, `rejects` or `state`.
+    pub kind: &'static str,
+    pub tag: String,
+    pub trace: Vec<String>,
 }
 
 impl Model {
@@ -1866,6 +1900,7 @@ impl Model {
             depth: request.depth,
             limit: request.limit,
             open: request.open,
+            reach: false,
             settled: Vec::new(),
             relevant: None,
         })

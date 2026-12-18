@@ -1028,6 +1028,8 @@ impl Engine for Tla {
             refuted: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
+            reach: None,
+            reached: Vec::new(),
         };
         // A view or a projection is built from what the aggregates record and changes none of
         // them, so the aggregates are written out without it: a rule that reads one is left

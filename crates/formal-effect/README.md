@@ -157,6 +157,10 @@ lean crates/formal-effect/lean/Method.lean   # CI runs it on every pull request
 
 It says the method is sound. It does not read the engine: that the engine asks the questions the method needs is what its tests hold it to.
 
+## What it says was reached
+
+A request with `reach` set to a number of commands gets one more search: every sequence of up to that many commands the callers can send, with everything that reacts, left to run to that depth whatever it breaks and with nothing left out for the rules. The report's `reach` lists each event a command recorded, each rejection one was refused with and each state an instance came to be in, each with the first sequence that got there, which is a shortest one. `Verify.report` reads that against what the model declares, and says what no sequence reached and which commands none had accepted. It is told, and breaks no rule.
+
 ## What it does not do yet
 
 - A compaction of an aggregate a view or a projection is built from: what was built stays as it was, and the report says the compaction was not run.

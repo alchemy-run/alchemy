@@ -174,3 +174,27 @@ it.effect(
     ),
   120_000,
 );
+
+it.effect(
+  "what two commands come to at the bank",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Verify.report(Bank, {
+        apis: [CustomerApi, SupportApi],
+        externals: [FraudCheck, Payments],
+        contexts: [CurrentActor],
+        rewrites: false,
+        reach: true,
+      });
+      const reached = report.reached!;
+      expect(reached.complete).toBe(true);
+      const steps = (command: string, tag: string) =>
+        reached.outcomes.find((one) => one.command === command && one.tag === tag)?.steps;
+      // Registering opens the main account, and a second command pays into it.
+      expect(steps("DepositMoney", "MoneyDeposited")).toHaveLength(3);
+      // Money has to be paid in before any is taken out: that is three commands.
+      expect(steps("WithdrawMoney", "MoneyWithdrawn")).toBeUndefined();
+      expect(reached.dead).toContain("WithdrawMoney");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
