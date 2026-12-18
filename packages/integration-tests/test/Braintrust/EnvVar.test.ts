@@ -6,6 +6,7 @@ import * as braintrust from "@distilled.cloud/braintrust/braintrust";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import type { InputProps } from "alchemy/Input";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
@@ -38,7 +39,7 @@ const expectEnvVarGone = (envVarId: string) =>
  */
 const expectStoredValue = Effect.fn(function* (envVarId: string, value: string) {
   const { preview_secret } = yield* getEnvVar(envVarId);
-  const preview = Redacted.isRedacted(preview_secret) ? Redacted.value(preview_secret) : "";
+  const preview = reveal(preview_secret) ?? "";
   expect(preview.slice(0, 5)).toBe(value.slice(0, 5));
   expect(preview.slice(-5)).toBe(value.slice(-5));
   expect(preview).not.toContain(value);
