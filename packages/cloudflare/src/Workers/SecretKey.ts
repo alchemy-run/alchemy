@@ -113,8 +113,6 @@ export interface SecretKeyPayload {
   keyJwk?: SecretKeyJwk;
 }
 
-const unwrap = <A>(value: Redacted.Redacted<A> | undefined): A | undefined => reveal(value);
-
 /**
  * A Cloudflare Workers Secret Key binding — key material uploaded once and
  * exposed to the Worker as a native, non-extractable
@@ -229,8 +227,8 @@ export const SecretKey = Binding.Service<SecretKey, SecretKeyPayload>({
     usages: [...props.usages],
     // The wire shape is plain — Redacted key material is unwrapped at bind
     // time (same convention as Redacted env values → `secret_text`).
-    keyBase64: unwrap(props.keyBase64),
-    keyJwk: unwrap(props.keyJwk),
+    keyBase64: reveal(props.keyBase64),
+    keyJwk: reveal(props.keyJwk),
   }),
   toWorkerBinding: (binding) => ({
     type: "secret_key",

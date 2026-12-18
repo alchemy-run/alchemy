@@ -1,6 +1,7 @@
 import type { CodemodeRunOptions, CodemodeSandboxBase } from "@earendil-works/pi-codemode";
 import { parse, type Program as SyntaxTree } from "acorn";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -18,11 +19,6 @@ export class CodeModeError extends Data.TaggedError("CodeModeError")<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-const messageOf = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String((cause as { message: unknown }).message)
-    : String(cause);
 
 const load = <A>(run: () => Promise<A>): Effect.Effect<A, CodeModeError> =>
   Effect.tryPromise({

@@ -51,6 +51,7 @@ import {
 } from "@earendil-works/pi-durable";
 import * as Alchemy from "alchemy";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { LanguageModel, McpClient } from "effect/ai";
 import * as Cause from "effect/Cause";
@@ -66,7 +67,7 @@ import { CODEMODE_TOOL, makeExtension as makeCodeMode, type Programmed } from ".
 import { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import type { AnyExtension, ExtensionImpl, ExtensionRequirements } from "./Extension.ts";
 import { mcpExtensionName, mcpRegistrations, mcpToolName } from "./internal/mcp.ts";
-import { fromPi, messageOf } from "./internal/promise.ts";
+import { fromPi } from "./internal/promise.ts";
 import { makeProvider, type RoundModel } from "./internal/provider.ts";
 import { makeEnvFor, sandboxKey } from "./Sandbox.ts";
 import { Storage } from "./Storage.ts";

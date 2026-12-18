@@ -3,6 +3,7 @@ import * as flagship from "@distilled.cloud/cloudflare/unstable/flagship";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import * as Predicate from "effect/Predicate";
 import type { Credentials } from "../Credentials.ts";
 import {
   type EvaluationContext,
@@ -111,7 +112,6 @@ export const makeHttpFlagshipClient = (
   const isBoolean = (v: unknown): v is boolean => typeof v === "boolean";
   const isString = (v: unknown): v is string => typeof v === "string";
   const isNumber = (v: unknown): v is number => typeof v === "number";
-  const isObjectLike = (v: unknown): boolean => v !== null && typeof v === "object";
 
   return {
     // The raw runtime binding is a workerd object with no HTTP surface.
@@ -136,7 +136,7 @@ export const makeHttpFlagshipClient = (
     getObjectValue: (flagKey, defaultValue, context) =>
       evaluate(flagKey, context).pipe(
         Effect.map((r) =>
-          isObjectLike(r.value) ? (r.value as typeof defaultValue) : defaultValue,
+          Predicate.isObjectOrArray(r.value) ? (r.value as typeof defaultValue) : defaultValue,
         ),
         Effect.orElseSucceed(() => defaultValue),
       ),
@@ -149,7 +149,7 @@ export const makeHttpFlagshipClient = (
     getObjectDetails: (flagKey, defaultValue, context) =>
       evaluate(flagKey, context).pipe(
         Effect.map((r): EvaluationDetails<typeof defaultValue> =>
-          isObjectLike(r.value)
+          Predicate.isObjectOrArray(r.value)
             ? {
                 flagKey,
                 value: r.value as typeof defaultValue,
