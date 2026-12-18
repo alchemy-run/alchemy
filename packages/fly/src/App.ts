@@ -262,8 +262,29 @@ const resolveAppName = (id: string, name: string | undefined, existing?: string)
     return yield* createFlyAppName(id);
   });
 
-const getByName = (appName: string) =>
-  machines.getApp({ app_name: appName }).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+/**
+ * The App named `appName`, or `undefined` when there is none. Fly's Machines
+ * API can keep serving a deleted App as `pending` with no Machines for hours,
+ * even after its name was taken and released again, while its GraphQL API
+ * reports it gone. A `pending` App is therefore confirmed over GraphQL.
+ */
+export const getAppByName = (appName: string) =>
+  machines.getApp({ app_name: appName }).pipe(
+    Effect.catchTag("NotFound", () => Effect.undefined),
+    Effect.flatMap((app) =>
+      app?.status === "pending"
+        ? Query.fn(() =>
+            FlyGraphQL.app({ name: appName }).pipe(Query.map((found) => found.id)),
+          )().pipe(
+            Effect.map((id) => (id ? app : undefined)),
+            Effect.catchTag("FlyNotFound", () => Effect.undefined),
+            Effect.provide(GraphQLLive),
+          )
+        : Effect.succeed(app),
+    ),
+  );
+
+const getByName = getAppByName;
 
 const hasAlchemyMachines = (appName: string) =>
   machines.listMachines({ app_name: appName }).pipe(
