@@ -1,10 +1,12 @@
 import * as Datasets from "@distilled.cloud/braintrust/datasets";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
 import type { Dataset } from "../Dataset.ts";
+import { feedbackTransport } from "../Transport.ts";
 
 export type FeedbackDatasetRequest = Omit<Datasets.CreateDatasetFeedbackRequest, "dataset_id">;
 
@@ -24,7 +26,7 @@ export interface Feedback extends Binding.Service<
       request: FeedbackDatasetRequest,
     ) => Effect.Effect<
       Datasets.FeedbackResponseSchema,
-      Datasets.CreateDatasetFeedbackError,
+      Datasets.CreateDatasetFeedbackError | Cause.TimeoutError,
       RuntimeContext
     >
   >
@@ -40,7 +42,10 @@ export const FeedbackHttp = Layer.effect(
       return (request: FeedbackDatasetRequest) =>
         Effect.gen(function* () {
           const dataset_id = yield* datasetId;
-          return yield* auth.authorize(Datasets.createDatasetFeedback({ ...request, dataset_id }));
+          return yield* auth.authorize(
+            Datasets.createDatasetFeedback({ ...request, dataset_id }),
+            feedbackTransport(auth.transport),
+          );
         });
     });
   }),

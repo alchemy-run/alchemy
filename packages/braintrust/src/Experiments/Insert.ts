@@ -1,6 +1,7 @@
 import * as Experiments from "@distilled.cloud/braintrust/experiments";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
@@ -27,7 +28,7 @@ export interface Insert extends Binding.Service<
       request: InsertExperimentRequest,
     ) => Effect.Effect<
       Experiments.InsertEventsResponse,
-      Experiments.CreateExperimentInsertError,
+      Experiments.CreateExperimentInsertError | Cause.TimeoutError,
       RuntimeContext
     >
   >

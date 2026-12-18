@@ -1,6 +1,7 @@
 import * as Datasets from "@distilled.cloud/braintrust/datasets";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
@@ -24,7 +25,7 @@ export interface Summarize extends Binding.Service<
       request?: SummarizeDatasetRequest,
     ) => Effect.Effect<
       Datasets.SummarizeDatasetResponse,
-      Datasets.GetDatasetSummarizeError,
+      Datasets.GetDatasetSummarizeError | Cause.TimeoutError,
       RuntimeContext
     >
   >

@@ -1,10 +1,12 @@
 import * as Logs from "@distilled.cloud/braintrust/logs";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
-import type { Project } from "../Project.ts";
+import type { ProjectReference } from "../Project.ts";
+import { writeTransport } from "../Transport.ts";
 
 export type InsertProjectLogsRequest = Omit<Logs.CreateProjectLogInsertRequest, "project_id">;
 
@@ -26,11 +28,15 @@ export interface Insert extends Binding.Service<
   Insert,
   "Braintrust.Logs.Insert",
   (
-    project: Project,
+    project: ProjectReference,
   ) => Effect.Effect<
     (
       request: InsertProjectLogsRequest,
-    ) => Effect.Effect<Logs.InsertEventsResponse, Logs.CreateProjectLogInsertError, RuntimeContext>
+    ) => Effect.Effect<
+      Logs.InsertEventsResponse,
+      Logs.CreateProjectLogInsertError | Cause.TimeoutError,
+      RuntimeContext
+    >
   >
 > {}
 export const Insert = Binding.Service<Insert>("Braintrust.Logs.Insert");
@@ -39,12 +45,15 @@ export const InsertHttp = Layer.effect(
   Insert,
   Effect.gen(function* () {
     const auth = yield* bindBraintrust;
-    return Effect.fn(function* (project: Project) {
+    return Effect.fn(function* (project: ProjectReference) {
       const projectId = yield* project.id.asEffect();
       return (request: InsertProjectLogsRequest) =>
         Effect.gen(function* () {
           const project_id = yield* projectId;
-          return yield* auth.authorize(Logs.createProjectLogInsert({ ...request, project_id }));
+          return yield* auth.authorize(
+            Logs.createProjectLogInsert({ ...request, project_id }),
+            writeTransport(auth.transport),
+          );
         });
     });
   }),

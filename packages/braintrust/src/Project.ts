@@ -3,6 +3,7 @@ import * as ProjectGroups from "@distilled.cloud/braintrust/project_groups";
 import * as Projects from "@distilled.cloud/braintrust/projects";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
@@ -62,10 +63,32 @@ export type Project = Resource<
  * });
  * ```
  *
+ * ### Using a project this stack doesn't manage
+ * `Project.external(id)` refers to an existing project by its ID. Unlike
+ * `Project.lookup`, it makes no API call, so the deploy credential needs no
+ * read access to the project. Pass it wherever a binding takes a project.
+ *
+ * **Example:** Write traces to an existing project
+ * ```typescript
+ * const project = Braintrust.Project.external("6bd5ee3d-…");
+ * const traces = yield* Braintrust.Traces.Write(project);
+ * ```
+ *
  * @resource
  * @product Project
  */
-export const Project = Resource<Project>("Braintrust.Project");
+export const Project = Object.assign(Resource<Project>("Braintrust.Project"), {
+  /**
+   * Refer to an existing project by its ID, without looking it up. The
+   * project is neither created, read, nor deleted by this stack.
+   */
+  external: (id: string | Output.Output<string, never>): ProjectReference => ({
+    id: Output.asOutput(id) as ProjectReference["id"],
+  }),
+});
+
+/** What a binding needs of a project: its ID. A {@link Project} or `Project.external(id)`. */
+export type ProjectReference = Pick<Project, "id">;
 
 export const ProjectProvider = () =>
   Provider.effect(

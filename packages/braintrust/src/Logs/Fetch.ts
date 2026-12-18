@@ -1,10 +1,11 @@
 import * as Logs from "@distilled.cloud/braintrust/logs";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
-import type { Project } from "../Project.ts";
+import type { ProjectReference } from "../Project.ts";
 
 export type FetchProjectLogsRequest = Omit<Logs.CreateProjectLogFetchRequest, "project_id">;
 
@@ -18,13 +19,13 @@ export interface Fetch extends Binding.Service<
   Fetch,
   "Braintrust.Logs.Fetch",
   (
-    project: Project,
+    project: ProjectReference,
   ) => Effect.Effect<
     (
       request?: FetchProjectLogsRequest,
     ) => Effect.Effect<
       Logs.FetchProjectLogsEventsResponse,
-      Logs.CreateProjectLogFetchError,
+      Logs.CreateProjectLogFetchError | Cause.TimeoutError,
       RuntimeContext
     >
   >
@@ -35,7 +36,7 @@ export const FetchHttp = Layer.effect(
   Fetch,
   Effect.gen(function* () {
     const auth = yield* bindBraintrust;
-    return Effect.fn(function* (project: Project) {
+    return Effect.fn(function* (project: ProjectReference) {
       const projectId = yield* project.id.asEffect();
       return (request: FetchProjectLogsRequest = {}) =>
         Effect.gen(function* () {

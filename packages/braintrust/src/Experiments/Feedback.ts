@@ -1,10 +1,12 @@
 import * as Experiments from "@distilled.cloud/braintrust/experiments";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
 import type { Experiment } from "../Experiment.ts";
+import { feedbackTransport } from "../Transport.ts";
 
 export type FeedbackExperimentRequest = Omit<
   Experiments.CreateExperimentFeedbackRequest,
@@ -27,7 +29,7 @@ export interface Feedback extends Binding.Service<
       request: FeedbackExperimentRequest,
     ) => Effect.Effect<
       Experiments.FeedbackResponseSchema,
-      Experiments.CreateExperimentFeedbackError,
+      Experiments.CreateExperimentFeedbackError | Cause.TimeoutError,
       RuntimeContext
     >
   >
@@ -45,6 +47,7 @@ export const FeedbackHttp = Layer.effect(
           const experiment_id = yield* experimentId;
           return yield* auth.authorize(
             Experiments.createExperimentFeedback({ ...request, experiment_id }),
+            feedbackTransport(auth.transport),
           );
         });
     });

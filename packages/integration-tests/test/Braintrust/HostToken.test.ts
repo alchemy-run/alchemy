@@ -43,7 +43,35 @@ test.provider(
             (id) => id.includes(name) && id.includes("BraintrustHostToken"),
           ),
         ).toBe(true);
+
+      // Two credential groups on one host each mint their own token.
+      const grouped = yield* stack.plan(
+        Effect.gen(function* () {
+          const serviceAccountId = "00000000-0000-4000-8000-000000000001";
+          yield* Braintrust.BraintrustBindings.bindBraintrust.pipe(
+            Effect.provide(Braintrust.runtimeCredentials({ serviceAccountId })),
+          );
+          yield* Braintrust.BraintrustBindings.bindBraintrust.pipe(
+            Effect.provide(
+              Braintrust.runtimeCredentials({ serviceAccountId, apiKeyBinding: "PROMPT_READER" }),
+            ),
+          );
+        }).pipe(
+          Effect.provideService(Self, { Type: "Test", LogicalId: "Grouped" }),
+          Effect.provideService(RuntimeContext, {
+            Type: "Test",
+            id: "Grouped",
+            env: {},
+            set: (key) => Effect.succeed(key),
+            get: () => Effect.undefined,
+          }),
+        ),
+      );
+      const ids = Object.keys(grouped.resources);
+      expect(ids).toHaveLength(2);
+      expect(ids.some((id) => id.endsWith("BraintrustHostToken"))).toBe(true);
+      expect(ids.some((id) => id.endsWith("BraintrustToken-PROMPT_READER"))).toBe(true);
       yield* stack.destroy();
     }),
-  { tags: ["provider:braintrust"], timeout: 30000 },
+  { tags: ["provider:braintrust", "live"], timeout: 30000 },
 );

@@ -1,6 +1,7 @@
 import * as Evals from "@distilled.cloud/braintrust/evals";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
@@ -22,7 +23,11 @@ export interface Launch extends Binding.Service<
   ) => Effect.Effect<
     (
       request: LaunchEvalRequest,
-    ) => Effect.Effect<Evals.SummarizeExperimentResponse, Evals.EvalLaunchError, RuntimeContext>
+    ) => Effect.Effect<
+      Evals.SummarizeExperimentResponse,
+      Evals.EvalLaunchError | Cause.TimeoutError,
+      RuntimeContext
+    >
   >
 > {}
 export const Launch = Binding.Service<Launch>("Braintrust.Evals.Launch");

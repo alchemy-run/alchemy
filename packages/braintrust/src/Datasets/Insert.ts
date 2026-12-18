@@ -1,6 +1,7 @@
 import * as Datasets from "@distilled.cloud/braintrust/datasets";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
@@ -32,7 +33,7 @@ export interface Insert extends Binding.Service<
       request: InsertDatasetRequest,
     ) => Effect.Effect<
       Datasets.InsertEventsResponse,
-      Datasets.CreateDatasetInsertError,
+      Datasets.CreateDatasetInsertError | Cause.TimeoutError,
       RuntimeContext
     >
   >

@@ -1,6 +1,7 @@
 import * as Functions from "@distilled.cloud/braintrust/functions";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
@@ -30,7 +31,7 @@ export interface Invoke extends Binding.Service<
       request?: InvokeFunctionRequest,
     ) => Effect.Effect<
       Functions.CreateFunctionInvokeResponse,
-      Functions.CreateFunctionInvokeError,
+      Functions.CreateFunctionInvokeError | Cause.TimeoutError,
       RuntimeContext
     >
   >

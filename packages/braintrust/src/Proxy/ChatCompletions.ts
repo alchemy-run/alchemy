@@ -1,6 +1,7 @@
 import * as Proxy from "@distilled.cloud/braintrust/proxy";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
@@ -19,7 +20,7 @@ export interface ChatCompletions extends Binding.Service<
       request: Proxy.ProxyChatCompletionsRequest,
     ) => Effect.Effect<
       Proxy.ProxyChatCompletionsResponse,
-      Proxy.ProxyChatCompletionsError,
+      Proxy.ProxyChatCompletionsError | Cause.TimeoutError,
       RuntimeContext
     >
   >

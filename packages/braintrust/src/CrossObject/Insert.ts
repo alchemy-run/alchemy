@@ -1,6 +1,7 @@
 import * as CrossObject from "@distilled.cloud/braintrust/cross_object";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { bindBraintrust } from "../BraintrustBindings.ts";
@@ -20,7 +21,7 @@ export interface Insert extends Binding.Service<
       request: CrossObject.PostCrossObjectInsertRequest,
     ) => Effect.Effect<
       CrossObject.CrossObjectInsertResponse,
-      CrossObject.PostCrossObjectInsertError,
+      CrossObject.PostCrossObjectInsertError | Cause.TimeoutError,
       RuntimeContext
     >
   >

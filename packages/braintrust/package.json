@@ -36,7 +36,10 @@
     "./Experiments": "./src/Experiments/index.ts",
     "./Functions": "./src/Functions/index.ts",
     "./Logs": "./src/Logs/index.ts",
+    "./Parameters": "./src/Parameters/index.ts",
+    "./Prompts": "./src/Prompts/index.ts",
     "./Proxy": "./src/Proxy/index.ts",
+    "./Traces": "./src/Traces/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -84,11 +87,29 @@
         "worker": "./src/Logs/index.ts",
         "default": "./lib/Logs/index.js"
       },
+      "./Parameters": {
+        "types": "./lib/Parameters/index.d.ts",
+        "bun": "./src/Parameters/index.ts",
+        "worker": "./src/Parameters/index.ts",
+        "default": "./lib/Parameters/index.js"
+      },
+      "./Prompts": {
+        "types": "./lib/Prompts/index.d.ts",
+        "bun": "./src/Prompts/index.ts",
+        "worker": "./src/Prompts/index.ts",
+        "default": "./lib/Prompts/index.js"
+      },
       "./Proxy": {
         "types": "./lib/Proxy/index.d.ts",
         "bun": "./src/Proxy/index.ts",
         "worker": "./src/Proxy/index.ts",
         "default": "./lib/Proxy/index.js"
+      },
+      "./Traces": {
+        "types": "./lib/Traces/index.d.ts",
+        "bun": "./src/Traces/index.ts",
+        "worker": "./src/Traces/index.ts",
+        "default": "./lib/Traces/index.js"
       },
       "./internal": null,
       "./*": {

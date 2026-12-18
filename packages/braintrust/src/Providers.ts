@@ -25,6 +25,7 @@ import { ProjectGroup, ProjectGroupProvider } from "./ProjectGroup.ts";
 import { ProjectScore, ProjectScoreProvider } from "./ProjectScore.ts";
 import { ProjectTag, ProjectTagProvider } from "./ProjectTag.ts";
 import { Prompt, PromptProvider } from "./Prompt.ts";
+import { ResolveHttp as ResolvePromptHttp } from "./Prompts/Resolve.ts";
 import { Role, RoleProvider } from "./Role.ts";
 import { ServiceToken, ServiceTokenProvider } from "./ServiceToken.ts";
 import { SpanIframe, SpanIframeProvider } from "./SpanIframe.ts";
@@ -95,6 +96,9 @@ export const providers = () =>
         ViewProvider(),
       ),
     ),
+    // Plan-time data sources (`Braintrust.Prompts.resolve`) read with the
+    // deploy credential, so their layers sit beside the providers.
+    Layer.provideMerge(ResolvePromptHttp),
     Layer.provideMerge(Layer.succeed(BraintrustRetry, DeployRetry.policy)),
     Layer.provideMerge(Credentials.providedOrDefault()),
     Layer.provideMerge(FetchHttpClient.layer),
