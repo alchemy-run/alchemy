@@ -84,7 +84,11 @@ describe("Bundle.watch with ALCHEMY_WATCH_POLLING", { tags: ["unit"] }, () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const { held, value, next } = yield* watchProject(true);
-        expect(held).toBe(0);
+        // `<= 0`: handles a previous watcher released late don't count. On
+        // Linux native watching (inotify) holds no directory handles either,
+        // so only macOS catches the option being ignored; the rebuild check
+        // below runs everywhere.
+        expect(held).toBeLessThanOrEqual(0);
 
         yield* fs.writeFileString(value, `export const value = "v2";\n`);
         expect(yield* next.pipe(Effect.timeout("10 seconds"))).toContain(`"v2"`);

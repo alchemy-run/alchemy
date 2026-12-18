@@ -456,7 +456,7 @@ export const watch = (
   );
 
 /**
- * Set `ALCHEMY_WATCH_POLLING=1` to make {@link watch} poll for changes
+ * Set `ALCHEMY_WATCH_POLLING=1` (or `true`) to make {@link watch} poll for changes
  * instead of holding native OS watches. On macOS, rolldown's native watcher
  * holds a directory handle for every watched directory and each of its
  * ancestors, so a dozen watched Workers in a monorepo can pass the 10,240 fd
@@ -465,7 +465,7 @@ export const watch = (
  */
 const watchPolling: Effect.Effect<boolean> = Effect.map(
   optionalEnv("ALCHEMY_WATCH_POLLING"),
-  (value) => value !== undefined && value !== "0" && value.toLowerCase() !== "false",
+  (value) => value === "1" || value?.toLowerCase() === "true",
 );
 
 /**
