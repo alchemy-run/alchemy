@@ -11297,7 +11297,7 @@ importers:
         specifier: 0.27.0
         version: 0.27.0
       rolldown:
-        specifier: 1.2.16
+        specifier: 'catalog:'
         version: 1.2.16
     devDependencies:
       '@alchemy.run/aws':
@@ -12871,7 +12871,7 @@ importers:
         version: 5.20261216.1
       '@convex-dev/auth':
         specifier: 2.1.0
-        version: 2.1.0(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.13)(next@16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@playwright/test@1.64.0)(@types/node@26.6.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)
+        version: 2.1.0(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.27)(next@16.5.2(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@playwright/test@1.64.0)(@types/node@26.6.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)
       '@convex-dev/sharded-counter':
         specifier: 0.2.4
         version: 0.2.4(convex@1.51.2(react@19.3.1))
@@ -38641,9 +38641,9 @@ snapshots:
 
   '@colordx/core@7.3.0': {}
 
-  '@convex-dev/auth@2.1.0(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.13)(next@16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@playwright/test@1.64.0)(@types/node@26.6.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)':
+  '@convex-dev/auth@2.1.0(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.27)(next@16.5.2(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@playwright/test@1.64.0)(@types/node@26.6.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)':
     dependencies:
-      '@convex-dev/batch-worker': 0.3.7(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.13)(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)
+      '@convex-dev/batch-worker': 0.3.7(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.27)(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)
       '@convex-dev/rate-limiter': 0.3.2(convex@1.51.2(react@19.3.1))(react@19.3.1)
       '@simplewebauthn/browser': 14.2.0
       '@simplewebauthn/server': 14.2.1
@@ -38652,7 +38652,7 @@ snapshots:
       jose: 5.10.0
       password-hash-wasm: 0.0.0
     optionalDependencies:
-      next: 16.4.6(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@playwright/test@1.64.0)(@types/node@26.6.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      next: 16.5.2(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@playwright/test@1.64.0)(@types/node@26.6.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
     transitivePeerDependencies:
       - '@standard-schema/spec'
@@ -38661,10 +38661,10 @@ snapshots:
       - typescript
       - zod
 
-  '@convex-dev/batch-worker@0.3.7(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.13)(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)':
+  '@convex-dev/batch-worker@0.3.7(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.27)(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)':
     dependencies:
       convex: 1.51.2(react@19.3.1)
-      convex-helpers: 0.1.140(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.13)(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)
+      convex-helpers: 0.1.140(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.27)(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4)
     transitivePeerDependencies:
       - '@standard-schema/spec'
       - hono
@@ -53840,12 +53840,12 @@ snapshots:
 
   convert-to-spaces@2.0.1: {}
 
-  convex-helpers@0.1.140(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.13)(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4):
+  convex-helpers@0.1.140(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.3.1))(hono@4.13.27)(prettier@3.9.6)(react@19.3.1)(typescript@7.1.0-beta)(zod@4.5.4):
     dependencies:
       convex: 1.51.2(react@19.3.1)
     optionalDependencies:
       '@standard-schema/spec': 1.1.0
-      hono: 4.13.13
+      hono: 4.13.27
       prettier: 3.9.6
       react: 19.3.1
       typescript: 7.1.0-beta

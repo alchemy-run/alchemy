@@ -1,6 +1,4 @@
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
+import * as Predicate from "effect/Predicate";
 const snakeKey = (key: string) => key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 const camelKey = (key: string) =>
   key.replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
@@ -12,7 +10,7 @@ const camelKey = (key: string) =>
  */
 const convert = (value: unknown, key: (key: string) => string): unknown => {
   if (Array.isArray(value)) return value.map((item) => convert(item, key));
-  if (!isRecord(value)) return value;
+  if (!Predicate.isObject(value)) return value;
   return Object.fromEntries(
     Object.entries(value)
       .filter(([, nested]) => nested !== undefined && nested !== null)
