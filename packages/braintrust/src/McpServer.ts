@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -132,9 +133,6 @@ export interface McpServerLookup {
  */
 export const McpServer = Resource<McpServer>("Braintrust.McpServer");
 
-const plain = (url: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(url) ? Redacted.value(url) : url;
-
 // What Braintrust refuses to change. A URL that doesn't parse compares whole.
 const originOf = (url: string) => (URL.canParse(url) ? new URL(url).origin : url);
 
@@ -190,7 +188,7 @@ export const McpServerProvider = () =>
               return { action: "replace", deleteFirst: sameName(news.name, olds.name) } as const;
             }
             // An adoption's `olds` are the new props; `output` is what it found.
-            if (originOf(plain(news.url)) !== originOf(plain(output?.url ?? olds.url))) {
+            if (originOf(reveal(news.url)) !== originOf(reveal(output?.url ?? olds.url))) {
               return { action: "replace", deleteFirst: sameName(news.name, olds.name) } as const;
             }
           }
@@ -217,7 +215,7 @@ export const McpServerProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
-          const url = plain(news.url);
+          const url = reveal(news.url);
 
           // Observe — by id once we have one (it survives renames), else by name.
           const cached = output ? yield* getById(output.mcpServerId) : undefined;
