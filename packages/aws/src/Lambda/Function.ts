@@ -9,7 +9,7 @@ import { Unowned, Unresolved, UnresolvedIdentity } from "alchemy/AdoptPolicy";
 import * as Binding from "alchemy/Binding";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { deepEqual, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
+import { deepEqual, havePropsChanged, isResolved, stripExportEffects } from "alchemy/Diff";
 import { isScopeEjected, type HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -18,7 +18,12 @@ import type { LogLine, LogsInput } from "alchemy/Provider";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
 import type { FunctionContext, FunctionListener } from "alchemy/Runtime/Function";
-import { packEnvValue, RuntimeContext, unpackEnvValue, envStrings } from "alchemy/RuntimeContext";
+import {
+  envStrings,
+  packEnvValueKeepRedacted,
+  RuntimeContext,
+  readEnvValue,
+} from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
 import { buildEventTelemetry } from "alchemy/Telemetry";
@@ -42,7 +47,7 @@ import type * as rolldown from "rolldown";
 import { Assets } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import * as IAM from "../IAM/index.ts";
-import type { PolicyStatement } from "../IAM/Policy.ts";
+import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -75,6 +80,16 @@ import {
   toDurationMillis,
   withInvocationDeadline,
 } from "./InvocationDeadline.ts";
+import type { RuntimeAlias } from "./RuntimeAlias.ts";
+import {
+  deleteSecretEnv,
+  parameterArn,
+  SECRET_ENV,
+  secretEnvParameterName,
+  secretEnvStatement,
+  splitSecretEnv,
+  syncSecretEnv,
+} from "./SecretEnv.ts";
 
 export class LambdaFunctionInvalidProps extends Data.TaggedError("LambdaFunctionInvalidProps")<{
   readonly message: string;
@@ -284,6 +299,16 @@ export interface FunctionCommonProps extends PlatformProps {
   domain?: FunctionDomain;
   functionName?: string;
   /**
+   * ARN of an IAM managed policy to set as the permissions boundary of the
+   * execution role Alchemy creates. Required when the deploying principal may
+   * only create roles under a boundary (an `iam:PermissionsBoundary`
+   * condition on `iam:CreateRole`).
+   *
+   * Set on create, and on an existing role whose boundary differs. Removing
+   * the prop leaves the current boundary in place.
+   */
+  permissionsBoundary?: string;
+  /**
    * Instruction set architecture for the Lambda function.
    */
   architecture?: FunctionArchitecture;
@@ -347,6 +372,12 @@ export interface FunctionCommonProps extends PlatformProps {
    * @default no limit
    */
   maxExecutionEnvironments?: number;
+  /**
+   * Environment variables of the function. A `Redacted` value (here, or
+   * bound by a capability) is kept out of the function's configuration: it
+   * goes into an SSM SecureString parameter of the function's own, which
+   * the function reads into its environment as it starts.
+   */
   env?: Record<string, any>;
   /**
    * Attach the function to a VPC for private AWS connectivity such as Aurora.
@@ -496,8 +527,17 @@ export interface FunctionZipProps extends FunctionCommonProps {
    * @default "default"
    */
   handler?: string;
+  /**
+   * The runtime the function runs on: a Lambda-managed Node.js runtime, or
+   * an {@link RuntimeAlias} of a customer-managed runtime. A customer-managed
+   * runtime runs the same bundle, so its image must provide Node.js and the
+   * Node.js runtime interface client (as `public.ecr.aws/lambda/nodejs`
+   * images do). The function's {@link architecture} must be one the alias
+   * supports.
+   * @default "nodejs24.x"
+   */
   // TODO(sam): use a Layer instead so we can manage Effect platform?
-  runtime?: "nodejs22.x" | "nodejs24.x";
+  runtime?: "nodejs22.x" | "nodejs24.x" | "nodejs26.x" | RuntimeAlias;
   /**
    * Lambda layers to attach — pass an `AWS.Lambda.LayerVersion` resource
    * directly, or a raw layer version ARN (e.g. an AWS-managed layer). Layers
@@ -560,6 +600,25 @@ export interface FunctionImageProps extends FunctionCommonProps {
 }
 
 export type FunctionProps = FunctionZipProps | FunctionImageProps;
+
+/**
+ * The `Runtime` and `RuntimeConfig` fields for a ZIP function: a managed
+ * runtime by identifier, or `custom` plus the customer-managed runtime's
+ * ARN and alias.
+ */
+const runtimeRequestOf = (
+  runtime: FunctionZipProps["runtime"],
+): Pick<CreateFunctionRequest, "Runtime" | "RuntimeConfig"> => {
+  if (runtime === undefined || typeof runtime === "string") {
+    return { Runtime: runtime ?? "nodejs24.x" };
+  }
+  // Resolved by the engine to the alias's Attributes.
+  const alias = runtime as unknown as RuntimeAlias["Attributes"];
+  return {
+    Runtime: "custom",
+    RuntimeConfig: { RuntimeArn: alias.runtimeArn, RuntimeAlias: alias.aliasName },
+  };
+};
 
 const isFunctionImageProps = (props: FunctionProps): props is FunctionImageProps =>
   props.image !== undefined;
@@ -817,7 +876,7 @@ export interface Function extends Resource<
      */
     executionRole?: {
       managedPolicyArns: string[];
-      inlinePolicies: Record<string, unknown>;
+      inlinePolicies: Record<string, PolicyDocument>;
     };
     /**
      * Asynchronous invocation config (retries, maximum event age,
@@ -1317,6 +1376,14 @@ export const normalizeFunctionUrl = (
  * });
  * ```
  *
+ * **Example:** Execution role under a permissions boundary
+ * ```typescript
+ * const func = yield* AWS.Lambda.Function("BoundedFunction", {
+ *   main: "./src/handler.ts",
+ *   permissionsBoundary: "arn:aws:iam::123456789012:policy/runtime-boundary",
+ * });
+ * ```
+ *
  * ### Custom Domains
  * Function URLs cannot serve a custom hostname, so `domain` puts an API
  * Gateway v2 HTTP API in front of the Function (payload 2.0 — the same
@@ -1626,18 +1693,18 @@ export const Function: Platform<
       set: (id: string, output: Output.Output) =>
         Effect.sync(() => {
           // Key is already canonical (see RuntimeContext.sanitizeKey); store it
-          // verbatim. `packEnvValue` marker-packs Redacted values so they
-          // survive the Output → Lambda env var round-trip.
+          // verbatim. The packed value carries a Redacted marker, so the
+          // runtime `get` rebuilds it.
           const key = id;
-          env[key] = output.pipe(Output.map(packEnvValue));
+          // `packEnvValueKeepRedacted` keeps a secret's `Redacted` on the
+          // outside, so the provider moves it to the function's secret
+          // parameter instead of its plain environment.
+          env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
           return key;
         }),
       get: <T>(key: string) =>
-        // Key is already canonical (see RuntimeContext.sanitizeKey). Read
-        // straight from `process.env` — see `unpackEnvValue` for why this
-        // must never resolve through `Config.String`.
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- must read the raw env, Config would unwrap packed values (see unpackEnvValue)
-        Effect.sync(() => unpackEnvValue<T>(process.env[key])),
+        // Key is already canonical (see RuntimeContext.sanitizeKey).
+        readEnvValue<T>(key),
       serve: (handler: HttpEffect) =>
         ctx.listen(
           // @ts-ignore
@@ -1819,14 +1886,17 @@ export const FunctionProvider = () =>
         roleName,
         policyName,
         // functionArn,
-        // functionName,
+        functionName,
         bindings,
         destinations,
+        userEnv,
       }: {
         roleName: string;
         policyName: string;
         functionArn: string;
         functionName: string;
+        /** The `env` prop, which joins the bindings' env. */
+        userEnv: Record<string, unknown> | undefined;
         bindings: ResourceBinding<Function["Binding"]>[];
         /** Async invocation destinations, which Lambda sends to as the function's role. */
         destinations: ReadonlyArray<string>;
@@ -1835,9 +1905,12 @@ export const FunctionProvider = () =>
           (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
             binding.action !== "delete",
         );
-        const env = activeBindings
-          .map((binding) => binding?.data?.env)
-          .reduce((acc, env) => ({ ...acc, ...env }), {});
+        const env: Record<string, unknown> = {
+          ...activeBindings
+            .map((binding) => binding?.data?.env)
+            .reduce((acc, env) => ({ ...acc, ...env }), {}),
+          ...userEnv,
+        };
         const policyStatements = activeBindings.flatMap(
           (binding) =>
             binding?.data?.policyStatements?.map((stmt: IAM.PolicyStatement) => ({
@@ -1845,6 +1918,21 @@ export const FunctionProvider = () =>
               Sid: stmt.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
             })) ?? [],
         );
+        // A secret env value lives in the function's SSM parameter, which
+        // its role reads at start.
+        if (Object.values(env).some(Redacted.isRedacted)) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          policyStatements.push(
+            secretEnvStatement(
+              parameterArn(
+                partitionOf(region),
+                region,
+                accountId,
+                secretEnvParameterName(functionName),
+              ),
+            ),
+          );
+        }
         policyStatements.push(
           ...destinations
             .flatMap(destinationStatements)
@@ -1895,6 +1983,24 @@ export const FunctionProvider = () =>
         return { env, vpc, fileSystemConfigs };
       });
 
+      /**
+       * Move the env's secret values to the function's SSM parameter, and
+       * name it, version-pinned, in their place: a new secret is a new
+       * configuration, so new environments start with it.
+       */
+      const separateSecretEnv = Effect.fn(function* (
+        functionName: string,
+        env: Record<string, unknown>,
+      ) {
+        const { plain, secret } = splitSecretEnv(env);
+        const ref = yield* syncSecretEnv(
+          secretEnvParameterName(functionName),
+          secret,
+          `Secret environment of the Lambda function ${functionName}`,
+        );
+        return ref === undefined ? plain : { ...plain, [SECRET_ENV]: ref };
+      });
+
       const xrayWriteAccessPolicyName = "AWSXRayDaemonWriteAccess";
 
       /**
@@ -1934,10 +2040,12 @@ export const FunctionProvider = () =>
         id,
         roleName,
         vpc,
+        permissionsBoundary,
       }: {
         id: string;
         roleName: string;
         vpc?: FunctionProps["vpc"];
+        permissionsBoundary?: string;
       }) {
         yield* Effect.logDebug(`creating role ${id}`);
         const tags = yield* createInternalTags(id);
@@ -1968,12 +2076,23 @@ export const FunctionProvider = () =>
                 ],
               }),
               Tags: createTagsList(tags),
+              PermissionsBoundary: permissionsBoundary,
             })
             .pipe(
               Effect.catchTag("EntityAlreadyExistsException", () =>
                 iam.getRole({ RoleName: roleName }),
               ),
             );
+        }
+
+        if (
+          permissionsBoundary !== undefined &&
+          role.Role.PermissionsBoundary?.PermissionsBoundaryArn !== permissionsBoundary
+        ) {
+          yield* iam.putRolePermissionsBoundary({
+            RoleName: roleName,
+            PermissionsBoundary: permissionsBoundary,
+          });
         }
 
         yield* Effect.logDebug(`attaching policy ${id}`);
@@ -2261,7 +2380,7 @@ export const FunctionProvider = () =>
               .map(([key, value]) => [
                 key,
                 createHash("sha256")
-                  .update(Redacted.isRedacted(value) ? Redacted.value(value) : (value ?? ""))
+                  .update(value === undefined ? "" : Redacted.value(value))
                   .digest("hex"),
               ]),
           ),
@@ -2534,7 +2653,7 @@ export const FunctionProvider = () =>
           // back to an inline ZipFile.
           const assets = (yield* Effect.serviceOption(Assets)).pipe(Option.getOrUndefined);
           if (!assets) {
-            return { ZipFile: code.archive } as const;
+            return { ZipFile: Redacted.make(code.archive) } as const;
           }
           const key = yield* assets.uploadAsset(code.hash, code.archive);
           yield* Effect.logDebug(`Using S3 for code: s3://${yield* assets.bucketName}/${key}`);
@@ -2572,7 +2691,7 @@ export const FunctionProvider = () =>
                 // deploys a Lambda that dies at init with
                 // Runtime.HandlerNotFound.
                 Handler: handlerStringOf(news),
-                Runtime: news.runtime ?? "nodejs24.x",
+                ...runtimeRequestOf(news.runtime),
                 PackageType: "Zip" as const,
               }),
           Architectures: [news.architecture ?? "x86_64"],
@@ -2606,13 +2725,17 @@ export const FunctionProvider = () =>
           Layers: isFunctionImageProps(news)
             ? undefined
             : (news.layers ?? []).map(layerVersionArnOf),
+          // Lambda marks every environment value sensitive; the variables
+          // are built here from the env prop, the bindings and Alchemy's own.
           Environment: {
-            Variables: {
-              ...runtimeEnv,
-              ...alchemyEnv,
-              ...timeoutGraceEnv(lambdaTimeout.graceMs),
-              ...responseStreamEnv(news.functionUrl),
-            },
+            Variables: Object.fromEntries(
+              Object.entries({
+                ...runtimeEnv,
+                ...alchemyEnv,
+                ...timeoutGraceEnv(lambdaTimeout.graceMs),
+                ...responseStreamEnv(news.functionUrl),
+              }).map(([key, value]) => [key, Redacted.make(value)]),
+            ),
           },
           Tags: tags,
           Timeout: lambdaTimeout.timeoutSeconds,
@@ -2665,6 +2788,7 @@ export const FunctionProvider = () =>
             // RevisionId: "???"
             Role: createFunctionRequest.Role,
             Runtime: createFunctionRequest.Runtime,
+            RuntimeConfig: createFunctionRequest.RuntimeConfig,
             SnapStart: createFunctionRequest.SnapStart,
             Timeout: createFunctionRequest.Timeout,
             TracingConfig: createFunctionRequest.TracingConfig,
@@ -3130,16 +3254,7 @@ export const FunctionProvider = () =>
       return {
         stables: ["functionArn", "functionName", "roleName", "qualifiedArn", "aliasName"],
         diff: Effect.fn(function* ({ id, olds, news: desired, output, oldBindings, newBindings }) {
-          // Effect-native runtime exports remain unevaluated during planning.
-          // Their identity is represented by the bundle hash, so they must not
-          // prevent source changes from reaching the hash comparison below.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? ({
-                  ...desired,
-                  exports: stripEffects(desired.exports),
-                } as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           yield* validateFunctionPackageProps(id, news);
           if (isFunctionImageProps(news)) {
@@ -3452,6 +3567,11 @@ export const FunctionProvider = () =>
             id,
             roleName,
             vpc: news.vpc,
+            // A boundary from a resource in the cycle is not known yet;
+            // reconcile puts it on the role once it resolves.
+            permissionsBoundary: isResolved(news.permissionsBoundary)
+              ? news.permissionsBoundary
+              : undefined,
           });
           yield* syncLogGroupGuard({ roleName, functionName });
           yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
@@ -3521,6 +3641,7 @@ export const FunctionProvider = () =>
             id,
             roleName,
             vpc: news.vpc,
+            permissionsBoundary: news.permissionsBoundary,
           });
           const roleArn = ensuredRole.Role.Arn ?? output?.roleArn;
           yield* syncLogGroupGuard({ roleName, functionName });
@@ -3546,6 +3667,7 @@ export const FunctionProvider = () =>
             functionArn,
             functionName,
             bindings,
+            userEnv: news.env,
             destinations: [
               invokeConfig?.destinationConfig?.OnSuccess?.Destination,
               invokeConfig?.destinationConfig?.OnFailure?.Destination,
@@ -3643,10 +3765,7 @@ export const FunctionProvider = () =>
             news,
             roleArn,
             code: prepared.deployment,
-            env: envStrings({
-              ...env,
-              ...news.env,
-            }),
+            env: envStrings(yield* separateSecretEnv(functionName, env)),
             functionName,
             // On update an omitted VpcConfig means "leave as-is"; detach
             // explicitly so a VPC attached out-of-band is removed. Managed
@@ -3846,6 +3965,7 @@ export const FunctionProvider = () =>
           yield* Lambda.deleteFunction({
             FunctionName: output.functionName,
           }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
+          yield* deleteSecretEnv(secretEnvParameterName(output.functionName));
 
           if (output.code.image?.ownsRepository) {
             // Lambda must release its image before the owned repository is

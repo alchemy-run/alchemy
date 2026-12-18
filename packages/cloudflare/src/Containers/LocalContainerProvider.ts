@@ -4,6 +4,7 @@ import * as Artifacts from "alchemy/Artifacts";
 import { isResolved } from "alchemy/Diff";
 import * as RpcProvider from "alchemy/Local/RpcProvider";
 import type { ResourceBinding } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import { normalizeNulls } from "alchemy/Util/stable";
 import * as DateTime from "effect/DateTime";
@@ -161,7 +162,7 @@ export const LocalContainerProvider = () =>
           handler: news.handler,
           isExternal: news.isExternal,
           external: news.external,
-          // Secrets attach later (see `withBuildSecrets`) and stay out of the hash.
+          // Secrets and registry credentials attach later (see `withCredentials`) and stay out of the hash.
           build: news.build === undefined ? undefined : { ...news.build, secrets: undefined },
           autoInstallExternals: news.autoInstallExternals,
         };
@@ -179,14 +180,17 @@ export const LocalContainerProvider = () =>
       };
 
       // Attached outside `prepareImage` for the same reason env is: secrets
-      // may be binding Outputs that have not resolved when its cache warms.
-      const withBuildSecrets = (
+      // and registry passwords may be Outputs that have not resolved when its
+      // cache warms, and they stay out of the image hash.
+      const withCredentials = (
         dev: DevContainerImage,
         news: AnyContainerApplicationProps,
       ): DevContainerImage =>
         "dockerfile" in dev && news.build?.secrets !== undefined
           ? { ...dev, buildSecrets: news.build.secrets }
-          : dev;
+          : "imageUri" in dev && news.registry !== undefined
+            ? { ...dev, registry: news.registry }
+            : dev;
 
       const placeholderConfiguration = (
         props: AnyContainerApplicationProps,
@@ -204,7 +208,7 @@ export const LocalContainerProvider = () =>
           disk: props.disk,
           environmentVariables: Object.entries(env).map(([name, value]) => ({
             name,
-            value: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+            value: reveal(value),
           })),
           labels: props.labels,
           network: props.network,
@@ -247,7 +251,7 @@ export const LocalContainerProvider = () =>
             // workerd resolves each image by its key in the class's image
             // map, so locally the image reference is the Container's id.
             image: id,
-            dev: withBuildSecrets(dev, news),
+            dev: withCredentials(dev, news),
             hash: { image: hash },
           } satisfies ContainerApplication["Attributes"];
         }
@@ -266,7 +270,7 @@ export const LocalContainerProvider = () =>
           durableObjects: undefined,
           createdAt: DateTime.formatIso(yield* DateTime.now),
           version: 1,
-          dev: { ...withBuildSecrets(dev, news), env },
+          dev: { ...withCredentials(dev, news), env },
           hash: { image: hash },
         } satisfies ContainerApplication["Attributes"];
       });

@@ -12,11 +12,11 @@ import { getEnv, getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env"
 import {
   collectFieldValues,
   storedSecret,
-  storedValueText,
   validateFieldValues,
   type StoredValues,
 } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -164,7 +164,7 @@ const toConfig = (values: StoredValues): SlackAuthConfig => ({
   method: "stored",
   ...Object.fromEntries(
     Object.entries(values).flatMap(([key, value]) => {
-      const text = storedValueText(value);
+      const text = value === undefined ? undefined : reveal(value);
       return text === undefined || text === "" ? [] : [[key, text]];
     }),
   ),
@@ -203,7 +203,7 @@ const toResolved = (
           },
         }
       : {}),
-    apiBaseUrl: storedValueText(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
+    apiBaseUrl: values.apiBaseUrl ?? DEFAULT_API_BASE_URL,
     source,
   };
 };
@@ -216,9 +216,6 @@ const anonymous = (apiBaseUrl: string | undefined) =>
     }),
     FetchHttpClient.layer,
   );
-
-const plain = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * Mint a fresh token from a stored refresh token (`tooling.tokens.rotate`),
@@ -262,8 +259,8 @@ const rotatePair = (
     );
     return {
       ...config,
-      [keys.token]: plain(rotated.token),
-      [keys.refreshToken]: plain(rotated.refresh_token),
+      [keys.token]: reveal(rotated.token),
+      [keys.refreshToken]: reveal(rotated.refresh_token),
       [keys.expiresAt]: String(rotated.exp * 1000),
     } satisfies SlackAuthConfig;
   });
@@ -365,9 +362,9 @@ const signIn = Effect.gen(function* () {
   return {
     method: "stored",
     // SAFETY: `exchange` only returns once `token` is set.
-    developerToken: plain(login.token!),
+    developerToken: reveal(login.token!),
     ...(login.refresh_token !== undefined
-      ? { developerRefreshToken: plain(login.refresh_token) }
+      ? { developerRefreshToken: reveal(login.refresh_token) }
       : {}),
     ...(login.exp !== undefined ? { developerTokenExpiresAt: String(login.exp * 1000) } : {}),
     ...(login.team_id !== undefined ? { teamId: login.team_id } : {}),

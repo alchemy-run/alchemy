@@ -39,6 +39,7 @@ const HOST_DEFAULT = `${testName("alchemy-ch-default")}.alchemy-saas-example.com
 const HOST_UPDATE = `${testName("alchemy-ch-update")}.alchemy-saas-example.com`;
 const HOST_REPLACE_A = `${testName("alchemy-ch-replace-a")}.alchemy-saas-example.com`;
 const HOST_REPLACE_B = `${testName("alchemy-ch-replace-b")}.alchemy-saas-example.com`;
+const HOST_CASE = `${testName("alchemy-ch-case")}.alchemy-saas-example.com`;
 
 const resolveZoneId = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
@@ -205,6 +206,68 @@ test.provider(
       yield* stack.destroy();
     }).pipe(logLevel),
   { tags: ["provider:cloudflare", "provider:cloudflare:customhostname", "live"] },
+);
+
+// Cloudflare stores a custom hostname lowercased and finds it in any case
+// (measured), so a declared hostname whose case alone changed names the same
+// hostname. Replacing it would create nothing new, and deleting the old
+// generation would delete the live hostname by its id.
+test.provider(
+  "a change of case alone in the hostname doesn't replace a custom hostname",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.findProvider(Cloudflare.CustomHostname.CustomHostname);
+      const diff = (olds: { hostname: string }, news: { hostname: string }) =>
+        provider.diff!({
+          olds: { zoneId: "zone", ...olds },
+          news: { zoneId: "zone", ...news },
+        } as never);
+      expect(
+        yield* diff({ hostname: "shop.example.com" }, { hostname: "SHOP.Example.com" }),
+      ).not.toEqual({ action: "replace" });
+      // Another hostname is still a replacement.
+      expect(
+        yield* diff({ hostname: "shop.example.com" }, { hostname: "store.example.com" }),
+      ).toEqual({ action: "replace" });
+    }),
+  { tags: ["provider:cloudflare", "provider:cloudflare:customhostname", "unit"] },
+);
+
+testSaas(
+  "redeploying a hostname in another case keeps the same custom hostname",
+  (stack) =>
+    Effect.gen(function* () {
+      const zoneId = yield* resolveZoneId;
+      yield* probeSaasEntitlement(zoneId);
+
+      yield* stack.destroy();
+
+      const program = (hostname: string) =>
+        Effect.gen(function* () {
+          return yield* Cloudflare.CustomHostname.CustomHostname("Case", {
+            zoneId,
+            hostname,
+          }).pipe(adopt(true));
+        });
+
+      const initial = yield* stack.deploy(program(HOST_CASE));
+
+      const plan = yield* stack.plan(program(HOST_CASE.toUpperCase()));
+      expect(plan.resources["Case"].action).not.toBe("replace");
+
+      const redeployed = yield* stack.deploy(program(HOST_CASE.toUpperCase()));
+      expect(redeployed.customHostnameId).toEqual(initial.customHostnameId);
+
+      // The live hostname survived the redeploy.
+      const live = yield* getHostname(zoneId, initial.customHostnameId);
+      expect(live.hostname).toEqual(HOST_CASE);
+
+      yield* stack.destroy();
+
+      const gone = yield* findByHostname(zoneId, HOST_CASE);
+      expect(gone).toBeUndefined();
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:customhostname", "live"], timeout: 180_000 },
 );
 
 // Entitlement-gated: deploy a custom hostname and assert `list()` enumerates

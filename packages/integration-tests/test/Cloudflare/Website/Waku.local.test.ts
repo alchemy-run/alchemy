@@ -225,7 +225,7 @@ describe.concurrent(
           // remote-proxied binding really hit the live namespace.
           const { accountId } = yield* yield* CloudflareEnvironment;
           const rawValue = yield* kv
-            .getNamespaceValue({
+            .getKey({
               accountId,
               namespaceId: liveKv.namespaceId,
               keyName: "waku-remote-key",

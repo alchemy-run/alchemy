@@ -1,4 +1,8 @@
 import type { BuildCacheOptions } from "@alchemy.run/docker/BuildCache";
+import {
+  type ContainerRuntime,
+  resolveContainerRuntime,
+} from "@alchemy.run/docker/ContainerRuntime";
 import type { DockerfileBuildOptions } from "@alchemy.run/docker/ImageSource";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import { isResolved } from "alchemy/Diff";
@@ -8,7 +12,7 @@ import { Platform, type PlatformProps, type PlatformServices } from "alchemy/Pla
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import type { HostRuntimeContext } from "alchemy/Runtime/Process";
-import { packEnvValueKeepRedacted, unpackEnvValue, RuntimeContext } from "alchemy/RuntimeContext";
+import { packEnvValueKeepRedacted, readEnvValue, RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags } from "alchemy/Tags";
 import { unwrapRedacted } from "alchemy/Util/data";
@@ -41,7 +45,6 @@ import {
   connectionOfOutput,
   deepMerge,
   imagePlatformOf,
-  makeJobBootstrap,
   resolveWorkloadImage,
   tryConnectionOf,
   workloadImageHash,
@@ -165,10 +168,16 @@ export interface BundledJobProps extends JobPropsBase {
   main: string;
   /**
    * Environment image used as the generated Dockerfile's `FROM`; must be
-   * able to run the bun runtime.
-   * @default "oven/bun:1"
+   * able to run the {@link runtime}.
+   * @default the {@link runtime}'s base image (`node:26-slim`)
    */
   image?: string;
+  /**
+   * Runtime the program runs on: `node` or `bun`, optionally with the
+   * version the base image is tagged with (`"node24"`, `"bun1.3.13"`).
+   * @default "node" (`node:26-slim`)
+   */
+  runtime?: ContainerRuntime;
   /** Named export to load from `main`. @default "default" */
   handler?: string;
   /** Bundler configuration for the entrypoint, and the image build's layer `cache`. */
@@ -443,8 +452,7 @@ export const Job: Platform<Job, JobServices, JobShape, JobRuntimeContext> = Plat
             env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
             return key;
           }),
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- runtime ctx.get must read raw env, never Config (see unpackEnvValue)
-        get: <T>(key: string) => Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T),
+        get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
         run: (effect: Effect.Effect<void, never, any>) =>
           Effect.sync(() => {
             // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- host programs keep their own requirements; the generated entry satisfies them
@@ -528,7 +536,8 @@ export const JobProvider = () =>
               source,
               platform: imagePlatformOf(news.architecture, connection),
               isExternal: news.isExternal,
-              bootstrap: (adapter.bootstrap?.job ?? makeJobBootstrap)(source.handler ?? "default"),
+              mode: "job",
+              runtime: yield* resolveContainerRuntime(source.runtime),
             });
             if (hash !== undefined && hash !== output.code.hash) {
               return { action: "update" } as const;
@@ -601,7 +610,8 @@ export const JobProvider = () =>
             source,
             platform: imagePlatformOf(news.architecture, connection),
             isExternal: news.isExternal,
-            bootstrap: (adapter.bootstrap?.job ?? makeJobBootstrap)(source.handler ?? "default"),
+            mode: "job",
+            runtime: yield* resolveContainerRuntime(source.runtime),
             tags,
             state:
               (output?.registry as Record<string, unknown> | undefined) ??
@@ -641,7 +651,7 @@ export const JobProvider = () =>
           const podTemplate = deepMerge(
             {
               metadata: {
-                labels,
+                labels: { ...identity?.podLabels, ...labels },
                 ...(env.digest === undefined
                   ? {}
                   : { annotations: { [ENV_SECRET_DIGEST]: env.digest } }),

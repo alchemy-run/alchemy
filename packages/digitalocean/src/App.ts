@@ -11,16 +11,13 @@ import { envString } from "alchemy/RuntimeContext";
 /** An App Platform instance size slug, for example `"apps-s-1vcpu-0.5gb"`. */
 export type AppInstanceSize = AppServiceSpecInstanceSizeSlug;
 import { Credentials } from "@distilled.cloud/digitalocean/Credentials";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -550,7 +547,8 @@ export const AppProvider = () =>
             })),
           );
         }),
-        diff: Effect.fn(function* ({ id, news, output }) {
+        diff: Effect.fn(function* ({ id, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || output === undefined) return undefined;
           const hash = yield* images.hash(imageOptions(id, news));
           if (hash !== output.code.hash) return { action: "update" } as const;

@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zones from "@distilled.cloud/cloudflare/zones";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -40,7 +40,7 @@ describe.sequential(
 
           yield* stack.destroy();
 
-          const original = yield* zones.getCtAlerting({ zoneId });
+          const original = yield* ssl.getCtAlerting({ zoneId });
           const deployAlerting = (props: { enabled?: boolean; emails?: string[] }) =>
             stack.deploy(
               Effect.gen(function* () {
@@ -57,7 +57,7 @@ describe.sequential(
           expect(created.emails).toEqual([recipient]);
           expect(created.initialEnabled).toEqual(original.enabled);
 
-          const live = yield* zones.getCtAlerting({ zoneId });
+          const live = yield* ssl.getCtAlerting({ zoneId });
           expect(live.enabled).toBe(true);
           expect(live.emails ?? []).toEqual([recipient]);
 
@@ -66,7 +66,7 @@ describe.sequential(
           const updated = yield* deployAlerting({ emails: [recipient, secondRecipient] });
           expect([...updated.emails].sort()).toEqual([recipient, secondRecipient].sort());
           expect(updated.initialEnabled).toEqual(original.enabled);
-          expect([...((yield* zones.getCtAlerting({ zoneId })).emails ?? [])].sort()).toEqual(
+          expect([...((yield* ssl.getCtAlerting({ zoneId })).emails ?? [])].sort()).toEqual(
             [recipient, secondRecipient].sort(),
           );
 
@@ -76,11 +76,11 @@ describe.sequential(
             emails: [recipient, secondRecipient],
           });
           expect(disabled.enabled).toBe(false);
-          expect((yield* zones.getCtAlerting({ zoneId })).enabled).toBe(false);
+          expect((yield* ssl.getCtAlerting({ zoneId })).enabled).toBe(false);
 
           yield* stack.destroy();
 
-          const after = yield* zones.getCtAlerting({ zoneId });
+          const after = yield* ssl.getCtAlerting({ zoneId });
           expect(after.enabled).toEqual(original.enabled);
           expect([...(after.emails ?? [])].sort()).toEqual([...(original.emails ?? [])].sort());
         }).pipe(logLevel),

@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it, layer } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -16,6 +18,7 @@ import {
   mergeContainerCreateEnv,
   rewriteLoopbackHosts,
   toPullRef,
+  withCreatePlatform,
 } from "../Docker.ts";
 
 const PINNED =
@@ -175,6 +178,14 @@ describe("Docker", () => {
   });
 });
 
+const processExit = (exitCode: Effect.Effect<ChildProcessSpawner.ExitCode>) => ({
+  exitCode,
+  exitStatus: Effect.map(exitCode, (code): ChildProcessSpawner.ExitStatus => ({
+    _tag: "Exited",
+    code,
+  })),
+});
+
 /** Records every spawned argv and pretends each command exited 0 with no output. */
 const spawned: Array<ReadonlyArray<string>> = [];
 const SpawnerStub = Layer.succeed(
@@ -186,7 +197,7 @@ const SpawnerStub = Layer.succeed(
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(0))),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -277,10 +288,11 @@ const makeInspectStub = (
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode:
+            ...processExit(
               isInspect && inspectExitCode
                 ? inspectExitCode
                 : Effect.succeed(ChildProcessSpawner.ExitCode(isInspect && stdout === "" ? 1 : 0)),
+            ),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -298,7 +310,8 @@ const makeInspectStub = (
   return { layer, spawned };
 };
 
-it.effect("interrupts Docker initialization when its owning scope closes", () =>
+const unixTest = it.effect.skipIf(process.platform === "win32");
+unixTest("interrupts Docker initialization when its owning scope closes", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
@@ -348,6 +361,36 @@ it.effect("does not contact Docker when no Worker needs containers", () =>
   }),
 );
 
+it.live.skipIf(process.platform === "win32")(
+  "keeps both Docker sockets in a runtime-scoped directory",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(
+            Layer.provide(
+              DockerLive,
+              Layer.mergeAll(
+                NodeServices.layer,
+                SecureRandom.layerWebCrypto,
+                makeInspectStub("sha256:deadbeef").layer,
+              ),
+            ),
+          );
+          const config = yield* Context.get(context, Docker).getWorkerdDockerConfiguration;
+          const address = config.localDocker!.socketPath;
+          expect(address).toMatch(/^unix:\//);
+          const directory = path.dirname(address.slice(5));
+          expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
+          expect(fs.statSync(address.slice(5)).isSocket()).toBe(true);
+          expect(fs.statSync(path.join(directory, "http.sock")).isSocket()).toBe(true);
+          return directory;
+        }),
+      );
+      expect(fs.existsSync(directory)).toBe(false);
+    }),
+);
+
 const present = makeInspectStub("sha256:deadbeef");
 layer(
   Layer.provide(
@@ -355,7 +398,8 @@ layer(
     Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, present.layer),
   ),
 )((it) => {
-  it.effect("skips the pull when the interceptor image is already present locally", () =>
+  const unixTest = it.effect.skipIf(process.platform === "win32");
+  unixTest("skips the pull when the interceptor image is already present locally", () =>
     Effect.gen(function* () {
       const docker = yield* Docker;
       yield* docker.getWorkerdDockerConfiguration;
@@ -379,7 +423,8 @@ layer(
     Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, absent.layer),
   ),
 )((it) => {
-  it.effect("pulls the interceptor image when it is not present locally", () =>
+  const unixTest = it.effect.skipIf(process.platform === "win32");
+  unixTest("pulls the interceptor image when it is not present locally", () =>
     Effect.gen(function* () {
       const docker = yield* Docker;
       yield* docker.getWorkerdDockerConfiguration;
@@ -417,7 +462,7 @@ const makeFailingStub = (verb: string, stderr: string, exitCode = 1) =>
       return Effect.succeed(
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(fails ? exitCode : 0)),
+          ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(fails ? exitCode : 0))),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           stdin: Sink.drain,
@@ -431,6 +476,19 @@ const makeFailingStub = (verb: string, stderr: string, exitCode = 1) =>
       );
     }),
   );
+
+describe("withCreatePlatform", () => {
+  it("pins a create request to the platform", () => {
+    expect(withCreatePlatform("/v1.47/containers/create?name=app", "linux/amd64")).toBe(
+      "/v1.47/containers/create?name=app&platform=linux%2Famd64",
+    );
+  });
+  it("leaves the request alone without a platform", () => {
+    expect(withCreatePlatform("/containers/create?name=app", undefined)).toBe(
+      "/containers/create?name=app",
+    );
+  });
+});
 
 describe("buildFailureHint", () => {
   it("names the buildx plugin when docker only names the flag", () => {
@@ -532,7 +590,7 @@ const makePullStub = (pullExitCode: number, localId: string) => {
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+            ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(exitCode))),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,

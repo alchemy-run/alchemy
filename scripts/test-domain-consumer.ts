@@ -103,11 +103,14 @@ const command = Command.make(
     // `node_modules`, so only what is installed here resolves.
     const project = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-domain-consumer-" });
     yield* fs.copy(path.join(example, "src"), path.join(project, "src"));
-    yield* fs.makeDirectory(path.join(project, "test"));
-    yield* fs.copyFile(
-      path.join(example, "test", "Consumer.test.ts"),
-      path.join(project, "test", "Consumer.test.ts"),
-    );
+    yield* fs.makeDirectory(path.join(project, "test", "fixtures"), { recursive: true });
+    // The test, and the fixtures it reads that are not in `src`.
+    for (const file of [
+      ["Consumer.test.ts"],
+      ["fixtures", "hash.ts"],
+      ["fixtures", "Receipt.aggregate.ts"],
+    ])
+      yield* fs.copyFile(path.join(example, "test", ...file), path.join(project, "test", ...file));
     yield* fs.writeFileString(
       path.join(project, "package.json"),
       `${JSON.stringify(
@@ -127,7 +130,11 @@ const command = Command.make(
 
     yield* Console.log(`Installing ${Object.values(packages).join(" and ")} in ${project}`);
     yield* run("npm", ["install", "--no-audit", "--no-fund", "--legacy-peer-deps"], project);
-    yield* run("npx", ["vitest", "run"], project);
+    // Node 24's V8 can abort (`jit_page_->allocations_.erase(addr) == 1`) when
+    // Wasm code is collected after the threads that shared it end, which is
+    // what z3-solver's pthreads do each time the prover's solver is torn down
+    // (nodejs/node#66366). The test workers keep their Wasm code instead.
+    yield* run("npx", ["vitest", "run", "--execArgv=--no-wasm-code-gc"], project);
   }, Effect.scoped),
 );
 

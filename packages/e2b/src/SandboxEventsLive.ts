@@ -1,6 +1,7 @@
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
+import { reveal } from "alchemy/Util/Redaction";
 import { WebhookHost } from "alchemy/WebhookHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -75,7 +76,7 @@ const handleDelivery = <Req>(
     if (body._tag === "None") return new Response("unreadable body", { status: 400 });
     const resolved = yield* secret;
     const valid = yield* verifySignature(
-      resolved === undefined ? undefined : Redacted.value(resolved),
+      reveal(resolved),
       body.value,
       request.headers.get("e2b-signature") ?? undefined,
     );

@@ -22,6 +22,15 @@ export interface SvelteKitProps<
    * always owned by alchemy.
    */
   kit?: Record<string, unknown>;
+  /**
+   * Source maps for the Worker bundle, chained through the maps kit's
+   * server build writes and uploaded with the Worker, so stack traces in
+   * Workers Logs and tails, and in error trackers given the maps, point at
+   * your `src/`. `"hidden"` leaves the `//# sourceMappingURL` comment out
+   * of the bundle; `false` uploads no maps.
+   * @default "hidden"
+   */
+  sourcemap?: boolean | "hidden";
 }
 
 // These options are inspected while constructing the Worker. Resolve them in
@@ -116,6 +125,19 @@ type SvelteKitInput<Bindings extends WorkerBindingProps> = InputProps<
  * });
  * ```
  *
+ * ### Source Maps
+ * The Worker's bundle is uploaded with hidden source maps chained through
+ * kit's own server maps, so Workers Logs and error trackers given the maps
+ * report frames in your `src/`. Pass `true` to keep the
+ * `//# sourceMappingURL` comment in the bundle, or `false` to upload none.
+ *
+ * **Example:** Turning source maps off
+ * ```typescript
+ * const site = yield* Cloudflare.Website.SvelteKit("Website", {
+ *   sourcemap: false,
+ * });
+ * ```
+ *
  * ### Custom Rebuild Scope
  * By default, every non-gitignored file is hashed to decide whether a
  * rebuild is needed. Use `memo` to narrow the scope when the project
@@ -200,6 +222,7 @@ export const SvelteKit: {
             options: {
               memo: props?.memo,
               kit: props?.kit,
+              sourcemap: props?.sourcemap,
               // The adapter's build-time page GENERATION (404.html /
               // app-shell index.html) is derived from the one
               // platform-native knob, `assets.notFoundHandling`, so a

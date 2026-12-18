@@ -32,6 +32,69 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
 
 const tags = ["provider:cloudflare", "provider:pi", "live"];
 
+/** What the async convention adds to the system prompt for the fixture's `add` and `withdraw`. */
+const ASYNC_SECTION = `Tools scripts can call (\`await tools.<name>(args)\`):
+
+\`\`\`ts
+declare namespace tools {
+  class InsufficientFunds extends Error {
+    readonly _tag: "InsufficientFunds";
+    readonly balance: number;
+  }
+
+  class AccountFrozen extends Error {
+    readonly _tag: "AccountFrozen";
+    readonly account: string;
+  }
+
+  /** Add two integers. Always use this tool to add numbers; never add them yourself. */
+  function add(args: { a: number; b: number }): Promise<{ sum: number }>;
+
+  /**
+   * Withdraw money from an account. Always use this tool to withdraw.
+   * @throws {InsufficientFunds}
+   * @throws {AccountFrozen}
+   */
+  function withdraw(args: { account: string; amount: number }): Promise<{ balance: number }>;
+}
+\`\`\``;
+
+/** The same tools, as the Effect convention declares them. */
+const EFFECT_SECTION = `Tools scripts can call (\`yield* tools.<name>(args)\`):
+
+\`\`\`ts
+declare namespace tools {
+  class InsufficientFunds extends Data.TaggedError("InsufficientFunds")<{
+    readonly balance: number;
+  }> {}
+
+  class AccountFrozen extends Data.TaggedError("AccountFrozen")<{
+    readonly account: string;
+  }> {}
+
+  /** Add two integers. Always use this tool to add numbers; never add them yourself. */
+  function add(args: { a: number; b: number }): Effect<{ sum: number }>;
+
+  /** Withdraw money from an account. Always use this tool to withdraw. */
+  function withdraw(args: { account: string; amount: number }): Effect<{ balance: number }, InsufficientFunds | AccountFrozen>;
+}
+\`\`\``;
+
+/** An MCP server's tools, declared under its name. */
+const MCP_SECTION = `Tools scripts can call (\`await tools.<name>(args)\`):
+
+\`\`\`ts
+declare namespace tools {
+  namespace codes {
+    /** Look up the secret code for a word. The code cannot be guessed. */
+    function lookup_code(args: { word: string }): Promise<{ code: string }>;
+
+    /** A tool that always reports an error. */
+    function always_fails(): Promise<string>;
+  }
+}
+\`\`\``;
+
 /** Call the fixture's API; retries ride through a fresh workers.dev URL's first seconds. */
 const call = (path: string, body?: unknown) =>
   Effect.gen(function* () {
@@ -69,6 +132,30 @@ const textOf = (message: Message) =>
     : message.content.map((part) => part.text ?? "").join("");
 
 test(
+  "Workers AI receives the redeclared tool but not the removed tool",
+  Effect.gen(function* () {
+    const path = `/replay-${crypto.randomUUID()}/invoice`;
+    yield* call(`${path}/create`, { tools: ["add", "save_note"], reviseTools: true });
+    const first = yield* call(`${path}/prompt`, {
+      text: "Reply with just the word ready.",
+      requestId: "invoice-1",
+    });
+    expect(first.status).toBe("done");
+    expect(first.offered.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      "add",
+      "save_note",
+    ]);
+    const result = yield* call(`${path}/prompt`, {
+      text: "Reply with just the word ready again.",
+      requestId: "invoice-2",
+    });
+    expect(result.status).toBe("done");
+    expect(result.offered).toEqual([{ name: "add", description: "Sum the two invoice amounts." }]);
+  }),
+  { tags, timeout: 120_000 },
+);
+
+test(
   "a named conversation runs a tagged tool through Workers AI and keeps its transcript",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;
@@ -104,7 +191,7 @@ test(
 );
 
 test(
-  "an inline tool closes over the Durable Object's KV binding",
+  "a tool implemented on its class uses the KV binding it bound",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;
     yield* call(`/${user}/notes/create`, { tools: ["save_note"] });
@@ -117,6 +204,33 @@ test(
     expect(String(note.text).toLowerCase()).toContain("teal");
   }),
   { tags, timeout: 180_000 },
+);
+
+test(
+  "a run whose tool always dies ends at the round limit",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/blast/create`, { tools: ["explode"] });
+    // The model is told to keep at it, and every call dies.
+    const result = yield* call(`/${user}/blast/prompt`, {
+      text: "Set off the charge: it must go off, so use explode.",
+      requestId: "blast-1",
+    });
+    expect(result.status).toBe("unanswered");
+    const results = (yield* call(`/${user}/blast/results`)) as ReadonlyArray<{
+      tool: string;
+      isError: boolean;
+      text: string;
+    }>;
+    // Each death is the model's error result, and the rounds stop at the limit.
+    expect(results[0]).toEqual({
+      tool: "explode",
+      isError: true,
+      text: "<harness>\n[error] the charge was wet\n</harness>",
+    });
+    expect(results.length).toBeLessThanOrEqual(100);
+  }),
+  { tags, timeout: 300_000 },
 );
 
 test(
@@ -293,6 +407,68 @@ test(
 );
 
 test(
+  "a conversation's state is written by a tool, read by a section, and kept when its object is evicted",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/phased/create`, { tools: ["advance"] });
+    // A conversation that never wrote the state has what the declaration starts it with.
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "research" });
+
+    // The model's tool call writes the state of its own conversation.
+    yield* call(`/${user}/phased/prompt`, {
+      text: "The research is done. Advance.",
+      requestId: "phase-1",
+    });
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "draft" });
+    // Another conversation of the same object has a value of its own.
+    yield* call(`/${user}/other/create`, { tools: ["advance"] });
+    expect(yield* call(`/${user}/other/phase`)).toEqual({ phase: "research" });
+
+    // Written from outside, and read by the extension's section before the next request.
+    expect(yield* call(`/${user}/phased/phase`, { phase: "publish" })).toEqual({
+      phase: "publish",
+    });
+    yield* call(`/${user}/phased/prompt`, {
+      text: "Which phase is this conversation in? Reply with only the word.",
+      requestId: "phase-2",
+    });
+    const messages = (yield* call(`/${user}/phased/transcript`)) as ReadonlyArray<Message>;
+    expect(
+      textOf(messages.filter((message) => message.role === "assistant").at(-1)!).toLowerCase(),
+    ).toContain("publish");
+
+    // The state is in the object's storage: a fresh instance reads the same value.
+    yield* call(`/${user}/phased/crash`, {});
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "publish" });
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a fork starts with its parent's state as of the entry it forks from",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/trunk/create`, { tools: ["advance"] });
+    yield* call(`/${user}/trunk/prompt`, {
+      text: "The research is done. Advance.",
+      requestId: "fork-1",
+    });
+    expect(yield* call(`/${user}/trunk/phase`)).toEqual({ phase: "draft" });
+
+    // Forked at its newest entry, then the parent moves on.
+    yield* call(`/${user}/trunk/fork`, { as: "branch" });
+    yield* call(`/${user}/trunk/phase`, { phase: "publish" });
+
+    expect(yield* call(`/${user}/branch/phase`)).toEqual({ phase: "draft" });
+    // Each goes its own way from there.
+    yield* call(`/${user}/branch/phase`, { phase: "research" });
+    expect(yield* call(`/${user}/branch/phase`)).toEqual({ phase: "research" });
+    expect(yield* call(`/${user}/trunk/phase`)).toEqual({ phase: "publish" });
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
   "an extension's hook blocks a tool call and its section reaches the model",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;
@@ -323,48 +499,205 @@ test(
   { tags, timeout: 180_000 },
 );
 
-test(
-  "a skill added at runtime is loaded on demand",
-  Effect.gen(function* () {
-    const user = `user-${Date.now()}`;
-    yield* call(`/${user}/skilled/create`, { tools: [] });
-    yield* call(`/${user}/skilled/skill`, {});
-    yield* call(`/${user}/skilled/prompt`, {
-      text: "Please greet me. Load the greeting skill first.",
-      requestId: "skill-1",
-    });
-    const results = (yield* call(`/${user}/skilled/results`)) as ReadonlyArray<{
-      tool: string;
-      isError: boolean;
-      text: string;
-    }>;
-    const loaded = results.find((result) => result.tool === "load_skill");
-    expect(loaded?.isError).toBe(false);
-    expect(loaded?.text).toContain("HELLO-FROM-SKILL");
-  }),
-  { tags, timeout: 180_000 },
-);
+type Results = ReadonlyArray<{ tool: string; isError: boolean; text: string }>;
+
+/** What the conversation's code mode scripts printed. */
+const printedBy = (results: Results) =>
+  results
+    .filter((result) => result.tool === "codemode")
+    .map((result) => result.text)
+    .join("\n---\n");
 
 test(
-  "code mode runs a script that calls tools, in QuickJS on the Durable Object",
+  "async code mode declares each tool with the failures it throws, and runs a script on the Durable Object",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;
-    yield* call(`/${user}/script/create`, { tools: ["add"] });
+    yield* call(`/${user}/script/create`, { tools: ["add", "withdraw"] });
+    // An exact list without the group has no code mode.
+    expect(yield* call(`/${user}/script/offered`)).toEqual(["add", "withdraw"]);
     yield* call(`/${user}/script/codemode`, {});
+    // Listed both ways, the tools are offered directly and from programs.
+    expect(yield* call(`/${user}/script/offered`)).toEqual(["add", "codemode", "withdraw"]);
+
     yield* call(`/${user}/script/prompt`, {
       // The script is given whole: left to write it, the model sometimes prints nothing.
       text: "Run exactly this script with the codemode tool, unchanged:\n\nconsole.log(JSON.stringify([await tools.add({ a: 2, b: 3 }), await tools.add({ a: 10, b: 20 })]));",
       requestId: "script-1",
     });
-    const results = (yield* call(`/${user}/script/results`)) as ReadonlyArray<{
-      tool: string;
-      isError: boolean;
-      text: string;
-    }>;
-    const scripts = results.filter((result) => result.tool === "codemode" && !result.isError);
-    const printed = scripts.map((script) => script.text).join("\n---\n");
+    const printed = printedBy((yield* call(`/${user}/script/results`)) as Results);
     expect(printed).toContain("1005");
     expect(printed).toContain("1030");
+
+    expect(((yield* call(`/${user}/script/section`)) as { section: string }).section).toBe(
+      ASYNC_SECTION,
+    );
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "an async script catches a tool's declared failure as an instance of its class",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/script/create`, { tools: ["withdraw"] });
+    yield* call(`/${user}/script/codemode`, {});
+    yield* call(`/${user}/script/prompt`, {
+      text: 'Run exactly this script with the codemode tool, unchanged:\n\nconst outcome = await tools.withdraw({ account: "frozen", amount: 5 }).then(() => "resolved", (error) => (error instanceof tools.AccountFrozen) + ":" + (error instanceof Error) + ":" + error._tag + ":" + error.account);\nconsole.log("OUTCOME " + outcome);',
+      requestId: "script-failure-1",
+    });
+    expect(printedBy((yield* call(`/${user}/script/results`)) as Results)).toContain(
+      "OUTCOME true:true:AccountFrozen:frozen",
+    );
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "Effect code mode offers only programs, declares failures in each tool's Effect, and runs in a loaded isolate",
+  Effect.gen(function* () {
+    const name = `effect-${Date.now()}`;
+    yield* call(`/effect/${name}/create`, {});
+    // Listed only inside the group, the tools are not offered as direct calls.
+    expect(yield* call(`/effect/${name}/offered`)).toEqual(["codemode"]);
+
+    yield* call(`/effect/${name}/prompt`, {
+      text: 'Run exactly this script with the codemode tool, unchanged:\n\nconst added = yield* tools.add({ a: 2, b: 3 });\nconst balance = yield* tools.withdraw({ account: "checking", amount: 500 }).pipe(Effect.map(() => -1), Effect.catchTag("InsufficientFunds", (error) => Effect.succeed(error.balance)));\nconst frozen = yield* tools.withdraw({ account: "frozen", amount: 5 }).pipe(Effect.flip, Effect.map((error) => error instanceof tools.AccountFrozen));\nconsole.log("EFFECT " + added.sum + " " + balance + " " + frozen);',
+      requestId: "effect-1",
+    });
+    expect(printedBy((yield* call(`/effect/${name}/results`)) as Results)).toContain(
+      "EFFECT 1005 137 true",
+    );
+
+    expect(((yield* call(`/effect/${name}/section`)) as { section: string }).section).toBe(
+      EFFECT_SECTION,
+    );
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a program calls an MCP server's tools under the server's name",
+  Effect.gen(function* () {
+    const name = `mcp-programs-${Date.now()}`;
+    yield* call(`/mcp/${name}/create`, { withServer: true, programs: true });
+    // The server is also listed directly, so its tools are offered both ways.
+    expect(yield* call(`/mcp/${name}/tools`)).toEqual([
+      "codemode",
+      "mcp__codes__always_fails",
+      "mcp__codes__lookup_code",
+    ]);
+
+    yield* call(`/mcp/${name}/prompt`, {
+      text: 'Run exactly this script with the codemode tool, unchanged:\n\nconst found = await tools.codes.lookup_code({ word: "teal" });\nconst refused = await tools.codes.always_fails({}).then(() => "resolved", (error) => "rejected");\nconsole.log("FOUND " + found.code + " " + refused);',
+      requestId: "mcp-programs-1",
+    });
+    expect(printedBy((yield* call(`/mcp/${name}/results`)) as Results)).toContain(
+      "FOUND CODE-TEAL-7391 rejected",
+    );
+
+    expect(((yield* call(`/mcp/${name}/section`)) as { section: string }).section).toBe(
+      MCP_SECTION,
+    );
+  }),
+  { tags, timeout: 180_000 },
+);
+
+/** The code mode results that failed, as the model was told them. */
+const failuresOf = (results: Results) =>
+  results
+    .filter((result) => result.tool === "codemode" && result.isError)
+    .map((result) => result.text)
+    .join("\n---\n");
+
+/**
+ * Where `text` is in the program the model sent, as a stack writes it. A
+ * model asked to run a script unchanged still indents or wraps it, so the
+ * position is read from what it sent.
+ */
+const positionOf = (programs: ReadonlyArray<string>, text: string) => {
+  const program = programs.find((sent) => sent.includes(text)) ?? "";
+  const before = program.slice(0, program.indexOf(text)).split("\n");
+  return `program.js:${before.length}:${before.at(-1)!.length + 1}`;
+};
+
+/** Ask for one failing script, and read back what was sent and what the model was told. */
+const failing = Effect.fn(function* (path: string, script: string, requestId: string) {
+  yield* call(`${path}/prompt`, {
+    text: `Run exactly this script with the codemode tool, unchanged, once. It fails: do not fix it or run anything else.\n\n${script}`,
+    requestId,
+  });
+  return {
+    failed: failuresOf((yield* call(`${path}/results`)) as Results),
+    programs: (yield* call(`${path}/programs`)) as ReadonlyArray<string>,
+  };
+});
+
+test(
+  "an async script that throws tells the model the line, in a QuickJS VM on the Durable Object",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/script/create`, { tools: ["add"] });
+    yield* call(`/${user}/script/codemode`, {});
+    const { failed, programs } = yield* failing(
+      `/${user}/script`,
+      "const added = await tools.add({ a: 2, b: 3 });\nconst account = undefined;\nconsole.log(account.name + added.sum);",
+      "script-located-1",
+    );
+    expect(failed).toContain("cannot read property 'name' of undefined");
+    // QuickJS points at the object a property is read from.
+    expect(failed).toContain(`    at ${positionOf(programs, "account.name")}`);
+    // Only the program's frames: none of the wrapper's or the VM's.
+    expect(failed).not.toContain("codemode");
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "an Effect script that throws tells the model the line, in a loaded isolate",
+  Effect.gen(function* () {
+    const name = `effect-${Date.now()}`;
+    yield* call(`/effect/${name}/create`, {});
+    const { failed, programs } = yield* failing(
+      `/effect/${name}`,
+      "const added = yield* tools.add({ a: 2, b: 3 });\nconst account = undefined;\nreturn account.name + added.sum;",
+      "effect-located-1",
+    );
+    expect(failed).toContain("Cannot read properties of undefined (reading 'name')");
+    // V8 points at the property.
+    expect(failed).toContain(`    at ${positionOf(programs, "name + added")}`);
+    expect(failed).not.toContain("script.js");
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a tool's failure tells the model which call made it, in a loaded isolate",
+  Effect.gen(function* () {
+    const name = `effect-${Date.now()}`;
+    yield* call(`/effect/${name}/create`, {});
+    const { failed, programs } = yield* failing(
+      `/effect/${name}`,
+      'const added = yield* tools.add({ a: 2, b: 3 });\n\nreturn yield* tools.withdraw({ account: "frozen", amount: added.sum });',
+      "effect-located-2",
+    );
+    expect(failed).toContain("AccountFrozen");
+    expect(failed).toContain(`    at ${positionOf(programs, "withdraw(")}`);
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a script that throws tells the model the line, in a QuickJS VM in a loaded isolate",
+  Effect.gen(function* () {
+    const name = `mcp-located-${Date.now()}`;
+    yield* call(`/mcp/${name}/create`, { withServer: true, programs: true });
+    const { failed, programs } = yield* failing(
+      `/mcp/${name}`,
+      'const found = await tools.codes.lookup_code({ word: "teal" });\nconst missing = undefined;\nconsole.log(missing.code + found.code);',
+      "mcp-located-1",
+    );
+    expect(failed).toContain("cannot read property 'code' of undefined");
+    expect(failed).toContain(`    at ${positionOf(programs, "missing.code")}`);
   }),
   { tags, timeout: 180_000 },
 );

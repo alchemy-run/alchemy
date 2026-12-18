@@ -22,7 +22,7 @@ import { open } from "@alchemy.run/cloudflare-runtime/core/platform-proxy";
 import type * as runtime from "@cloudflare/workers-types";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { gatewayName, localGatewayRuntime } from "../LocalGateway.ts";
+import { gatewayName, localGatewayRuntime, withGatewaySession } from "../LocalGateway.ts";
 import { isInstantNamespaceLocalId } from "./InstantNamespaceLocal.ts";
 import type { makeKVNamespaceHelpers } from "./NamespaceBinding.ts";
 import { NamespaceError } from "./NamespaceTypes.ts";
@@ -55,22 +55,22 @@ export const makeProxyKVNamespaceHelpers = (
     fn: (raw: runtime.KVNamespace<string>) => Promise<T>,
   ): Effect.Effect<T, NamespaceError> =>
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- remaining requirements are satisfied by the captured ambient context
-    Effect.scoped(
-      Effect.gen(function* () {
-        const proxy = yield* open({
-          name: gatewayName("alchemy-kv-gateway", namespaceId),
-          bindings: [
-            KvNamespace.local({
-              binding: "KV",
-              id: namespaceId,
-              mode: isInstantNamespaceLocalId(namespaceId) ? "instant" : undefined,
-            }),
-          ],
-        });
-        const kv = (proxy.env as Record<string, unknown>).KV as runtime.KVNamespace<string>;
-        return yield* tryPromise(() => fn(kv));
-      }),
-    ).pipe(
+    Effect.gen(function* () {
+      const proxy = yield* open({
+        name: gatewayName("alchemy-kv-gateway", namespaceId),
+        bindings: [
+          KvNamespace.local({
+            binding: "KV",
+            id: namespaceId,
+            mode: isInstantNamespaceLocalId(namespaceId) ? "instant" : undefined,
+          }),
+        ],
+      });
+      const kv = (proxy.env as Record<string, unknown>).KV as runtime.KVNamespace<string>;
+      return yield* tryPromise(() => fn(kv));
+    }).pipe(
+      Effect.scoped,
+      withGatewaySession,
       Effect.provide(localGatewayRuntime),
       // The gateway layer's platform requirements are satisfied by the
       // ambient stack-eval context; `Context<never>` can't prove that

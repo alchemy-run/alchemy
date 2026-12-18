@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { describe, expect, it, test } from "@alchemy.run/test";
+import * as ByteSize from "effect/ByteSize";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -100,6 +101,7 @@ const record = {
     connection: Redacted.make({ url: "postgres://u:hunter2@db", rotated: new Date(0) }),
     createdAt: new Date(1_000),
     timeout: Duration.seconds(30),
+    size: ByteSize.gigabytes(5),
     tokens: [Redacted.make("token-1"), "public"],
   },
 };
@@ -130,6 +132,7 @@ describe("sealing codec", { tags: ["unit", "local"] }, () => {
     });
     expect(decoded.attr.createdAt).toEqual(new Date(1_000));
     expect(Duration.toSeconds(decoded.attr.timeout)).toBe(30);
+    expect(decoded.attr.size).toBe(ByteSize.gigabytes(5));
     expect(Redacted.value(decoded.attr.tokens[0] as Redacted.Redacted<string>)).toBe("token-1");
     expect(decoded.attr.tokens[1]).toBe("public");
   });

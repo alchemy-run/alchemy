@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -92,7 +93,7 @@ export type Channel = Resource<
      * Activation token the provider uses to register the channel. Present
      * while the channel is `PENDING`.
      */
-    activationToken: string | undefined;
+    activationToken: Redacted.Redacted<string> | undefined;
     /** Server-assigned UUID4, stable until delete. */
     uid: string | undefined;
     /** RFC3339 creation timestamp. */

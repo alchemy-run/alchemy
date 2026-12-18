@@ -45,7 +45,9 @@ export const fromAuthProvider = () =>
         SLACK_AUTH_PROVIDER_NAME,
         (creds): Config => ({ token: creds.botToken, apiBaseUrl: creds.apiBaseUrl }),
         { expiresAt: soonestExpiry },
-      ),
+        // `Credentials` has no error channel: a failed resolution dies, and
+        // the engine reports it as `CredentialsRequired`.
+      ).pipe(Effect.map(Effect.orDie)),
     ),
   );
 

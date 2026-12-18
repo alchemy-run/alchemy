@@ -5,13 +5,8 @@
  * at a time.
  */
 import * as Docker from "@alchemy.run/docker";
-import {
-  CLUSTER_TABLE_PREFIX,
-  objectStorage,
-  migrate,
-  sweep,
-  TABLE,
-} from "@alchemy.run/domain/EffectCluster/internal";
+import { CLUSTER_TABLE_PREFIX, sweep } from "@alchemy.run/domain/EffectCluster/internal";
+import { migrate, objectStorage, TABLE, VERSION_KEY } from "@alchemy.run/effect-cluster/ObjectHost";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
@@ -104,7 +99,8 @@ const keysOf = (object: string) =>
     const sql = yield* SqlClient;
     const rows = yield* sql<{
       key: string;
-    }>`SELECT key FROM ${sql(TABLE)} WHERE object = ${object} ORDER BY key`;
+      // Without the row the storage counts the object's commits in.
+    }>`SELECT key FROM ${sql(TABLE)} WHERE object = ${object} AND key <> ${VERSION_KEY} ORDER BY key`;
     return rows.map((row) => row.key);
   });
 

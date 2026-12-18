@@ -11,22 +11,10 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare/Workers";
 import type { InputProps } from "alchemy/Input";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
-import { RpcSerialization, RpcServer } from "effect/rpc";
-import * as Scope from "effect/Scope";
-import { authorized, gatewayServer } from "../internal/Gateway.ts";
-import {
-  type HostedDefinition,
-  hostClasses,
-  makeObjectSharding,
-  type Namespace,
-  type ScheduledObjectStub,
-  wakeScheduled,
-} from "../internal/ObjectSharding.ts";
+import { serveObjectPool } from "../internal/ObjectPoolWorker.ts";
+import { type HostedDefinition, wakeScheduled } from "../internal/ObjectSharding.ts";
 import {
   EntityObject,
   host,
@@ -62,7 +50,13 @@ export const poolWorker = (
       }
       // A class that fails to build fails every call, with its cause in the
       // Worker's logs rather than in a response anyone can read.
-      return yield* serve(definitions, entities, scheduled, workflows).pipe(
+      return yield* serveObjectPool(
+        { host, engine: workflowEngine },
+        definitions,
+        entities,
+        scheduled,
+        workflows,
+      ).pipe(
         Effect.tapCause((cause) => Effect.logError("Effect Cluster pool failed to start", cause)),
         Effect.catchCause(() =>
           Effect.succeed({
@@ -79,46 +73,3 @@ export const poolWorker = (
       );
     }).pipe(Effect.provide(Cloudflare.CronEventSourceLive)),
   );
-
-const serve = Effect.fn(function* (
-  definitions: ReadonlyArray<HostedDefinition>,
-  entities: unknown,
-  scheduled: Namespace<ScheduledObjectStub>,
-  workflows: unknown,
-) {
-  // The classes' own environment, which the deploy packs into one secret.
-  const packed = yield* Config.String("CLUSTER_ENV").pipe(Config.withDefault(""));
-  if (packed) yield* Effect.sync(() => Object.assign(globalThis.process.env, JSON.parse(packed)));
-  // Built in the isolate's own scope: once, and never closed (workerd has
-  // no teardown hook). Workflows run on the Durable Object engine.
-  const hosted = yield* hostClasses({
-    definitions,
-    scope: Scope.makeUnsafe(),
-    sharding: makeObjectSharding(() => entities as never, host),
-    engine: workflowEngine(() => workflows as never),
-  });
-
-  const token = Redacted.value(yield* Config.Redacted("CLUSTER_GATEWAY_TOKEN"));
-  const { group, handlers } = gatewayServer(
-    hosted.entities.map((entry) => entry.entity),
-    new Map(hosted.workflows.map((entry) => [entry.workflow._tag, entry.workflow])),
-  );
-  let woken = false;
-  return {
-    fetch: authorized(token)(
-      Effect.gen(function* () {
-        // The first call this isolate serves starts the singletons and
-        // crons, so they run without waiting for the Cron Trigger.
-        if (!woken) {
-          woken = true;
-          yield* wakeScheduled(scheduled);
-        }
-        const app = yield* RpcServer.toHttpEffect(group).pipe(
-          Effect.provide(Layer.mergeAll(handlers, RpcSerialization.layerNdjson)),
-          Effect.provideContext(hosted.services),
-        );
-        return yield* app;
-      }),
-    ),
-  };
-});

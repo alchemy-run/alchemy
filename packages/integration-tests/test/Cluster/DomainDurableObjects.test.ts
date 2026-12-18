@@ -5,11 +5,13 @@ import * as Cluster from "@alchemy.run/effect-cluster";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
-import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as observability from "@distilled.cloud/cloudflare/observability";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import { waitForReady } from "../Domain/conformance/conformance.ts";
+import { conformance, waitForReady } from "../Domain/conformance/conformance.ts";
+import { lag } from "../Domain/conformance/lag.ts";
+import { throughput } from "../Domain/conformance/throughput.ts";
 import DomainDurableObjectsFront from "./fixtures/domain-cloudflare/front.ts";
 import { ENTITY } from "./fixtures/domain-cloudflare/live.ts";
 
@@ -27,7 +29,7 @@ let deployedAt = 0;
 const logEvents = (accountId: string, text: string) =>
   // Re-evaluate the timeframe per poll: rows are keyed by ingestion time.
   Effect.suspend(() =>
-    workers.queryObservabilityTelemetry({
+    observability.queryTelemetry({
       accountId,
       queryId: "adhoc-cluster-domain-durable-objects",
       view: "events",
@@ -64,6 +66,20 @@ describe.skipIf(!!process.env.FAST)(
     );
 
     afterAll.skipIf(!!process.env.NO_DESTROY)(stack.destroy(), { timeout: 300_000 });
+
+    conformance({ test, url: Effect.sync(() => baseUrl), kind: "live" });
+    throughput({
+      kind: "live",
+      test,
+      label: "Effect Cluster (Durable Objects)",
+      url: Effect.sync(() => baseUrl),
+    });
+    lag({
+      kind: "live",
+      test,
+      label: "Effect Cluster (Durable Objects)",
+      url: Effect.sync(() => baseUrl),
+    });
 
     // Retention sweeps the rows of a shared database. The pool keeps them in
     // each instance's own object, so its runners have nothing to sweep, and

@@ -1,6 +1,7 @@
 import * as Fn from "@distilled.cloud/digitalocean/Functions";
 import * as Binding from "alchemy/Binding";
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -56,8 +57,7 @@ export const InvokeFunctionHttp = Layer.effect(
           ? undefined
           : yield* runtime.get<string | Redacted.Redacted<string>>(envKey(fn, field));
       });
-      const plain = (value: string | Redacted.Redacted<string> | undefined) =>
-        value === undefined || typeof value === "string" ? value : Redacted.value(value);
+      const plain = (value: string | Redacted.Redacted<string> | undefined) => reveal(value);
       const apiHost = plain(yield* read("api_host"));
       const namespace = plain(yield* read("namespace"));
       const name = plain(yield* read("name"));

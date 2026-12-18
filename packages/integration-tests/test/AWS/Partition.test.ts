@@ -5,10 +5,12 @@ import { fromCredentials } from "@alchemy.run/aws/Credentials";
 import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import { inFleetWiseRegion } from "@alchemy.run/aws/IoTFleetWise/internal";
 import {
+  cloudFrontHostedZoneId,
   dnsSuffixOf,
   globalRegionOf,
   managedPolicyArn,
   partitionOf,
+  partitionOfArn,
 } from "@alchemy.run/aws/Partition";
 import * as Region from "@alchemy.run/aws/Region";
 import { withWafScope } from "@alchemy.run/aws/WAFv2/internal";
@@ -133,6 +135,24 @@ describe("ARNs", tags, () => {
     expect(managedPolicyArn("aws-eusc", "service-role/AWSLambdaBasicExecutionRole")).toBe(
       "arn:aws-eusc:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
     );
+  });
+});
+
+describe("cloudFrontHostedZoneId", tags, () => {
+  it("names each partition's CloudFront alias zone", () => {
+    expect(
+      Object.fromEntries(
+        [
+          "arn:aws:cloudfront::123456789012:distribution/E1",
+          "arn:aws-cn:cloudfront::123456789012:distribution/E1",
+          "arn:aws-eusc:cloudfront::123456789012:distribution/E1",
+        ].map((arn) => [partitionOfArn(arn), cloudFrontHostedZoneId(partitionOfArn(arn))]),
+      ),
+    ).toEqual({
+      aws: "Z2FDTNDATAQYW2",
+      "aws-cn": "Z3RFFRIM2A3IF5",
+      "aws-eusc": "Z02010231DDS20FNRTLEC",
+    });
   });
 });
 

@@ -117,6 +117,81 @@ export class SetNickname extends Domain.Command("SetNickname", {
 
 `decide` then checks the actor against the account. See [Aggregate](/domain/aggregate#decide-each-command).
 
+## Route a command by who is asking
+
+Some commands are always for the caller's own instance: a tenant adds seats to its own plan, never another's. Such a command names no tenant in its input.
+
+```typescript
+// packages/domain/src/Seats/AddSeats.command.ts
+import * as Domain from "@alchemy.run/domain";
+import * as Schema from "effect/Schema";
+import { TenantSession } from "../TenantSession.middleware.ts";
+
+export class SeatsAdded extends Domain.Event("SeatsAdded", { seats: Schema.Int }) {}
+
+export class AddSeats extends Domain.Command("AddSeats", {
+  middleware: [TenantSession],
+  input: { seats: Schema.Int },
+  events: [SeatsAdded],
+}) {}
+```
+
+The aggregate's `keyOf` reads the tenant from the context `TenantSession` provides, as `decide` can.
+
+```typescript
+// packages/domain/src/Seats/Seats.aggregate.ts
+import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { CurrentTenant } from "../CurrentTenant.context.ts";
+import { TenantId } from "../Tenant.id.ts";
+import { AddSeats, SeatsAdded } from "./AddSeats.command.ts";
+
+export class Seats extends Domain.Aggregate("Seats", {
+  id: TenantId,
+  state: Schema.Struct({ seats: Schema.Int }),
+  initial: { seats: 0 },
+  commands: [AddSeats],
+  keyOf: Effect.fn(function* () {
+    return (yield* CurrentTenant).id;
+  }),
+  decide: { AddSeats: (_, cmd) => [new SeatsAdded({ seats: cmd.seats })] },
+  evolve: { SeatsAdded: (s, e) => ({ seats: s.seats + e.seats }) },
+}) {}
+```
+
+The client, the CLI and the MCP tools all take `{ seats }` and nothing else, so a caller can't name another tenant. `keyOf` runs where the command is sent, as the sender: a scheduled command goes to the tenant of whoever scheduled it.
+
+`keyOf` is one function for all the aggregate's commands, so it may require only the context every one of them provides. Here the billing system grants seats with no session, and names the tenant in the input.
+
+```typescript
+// packages/domain/src/Seats/GrantSeats.command.ts
+import * as Domain from "@alchemy.run/domain";
+import * as Schema from "effect/Schema";
+import { TenantId } from "../Tenant.id.ts";
+import { SeatsAdded } from "./AddSeats.command.ts";
+
+export class GrantSeats extends Domain.Command("GrantSeats", {
+  input: { tenant: TenantId, seats: Schema.Int },
+  events: [SeatsAdded],
+}) {}
+```
+
+`yield* CurrentTenant` is now a type error in `keyOf`, because `GrantSeats` provides no tenant. Read the context as an option with `Effect.serviceOption`.
+
+```diff lang="typescript"
+// packages/domain/src/Seats/Seats.aggregate.ts
+export class Seats extends Domain.Aggregate("Seats", {
+-  commands: [AddSeats],
+-  keyOf: Effect.fn(function* () {
+-    return (yield* CurrentTenant).id;
++  commands: [AddSeats, GrantSeats],
++  keyOf: Effect.fn(function* (command) {
++    if (Predicate.isTagged(command, "GrantSeats")) return command.tenant;
++    return Option.getOrThrow(yield* Effect.serviceOption(CurrentTenant)).id;
+  }),
+```
+
 ## Sign browsers in with a cookie
 
 `sessionRoute` sets the session cookie. `HttpOnly` keeps it from scripts, and `SameSite=Strict` keeps it off requests from other sites, WebSocket upgrades included. The Worker sends `/api/session` to it.
@@ -166,9 +241,9 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const bank = yield* BankWorker;
-    // The foldkit app, built with Vite. Its Worker serves the build and
+    // The Effect UI app, built with Vite. Its Worker serves the build and
     // forwards /api to the bank, so the app and the Api share one origin.
-    const app = yield* Cloudflare.Website.Foldkit("BankApp", {
+    const app = yield* Cloudflare.Website.EffectUI("BankApp", {
       rootDir: "packages/web",
       main: "src/worker.ts",
       env: { BANK: bank },
@@ -394,7 +469,13 @@ export class MfaChallenge extends RpcMiddleware.Service<MfaChallenge>()("Bank/Mf
 
 ## Act without a session
 
-A policy has no request, so it provides `CurrentActor` itself before sending a command that needs one, usually as the system. See [Policy](/domain/policy#react-to-a-view).
+A policy has no request, so it provides `CurrentActor` itself before sending a command that needs one, usually as the system. See [Policy](/domain/policy#react-to-a-view). A command routed by its context goes to the instance the policy names that way:
+
+```typescript
+yield* seats
+  .send(new AddSeats({ seats: 5 }))
+  .pipe(Effect.provideService(CurrentTenant, { id: event.tenantId }));
+```
 
 :::note
 Guard reads with [Views as security boundaries](/domain/view-security).

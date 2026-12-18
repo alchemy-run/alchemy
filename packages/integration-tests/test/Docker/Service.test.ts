@@ -5,6 +5,7 @@ import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { inMemoryState } from "alchemy/State";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { ensureDockerSwarm } from "./Runtime.ts";
@@ -20,6 +21,20 @@ describe(
   "Docker.Service",
   { tags: ["provider:docker", "provider:docker:service", "local"], concurrent: false },
   () => {
+    test.provider("rejects invalid replica counts through the typed error channel", (stack) =>
+      Effect.gen(function* () {
+        for (const replicas of [-1, 1.5, NaN]) {
+          const exit = yield* Effect.exit(
+            stack.deploy(Docker.Service("invalid-replicas", { image: "nginx:alpine", replicas })),
+          );
+          expect(Exit.isFailure(exit)).toBe(true);
+          if (Exit.isFailure(exit)) {
+            expect(Cause.pretty(exit.cause)).toContain("Service.replicas must be an integer >= 0");
+          }
+        }
+      }),
+    );
+
     test.provider(
       "creates a replicated service with labels",
       (stack) =>
@@ -514,10 +529,15 @@ describe(
           const first = yield* stack.deploy(service("nginx:1.27-alpine"));
           const before = yield* publishedPorts(first.id);
           expect(before).toHaveLength(1);
+          // The attributes report the port Swarm picked, so callers can reach it.
+          expect(first.ports).toEqual([
+            { external: before[0], internal: 80, protocol: "tcp", mode: "ingress" },
+          ]);
 
           const second = yield* stack.deploy(service("nginx:1.28-alpine"));
           expect(second.id).toBe(first.id);
           expect(yield* publishedPorts(second.id)).toEqual(before);
+          expect(second.ports.map((port) => port.external)).toEqual(before);
 
           yield* stack.destroy();
         }),

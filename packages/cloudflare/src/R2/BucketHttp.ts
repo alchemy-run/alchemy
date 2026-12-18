@@ -1,21 +1,15 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { Self } from "alchemy/Self";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
-import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { AccountApiToken } from "../ApiToken/AccountApiToken.ts";
-import type { PermissionGroupRef } from "../ApiToken/Common.ts";
-import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Credentials } from "../Credentials.ts";
-import { requireLiveResource } from "../HttpBindingDev.ts";
-import type { Bucket } from "./Bucket.ts";
 import { R2Error, type R2Object } from "./BucketTypes.ts";
 
 /**
- * Injectable auth used by the R2 HTTP client builders. Both the token-scoped
- * `*Http` layers and the current-credentials `*Local` layers build one of
- * these so they can share the exact same client implementation.
+ * Auth for the R2 REST client builders, which the current-credentials
+ * `*Local` layers use. The token-scoped `*Http` layers use the S3 API
+ * instead (`internal/S3Bucket.ts`), since a bucket-scoped token can't call
+ * the REST object API.
  */
 export interface R2Auth {
   /** Provide credentials + HTTP client to a raw distilled R2 op. */
@@ -26,62 +20,11 @@ export interface R2Auth {
   accountId: Effect.Effect<string>;
 }
 
-export const makeHttpBucketBinding = <Client>(options: {
-  permissionGroups: PermissionGroup[];
-  makeClient: (
-    token: HttpToken,
-    bucketName: Effect.Effect<string>,
-    jurisdiction: Effect.Effect<string>,
-  ) => Client;
-}) =>
-  Effect.gen(function* () {
-    const Token = yield* AccountApiToken;
-    const self = yield* Self;
-
-    return Effect.fn(function* (bucket: Bucket) {
-      if (!globalThis.__ALCHEMY_RUNTIME__) yield* requireLiveResource(bucket);
-      const token = yield* Token(`${self.LogicalId}Token`);
-      if (!globalThis.__ALCHEMY_RUNTIME__) {
-        const { accountId } = yield* CloudflareEnvironment.current;
-        yield* token.bind`${bucket.LogicalId}`({
-          policies: [
-            {
-              effect: "allow",
-              permissionGroups: options.permissionGroups,
-              resources: {
-                [`com.cloudflare.api.account.${accountId}`]: "*",
-              },
-            },
-          ],
-        });
-      }
-      const bound = {
-        value: yield* token.value,
-        accountId: yield* token.accountId,
-      } satisfies HttpToken;
-      const bucketName = yield* bucket.bucketName;
-      const jurisdiction = yield* bucket.jurisdiction;
-      return options.makeClient(bound, bucketName, jurisdiction);
-    });
-  });
-
 export interface HttpScope {
   accountId: string;
   bucketName: string;
   jurisdiction: string | undefined;
 }
-export interface HttpToken {
-  value: Effect.Effect<Redacted.Redacted<string>>;
-  accountId: Effect.Effect<string>;
-}
-
-const R2_HTTP_PERMISSION_GROUPS: PermissionGroupRef[] = [
-  "Workers R2 Storage Read",
-  "Workers R2 Storage Write",
-];
-
-type PermissionGroup = (typeof R2_HTTP_PERMISSION_GROUPS)[number];
-
 /** Resolve the account, bucket, and jurisdiction once per operation. */
 export const makeR2HttpScope = (
   accountId: Effect.Effect<string>,
@@ -98,11 +41,6 @@ export const makeR2HttpScope = (
       jurisdiction: j === "default" ? undefined : j,
     };
   });
-
-/**
- * Bind the token's `value` (as `secret_text`) and `accountId` (as `plain_text`)
- * into the Worker so they can be read at runtime.
- */
 
 export const toR2Error = (error: unknown): R2Error =>
   new R2Error({

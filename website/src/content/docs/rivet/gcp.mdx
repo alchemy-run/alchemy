@@ -55,6 +55,8 @@ export const Default = RivetGCP.CloudRunPool("Default", {
 }).pipe(Layer.provide(Cluster));
 ```
 
+On a [private control plane](#reach-a-private-control-plane), the nodes join its network and connect to the private address, with no `network` or `env` of your own. A `subnetwork` you name is used in that network. A `network` you name keeps the nodes off it, and they connect to the control plane's `endpoint`.
+
 The nodes run as the worker pool's own service account unless you name one, and that account is granted each secret before a revision reads it. The control plane's token reaches the nodes the same way, from a secret the pool keeps, so it never appears in the worker pool's configuration. Cloud Run holds a private network's addresses for up to a few hours after the pool is deleted, so a destroy in that window fails on the subnetwork, keeps it in state, and succeeds when run again later.
 
 ## On Compute Engine
@@ -69,6 +71,51 @@ export const Default = RivetGCP.ComputeEnginePool("Default", {
 ```
 
 Each deploy updates running nodes in place, one at a time. A node restarts only once the node before it runs the new program and the control plane lists every node connected again, and it gets `stopTimeout` seconds (default 30) to drain before it is killed. A node still waiting after `rolloutTimeout` seconds (default 600) keeps its current program, so a program that never connects stops the rollout at its first node. The control plane's token reaches the nodes from Secret Manager, never instance metadata.
+
+## Reach a private control plane
+
+On a [`Rivet.ControlPlane`](/rivet/control-planes#reach-it-at-a-private-address) with a private address, `network` is the subnetwork that address is on. `CloudRunPool` and `ComputeEnginePool` run their nodes in it, in its region:
+
+```typescript
+network: RivetGCP.Network(GCP.Compute.Subnetwork.lookup({ subnetworkName: "rivet" })),
+```
+
+## Deploy the control plane on its own
+
+The identity that deploys a `ComputeEngineControlPlane` manages its instances, disks, bucket, firewall rules, connector and proxy. Keep those rights away from the identity that deploys your app: give the control plane a project and a stack of its own, and have the app reference its namespace and token, as [Tokens and networks](/rivet/tokens-and-networks#keep-app-deploys-away-from-the-control-plane) shows.
+
+A reference is read from the deploy's own state store, so both stacks keep their state in one bucket. Name it in both stacks:
+
+```typescript title="control-plane/alchemy.run.ts"
+export default Alchemy.Stack(
+  "RivetControlPlane",
+  {
+    providers: Layer.mergeAll(GCP.providers(), Rivet.providers()),
+    state: GCP.state({ bucketName: "alchemy-state-acme-rivet" }),
+  },
+  Effect.gen(function* () {
+    const cluster = yield* Rivet.Cluster;
+    return { endpoint: cluster.endpoint };
+  }).pipe(Effect.provide(RivetGCP.ComputeEngineControlPlane("Rivet"))),
+);
+```
+
+```typescript title="app/alchemy.run.ts"
+export default Alchemy.Stack(
+  "App",
+  {
+    providers: Layer.mergeAll(GCP.providers(), Rivet.providers()),
+    state: GCP.state({ bucketName: "alchemy-state-acme-rivet" }),
+  },
+  Effect.gen(function* () {
+    yield* Api;
+  }).pipe(Effect.provide(Default)),
+);
+```
+
+The app deploy's identity holds roles in the app's project and on that bucket, and no role over the control plane's resources: roles like `roles/run.admin` in the app's project don't reach the proxy or the engines' service account, because those live in another project.
+
+The bucket holds both stacks' state, so an identity that can write to it can change the control plane's records. Where that is too much, pass the address and token [as config](/rivet/tokens-and-networks#keep-app-deploys-away-from-the-control-plane) and give the app a state store of its own.
 
 ## Rivet Services
 

@@ -6,6 +6,7 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -103,6 +104,12 @@ export interface FrameworkSiteProps {
    * Defaults to the project's primary environment.
    */
   environment?: Ref<EnvironmentResource | ProjectResource | { readonly environmentId: string }>;
+  /**
+   * Name of the site's Railway Service. Unique per Project. If omitted, a
+   * unique name is generated from the stack, stage and logical ID.
+   * Changing it renames the Service in place.
+   */
+  name?: string;
   /**
    * Project root directory (the directory containing `package.json`).
    * @default "."
@@ -235,12 +242,7 @@ const envRecord = (
     | undefined,
 ): Record<string, string | Output.Output<string | undefined>> | undefined => {
   if (env === undefined) return undefined;
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 };
 
 /**
@@ -338,8 +340,12 @@ const runFrameworkSite = Effect.fn("Railway.Website.FrameworkSite")(function* (
     ? yield* props.environment
     : (props.environment ?? project);
   const service = yield* Service("Service", {
+    // Run the site's own entrypoint: clear a start command the service had
+    // before the site took it over, which Railway would otherwise keep.
+    startCommand: null,
     project,
     environment,
+    name: props.name,
     main: main as unknown as string,
     port: WEBSITE_PORT,
     healthcheck: "/health",

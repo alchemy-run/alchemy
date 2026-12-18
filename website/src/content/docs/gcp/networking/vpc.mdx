@@ -60,6 +60,11 @@ VPC. Everything else, including Google APIs, leaves the normal way.
 Use `ALL_TRAFFIC` to send everything through the VPC, for example to
 leave through a fixed NAT address.
 
+An NFS mount (`GCP.Filestore.MountInstance`, `GCP.NetApp.MountVolume`)
+sets this up for you: the service gets `PRIVATE_RANGES_ONLY` egress on
+the share's network unless you set `vpcAccess` yourself. See
+[Mount volumes](/gcp/compute/cloud-run#mount-volumes).
+
 ## Create your own network
 
 The `default` network works for most projects. Create a dedicated one
