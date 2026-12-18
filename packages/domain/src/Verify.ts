@@ -961,9 +961,32 @@ export interface Rule {
   readonly real?: { readonly outcome: "confirmed" | "differs" | "not sent"; readonly why?: string };
 }
 
+/** What is known of one of the model's rewrites or compactions, by the rules of its aggregate. */
+export interface Kept {
+  /** `ForgetOwner`, or `BringForward`. */
+  readonly name: string;
+  readonly kind: "rewrite" | "compaction";
+  /** The aggregate it changes the instances of. */
+  readonly of: string;
+  /**
+   * `proved`: every rule of its aggregate is proved, and a rule is proved
+   * only where everything that writes an instance keeps it, this too.
+   * `checked`: it was run in the search on every instance, and nothing it
+   * ran in broke a rule. `broken`: `breaks` are the rules a sequence that
+   * ends on it breaks. `not run`: `rewrites: false` was asked for.
+   */
+  readonly standing: "proved" | "checked" | "broken" | "not run";
+  /** The rules a sequence that runs it breaks. */
+  readonly breaks: ReadonlyArray<string>;
+  /** The rules of its aggregate that are not proved, where it stands `checked`. */
+  readonly unproved: ReadonlyArray<string>;
+}
+
 export interface Report {
   readonly model: string;
   readonly rules: ReadonlyArray<Rule>;
+  /** Each rewrite and compaction of the model, and whether it keeps the rules of its aggregate. */
+  readonly changes: ReadonlyArray<Kept>;
   /** What the engine searched, for the rules no proof settled. */
   readonly search: Omit<
     Native.Report,
@@ -981,6 +1004,58 @@ export interface Report {
   /** What the verification takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
 }
+
+/**
+ * Each rewrite and compaction of a model, by what the rules say of its
+ * aggregate. Nothing is run for this: the engine runs each on every instance
+ * in its search, and asks of each in its proofs, and this reads off what
+ * that came to.
+ */
+const keptBy = (
+  model: Model.Any,
+  rules: ReadonlyArray<Rule>,
+  ran: boolean,
+): ReadonlyArray<Kept> => {
+  const writers = [
+    ...(model.definitions.rewrites ?? []).map((rewrite) => ({
+      name: rewrite.rewriteName,
+      kind: "rewrite" as const,
+      of: rewrite.definition.of.aggregateName,
+      // What a trace writes where it is run.
+      ran: (step: string) => step.trim().startsWith(`⟲ ${rewrite.rewriteName} `),
+    })),
+    ...(model.definitions.compactions ?? []).map((compaction) => ({
+      name: compaction.compactionName,
+      kind: "compaction" as const,
+      of: compaction.definition.of.aggregateName,
+      ran: (step: string) => step.trim().startsWith("⟲ rolled up "),
+    })),
+  ];
+  return writers.map(({ name, kind, of, ran: by }): Kept => {
+    const own = rules.filter(
+      (rule) =>
+        (rule.kind === "aggregate" || rule.kind === "transition") && rule.name.startsWith(`${of}.`),
+    );
+    const breaks = rules
+      .filter((rule) => rule.standing === "broken" && rule.trace.some(by))
+      .map((rule) => rule.name);
+    const unproved = own.filter((rule) => rule.standing !== "proved").map((rule) => rule.name);
+    return {
+      name,
+      kind,
+      of,
+      standing: !ran
+        ? "not run"
+        : breaks.length > 0
+          ? "broken"
+          : own.length > 0 && unproved.length === 0
+            ? "proved"
+            : "checked",
+      breaks,
+      unproved: breaks.length > 0 || !ran ? [] : unproved,
+    };
+  });
+};
 
 /**
  * Verify a model, and say for each of its rules how far it is known to hold.
@@ -1068,9 +1143,11 @@ export const report = (
             model: model.modelName,
             reading: {},
           });
+    const changes = keptBy(model, rules, options.rewrites !== false);
     return {
       model: model.modelName,
       rules,
+      changes,
       search,
       unread: unread ?? [],
       undone: [
@@ -1286,6 +1363,25 @@ const renderModel = (report: Report): string => {
     // A rule searched for and not broken says why no proof was had of it.
     if (rule.standing === "checked" && rule.unproved !== undefined)
       out.push(...rule.unproved.split("\n").map((line) => `      ${line}`));
+  }
+  if (report.changes.length > 0) {
+    out.push("", "What changes what was recorded");
+    for (const change of report.changes) {
+      const mark = change.standing === "broken" ? "✗" : change.standing === "not run" ? "–" : "✓";
+      const said =
+        change.standing === "proved"
+          ? `keeps every rule of ${change.of}, whatever an instance recorded`
+          : change.standing === "checked"
+            ? `checked: run on every ${change.of} the search reached, and no rule broke${
+                change.unproved.length > 0
+                  ? `. Not proved, as ${change.unproved.join(", ")} ${change.unproved.length === 1 ? "is" : "are"} not`
+                  : ""
+              }`
+            : change.standing === "broken"
+              ? `breaks ${change.breaks.join(", ")}: see the commands above`
+              : "not run: `rewrites: false` was asked for";
+      out.push(`  ${mark} ${change.name}, a ${change.kind} of ${change.of}: ${said}`);
+    }
   }
   const search = report.search;
   out.push(

@@ -591,6 +591,14 @@ Releasing a username while its customer is still registered lets someone else ta
 
 A compaction of an aggregate a view is built from is not run, and the report says so.
 
+The report ends with what each rewrite and compaction came to. One is proved to keep its aggregate's rules where those rules are proved, since a rule is proved only if everything that writes an instance keeps it.
+
+```text
+What changes what was recorded
+  ✓ ForgetOwner, a rewrite of Coffer: keeps every rule of Coffer, whatever an instance recorded
+  ✗ DropDeposits, a rewrite of Coffer: breaks Coffer.NeverOverdrawn: see the commands above
+```
+
 ## The values a search tries
 
 A proof needs no values. A search sends commands that are known whole, so each field is given a few, and the engine makes them.
