@@ -17,6 +17,8 @@ import { expect } from "@alchemy.run/test";
  * | `/kv/{cell}/get`               | read-back, per-cell isolation      |
  * | `/kv/{cell}/list?prefix=`      | `storage.list`                     |
  * | `/kv/{cell}/delete?key=`       | `storage.delete`                   |
+ * | `/kv/{cell}/put-many?prefix=&n=` | `storage.put(entries)`           |
+ * | `/kv/{cell}/delete-many?prefix=&n=` | `storage.delete(keys)`        |
  * | `/sql/{cell}/clear`            | `storage.sql.exec` DELETE          |
  * | `/sql/{cell}/insert?v=`        | `storage.sql.exec` with bindings   |
  * | `/sql/{cell}/all`              | `storage.sql` read-back            |
@@ -142,6 +144,24 @@ export const conformanceTests = (test: TestApi["test"], ctx: ConformanceContext)
         value: number;
       };
       expect(fresh.value).toBe(0);
+    }),
+    timeout,
+  );
+
+  test(
+    "kv: many keys written and deleted in one call each",
+    Effect.gen(function* () {
+      // 128 entries: the most Cloudflare takes in one call.
+      yield* get(url("/kv/many/put-many?prefix=m-&n=128"));
+      const listed = (yield* get(url("/kv/many/list?prefix=m-"))) as { keys: string[] };
+      expect(listed.keys.length).toBe(128);
+      // One more key than exists: only the ones that did are counted.
+      const removed = (yield* get(url("/kv/many/delete-many?prefix=m-&n=129"))) as {
+        deleted: number;
+      };
+      expect(removed.deleted).toBe(128);
+      const after = (yield* get(url("/kv/many/list?prefix=m-"))) as { keys: string[] };
+      expect(after.keys).toEqual([]);
     }),
     timeout,
   );

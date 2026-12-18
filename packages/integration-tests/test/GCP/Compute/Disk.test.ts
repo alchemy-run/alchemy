@@ -132,6 +132,12 @@ test.provider(
       const detached = yield* deploy(false);
       expect(detached.disk.diskName).toEqual(created.disk.diskName);
       expect(detached.disk.resourcePolicies).toEqual([]);
+      const refetched = yield* compute.getDisks({
+        project: created.disk.project,
+        zone: created.disk.zone,
+        disk: created.disk.diskName,
+      });
+      expect(refetched.resourcePolicies ?? []).toEqual([]);
 
       yield* stack.destroy();
 

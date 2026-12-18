@@ -75,6 +75,7 @@ test.provider.skipIf(!runLifecycle)(
             tier: "db-f1-micro",
             backup: { enabled: false },
             deletionProtectionEnabled: false,
+            connectorEnforcement: "REQUIRED",
             labels: { env: "test" },
           });
         }),
@@ -87,7 +88,7 @@ test.provider.skipIf(!runLifecycle)(
       expect(created.tier).toEqual("db-f1-micro");
       expect(created.labels).toMatchObject({ env: "test" });
       expect(created.deletionProtectionEnabled).toEqual(false);
-      expect(created.state).toEqual("RUNNABLE");
+      expect(created.connectorEnforcement).toEqual("REQUIRED");
       expect(created.serverCaCert).toContain("BEGIN CERTIFICATE");
 
       const fetched = yield* sqladmin.getInstances({
@@ -95,8 +96,10 @@ test.provider.skipIf(!runLifecycle)(
         instance: created.instanceName,
       });
       expect(fetched.name).toEqual(created.instanceName);
+      expect(fetched.state).toEqual("RUNNABLE");
       expect(fetched.settings?.userLabels?.env).toEqual("test");
       expect(fetched.settings?.tier).toEqual("db-f1-micro");
+      expect(fetched.settings?.connectorEnforcement).toEqual("REQUIRED");
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -107,6 +110,7 @@ test.provider.skipIf(!runLifecycle)(
             tier: "db-f1-micro",
             backup: { enabled: false },
             deletionProtectionEnabled: false,
+            connectorEnforcement: "NOT_REQUIRED",
             labels: { env: "prod", role: "db" },
           });
         }),
@@ -121,6 +125,7 @@ test.provider.skipIf(!runLifecycle)(
       });
       expect(refetched.settings?.userLabels?.env).toEqual("prod");
       expect(refetched.settings?.userLabels?.role).toEqual("db");
+      expect(refetched.settings?.connectorEnforcement).toEqual("NOT_REQUIRED");
 
       yield* stack.destroy();
 
@@ -128,50 +133,6 @@ test.provider.skipIf(!runLifecycle)(
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   // Create 5–15 minutes, label patch, delete a few minutes.
-  {
-    tags: ["provider:gcp", "provider:gcp:sql", "live"],
-    timeout: 2_400_000,
-    retry: 0,
-  },
-);
-
-test.provider.skipIf(!runLifecycle)(
-  "requires the Cloud SQL connectors, then allows direct connections again",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-
-      const instance = (connectorEnforcement: "REQUIRED" | "NOT_REQUIRED", instanceName?: string) =>
-        GCP.SQL.Instance("ConnectorDb", {
-          instanceName,
-          region: "us-central1",
-          databaseVersion: "POSTGRES_17",
-          tier: "db-f1-micro",
-          edition: "ENTERPRISE",
-          backup: { enabled: false },
-          deletionProtectionEnabled: false,
-          connectorEnforcement,
-        });
-
-      const created = yield* stack.deploy(instance("REQUIRED"));
-      expect(created.connectorEnforcement).toEqual("REQUIRED");
-
-      const fetched = yield* sqladmin.getInstances({
-        project: created.project,
-        instance: created.instanceName,
-      });
-      expect(fetched.settings?.connectorEnforcement).toEqual("REQUIRED");
-
-      const relaxed = yield* stack.deploy(instance("NOT_REQUIRED", created.instanceName));
-      expect(relaxed.instanceName).toEqual(created.instanceName);
-      expect(relaxed.connectorEnforcement).toEqual("NOT_REQUIRED");
-
-      yield* stack.destroy();
-
-      const gone = yield* waitUntilGone(created.project, created.instanceName);
-      expect(gone).toEqual("gone");
-    }).pipe(logLevel),
-  // Create 5–15 minutes, settings patch, delete a few minutes.
   {
     tags: ["provider:gcp", "provider:gcp:sql", "live"],
     timeout: 2_400_000,
@@ -436,6 +397,117 @@ test.provider.skipIf(!!process.env.FAST)(
       expect(gone).toEqual("gone");
     }).pipe(withNetworkSlot, logLevel),
   // Create 5–15 minutes, settings patch a few minutes, delete a few minutes.
+  {
+    tags: ["provider:gcp", "provider:gcp:sql", "live"],
+    timeout: 2_400_000,
+    retry: 0,
+  },
+);
+
+test.provider.skipIf(!runLifecycle)(
+  "manages backup location, query insights, maintenance window, password policy, and delete-backup settings",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const hardened = Effect.gen(function* () {
+        return yield* GCP.SQL.Instance("HardenedDb", {
+          region: "us-central1",
+          databaseVersion: "POSTGRES_17",
+          tier: "db-f1-micro",
+          deletionProtectionEnabled: false,
+          backup: { enabled: true, location: "us" },
+          insightsConfig: {
+            queryInsightsEnabled: true,
+            queryPlansPerMinute: 5,
+            queryStringLength: 1024,
+          },
+          maintenanceWindow: { day: 0, hour: 0, updateTrack: "stable" },
+          passwordValidationPolicy: {
+            enablePasswordPolicy: true,
+            minLength: 12,
+            complexity: "COMPLEXITY_DEFAULT",
+            disallowUsernameSubstring: true,
+          },
+          retainBackupsOnDelete: false,
+          finalBackupConfig: { enabled: false },
+        });
+      });
+
+      const created = yield* stack.deploy(hardened);
+      expect(created.backupLocation).toEqual("us");
+      expect(created.insightsConfig?.queryInsightsEnabled).toEqual(true);
+      expect(created.maintenanceWindow?.updateTrack).toEqual("stable");
+      expect(created.passwordValidationPolicy?.minLength).toEqual(12);
+      expect(created.retainBackupsOnDelete).toEqual(false);
+
+      const first = yield* sqladmin.getInstances({
+        project: created.project,
+        instance: created.instanceName,
+      });
+      expect(first.settings?.backupConfiguration?.location).toEqual("us");
+      expect(first.settings?.insightsConfig).toMatchObject({
+        queryInsightsEnabled: true,
+        queryPlansPerMinute: 5,
+        queryStringLength: 1024,
+      });
+      expect(first.settings?.maintenanceWindow?.updateTrack).toEqual("stable");
+      expect(first.settings?.passwordValidationPolicy).toMatchObject({
+        enablePasswordPolicy: true,
+        minLength: 12,
+        complexity: "COMPLEXITY_DEFAULT",
+        disallowUsernameSubstring: true,
+      });
+
+      // Redeploying identical props patches nothing.
+      yield* stack.deploy(hardened);
+      const unchanged = yield* sqladmin.getInstances({
+        project: created.project,
+        instance: created.instanceName,
+      });
+      expect(unchanged.settings?.settingsVersion).toEqual(first.settings?.settingsVersion);
+
+      // Change one field per struct and leave the others out: the fields
+      // left out keep their observed values.
+      const updated = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.SQL.Instance("HardenedDb", {
+            region: "us-central1",
+            databaseVersion: "POSTGRES_17",
+            tier: "db-f1-micro",
+            deletionProtectionEnabled: false,
+            insightsConfig: { queryStringLength: 2048 },
+            maintenanceWindow: { hour: 3 },
+            passwordValidationPolicy: { minLength: 16 },
+          });
+        }),
+      );
+      expect(updated.passwordValidationPolicy?.minLength).toEqual(16);
+      const patched = yield* sqladmin.getInstances({
+        project: created.project,
+        instance: created.instanceName,
+      });
+      expect(patched.settings?.backupConfiguration?.location).toEqual("us");
+      expect(patched.settings?.insightsConfig).toMatchObject({
+        queryInsightsEnabled: true,
+        queryPlansPerMinute: 5,
+        queryStringLength: 2048,
+      });
+      expect(patched.settings?.maintenanceWindow).toMatchObject({
+        hour: 3,
+        updateTrack: "stable",
+      });
+      expect(patched.settings?.passwordValidationPolicy).toMatchObject({
+        enablePasswordPolicy: true,
+        minLength: 16,
+        complexity: "COMPLEXITY_DEFAULT",
+        disallowUsernameSubstring: true,
+      });
+
+      yield* stack.destroy();
+      const gone = yield* waitUntilGone(created.project, created.instanceName);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
   {
     tags: ["provider:gcp", "provider:gcp:sql", "live"],
     timeout: 2_400_000,

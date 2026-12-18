@@ -1,0 +1,91 @@
+---
+title: Meters
+description: Turn Polar usage events into billable quantities with meters — filters, aggregations, units, and archiving.
+---
+
+import Fanout from "../../../../components/diagrams/Fanout.astro";
+
+A **meter** decides which [events](/polar/usage/events) count and how. Its **filter** tests each event's name, timestamp or metadata, and its **aggregation** turns the events that match into one quantity per customer and period: a count, or the sum, maximum, minimum or average of a number in the metadata. A metered price bills that quantity, and a credit benefit pays some of it in advance.
+
+Every event is tested against every meter, so one event can feed several meters, or none.
+
+<Fanout
+  item={{ title: "event", lines: ['"name": "ai_usage"', '"external_customer_id": "user-42"', '"metadata": { "total_tokens": 1204 }'] }}
+  group="acme · meters"
+  routes={[
+    { condition: ['name = "ai_usage"', "sum(total_tokens)"], target: { label: "AI tokens", type: "+1,204" }, match: true },
+    { condition: ['name = "ai_usage"', "count"], target: { label: "AI calls", type: "+1" }, match: true },
+    { condition: ['name = "page_view"', "count"], target: { label: "Page views", type: "no change" }, match: false },
+  ]}
+  caption="The same event adds 1,204 to the tokens meter and 1 to the calls meter, and nothing to page views."
+/>
+
+## Declare a meter
+
+```typescript
+const aiTokens = yield* Polar.Meter("AiTokens", {
+  name: "AI tokens",
+  filter: {
+    conjunction: "and",
+    clauses: [{ property: "name", operator: "eq", value: "ai_usage" }],
+  },
+  aggregation: { func: "sum", property: "total_tokens" },
+});
+```
+
+A new meter counts events you've already sent, so you can add one after the fact.
+
+## Filters
+
+A filter's clauses compare a `property` (`name`, `timestamp`, or a metadata key) with `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `like` or `not_like`. `conjunction` says whether every clause must match (`and`) or any (`or`), and a clause can be a nested filter:
+
+```typescript
+filter: {
+  conjunction: "and",
+  clauses: [
+    { property: "name", operator: "eq", value: "ai_usage" },
+    { property: "model", operator: "eq", value: "large" },
+  ],
+},
+```
+
+## Aggregations
+
+`count` counts matching events. `sum`, `max`, `min` and `avg` read a numeric metadata `property`; `max` suits snapshots, like storage used. Polar no longer accepts new `unique` aggregations.
+
+## Units
+
+`unit` labels quantities on invoices and in the customer portal: `scalar` (the default), `token`, or `custom` with your own label and multiplier:
+
+```typescript
+const storage = yield* Polar.Meter("Storage", {
+  filter: {
+    conjunction: "and",
+    clauses: [{ property: "name", operator: "eq", value: "storage_snapshot" }],
+  },
+  aggregation: { func: "max", property: "bytes" },
+  unit: "custom",
+  customLabel: "GB",
+  customMultiplier: 1_000_000_000,
+});
+```
+
+## Read a meter
+
+`Polar.GetMeterQuantities` returns a meter's quantity over time, for everyone or one customer:
+
+```typescript
+const quantities = yield* Polar.GetMeterQuantities();
+
+const usage = yield* quantities({
+  id: meterId,
+  start_timestamp: "2026-12-01T00:00:00Z",
+  end_timestamp: "2026-12-31T23:59:59Z",
+  interval: "day",
+  external_customer_id: userId,
+});
+```
+
+## Destroying a meter
+
+Polar can't delete a meter, so destroying one archives it, and deploying the same logical id again restores the archived meter instead of creating another. See the [`Meter` reference](/providers/polar/reference/meter).

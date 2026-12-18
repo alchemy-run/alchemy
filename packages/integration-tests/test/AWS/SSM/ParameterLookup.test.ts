@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as ssm from "@distilled.cloud/aws/ssm";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -18,7 +19,9 @@ const TargetStack = Alchemy.Stack(
   "ParameterLookupTarget",
   { providers: AWS.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
-    const parameter = yield* AWS.SSM.Parameter("lookup-target", { value: "looked-up" });
+    const parameter = yield* AWS.SSM.Parameter("lookup-target", {
+      value: Redacted.make("looked-up"),
+    });
     return {
       parameterName: parameter.parameterName.as<string>(),
       parameterArn: parameter.parameterArn.as<string>(),
@@ -60,7 +63,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-parameter", {
-            value: AWS.SSM.Parameter.lookup({ parameterName: `/${name}` }).parameterArn,
+            value: Redacted.make(
+              AWS.SSM.Parameter.lookup({ parameterName: `/${name}` }).parameterArn,
+            ),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -75,14 +80,17 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const managed = () => AWS.SSM.Parameter("lookup-managed", { value: "managed" });
+      const managed = () =>
+        AWS.SSM.Parameter("lookup-managed", { value: Redacted.make("managed") });
       const attrs = yield* stack.deploy(managed());
       yield* expectDeployFails(
         stack.deploy(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-parameter-consumer", {
-              value: AWS.SSM.Parameter.lookup({ parameterName: attrs.parameterName }).parameterArn,
+              value: Redacted.make(
+                AWS.SSM.Parameter.lookup({ parameterName: attrs.parameterName }).parameterArn,
+              ),
             });
           }),
         ),

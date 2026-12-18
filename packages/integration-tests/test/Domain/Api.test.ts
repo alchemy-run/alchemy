@@ -1,9 +1,11 @@
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -13,10 +15,13 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as OpenApi from "effect/http-api/OpenApi";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Headers from "effect/http/Headers";
+import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
@@ -33,24 +38,23 @@ class InsufficientFunds extends Domain.Rejection("InsufficientFunds", {
 class AccountClosed extends Domain.Rejection("AccountClosed") {}
 
 class Deposit extends Domain.Command("Deposit", {
-  target: Schema.String,
-  input: { amount: Schema.Number },
+  input: { id: Schema.String, amount: Schema.Number },
   events: [Deposited],
   rejects: [AccountClosed],
 }) {}
 class Withdraw extends Domain.Command("Withdraw", {
-  target: Schema.String,
-  input: { amount: Schema.Number },
+  input: { id: Schema.String, amount: Schema.Number },
   events: [Withdrawn],
   rejects: [InsufficientFunds, AccountClosed],
 }) {}
-class Close extends Domain.Command("Close", { target: Schema.String, events: [Closed] }) {}
+class Close extends Domain.Command("Close", { input: { id: Schema.String }, events: [Closed] }) {}
 
 class Account extends Domain.Aggregate("Account", {
   id: Schema.String,
   state: Schema.Struct({ balance: Schema.Number, closed: Schema.Boolean }),
   initial: { balance: 0, closed: false },
   commands: [Deposit, Withdraw, Close],
+  keyOf: (command) => command.id,
   decide: {
     Deposit: (account, { amount }) =>
       account.closed ? new AccountClosed() : [new Deposited({ amount })],
@@ -138,7 +142,7 @@ describe("Domain Api", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const bank: Domain.Api.ClientOf<typeof BankApi> = yield* BankApi.Client;
       const isRejection = Schema.is(BankApi.rejections);
-      const refused = yield* bank.Withdraw("a-1", { amount: 5 }).pipe(Effect.flip);
+      const refused = yield* bank.Withdraw({ id: "a-1", amount: 5 }).pipe(Effect.flip);
       expect(isRejection(refused)).toBe(true);
       expect(refused).toBeInstanceOf(InsufficientFunds);
     }).pipe(
@@ -215,8 +219,7 @@ class NotOwner extends Domain.Rejection(
 
 class Stored extends Domain.Event("Stored", { item: Schema.String }) {}
 class Store extends Domain.Command("Store", {
-  target: Schema.String,
-  input: { item: Schema.String },
+  input: { id: Schema.String, item: Schema.String },
   events: [Stored],
   // Any tagged error class can be a rejection, Effect's own HttpApiError included.
   rejects: [Frozen, NotOwner, HttpApiError.Forbidden],
@@ -226,6 +229,7 @@ class Vault extends Domain.Aggregate("Vault", {
   state: Schema.Struct({ items: Schema.Array(Schema.String) }),
   initial: { items: [] },
   commands: [Store],
+  keyOf: (command) => command.id,
   decide: {
     Store: (_, { item }) =>
       item === "ice"
@@ -245,15 +249,15 @@ describe("Domain Rejection", { tags: ["unit", "local"] }, () => {
   it.live("a command rejects with any tagged error class, and the client gets it typed", () =>
     Effect.gen(function* () {
       const vaults = yield* VaultApi.clientInProcess;
-      const frozen = yield* vaults.Store("v-1", { item: "ice" }).pipe(Effect.flip);
+      const frozen = yield* vaults.Store({ id: "v-1", item: "ice" }).pipe(Effect.flip);
       expect(frozen).toBeInstanceOf(Frozen);
       expect(frozen).toMatchObject({ until: "spring" });
-      const forbidden = yield* vaults.Store("v-1", { item: "gold" }).pipe(Effect.flip);
+      const forbidden = yield* vaults.Store({ id: "v-1", item: "gold" }).pipe(Effect.flip);
       expect(forbidden).toBeInstanceOf(HttpApiError.Forbidden);
-      expect((yield* vaults.Store("v-1", { item: "keys" }).pipe(Effect.flip))._tag).toBe(
+      expect((yield* vaults.Store({ id: "v-1", item: "keys" }).pipe(Effect.flip))._tag).toBe(
         "NotOwner",
       );
-      const { reply } = yield* vaults.Store("v-1", { item: "coat" });
+      const { reply } = yield* vaults.Store({ id: "v-1", item: "coat" });
       expect(reply).toBeUndefined();
       // The Api's rejections decode every one of them.
       expect(Schema.decodeUnknownSync(VaultApi.rejections)({ _tag: "Forbidden" })).toBeInstanceOf(
@@ -308,9 +312,8 @@ const trustedAuthor = (name: string) =>
 
 class Written extends Domain.Event("Written", { text: Schema.String, by: Schema.String }) {}
 class Write extends Domain.Command("Write", {
-  target: Schema.String,
   middleware: [AuthorSession],
-  input: { text: Schema.String },
+  input: { id: Schema.String, text: Schema.String },
   events: [Written],
   reply: { by: Schema.String },
 }) {}
@@ -319,6 +322,7 @@ class Note extends Domain.Aggregate("Note", {
   state: Schema.Struct({ text: Schema.String, by: Schema.NullOr(Schema.String) }),
   initial: { text: "", by: null },
   commands: [Write],
+  keyOf: (command) => command.id,
   decide: {
     Write: Effect.fn(function* (_, cmd) {
       return [new Written({ text: cmd.text, by: yield* Author })];
@@ -356,16 +360,54 @@ class NotesApi extends Domain.Api("NotesApi", {
 
 const World = Notes.layer(NoteViewLive).pipe(Layer.provideMerge(InMemory));
 
+describe("Domain Api HTTP dispatcher", { tags: ["unit", "local"] }, () => {
+  it.live("one dispatcher assigns distinct clients to successive POSTs with the same RPC id", () =>
+    Effect.gen(function* () {
+      const clients = new Set<number>();
+      const server = yield* NotesApi.pipe(
+        Effect.provideService(AuthorSession, (effect, { client, headers }) => {
+          clients.add(client.id);
+          return Effect.provideService(effect, Author, headers["x-author"]!);
+        }),
+      );
+      const handler = HttpEffect.toWebHandler(server.fetch);
+      for (const author of ["sam", "kim"]) {
+        const response = yield* Effect.promise(() =>
+          handler(
+            new Request("http://notes.test/", {
+              method: "POST",
+              headers: { "content-type": "application/ndjson", "x-author": author },
+              body:
+                JSON.stringify({
+                  _tag: "Request",
+                  id: "1",
+                  tag: "Write",
+                  headers: [],
+                  payload: { input: { id: "note", text: author } },
+                }) + "\n",
+            }),
+          ),
+        );
+        expect(yield* Effect.promise(() => response.json())).toMatchObject({
+          requestId: "1",
+          exit: { _tag: "Success", value: { reply: { by: author } } },
+        });
+      }
+      expect(clients.size).toBe(2);
+    }).pipe(Effect.provide(World)),
+  );
+});
+
 describe("Domain Api in process", { tags: ["unit", "local"] }, () => {
   it.live("clientInProcess calls an Api in process, through every entry's middleware", () =>
     Effect.gen(function* () {
       const notes = yield* NotesApi.clientInProcess;
       const asSam = { headers: { "x-author": "sam" } };
 
-      const refused = yield* notes.Write("n-1", { text: "hi" }).pipe(Effect.flip);
+      const refused = yield* notes.Write({ id: "n-1", text: "hi" }).pipe(Effect.flip);
       expect(refused._tag).toBe("Unauthenticated");
 
-      const receipt = yield* notes.Write("n-1", { text: "hi" }, asSam);
+      const receipt = yield* notes.Write({ id: "n-1", text: "hi" }, asSam);
       expect(receipt.reply).toEqual({ by: "sam" });
       expect(yield* notes.NoteView.get("n-1", { ...asSam, atLeast: receipt })).toEqual({
         text: "hi",
@@ -384,7 +426,7 @@ describe("Domain Api in process", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       // The served Api keeps checking headers; only this client trusts its caller.
       const asKim = yield* NotesApi.clientInProcess.pipe(Effect.provide(trustedAuthor("kim")));
-      const { reply } = yield* asKim.Write("n-2", { text: "from a webhook" });
+      const { reply } = yield* asKim.Write({ id: "n-2", text: "from a webhook" });
       expect(reply).toEqual({ by: "kim" });
 
       const anonymous = yield* NotesApi.clientInProcess;
@@ -398,8 +440,7 @@ describe("Domain Api in process", { tags: ["unit", "local"] }, () => {
     const writeAs = Effect.fn(function* (author: string) {
       const notes = yield* NotesApi.Client;
       return yield* notes.Write(
-        "n-3",
-        { text: "shared code" },
+        { id: "n-3", text: "shared code" },
         { headers: { "x-author": author } },
       );
     });
@@ -417,7 +458,7 @@ describe("Domain Api in process", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const notes = yield* NotesApi.client;
       const asSam = { headers: { "x-author": "sam" } };
-      const receipt = yield* notes.Write("n-4", { text: "over a protocol" }, asSam);
+      const receipt = yield* notes.Write({ id: "n-4", text: "over a protocol" }, asSam);
       expect(receipt.reply).toEqual({ by: "sam" });
       expect(yield* notes.NoteView.get("n-4", { ...asSam, atLeast: receipt })).toEqual({
         text: "over a protocol",
@@ -449,21 +490,20 @@ const Served = Layer.unwrap(Effect.map(NotesApi, (api) => HttpServer.serve()(api
   Layer.provideMerge(BunHttpServer.layer({ port: 0, gracefulShutdownTimeout: "200 millis" })),
   Layer.provideMerge(CrashingWorld),
 );
-const clientOver = (protocol: "http" | "webSocket") =>
-  Effect.gen(function* () {
-    const server = yield* HttpServer.HttpServer;
-    const port = "port" in server.address ? server.address.port : 0;
-    const url = `http://127.0.0.1:${port}`;
-    return yield* NotesApi.client.pipe(
-      Effect.provide(
-        (protocol === "http" ? Domain.protocolHttp(url) : Domain.protocolWebSocket(url)).pipe(
-          Layer.provide(
-            Layer.mergeAll(FetchHttpClient.layer, Socket.layerWebSocketConstructorGlobal),
-          ),
+const clientOver = Effect.fn(function* (protocol: "http" | "webSocket") {
+  const server = yield* HttpServer.HttpServer;
+  const port = "port" in server.address ? server.address.port : 0;
+  const url = `http://127.0.0.1:${port}`;
+  return yield* NotesApi.client.pipe(
+    Effect.provide(
+      (protocol === "http" ? Domain.protocolHttp(url) : Domain.protocolWebSocket(url)).pipe(
+        Layer.provide(
+          Layer.mergeAll(FetchHttpClient.layer, Socket.layerWebSocketConstructorGlobal),
         ),
       ),
-    );
-  });
+    ),
+  );
+});
 
 /** A client's view of a call that died: one generic defect, and nothing of the cause. */
 const expectGenericDefect = (exit: Exit.Exit<unknown, unknown>) => {
@@ -480,7 +520,7 @@ describe("Domain Api defects", { tags: ["unit", "local"] }, () => {
   it.live("a middleware's defect reaches an in-process client as a generic error", () =>
     Effect.gen(function* () {
       const notes = yield* NotesApi.clientInProcess;
-      expectGenericDefect(yield* notes.Write("d-1", { text: "hi" }).pipe(Effect.exit));
+      expectGenericDefect(yield* notes.Write({ id: "d-1", text: "hi" }).pipe(Effect.exit));
       expectGenericDefect(yield* notes.NoteView.get("d-1").pipe(Effect.exit));
     }).pipe(Effect.scoped, Effect.provide(CrashingWorld)),
   );
@@ -488,7 +528,7 @@ describe("Domain Api defects", { tags: ["unit", "local"] }, () => {
   it.live("a middleware's defect reaches a client over HTTP as a generic error", () =>
     Effect.gen(function* () {
       const notes = yield* clientOver("http");
-      expectGenericDefect(yield* notes.Write("d-2", { text: "hi" }).pipe(Effect.exit));
+      expectGenericDefect(yield* notes.Write({ id: "d-2", text: "hi" }).pipe(Effect.exit));
       expectGenericDefect(yield* notes.NoteView.get("d-2").pipe(Effect.exit));
       expectGenericDefect(yield* notes.NoteView.events("d-2").pipe(Stream.runHead, Effect.exit));
     }).pipe(Effect.scoped, Effect.provide(Served)),
@@ -518,8 +558,13 @@ describe("Domain Api defects", { tags: ["unit", "local"] }, () => {
 // ---------------------------------------------------------------- middleware order
 
 class Banned extends Domain.Rejection("Banned") {}
-/** Refuses banned authors. It reads the Author that AuthorSession provides. */
-class BanCheck extends RpcMiddleware.Service<BanCheck>()("Test/BanCheck", { error: Banned }) {}
+/**
+ * Refuses banned authors. It requires the Author that AuthorSession, listed
+ * before it, provides, so the RPC needs nothing more to be served.
+ */
+class BanCheck extends RpcMiddleware.Service<BanCheck, { requires: Author }>()("Test/BanCheck", {
+  error: Banned,
+}) {}
 const BanCheckLive = Layer.succeed(BanCheck, (effect) =>
   Effect.serviceOption(Author).pipe(
     Effect.flatMap(
@@ -533,9 +578,8 @@ const BanCheckLive = Layer.succeed(BanCheck, (effect) =>
 
 class Posted extends Domain.Event("Posted", { text: Schema.String, by: Schema.String }) {}
 class Post extends Domain.Command("Post", {
-  target: Schema.String,
   middleware: [AuthorSession, BanCheck],
-  input: { text: Schema.String },
+  input: { id: Schema.String, text: Schema.String },
   events: [Posted],
 }) {}
 class Board extends Domain.Aggregate("Board", {
@@ -543,6 +587,7 @@ class Board extends Domain.Aggregate("Board", {
   state: Schema.Struct({ text: Schema.String }),
   initial: { text: "" },
   commands: [Post],
+  keyOf: (command) => command.id,
   decide: {
     Post: Effect.fn(function* (_, cmd) {
       return [new Posted({ text: cmd.text, by: yield* Author })];
@@ -586,18 +631,18 @@ describe("Domain middleware order", { tags: ["unit", "local"] }, () => {
       const asMallory = { headers: { "x-author": "mallory" } };
 
       // AuthorSession runs first, so an anonymous caller is refused by it, not BanCheck.
-      expect((yield* boards.Post("b-1", { text: "hi" }).pipe(Effect.flip))._tag).toBe(
+      expect((yield* boards.Post({ id: "b-1", text: "hi" }).pipe(Effect.flip))._tag).toBe(
         "Unauthenticated",
       );
       expect((yield* boards.BoardView.get("b-1").pipe(Effect.flip))._tag).toBe("Unauthenticated");
 
       // BanCheck runs second and reads the Author that AuthorSession provided.
-      expect((yield* boards.Post("b-1", { text: "hi" }, asMallory).pipe(Effect.flip))._tag).toBe(
-        "Banned",
-      );
+      expect(
+        (yield* boards.Post({ id: "b-1", text: "hi" }, asMallory).pipe(Effect.flip))._tag,
+      ).toBe("Banned");
       expect((yield* boards.BoardView.get("b-1", asMallory).pipe(Effect.flip))._tag).toBe("Banned");
 
-      const receipt = yield* boards.Post("b-1", { text: "hi" }, asSam);
+      const receipt = yield* boards.Post({ id: "b-1", text: "hi" }, asSam);
       expect(yield* boards.BoardView.get("b-1", { ...asSam, atLeast: receipt })).toEqual({
         text: "hi",
       });
@@ -655,8 +700,8 @@ describe("Domain View validate on its Layer", { tags: ["unit", "local"] }, () =>
       const texts = yield* TextsApi.clientInProcess;
       const asSam = { headers: { "x-author": "sam" } };
       const asKim = { headers: { "x-author": "kim" } };
-      const fromSam = yield* texts.Write("t-1", { text: "hi" }, asSam);
-      const fromKim = yield* texts.Write("t-2", { text: "spam" }, asKim);
+      const fromSam = yield* texts.Write({ id: "t-1", text: "hi" }, asSam);
+      const fromKim = yield* texts.Write({ id: "t-2", text: "spam" }, asKim);
 
       expect(
         yield* texts.NoteText.get("t-1", { ...asKim, atLeast: fromSam }).pipe(
@@ -688,5 +733,204 @@ describe("Domain View validate on its Layer", { tags: ["unit", "local"] }, () =>
           reason: { _tag: "UnvalidatedRead", entity: "NoteText" },
         });
       }).pipe(Effect.scoped),
+  );
+});
+
+// ---------------------------------------------------------------- routing by request context
+
+class Renamed extends Domain.Event("Renamed", { name: Schema.String }) {}
+/** Renames the caller's own desk: its input names no desk. */
+class RenameDesk extends Domain.Command("RenameDesk", {
+  middleware: [AuthorSession],
+  input: { name: Schema.String },
+  events: [Renamed],
+}) {}
+/** Sent by the office, which has no session: it names the author. */
+class AssignDesk extends Domain.Command("AssignDesk", {
+  input: { author: Schema.String, name: Schema.String },
+  events: [Renamed],
+}) {}
+/**
+ * One desk per author: `RenameDesk`'s context says whose. `AssignDesk` has no
+ * context, so `keyOf` reads the author as an option.
+ */
+class Desk extends Domain.Aggregate("Desk", {
+  id: Schema.String,
+  state: Schema.Struct({ name: Schema.String }),
+  initial: { name: "" },
+  commands: [RenameDesk, AssignDesk],
+  keyOf: Effect.fn(function* (command) {
+    if (Predicate.isTagged(command, "AssignDesk")) return command.author;
+    return Option.getOrThrow(yield* Effect.serviceOption(Author));
+  }),
+  decide: {
+    RenameDesk: (_, cmd) => [new Renamed({ name: cmd.name })],
+    AssignDesk: (_, cmd) => [new Renamed({ name: cmd.name })],
+  },
+  evolve: { Renamed: (_, e) => ({ name: e.name }) },
+}) {}
+class DeskView extends Domain.View("DeskView", {
+  from: [Desk],
+  key: Desk,
+  state: Schema.Struct({ name: Schema.String }),
+  initial: { name: "" },
+  evolve: { Renamed: (_, e) => ({ name: e.name }) },
+}) {}
+/** Hands the caller's own desk's name to another author's desk. */
+class ShareDesk extends Domain.Command("ShareDesk", {
+  middleware: [AuthorSession],
+  input: { to: Schema.String },
+  events: [Renamed],
+}) {}
+/** Reads the caller's desk from the command's context, and the other from its input. */
+class Sharing extends Domain.Decision(ShareDesk, {
+  reads: { from: Desk, to: Desk },
+  keyOf: Effect.fn(function* (cmd) {
+    return { from: yield* Author, to: cmd.to };
+  }),
+  decide: ({ from, to }) => [to.record(new Renamed({ name: from.state.name }))],
+}) {}
+class Desks extends Domain.Model("Desks", {
+  aggregates: [Desk],
+  decisions: [Sharing],
+  views: [DeskView],
+}) {}
+class DesksApi extends Domain.Api("DesksApi", {
+  model: Desks,
+  commands: ["RenameDesk", "AssignDesk", "ShareDesk"],
+  views: ["DeskView"],
+}) {}
+const DesksWorld = Desks.layer(Layer.empty).pipe(Layer.provideMerge(InMemory));
+
+describe("Domain keyOf reading request context", { tags: ["unit", "local"] }, () => {
+  it.live("an Api routes each caller's command to the instance its context names", () =>
+    Effect.gen(function* () {
+      const desks = yield* DesksApi.clientInProcess;
+      const sam = yield* desks.RenameDesk({ name: "sam's" }, { headers: { "x-author": "sam" } });
+      const kim = yield* desks.RenameDesk({ name: "kim's" }, { headers: { "x-author": "kim" } });
+      expect([sam.stream, kim.stream]).toEqual(["Desk/sam", "Desk/kim"]);
+      expect(yield* desks.DeskView.get("sam", { atLeast: sam })).toEqual({ name: "sam's" });
+      expect(yield* desks.DeskView.get("kim", { atLeast: kim })).toEqual({ name: "kim's" });
+
+      const refused = yield* desks.RenameDesk({ name: "nobody's" }).pipe(Effect.flip);
+      expect(refused._tag).toBe("Unauthenticated");
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(DesksWorld, AuthorSessionLive))),
+  );
+
+  it.live("a sender with no middleware provides the context, for a send and a schedule", () =>
+    Effect.gen(function* () {
+      const desks = yield* Desk;
+      const sent = yield* desks
+        .send(new RenameDesk({ name: "direct" }))
+        .pipe(Effect.provideService(Author, "ana"));
+      expect(sent.stream).toBe("Desk/ana");
+
+      // The instance is chosen when the command is scheduled, by who schedules it.
+      yield* desks
+        .schedule(new RenameDesk({ name: "later" }), { after: "10 millis" })
+        .pipe(Effect.provideService(Author, "lee"));
+      const views = yield* DeskView;
+      const later = yield* views.get(Desk.ref("lee")).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("10 millis"),
+          until: (desk) => Option.isSome(desk) && desk.value.name === "later",
+          times: 100,
+        }),
+      );
+      expect(later).toEqual(Option.some({ name: "later" }));
+      expect(yield* views.get(Desk.ref("ana"))).toEqual(Option.some({ name: "direct" }));
+    }).pipe(Effect.scoped, Effect.provide(DesksWorld)),
+  );
+
+  it.live("a command with no context is routed by its input, beside one routed by context", () =>
+    Effect.gen(function* () {
+      const api = yield* DesksApi.clientInProcess;
+      const assigned = yield* api.AssignDesk({ author: "sam", name: "by the window" });
+      const renamed = yield* api.RenameDesk({ name: "mine" }, { headers: { "x-author": "sam" } });
+      expect([assigned.stream, renamed.stream]).toEqual(["Desk/sam", "Desk/sam"]);
+      expect(yield* api.DeskView.get("sam", { atLeast: renamed })).toEqual({ name: "mine" });
+
+      // Sent directly and scheduled, it needs no context from its sender.
+      const desks = yield* Desk;
+      const sent = yield* desks.send(new AssignDesk({ author: "kim", name: "by the door" }));
+      expect(sent.stream).toBe("Desk/kim");
+      yield* desks.schedule(new AssignDesk({ author: "lee", name: "upstairs" }), {
+        after: "10 millis",
+      });
+      const views = yield* DeskView;
+      const later = yield* views.get(Desk.ref("lee")).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("10 millis"),
+          until: Option.isSome,
+          times: 100,
+        }),
+      );
+      expect(later).toEqual(Option.some({ name: "upstairs" }));
+
+      const now = yield* DateTime.now;
+      expect(
+        Desk.predict({ name: "" }, new AssignDesk({ author: "ana", name: "hers" }), { now }),
+      ).toMatchObject({ _tag: "Accepted", envelopes: [{ id: "ana", stream: "Desk/ana" }] });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(DesksWorld, AuthorSessionLive))),
+  );
+
+  it.effect("a story routes a command with what it provides", () =>
+    Story.make(Desks)(
+      Story.provide(Author, "sam"),
+      Story.when(new RenameDesk({ name: "mine" })),
+      Story.then(Desk.ref("sam"), new Renamed({ name: "mine" })),
+      Story.provide(Author, "kim"),
+      Story.when(new RenameDesk({ name: "hers" })),
+      Story.then(Desk.ref("kim"), new Renamed({ name: "hers" })),
+      Story.when(new AssignDesk({ author: "lee", name: "his" })),
+      Story.then(Desk.ref("lee"), new Renamed({ name: "his" })),
+    ),
+  );
+
+  it.live("a decision reads the instance its command's context names", () =>
+    Effect.gen(function* () {
+      const api = yield* DesksApi.clientInProcess;
+      yield* api.RenameDesk({ name: "sam's" }, { headers: { "x-author": "sam" } });
+      const shared = yield* api.ShareDesk({ to: "kim" }, { headers: { "x-author": "sam" } });
+      expect(shared.commits.map((commit) => commit.stream)).toEqual(["Desk/kim", "Desk/sam"]);
+      expect(yield* api.DeskView.get("kim", { atLeast: shared.commits[0]! })).toEqual({
+        name: "sam's",
+      });
+      const refused = yield* api.ShareDesk({ to: "kim" }).pipe(Effect.flip);
+      expect(refused._tag).toBe("Unauthenticated");
+
+      // A sender with no middleware provides the context.
+      const sharing = yield* Sharing;
+      const direct = yield* sharing
+        .send(new ShareDesk({ to: "lee" }))
+        .pipe(Effect.provideService(Author, "sam"));
+      expect(direct.commits.map((commit) => commit.stream)).toEqual(["Desk/lee", "Desk/sam"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(DesksWorld, AuthorSessionLive))),
+  );
+
+  it.effect("a story routes a decision's command with what it provides", () =>
+    Story.make(Desks)(
+      Story.provide(Author, "sam"),
+      Story.when(new RenameDesk({ name: "mine" })),
+      Story.then(Desk.ref("sam"), new Renamed({ name: "mine" })),
+      Story.when(new ShareDesk({ to: "kim" })),
+      Story.then(Desk.ref("kim"), new Renamed({ name: "mine" })),
+    ),
+  );
+
+  it.live("predict routes with the context it is given", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const context = Context.make(Author, "sam");
+      const outcome = Desk.predict({ name: "" }, new RenameDesk({ name: "mine" }), {
+        now,
+        context,
+      });
+      expect(outcome).toMatchObject({
+        _tag: "Accepted",
+        state: { name: "mine" },
+        envelopes: [{ id: "sam", stream: "Desk/sam" }],
+      });
+    }),
   );
 });

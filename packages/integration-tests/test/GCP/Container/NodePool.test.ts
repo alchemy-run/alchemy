@@ -16,7 +16,7 @@ const { test } = Test.make({ providers: GCP.providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 // GKE cluster create and delete each take 5-10 minutes.
-const runLifecycle = !!process.env.GCP_TEST_SLOW && !process.env.FAST;
+const runLifecycle = !process.env.FAST;
 
 // Pools stay empty: every GKE node holds an external IP and the project
 // allows only 8 IN_USE_ADDRESSES per region, shared by every capacity test.
@@ -103,25 +103,23 @@ const withHostCluster = <A, E, R>(
     if (existing?.status === "RUNNING") return;
     if (existing !== undefined) yield* deleteHost;
     const created = yield* container.createProjectsLocationsClusters({
-      parent: `projects/${project}/locations/${HOST_LOCATION}`,
-      body: {
-        cluster: {
-          name: HOST_CLUSTER_ID,
-          ipAllocationPolicy: { useIpAliases: true },
-          nodePools: [
-            {
-              name: "default-pool",
-              initialNodeCount: 1,
-              config: {
-                machineType: "e2-medium",
-                diskSizeGb: 20,
-                diskType: "pd-standard",
-                spot: true,
-              },
+      cluster: {
+        name: HOST_CLUSTER_ID,
+        ipAllocationPolicy: { useIpAliases: true },
+        nodePools: [
+          {
+            name: "default-pool",
+            initialNodeCount: 1,
+            config: {
+              machineType: "e2-medium",
+              diskSizeGb: 20,
+              diskType: "pd-standard",
+              spot: true,
             },
-          ],
-        },
+          },
+        ],
       },
+      parent: `projects/${project}/locations/${HOST_LOCATION}`,
     });
     yield* waitClusterOp(project, created);
   });
@@ -249,6 +247,44 @@ test.provider.skipIf(!runLifecycle)(
             const gone = yield* waitUntilGone(created.name);
             expect(gone).toEqual("gone");
 
+            // GKE Sandbox is fixed when the pool is created. The host's
+            // default-pool is the pool without GKE Sandbox that GKE requires.
+            const sandboxProps: GCP.Container.NodePoolProps = {
+              cluster: hostId,
+              location: hostLocation,
+              nodeCount: POOL_NODE_COUNT,
+              machineType: "e2-standard-2",
+              diskSizeGb: 20,
+              imageType: "COS_CONTAINERD",
+              spot: true,
+              sandboxConfig: { type: "GVISOR" },
+            };
+            const sandboxed = (props: Partial<GCP.Container.NodePoolProps> = {}) =>
+              GCP.Container.NodePool("Sandboxed", { ...sandboxProps, ...props });
+
+            const sandbox = yield* stack.deploy(sandboxed());
+            expect(sandbox.sandboxConfig?.type).toEqual("GVISOR");
+            const liveSandbox = yield* container.getProjectsLocationsClustersNodePools({
+              name: sandbox.name,
+            });
+            expect(liveSandbox.config?.sandboxConfig?.type).toEqual("GVISOR");
+
+            expect((yield* stack.plan(sandboxed())).resources.Sandboxed).toMatchObject({
+              action: "noop",
+            });
+            // Omitting the setting leaves the pool alone.
+            expect(
+              (yield* stack.plan(sandboxed({ sandboxConfig: undefined }))).resources.Sandboxed
+                ?.action,
+            ).not.toBe("replace");
+            expect(
+              (yield* stack.plan(sandboxed({ sandboxConfig: { type: "UNSPECIFIED" } }))).resources
+                .Sandboxed,
+            ).toMatchObject({ action: "replace", deleteFirst: true });
+
+            yield* stack.destroy();
+            expect(yield* waitUntilGone(sandbox.name)).toEqual("gone");
+
             // Adopting a pool created outside Alchemy: GKE injects metadata and
             // omits false booleans, which must not count as changes.
             const foreignId = "alch-np-foreign";
@@ -258,14 +294,12 @@ test.provider.skipIf(!runLifecycle)(
               .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
             if (existingForeign === undefined) {
               const op = yield* container.createProjectsLocationsClustersNodePools({
-                parent: `projects/${project}/locations/${hostLocation}/clusters/${hostId}`,
-                body: {
-                  nodePool: {
-                    name: foreignId,
-                    initialNodeCount: POOL_NODE_COUNT,
-                    config: { machineType: "e2-medium", diskSizeGb: 20, spot: true },
-                  },
+                nodePool: {
+                  name: foreignId,
+                  initialNodeCount: POOL_NODE_COUNT,
+                  config: { machineType: "e2-medium", diskSizeGb: 20, spot: true },
                 },
+                parent: `projects/${project}/locations/${hostLocation}/clusters/${hostId}`,
               });
               yield* waitClusterOp(project, op);
             }
@@ -297,6 +331,20 @@ test.provider.skipIf(!runLifecycle)(
               action: "replace",
               deleteFirst: true,
             });
+            // GKE omits `sandboxConfig` on a pool without GKE Sandbox.
+            expect(
+              (yield* actionOf({
+                metadata: { "disable-legacy-endpoints": "true" },
+                sandboxConfig: { type: "UNSPECIFIED" },
+              })).action,
+            ).not.toBe("replace");
+            expect(
+              yield* actionOf({
+                metadata: { "disable-legacy-endpoints": "true" },
+                imageType: "COS_CONTAINERD",
+                sandboxConfig: { type: "GVISOR" },
+              }),
+            ).toMatchObject({ action: "replace", deleteFirst: true });
 
             const adoptedPool = yield* stack.deploy(
               adopted({ metadata: { "disable-legacy-endpoints": "true" } }),
@@ -308,10 +356,11 @@ test.provider.skipIf(!runLifecycle)(
         );
       }),
     ).pipe(logLevel),
-  // Host create ~6 min, pool create/update ~5 min, host delete ~5 min.
+  // Host create ~6 min, pool create/update ~5 min, sandbox pool ~5 min,
+  // host delete ~5 min.
   {
     tags: ["provider:gcp", "provider:gcp:container", "live"],
-    timeout: 1_800_000,
+    timeout: 2_400_000,
     retry: 0,
   },
 );

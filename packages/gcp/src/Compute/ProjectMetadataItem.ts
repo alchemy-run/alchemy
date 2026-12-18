@@ -1,4 +1,5 @@
 import * as compute from "@distilled.cloud/gcp/compute_v1";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -42,6 +43,11 @@ export type ProjectMetadataItem = Resource<
  * under the metadata fingerprint and retried when another writer changed
  * the metadata first.
  *
+ * A key that already exists when the stack first deploys belongs to
+ * someone else: the deploy refuses to take it over unless adoption is
+ * allowed (`--adopt`), so destroying the stack never removes a setting it
+ * didn't make.
+ *
  * ### Setting a Key
  * **Example:** Turn on OS Login for every VM in the project
  * ```typescript
@@ -65,17 +71,18 @@ export type ProjectMetadataItem = Resource<
  */
 export const ProjectMetadataItem = Resource<ProjectMetadataItem>("GCP.Compute.ProjectMetadataItem");
 
-const getMetadata = (project: string) =>
-  compute
-    .getProjects({ project })
-    .pipe(Effect.map((current) => current.commonInstanceMetadata ?? {}));
+const getMetadata = Effect.fn(function* (project: string) {
+  const current = yield* compute.getProjects({ project });
+  return current.commonInstanceMetadata ?? {};
+});
 
 /**
- * Rewrite one key under the observed fingerprint (`undefined` removes it).
- * A stale fingerprint fails with 412 `conditionNotMet`; observe again.
+ * Rewrite one key under the observed fingerprint (`undefined` removes it),
+ * leaving every other key as observed. Another writer that changed the
+ * metadata first makes the fingerprint stale; observe again and retry.
  */
-const writeItem = (project: string, key: string, value: string | undefined) =>
-  Effect.gen(function* () {
+const writeItem = Effect.fn(
+  function* (project: string, key: string, value: string | undefined) {
     const metadata = yield* getMetadata(project);
     const items = metadata.items ?? [];
     const existing = items.find((item) => item.key === key);
@@ -84,18 +91,17 @@ const writeItem = (project: string, key: string, value: string | undefined) =>
     if (value !== undefined) next.push({ key, value });
     const operation = yield* compute.setCommonInstanceMetadataProjects({
       project,
-      body: { fingerprint: metadata.fingerprint, items: next },
+      fingerprint: metadata.fingerprint,
+      items: next,
     });
     yield* waitGlobalOperation(project, operation);
-  }).pipe(
-    Effect.retry({
-      while: (error) =>
-        (error._tag === "UnknownGCPError" && error.status === 412) ||
-        (error._tag === "BadRequest" && /fingerprint/i.test(error.message)),
-      times: 8,
-      schedule: Schedule.exponential("1 second"),
-    }),
-  );
+  },
+  Effect.retry({
+    while: (error) => error._tag === "CommonInstanceMetadataFingerprintMismatch",
+    times: 8,
+    schedule: Schedule.exponential("1 second"),
+  }),
+);
 
 export const ProjectMetadataItemProvider = () =>
   Provider.succeed(ProjectMetadataItem, {
@@ -123,7 +129,11 @@ export const ProjectMetadataItemProvider = () =>
       const metadata = yield* getMetadata(project);
       const item = metadata.items?.find((entry) => entry.key === key);
       if (item === undefined) return undefined;
-      return { project, key, value: item.value ?? "" };
+      const attrs = { project, key, value: item.value ?? "" };
+      // A metadata key carries no ownership marker: one that exists before
+      // this stack set it belongs to someone else, and removing it on
+      // delete would undo their setting.
+      return output !== undefined ? attrs : Unowned(attrs);
     }),
 
     reconcile: Effect.fn(function* ({ news }) {

@@ -6,20 +6,18 @@ import type {
   AppServiceSpecInstanceSizeSlug,
   AppsDeployment,
 } from "@distilled.cloud/digitalocean";
+import { envString } from "alchemy/RuntimeContext";
 
 /** An App Platform instance size slug, for example `"apps-s-1vcpu-0.5gb"`. */
 export type AppInstanceSize = AppServiceSpecInstanceSizeSlug;
 import { Credentials } from "@distilled.cloud/digitalocean/Credentials";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -381,12 +379,10 @@ createServer(async (req, res) => {
 // are encrypted and hidden in the control panel.
 const isPackedRedacted = (value: string) => value.startsWith('{"_tag":"Redacted"');
 
-const toEnvValue = (value: unknown): { value: string; secret: boolean } =>
-  Redacted.isRedacted(value)
-    ? { value: String(Redacted.value(value)), secret: true }
-    : typeof value === "string"
-      ? { value, secret: isPackedRedacted(value) }
-      : { value: JSON.stringify(value), secret: false };
+const toEnvValue = (value: unknown): { value: string; secret: boolean } => {
+  const text = envString(value) ?? "";
+  return { value: text, secret: Redacted.isRedacted(value) || isPackedRedacted(text) };
+};
 
 const activeBindings = (bindings: ReadonlyArray<ResourceBinding<AppBinding>>) =>
   bindings.filter(
@@ -551,7 +547,8 @@ export const AppProvider = () =>
             })),
           );
         }),
-        diff: Effect.fn(function* ({ id, news, output }) {
+        diff: Effect.fn(function* ({ id, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || output === undefined) return undefined;
           const hash = yield* images.hash(imageOptions(id, news));
           if (hash !== output.code.hash) return { action: "update" } as const;

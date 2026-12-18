@@ -32,25 +32,28 @@ export const PERMISSION_GROUPS = [
     id: "9ac97d58e2634cfcbd4f2481e849f3dd",
     name: "AI Gateway Metadata Read",
     description:
-      "Grants read access to AI Gateway configuration without access to provider config secrets",
+      "Grants read access to the settings and log metadata of every AI Gateway in the account, without log request and response bodies or provider keys.",
     scopes: ["com.cloudflare.api.account"],
   },
   {
     id: "4dc8917b4b40457d88d3035d5dadb054",
     name: "AI Gateway Read",
-    description: "Grants access to reading AI Gateways",
+    description:
+      "Grants read access to every AI Gateway in the account, including log request and response bodies and provider keys. Also grants access to run inference through them.",
     scopes: ["com.cloudflare.api.account"],
   },
   {
     id: "644535f4ed854494a59cb289d634b257",
     name: "AI Gateway Run",
-    description: "Grants access to run AI Gateways",
+    description:
+      "Grants access to run inference through every AI Gateway in the account, without access to gateway settings or logs.",
     scopes: ["com.cloudflare.api.account"],
   },
   {
     id: "6c8a3737f07f46369c1ea1f22138daaf",
     name: "AI Gateway Write",
-    description: "Grants access to reading and editing AI Gateways",
+    description:
+      "Grants access to create, read, edit, delete and run inference through every AI Gateway in the account, including log request and response bodies and provider keys. Also grants access to store provider keys in Secrets Store.",
     scopes: ["com.cloudflare.api.account"],
   },
   {
@@ -984,6 +987,18 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account"],
   },
   {
+    id: "ce47b3e926ba4fb2804528f59d5bf680",
+    name: "Custom Dashboards Read",
+    description: "Grants read access to custom dashboards",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "38b7f891b5544f11a9598417b683f443",
+    name: "Custom Dashboards Write",
+    description: "Grants read and write access to custom dashboards",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
     id: "a2b55cd504d44ef18b7ba6a7f2b8fbb1",
     name: "Custom Errors Read",
     description: "Grants read access to custom errors phase",
@@ -1262,12 +1277,6 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account.zone"],
   },
   {
-    id: "81d2b1ae7db44622ab35e8db58ed4e9a",
-    name: "Flagship App Bind",
-    description: "Grants permission to bind a Flagship app to Cloudflare Workers.",
-    scopes: ["com.cloudflare.api.account.flagship.app"],
-  },
-  {
     id: "f5292409995b4c8680bff98766de9700",
     name: "Flagship App Evaluate",
     description: "Grants access to evaluating flags in a single Flagship app.",
@@ -1376,6 +1385,18 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account.zone"],
   },
   {
+    id: "002a83a4ae9f431a90dbad5132a523a2",
+    name: "Hostname Bindings Read",
+    description: "Grants read access to hostname bindings",
+    scopes: ["com.cloudflare.api.account.zone"],
+  },
+  {
+    id: "8848ce06bab743dc944c0eac2eb49415",
+    name: "Hostname Bindings Write",
+    description: "Grants read and write access to hostname bindings",
+    scopes: ["com.cloudflare.api.account.zone"],
+  },
+  {
     id: "8403be883cd24643a746fba96c37ec0b",
     name: "Hyperdrive PlanetScale Setup",
     description:
@@ -1448,6 +1469,27 @@ export const PERMISSION_GROUPS = [
     name: "Images Write",
     description: "Grants write access to upload Images",
     scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "d958e06591ec488ea0c53c99c22e1946",
+    name: "Individual AI Gateway Read",
+    description:
+      "Grants read access to the selected AI Gateways, including log request and response bodies and provider keys. Does not grant access to run inference through them.",
+    scopes: ["com.cloudflare.api.account.aig.gateway"],
+  },
+  {
+    id: "23a2a0372ea7403c9e214ea3ab54b65a",
+    name: "Individual AI Gateway Run",
+    description:
+      "Grants access to run inference through the selected AI Gateways, without access to their settings or logs.",
+    scopes: ["com.cloudflare.api.account.aig.gateway"],
+  },
+  {
+    id: "38dd31a5fe9341f98b32e042ceec0438",
+    name: "Individual AI Gateway Write",
+    description:
+      "Grants access to read, edit and delete the selected AI Gateways, including log request and response bodies and provider keys. Does not grant access to run inference through them or to store provider keys in Secrets Store.",
+    scopes: ["com.cloudflare.api.account.aig.gateway"],
   },
   {
     id: "2b6a25981e554979888aeeed4464018a",
@@ -1825,6 +1867,20 @@ export const PERMISSION_GROUPS = [
     id: "50fc2f43318f40e4855a35d8de5bf643",
     name: "OAuth Client Write",
     description: "Allows writing of OAuth clients",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "42ef6300d09f4177b9b2ca522c418847",
+    name: "Observability Read",
+    description:
+      "Grants read access to Cloudflare Observability (Logs, Traces, Analytics, Export, Alerts, and more)",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "1982acf44b5d462ca473fefc753f1809",
+    name: "Observability Write",
+    description:
+      "Grants read and write access to Cloudflare Observability (Logs, Traces, Analytics, Export, Alerts, and more)",
     scopes: ["com.cloudflare.api.account"],
   },
   {
@@ -2682,6 +2738,12 @@ export const PERMISSION_GROUPS = [
   },
   // No longer listed by Cloudflare's permission-groups API; kept so existing
   // configs that reference them keep resolving.
+  {
+    id: "81d2b1ae7db44622ab35e8db58ed4e9a",
+    name: "Flagship App Bind",
+    description: "Grants permission to bind a Flagship app to Cloudflare Workers.",
+    scopes: ["com.cloudflare.api.account.flagship.app"],
+  },
   {
     id: "3a1e1ef09dd34271bb44fc4c6a419952",
     name: "Cloudflare DEX",

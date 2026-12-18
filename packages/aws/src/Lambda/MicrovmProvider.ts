@@ -6,6 +6,7 @@ import type { Input, InputProps } from "alchemy/Input";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
+import { envStrings } from "alchemy/RuntimeContext";
 import { createInternalTags, diffTags } from "alchemy/Tags";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
@@ -26,17 +27,15 @@ import {
 import { MicrovmImage, type MicrovmImageProps } from "./MicrovmImage.ts";
 
 // Fold the `env` map (user-provided + capability-binding contributions) into the
-// MicroVM API's `environmentVariables` (a `Record<string, string>`). Redacted
-// values are unwrapped; non-string values are JSON-encoded.
-const foldEnv = (env: Record<string, any> | undefined): Record<string, string> | undefined => {
-  if (!env) return undefined;
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) continue;
-    const v = Redacted.isRedacted(value) ? Redacted.value(value) : value;
-    out[key] = typeof v === "string" ? v : JSON.stringify(v);
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
+// MicroVM API's `environmentVariables` (a `Record<string, string>`).
+/** The env prop as the API's sensitive environment variables. */
+const foldEnv = (
+  env: Record<string, any> | undefined,
+): Record<string, Redacted.Redacted<string>> | undefined => {
+  const out = envStrings(env);
+  return Object.keys(out).length > 0
+    ? Object.fromEntries(Object.entries(out).map(([key, value]) => [key, Redacted.make(value)]))
+    : undefined;
 };
 
 const READY_STATES = new Set<string>(["CREATED", "UPDATED"]);

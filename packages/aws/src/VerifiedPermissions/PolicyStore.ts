@@ -4,8 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 
@@ -28,7 +29,7 @@ export interface PolicyStoreProps {
   /**
    * A human-readable description for the policy store.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * When `ENABLED`, the store cannot be deleted until protection is disabled.
    * Leave `DISABLED` for ephemeral / test stores.
@@ -87,17 +88,17 @@ export interface PolicyStoreLookup {
  * ```typescript
  * const store = yield* AWS.VerifiedPermissions.PolicyStore("Store", {
  *   validationMode: "STRICT",
- *   description: "Photo app authorization",
+ *   description: Redacted.make("Photo app authorization"),
  * });
  *
  * yield* AWS.VerifiedPermissions.Schema("Schema", {
  *   policyStoreId: store.policyStoreId,
- *   cedarJson: JSON.stringify({
+ *   cedarJson: Redacted.make(JSON.stringify({
  *     PhotoApp: {
  *       entityTypes: { User: {}, Photo: {} },
  *       actions: { viewPhoto: { appliesTo: { principalTypes: ["User"], resourceTypes: ["Photo"] } } },
  *     },
- *   }),
+ *   })),
  * });
  * ```
  *
@@ -195,19 +196,11 @@ export const PolicyStoreProvider = () =>
 
           // 3. SYNC — validation / description / deletion protection
           const observedMode = store.validationSettings.mode;
-          // description decodes as a Redacted (SensitiveString) — unwrap to
-          // compare against the desired plain-string value
-          const observedDescription =
-            store.description === undefined
-              ? undefined
-              : Redacted.isRedacted(store.description)
-                ? Redacted.value(store.description)
-                : store.description;
           const observedProtection = store.deletionProtection ?? "DISABLED";
           const desiredProtection = news.deletionProtection ?? "DISABLED";
           if (
             observedMode !== validationMode ||
-            observedDescription !== (news.description ?? undefined) ||
+            !sameValue(store.description, news.description) ||
             observedProtection !== desiredProtection
           ) {
             yield* avp.updatePolicyStore({

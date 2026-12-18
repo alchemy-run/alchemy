@@ -97,57 +97,168 @@ test.provider(
 );
 
 test.provider(
-  "manage lifecycle rules, public access prevention, and soft delete",
+  "converges bucket CORS rules, including rules added outside Alchemy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        GCP.Storage.Bucket("Hardened", {
-          uniformBucketLevelAccess: true,
-          publicAccessPrevention: "enforced",
-          softDeleteRetentionSeconds: 0,
-          lifecycle: [{ action: { type: "Delete" }, condition: { age: 30 } }],
+      const uploads = (cors?: GCP.Storage.BucketCorsRule[]) =>
+        GCP.Storage.Bucket("Uploads", {
+          location: "US-CENTRAL1",
           forceDestroy: true,
-        }),
-      );
-      expect(created.publicAccessPrevention).toEqual("enforced");
-      expect(created.softDeleteRetentionSeconds).toEqual(0);
-      expect(created.lifecycle).toEqual([{ action: { type: "Delete" }, condition: { age: 30 } }]);
+          ...(cors !== undefined ? { cors } : {}),
+        });
+      const observedCors = (bucketName: string) =>
+        storage
+          .getBuckets({ bucket: bucketName, projection: "full" })
+          .pipe(Effect.map((bucket) => bucket.cors ?? []));
 
-      const fetched = yield* storage.getBuckets({
-        bucket: created.bucketName,
-        projection: "full",
+      const first = {
+        origin: ["https://example.com"],
+        method: ["GET", "HEAD", "PUT"],
+        responseHeader: ["Content-Type"],
+        maxAgeSeconds: 3600,
+      };
+      const second = [
+        {
+          origin: ["https://app.example.com"],
+          method: ["GET"],
+          maxAgeSeconds: 60,
+        },
+        {
+          origin: ["*"],
+          method: ["HEAD"],
+          responseHeader: ["Content-Length", "x-goog-resumable"],
+        },
+      ];
+
+      const created = yield* stack.deploy(uploads([first]));
+      expect(created.cors).toEqual([first]);
+      expect(yield* observedCors(created.bucketName)).toEqual([first]);
+
+      // Unchanged rules plan no update.
+      expect((yield* stack.plan(uploads([first]))).resources.Uploads).toMatchObject({
+        action: "noop",
       });
-      expect(fetched.iamConfiguration?.publicAccessPrevention).toEqual("enforced");
-      expect(Number(fetched.softDeletePolicy?.retentionDurationSeconds ?? 0)).toEqual(0);
-      expect(fetched.lifecycle?.rule).toHaveLength(1);
 
-      const updated = yield* stack.deploy(
-        GCP.Storage.Bucket("Hardened", {
-          uniformBucketLevelAccess: true,
-          publicAccessPrevention: "inherited",
-          softDeleteRetentionSeconds: 604800,
-          lifecycle: [],
-          forceDestroy: true,
-        }),
-      );
+      const updated = yield* stack.deploy(uploads(second));
       expect(updated.bucketName).toEqual(created.bucketName);
-      expect(updated.publicAccessPrevention).toEqual("inherited");
-      expect(updated.softDeleteRetentionSeconds).toEqual(604800);
-      expect(updated.lifecycle).toEqual([]);
+      expect(updated.cors).toEqual(second);
+      expect(yield* observedCors(created.bucketName)).toEqual(second);
 
-      const fetchedUpdate = yield* storage.getBuckets({
-        bucket: created.bucketName,
-        projection: "full",
-      });
-      expect(fetchedUpdate.lifecycle?.rule ?? []).toHaveLength(0);
-      expect(fetchedUpdate.iamConfiguration?.uniformBucketLevelAccess?.enabled).toEqual(true);
+      // Omitting `cors` removes every rule.
+      const omitted = yield* stack.deploy(uploads());
+      expect(omitted.cors).toBeUndefined();
+      expect(yield* observedCors(created.bucketName)).toEqual([]);
+
+      // Rules added outside Alchemy are removed on the next deploy.
+      yield* storage.patchBuckets({ bucket: created.bucketName, cors: [first] });
+      expect(yield* observedCors(created.bucketName)).toEqual([first]);
+      const reverted = yield* stack.deploy(uploads([]));
+      expect(reverted.cors).toBeUndefined();
+      expect(yield* observedCors(created.bucketName)).toEqual([]);
 
       yield* stack.destroy();
-
       const gone = yield* waitUntilGone(created.bucketName);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 120_000 },
+  { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 180_000 },
+);
+
+test.provider(
+  "converges lifecycle rules, publicAccessPrevention, and softDeleteRetentionSeconds",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const bucketOf = (options: {
+        lifecycle?: GCP.Storage.BucketLifecycleRule[];
+        publicAccessPrevention?: GCP.Storage.BucketPublicAccessPrevention;
+        softDeleteRetentionSeconds?: number;
+        versioning?: boolean;
+      }) =>
+        GCP.Storage.Bucket("Managed", {
+          location: "US-CENTRAL1",
+          uniformBucketLevelAccess: true,
+          forceDestroy: true,
+          ...options,
+        });
+
+      const firstRules: GCP.Storage.BucketLifecycleRule[] = [
+        { action: { type: "Delete" }, condition: { age: 1 } },
+      ];
+      const secondRules: GCP.Storage.BucketLifecycleRule[] = [
+        { action: { type: "Delete" }, condition: { daysSinceNoncurrentTime: 30 } },
+      ];
+
+      const created = yield* stack.deploy(
+        bucketOf({
+          lifecycle: firstRules,
+          publicAccessPrevention: "enforced",
+          softDeleteRetentionSeconds: 0,
+        }),
+      );
+      expect(created.lifecycle).toEqual(firstRules);
+      expect(created.publicAccessPrevention).toEqual("enforced");
+      expect(created.softDeleteRetentionSeconds).toEqual(0);
+
+      const liveCreated = yield* storage.getBuckets({
+        bucket: created.bucketName,
+        projection: "full",
+      });
+      expect(liveCreated.lifecycle?.rule).toEqual(firstRules);
+      expect(liveCreated.iamConfiguration?.publicAccessPrevention).toEqual("enforced");
+      expect(Number(liveCreated.softDeletePolicy?.retentionDurationSeconds ?? 0)).toEqual(0);
+
+      expect(
+        (yield* stack.plan(
+          bucketOf({
+            lifecycle: firstRules,
+            publicAccessPrevention: "enforced",
+            softDeleteRetentionSeconds: 0,
+          }),
+        )).resources.Managed,
+      ).toMatchObject({ action: "noop" });
+
+      const updated = yield* stack.deploy(
+        bucketOf({
+          versioning: true,
+          lifecycle: secondRules,
+          publicAccessPrevention: "inherited",
+          softDeleteRetentionSeconds: 604_800,
+        }),
+      );
+      expect(updated.bucketName).toEqual(created.bucketName);
+      expect(updated.lifecycle).toEqual(secondRules);
+      expect(updated.publicAccessPrevention).toEqual("inherited");
+      expect(updated.softDeleteRetentionSeconds).toEqual(604_800);
+
+      const liveUpdated = yield* storage.getBuckets({
+        bucket: created.bucketName,
+        projection: "full",
+      });
+      expect(liveUpdated.lifecycle?.rule).toEqual(secondRules);
+      expect(liveUpdated.iamConfiguration?.publicAccessPrevention).toEqual("inherited");
+      expect(Number(liveUpdated.softDeletePolicy?.retentionDurationSeconds ?? 0)).toEqual(604_800);
+
+      // `lifecycle: []` clears all lifecycle rules.
+      const cleared = yield* stack.deploy(
+        bucketOf({
+          versioning: true,
+          lifecycle: [],
+          publicAccessPrevention: "inherited",
+          softDeleteRetentionSeconds: 604_800,
+        }),
+      );
+      expect(cleared.lifecycle).toBeUndefined();
+      const liveCleared = yield* storage.getBuckets({
+        bucket: created.bucketName,
+        projection: "full",
+      });
+      expect(liveCleared.lifecycle?.rule ?? []).toEqual([]);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.bucketName)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 180_000 },
 );

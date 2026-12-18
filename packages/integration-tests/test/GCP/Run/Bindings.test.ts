@@ -6,7 +6,14 @@ import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { expectProbe } from "../bindingHost.ts";
-import RunBindingsHost, { Api, Callee, Migrate, Workers } from "./fixtures/bindings-host.ts";
+import RunBindingsHost, {
+  Api,
+  Callee,
+  DISK_PATH,
+  MEMORY_PATH,
+  Migrate,
+  Workers,
+} from "./fixtures/bindings-host.ts";
 
 const testOptions = { providers: GCP.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -15,6 +22,7 @@ const sharedStack = Core.scratchStack(testOptions, "RunBindings");
 let baseUrl: string;
 let member: string;
 let names: {
+  host: string;
   api: string;
   callee: string;
   calleeUri: string;
@@ -47,6 +55,7 @@ describe("Run Bindings", { tags: ["provider:gcp", "provider:gcp:run", "live"] },
           const host = yield* RunBindingsHost;
           const callee = yield* Callee;
           return {
+            host: host.name,
             uri: host.uri,
             serviceAccount: host.serviceAccount,
             api: (yield* Api).name,
@@ -106,6 +115,59 @@ describe("Run Bindings", { tags: ["provider:gcp", "provider:gcp:run", "live"] },
         tags: ["provider:gcp", "provider:gcp:run", "live"],
         timeout: 600_000,
       },
+    );
+  });
+
+  /** The host's live revision template: its volumes and main container's mounts. */
+  const hostTemplate = () =>
+    cloudrun
+      .getProjectsLocationsServices({ name: names.host })
+      .pipe(Effect.map((service) => service.template));
+
+  describe("MountInMemoryVolume", () => {
+    test.provider(
+      "mounts a memory-backed volume the host writes and reads",
+      (_stack) =>
+        Effect.gen(function* () {
+          const out = yield* expectProbe<{ path: string; text: string }>(
+            baseUrl,
+            "mountInMemoryVolume",
+          );
+          expect(out).toEqual({ path: MEMORY_PATH, text: `written to ${MEMORY_PATH}` });
+
+          const template = yield* hostTemplate();
+          const mount = template?.containers?.[0]?.volumeMounts?.find(
+            (item) => item.mountPath === MEMORY_PATH,
+          );
+          expect(mount?.name).toEqual(expect.stringMatching(/^alchemy-/));
+          expect(template?.volumes?.find((item) => item.name === mount?.name)?.emptyDir).toEqual(
+            expect.objectContaining({ medium: "MEMORY", sizeLimit: "64Mi" }),
+          );
+        }),
+      { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
+    );
+  });
+
+  describe("MountEphemeralDisk", () => {
+    test.provider(
+      "mounts a disk-backed volume the host writes and reads",
+      (_stack) =>
+        Effect.gen(function* () {
+          const out = yield* expectProbe<{ path: string; text: string }>(
+            baseUrl,
+            "mountEphemeralDisk",
+          );
+          expect(out).toEqual({ path: DISK_PATH, text: `written to ${DISK_PATH}` });
+
+          const template = yield* hostTemplate();
+          const mount = template?.containers?.[0]?.volumeMounts?.find(
+            (item) => item.mountPath === DISK_PATH,
+          );
+          expect(template?.volumes?.find((item) => item.name === mount?.name)?.emptyDir).toEqual(
+            expect.objectContaining({ medium: "DISK", sizeLimit: "1Gi" }),
+          );
+        }),
+      { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
     );
   });
 

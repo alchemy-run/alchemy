@@ -1,5 +1,6 @@
 import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -15,8 +16,8 @@ export const Queue = AWS.SQS.Queue("ExternalHostQueue");
 
 /**
  * A Cloudflare Worker using AWS bindings: an external host, so each binding
- * grants on the IAM role Alchemy mints for the Worker and signs with its
- * assumed credentials. One route per binding; each answers
+ * grants on the IAM role Alchemy creates for the Worker, which the Worker
+ * assumes with its Workers OIDC tokens. One route per binding; each answers
  * `{ ok, result | error }` so a failure surfaces the AWS error in the test.
  */
 export default class ExternalHostWorker extends Cloudflare.Worker<ExternalHostWorker>()(
@@ -36,7 +37,7 @@ export default class ExternalHostWorker extends Cloudflare.Worker<ExternalHostWo
     const receiveMessage = yield* AWS.SQS.ReceiveMessage(queue);
     const validatePolicy = yield* AWS.AccessAnalyzer.ValidatePolicy();
 
-    const respond = (effect: Effect.Effect<unknown, unknown>) =>
+    const respond = (effect: Effect.Effect<unknown, unknown, RuntimeContext>) =>
       effect.pipe(
         Effect.flatMap((result) => HttpServerResponse.json({ ok: true, result })),
         Effect.catchCause((cause) =>
@@ -92,11 +93,14 @@ export default class ExternalHostWorker extends Cloudflare.Worker<ExternalHostWo
               }),
             );
           case "/identity":
-            // The Role this Worker's minted key assumes (an ARN, not a
-            // secret), so the test can check what the key may assume.
+            // The Role this Worker assumes with its OIDC tokens (an ARN,
+            // not a secret), so the test can check whom it trusts, and
+            // whether a key was bound instead.
+            const env = (yield* Cloudflare.WorkerEnvironment) as Record<string, unknown>;
             return yield* respond(
               Effect.succeed({
-                roleArn: (yield* Cloudflare.WorkerEnvironment).ALCHEMY_AWS_ROLE_ARN as string,
+                roleArn: env.ALCHEMY_AWS_WEB_IDENTITY_ROLE_ARN as string,
+                hasKey: env.ALCHEMY_AWS_ACCESS_KEY_ID !== undefined,
               }),
             );
           default:

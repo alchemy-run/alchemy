@@ -1,7 +1,8 @@
-import * as originTls from "@distilled.cloud/cloudflare/origin-tls-client-auth";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
@@ -144,7 +145,7 @@ export const HostnameCertificateProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          originTls.listHostnameCertificates.pages({ zoneId: zone.id }).pipe(
+          ssl.listOriginTlsClientAuthHostnameCertificates.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -179,7 +180,7 @@ export const HostnameCertificateProvider = () =>
       if (
         (olds.certificate !== undefined &&
           normalizePem(olds.certificate) !== normalizePem(news.certificate)) ||
-        unwrap(olds.privateKey) !== unwrap(news.privateKey)
+        !sameValue(olds.privateKey, news.privateKey)
       ) {
         // There is no update API for hostname client certificates — every
         // change is a replacement.
@@ -228,11 +229,11 @@ export const HostnameCertificateProvider = () =>
       //    the same id) — ride that window out with a bounded retry of the
       //    whole create-or-adopt step.
       if (!observed) {
-        observed = yield* originTls
-          .createHostnameCertificate({
+        observed = yield* ssl
+          .createOriginTlsClientAuthHostnameCertificate({
             zoneId,
             certificate: news.certificate,
-            privateKey: unwrap(news.privateKey),
+            privateKey: news.privateKey,
           })
           .pipe(
             Effect.catchTag("CertificateAlreadyExists", (originalError) =>
@@ -256,8 +257,8 @@ export const HostnameCertificateProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* originTls
-        .deleteHostnameCertificate({
+      yield* ssl
+        .deleteOriginTlsClientAuthHostnameCertificate({
           zoneId: output.zoneId,
           certificateId: output.certificateId,
         })
@@ -290,7 +291,7 @@ const isLive = (status: string | null | undefined): boolean =>
 // Observe a certificate by id, treating "not found" and "deleted /
 // pending_deletion" (Cloudflare keeps tombstones readable by id) as missing.
 const observeById = (zoneId: string, certificateId: string) =>
-  originTls.getHostnameCertificate({ zoneId, certificateId }).pipe(
+  ssl.getOriginTlsClientAuthHostnameCertificate({ zoneId, certificateId }).pipe(
     Effect.map((cert) => (isLive(cert.status) ? cert : undefined)),
     Effect.catchTag("HostnameCertificateNotFound", () => Effect.undefined),
   );
@@ -300,16 +301,13 @@ const observeById = (zoneId: string, certificateId: string) =>
 // adopting a certificate that is on its way out.
 const findByContent = (zoneId: string, certificate: string) =>
   Effect.gen(function* () {
-    const list = yield* originTls.listHostnameCertificates({ zoneId });
+    const list = yield* ssl.listOriginTlsClientAuthHostnameCertificates({ zoneId });
     return list.result.find(
       (c) => isLive(c.status) && normalizePem(c.certificate ?? "") === normalizePem(certificate),
     );
   });
 
 const normalizePem = (pem: string): string => pem.trim();
-
-const unwrap = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 type CertificateShape = {
   id?: string | null;

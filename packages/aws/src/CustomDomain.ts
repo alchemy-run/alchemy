@@ -1,5 +1,5 @@
 import * as DNS from "alchemy/DNS/Adapter";
-import type { Input } from "alchemy/Input";
+import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 /**
  * Custom-domain plumbing shared by AWS composites (the `AWS.Website.*`
@@ -65,7 +65,7 @@ export const resolveDomainDns = (
  */
 export const domainCertificate = Effect.fn("AWS.domainCertificate")(function* (
   id: string,
-  props: CertificateProps,
+  props: InputProps<CertificateProps>,
   dns: DNS.DnsConfig | false | undefined,
 ) {
   if (dns === false || isRoute53Dns(dns)) {

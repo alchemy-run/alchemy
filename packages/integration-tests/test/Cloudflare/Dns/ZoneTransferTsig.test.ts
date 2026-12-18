@@ -69,7 +69,7 @@ test.provider(
       // Out-of-band verify via the SDK.
       const live = yield* getTsig(accountId, created.tsigId);
       expect(live.name).toEqual(`${testName("alchemy-dnszt-tsig-test")}.`);
-      expect(live.secret).toEqual(SECRET_A);
+      expect(Redacted.value(live.secret)).toEqual(SECRET_A);
 
       // Rotate the secret in place — same physical TSIG.
       const rotated = yield* stack.deploy(
@@ -82,7 +82,7 @@ test.provider(
       expect(rotated.tsigId).toEqual(created.tsigId);
 
       const liveRotated = yield* getTsig(accountId, created.tsigId);
-      expect(liveRotated.secret).toEqual(SECRET_B);
+      expect(Redacted.value(liveRotated.secret)).toEqual(SECRET_B);
 
       yield* stack.destroy();
       yield* expectGone(accountId, created.tsigId);

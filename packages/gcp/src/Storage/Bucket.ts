@@ -73,59 +73,97 @@ export type BucketProps = {
    */
   website?: BucketWebsite;
   /**
-   * Object lifecycle rules (`lifecycle.rule`), e.g. delete objects older
-   * than 30 days. An empty array removes every rule.
-   * @default unset — existing rules are left alone
+   * Cross-Origin Resource Sharing (CORS) rules, applied in order.
+   * Omitting it (or passing `[]`) removes every rule from the bucket.
+   * @default []
+   */
+  cors?: BucketCorsRule[];
+  /**
+   * Object lifecycle management rules. Pass `[]` to clear every rule; omit
+   * to leave existing rules unchanged.
    */
   lifecycle?: BucketLifecycleRule[];
   /**
-   * Public access prevention. `"enforced"` blocks `allUsers` and
-   * `allAuthenticatedUsers` grants and public ACLs; `"inherited"` follows
-   * the organization policy.
-   * @default unset — the observed setting is left alone
+   * Public access prevention (`"enforced"` blocks all public ACLs and IAM
+   * bindings; `"inherited"` defers to organization policy). Omit to leave
+   * unchanged.
    */
-  publicAccessPrevention?: "enforced" | "inherited";
+  publicAccessPrevention?: BucketPublicAccessPrevention;
   /**
-   * How long deleted objects are kept recoverable, in seconds
-   * (`softDeletePolicy.retentionDurationSeconds`). `0` turns soft delete
-   * off; otherwise 7-90 days (604800-7776000).
-   * @default unset — the observed policy is left alone (Cloud Storage creates buckets with 7 days)
+   * Soft-delete retention duration in seconds (`0` disables soft delete;
+   * GCS accepts `604800`–`7776000` when enabled). Omit to leave unchanged.
    */
   softDeleteRetentionSeconds?: number;
 };
 
+export type BucketPublicAccessPrevention = "enforced" | "inherited";
+
+export interface BucketLifecycleAction {
+  /** Action type (`Delete`, `SetStorageClass`, `AbortIncompleteMultipartUpload`). */
+  type: "Delete" | "SetStorageClass" | "AbortIncompleteMultipartUpload" | (string & {});
+  /** Target storage class when `type` is `SetStorageClass`. */
+  storageClass?: string;
+}
+
+export interface BucketLifecycleCondition {
+  /** Age of an object in days. */
+  age?: number;
+  /** RFC 3339 date (`YYYY-MM-DD`); matches objects created before midnight UTC on this date. */
+  createdBefore?: string;
+  /** RFC 3339 date (`YYYY-MM-DD`); matches objects whose custom time is before this date. */
+  customTimeBefore?: string;
+  /** Days elapsed since an object's custom time. */
+  daysSinceCustomTime?: number;
+  /** Days elapsed since an object became noncurrent (versioned buckets). */
+  daysSinceNoncurrentTime?: number;
+  /** Matches live (`true`) or noncurrent (`false`) objects. */
+  isLive?: boolean;
+  /** Regular expression matching object names. */
+  matchesPattern?: string;
+  /** Object name prefixes to match. */
+  matchesPrefix?: string[];
+  /** Object name suffixes to match. */
+  matchesSuffix?: string[];
+  /** Storage classes to match (e.g. `STANDARD`, `NEARLINE`). */
+  matchesStorageClass?: string[];
+  /** RFC 3339 date (`YYYY-MM-DD`); matches objects that became noncurrent before this date. */
+  noncurrentTimeBefore?: string;
+  /** Minimum number of newer versions (versioned buckets). */
+  numNewerVersions?: number;
+  /** Matches objects larger than this size in bytes (decimal string). */
+  sizeAboveBytes?: string;
+  /** Matches objects smaller than this size in bytes (decimal string). */
+  sizeBelowBytes?: string;
+}
+
 export interface BucketLifecycleRule {
-  action: {
-    /** `Delete`, `SetStorageClass`, or `AbortIncompleteMultipartUpload`. */
-    type: "Delete" | "SetStorageClass" | "AbortIncompleteMultipartUpload";
-    /** Target storage class. Required for `SetStorageClass`. */
-    storageClass?: string;
-  };
-  /** Every condition set must hold for the action to run. */
-  condition: {
-    /** Object age in days. */
-    age?: number;
-    /** Objects created before this date (`YYYY-MM-DD`). */
-    createdBefore?: string;
-    /** Objects whose custom time is before this date (`YYYY-MM-DD`). */
-    customTimeBefore?: string;
-    /** Days since the object's custom time. */
-    daysSinceCustomTime?: number;
-    /** Days since the object version became noncurrent. */
-    daysSinceNoncurrentTime?: number;
-    /** `true` matches live objects, `false` noncurrent versions. */
-    isLive?: boolean;
-    /** Object name prefixes. */
-    matchesPrefix?: string[];
-    /** Object name suffixes. */
-    matchesSuffix?: string[];
-    /** Storage classes, e.g. `["STANDARD"]`. */
-    matchesStorageClass?: string[];
-    /** Noncurrent versions made noncurrent before this date (`YYYY-MM-DD`). */
-    noncurrentTimeBefore?: string;
-    /** Keep at most this many newer versions. */
-    numNewerVersions?: number;
-  };
+  /** Action to take when the condition matches. */
+  action: BucketLifecycleAction;
+  /** Condition(s) under which the action triggers. */
+  condition: BucketLifecycleCondition;
+}
+
+export interface BucketCorsRule {
+  /**
+   * Origins allowed to make cross-origin requests, e.g.
+   * `["https://example.com"]`. `"*"` means any origin.
+   */
+  origin?: string[];
+  /**
+   * HTTP methods that receive CORS response headers, e.g.
+   * `["GET", "HEAD", "PUT"]`. `"*"` means any method.
+   */
+  method?: string[];
+  /**
+   * Response headers, beyond the simple response headers, the browser may
+   * expose to the page, e.g. `["Content-Type", "x-goog-resumable"]`.
+   */
+  responseHeader?: string[];
+  /**
+   * Seconds the browser may cache a preflight response
+   * (`Access-Control-Max-Age`).
+   */
+  maxAgeSeconds?: number;
 }
 
 export interface BucketWebsite {
@@ -166,11 +204,13 @@ export type Bucket = Resource<
     hierarchicalNamespace: boolean;
     /** Static website configuration, if set. */
     website: BucketWebsite | undefined;
-    /** Lifecycle rules (empty when none). */
-    lifecycle: BucketLifecycleRule[];
-    /** Public access prevention (`enforced` or `inherited`). */
-    publicAccessPrevention: string | undefined;
-    /** Soft delete retention in seconds (`0` when soft delete is off). */
+    /** Cross-Origin Resource Sharing (CORS) rules, if set. */
+    cors: BucketCorsRule[] | undefined;
+    /** Object lifecycle management rules, if set. */
+    lifecycle: BucketLifecycleRule[] | undefined;
+    /** Public access prevention policy (`enforced` or `inherited`). */
+    publicAccessPrevention: BucketPublicAccessPrevention;
+    /** Soft-delete retention duration in seconds (`0` when disabled). */
     softDeleteRetentionSeconds: number;
   },
   never,
@@ -237,14 +277,48 @@ export interface BucketLookup {
  * });
  * ```
  *
- * **Example:** Private bucket that expires objects and keeps no soft-deleted copies
+ * ### Allowing browser uploads with CORS
+ * **Example:** Direct uploads from a web app
  * ```typescript
- * const bucket = yield* GCP.Storage.Bucket("scratch", {
+ * const uploads = yield* GCP.Storage.Bucket("uploads", {
+ *   uniformBucketLevelAccess: true,
+ *   cors: [
+ *     {
+ *       origin: ["https://app.example.com"],
+ *       method: ["HEAD", "GET", "PUT"],
+ *       responseHeader: ["Content-Type", "x-goog-resumable"],
+ *       maxAgeSeconds: 3600,
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * Removing `cors` from the props removes every rule from the bucket,
+ * including rules added outside Alchemy.
+ *
+ * ### Lifecycle rules, public access prevention, and soft delete
+ * **Example:** Expire old objects, block public access, and disable soft delete
+ * ```typescript
+ * const snapshots = yield* GCP.Storage.Bucket("snapshots", {
  *   uniformBucketLevelAccess: true,
  *   publicAccessPrevention: "enforced",
  *   softDeleteRetentionSeconds: 0,
- *   lifecycle: [{ action: { type: "Delete" }, condition: { age: 30 } }],
- *   forceDestroy: true,
+ *   lifecycle: [
+ *     { action: { type: "Delete" }, condition: { age: 1 } },
+ *   ],
+ * });
+ * ```
+ *
+ * **Example:** Expire noncurrent versions on a versioned bucket
+ * ```typescript
+ * const evidence = yield* GCP.Storage.Bucket("evidence", {
+ *   uniformBucketLevelAccess: true,
+ *   versioning: true,
+ *   publicAccessPrevention: "enforced",
+ *   softDeleteRetentionSeconds: 604_800,
+ *   lifecycle: [
+ *     { action: { type: "Delete" }, condition: { daysSinceNoncurrentTime: 30 } },
+ *   ],
  * });
  * ```
  *
@@ -336,46 +410,95 @@ const toAttrs = (bucket: storage.Bucket) => ({
   uniformBucketLevelAccess: bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled === true,
   hierarchicalNamespace: bucket.hierarchicalNamespace?.enabled === true,
   website: toWebsite(bucket.website),
+  cors: toCors(bucket.cors),
   lifecycle: toLifecycle(bucket.lifecycle),
   publicAccessPrevention: toPublicAccessPrevention(bucket.iamConfiguration?.publicAccessPrevention),
-  softDeleteRetentionSeconds: Number(bucket.softDeletePolicy?.retentionDurationSeconds ?? 0),
+  softDeleteRetentionSeconds: toSoftDeleteRetentionSeconds(bucket.softDeletePolicy),
 });
 
-// Older buckets report `unspecified`, which behaves as `inherited`.
-const toPublicAccessPrevention = (value: string | undefined) =>
-  value === "unspecified" ? "inherited" : value;
+const toPublicAccessPrevention = (value: string | undefined): BucketPublicAccessPrevention =>
+  value === "enforced" ? "enforced" : "inherited";
 
-const CONDITION_KEYS = [
-  "age",
-  "createdBefore",
-  "customTimeBefore",
-  "daysSinceCustomTime",
-  "daysSinceNoncurrentTime",
-  "isLive",
-  "matchesPrefix",
-  "matchesSuffix",
-  "matchesStorageClass",
-  "noncurrentTimeBefore",
-  "numNewerVersions",
-] as const;
+const toSoftDeleteRetentionSeconds = (
+  policy: storage.BucketSoftDeletePolicy | undefined,
+): number => {
+  const seconds = Number(policy?.retentionDurationSeconds ?? 0);
+  return Number.isFinite(seconds) ? seconds : 0;
+};
 
-/** Keep only the fields Alchemy models, in a fixed order, so rules compare by value. */
+const normalizeLifecycleRule = (rule: storage.BucketLifecycleRuleItem): BucketLifecycleRule => {
+  const action: BucketLifecycleAction = {
+    type: rule.action?.type ?? "",
+    ...(rule.action?.storageClass !== undefined ? { storageClass: rule.action.storageClass } : {}),
+  };
+  const c = rule.condition ?? {};
+  const condition: BucketLifecycleCondition = {
+    ...(c.age !== undefined ? { age: c.age } : {}),
+    ...(c.createdBefore !== undefined ? { createdBefore: c.createdBefore } : {}),
+    ...(c.customTimeBefore !== undefined ? { customTimeBefore: c.customTimeBefore } : {}),
+    ...(c.daysSinceCustomTime !== undefined ? { daysSinceCustomTime: c.daysSinceCustomTime } : {}),
+    ...(c.daysSinceNoncurrentTime !== undefined
+      ? { daysSinceNoncurrentTime: c.daysSinceNoncurrentTime }
+      : {}),
+    ...(c.isLive !== undefined ? { isLive: c.isLive } : {}),
+    ...(c.matchesPattern !== undefined ? { matchesPattern: c.matchesPattern } : {}),
+    ...(c.matchesPrefix !== undefined ? { matchesPrefix: [...c.matchesPrefix] } : {}),
+    ...(c.matchesSuffix !== undefined ? { matchesSuffix: [...c.matchesSuffix] } : {}),
+    ...(c.matchesStorageClass !== undefined
+      ? { matchesStorageClass: [...c.matchesStorageClass] }
+      : {}),
+    ...(c.noncurrentTimeBefore !== undefined
+      ? { noncurrentTimeBefore: c.noncurrentTimeBefore }
+      : {}),
+    ...(c.numNewerVersions !== undefined ? { numNewerVersions: c.numNewerVersions } : {}),
+    ...(c.sizeAboveBytes !== undefined ? { sizeAboveBytes: c.sizeAboveBytes } : {}),
+    ...(c.sizeBelowBytes !== undefined ? { sizeBelowBytes: c.sizeBelowBytes } : {}),
+  };
+  return { action, condition };
+};
+
 const toLifecycle = (
-  lifecycle: storage.BucketLifecycle | BucketLifecycleRule[] | undefined,
-): BucketLifecycleRule[] =>
-  (Array.isArray(lifecycle) ? lifecycle : (lifecycle?.rule ?? [])).map((rule) => ({
-    action: {
-      type: rule.action?.type as BucketLifecycleRule["action"]["type"],
-      ...(rule.action?.storageClass !== undefined
-        ? { storageClass: rule.action.storageClass }
-        : {}),
-    },
-    condition: Object.fromEntries(
-      CONDITION_KEYS.flatMap((key) =>
-        rule.condition?.[key] === undefined ? [] : [[key, rule.condition[key]]],
-      ),
-    ),
+  lifecycle: storage.BucketLifecycle | undefined,
+): BucketLifecycleRule[] | undefined => {
+  const rules = lifecycle?.rule;
+  if (rules === undefined || rules.length === 0) return undefined;
+  return rules.map(normalizeLifecycleRule);
+};
+
+const stableJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, current) => {
+    if (current && typeof current === "object" && !Array.isArray(current)) {
+      return Object.fromEntries(
+        Object.entries(current as Record<string, unknown>)
+          .filter(([, item]) => item !== undefined)
+          .sort(([a], [b]) => a.localeCompare(b)),
+      );
+    }
+    return current;
+  });
+
+const lifecycleKey = (rules: readonly storage.BucketLifecycleRuleItem[] | undefined) =>
+  stableJson((rules ?? []).map(normalizeLifecycleRule));
+
+const toCors = (cors: storage.BucketCorsItemList | undefined): BucketCorsRule[] | undefined => {
+  if (cors === undefined || cors.length === 0) return undefined;
+  return cors.map((rule) => ({
+    ...(rule.origin !== undefined ? { origin: [...rule.origin] } : {}),
+    ...(rule.method !== undefined ? { method: [...rule.method] } : {}),
+    ...(rule.responseHeader !== undefined ? { responseHeader: [...rule.responseHeader] } : {}),
+    ...(rule.maxAgeSeconds !== undefined ? { maxAgeSeconds: rule.maxAgeSeconds } : {}),
   }));
+};
+
+const corsKey = (cors: readonly BucketCorsRule[] | undefined) =>
+  JSON.stringify(
+    (cors ?? []).map((rule) => ({
+      maxAgeSeconds: rule.maxAgeSeconds ?? 0,
+      method: rule.method ?? [],
+      origin: rule.origin ?? [],
+      responseHeader: rule.responseHeader ?? [],
+    })),
+  );
 
 const toWebsite = (website: storage.BucketWebsite | undefined): BucketWebsite | undefined =>
   website === undefined ||
@@ -542,42 +665,43 @@ export const BucketProvider = () =>
         ...(yield* createInternalLabels(id)),
       };
       const desiredWebsite = toWebsite(news.website);
-      const desiredLifecycle =
-        news.lifecycle === undefined ? undefined : toLifecycle(news.lifecycle);
+      const desiredPap = news.publicAccessPrevention;
+      const desiredSoftDelete = news.softDeleteRetentionSeconds;
+      const insertIamConfiguration: storage.BucketIamConfiguration | undefined =
+        configureIam || desiredPap !== undefined
+          ? {
+              ...(configureIam
+                ? {
+                    uniformBucketLevelAccess: {
+                      enabled: uniformBucketLevelAccess,
+                    },
+                  }
+                : {}),
+              ...(desiredPap !== undefined ? { publicAccessPrevention: desiredPap } : {}),
+            }
+          : undefined;
 
       let current = yield* getByName(bucketName);
 
       if (current === undefined) {
         const created = yield* storage
           .insertBuckets({
+            name: bucketName,
+            location,
+            storageClass,
+            versioning: { enabled: versioning },
+            labels: desiredLabels,
+            hierarchicalNamespace: hierarchicalNamespace ? { enabled: true } : undefined,
+            website: desiredWebsite,
+            cors: news.cors,
+            lifecycle: news.lifecycle !== undefined ? { rule: news.lifecycle } : undefined,
+            softDeletePolicy:
+              desiredSoftDelete !== undefined
+                ? { retentionDurationSeconds: String(desiredSoftDelete) }
+                : undefined,
+            iamConfiguration: insertIamConfiguration,
             project: env.project,
             projection: "full",
-            body: {
-              name: bucketName,
-              location,
-              storageClass,
-              versioning: { enabled: versioning },
-              labels: desiredLabels,
-              hierarchicalNamespace: hierarchicalNamespace ? { enabled: true } : undefined,
-              website: desiredWebsite,
-              iamConfiguration:
-                configureIam || news.publicAccessPrevention !== undefined
-                  ? {
-                      uniformBucketLevelAccess: configureIam
-                        ? { enabled: uniformBucketLevelAccess }
-                        : undefined,
-                      publicAccessPrevention: news.publicAccessPrevention,
-                    }
-                  : undefined,
-              lifecycle:
-                desiredLifecycle !== undefined && desiredLifecycle.length > 0
-                  ? { rule: desiredLifecycle }
-                  : undefined,
-              softDeletePolicy:
-                news.softDeleteRetentionSeconds !== undefined
-                  ? { retentionDurationSeconds: String(news.softDeleteRetentionSeconds) }
-                  : undefined,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(bucketName)));
         current = created ?? undefined;
@@ -596,62 +720,56 @@ export const BucketProvider = () =>
         configureIam &&
         (current.iamConfiguration?.uniformBucketLevelAccess?.enabled === true) !==
           uniformBucketLevelAccess;
+      const papChanged =
+        desiredPap !== undefined &&
+        toPublicAccessPrevention(current.iamConfiguration?.publicAccessPrevention) !== desiredPap;
       const observedWebsite = toWebsite(current.website);
       const websiteChanged =
         observedWebsite?.mainPageSuffix !== desiredWebsite?.mainPageSuffix ||
         observedWebsite?.notFoundPage !== desiredWebsite?.notFoundPage;
+      const desiredCors = news.cors ?? [];
+      const corsChanged = corsKey(current.cors) !== corsKey(desiredCors);
       const lifecycleChanged =
-        desiredLifecycle !== undefined &&
-        JSON.stringify(toLifecycle(current.lifecycle)) !== JSON.stringify(desiredLifecycle);
-      const papChanged =
-        news.publicAccessPrevention !== undefined &&
-        toPublicAccessPrevention(current.iamConfiguration?.publicAccessPrevention) !==
-          news.publicAccessPrevention;
+        news.lifecycle !== undefined &&
+        lifecycleKey(current.lifecycle?.rule) !== lifecycleKey(news.lifecycle);
       const softDeleteChanged =
-        news.softDeleteRetentionSeconds !== undefined &&
-        Number(current.softDeletePolicy?.retentionDurationSeconds ?? 0) !==
-          news.softDeleteRetentionSeconds;
+        desiredSoftDelete !== undefined &&
+        toSoftDeleteRetentionSeconds(current.softDeletePolicy) !== desiredSoftDelete;
 
       if (
         labelsChanged ||
         storageClassChanged ||
         versioningChanged ||
         ublChanged ||
-        websiteChanged ||
-        lifecycleChanged ||
         papChanged ||
+        websiteChanged ||
+        corsChanged ||
+        lifecycleChanged ||
         softDeleteChanged
       ) {
         const nextLabels: Record<string, string | null> = { ...desiredLabels };
         for (const key of removed) {
           nextLabels[key] = null;
         }
-        current = yield* storage.patchBuckets({
-          bucket: bucketName,
-          projection: "full",
-          body: {
+        const patchIamConfiguration: storage.BucketIamConfiguration | undefined =
+          ublChanged || papChanged
+            ? {
+                ...(ublChanged
+                  ? {
+                      uniformBucketLevelAccess: {
+                        enabled: uniformBucketLevelAccess,
+                      },
+                    }
+                  : {}),
+                ...(papChanged ? { publicAccessPrevention: desiredPap } : {}),
+              }
+            : undefined;
+        current = yield* storage
+          .patchBuckets({
             storageClass,
             versioning: { enabled: versioning },
             labels: nextLabels as unknown as Record<string, string>,
-            iamConfiguration:
-              ublChanged || papChanged
-                ? {
-                    uniformBucketLevelAccess: ublChanged
-                      ? { enabled: uniformBucketLevelAccess }
-                      : undefined,
-                    publicAccessPrevention: papChanged ? news.publicAccessPrevention : undefined,
-                  }
-                : undefined,
-            lifecycle: lifecycleChanged
-              ? ((desiredLifecycle!.length === 0
-                  ? null
-                  : { rule: desiredLifecycle }) as unknown as storage.BucketLifecycle)
-              : undefined,
-            softDeletePolicy: softDeleteChanged
-              ? { retentionDurationSeconds: String(news.softDeleteRetentionSeconds) }
-              : undefined,
-            // PATCH merges nested objects and clears a field only when it
-            // is sent as JSON null.
+            iamConfiguration: patchIamConfiguration,
             website: websiteChanged
               ? ((desiredWebsite === undefined
                   ? null
@@ -660,8 +778,21 @@ export const BucketProvider = () =>
                       notFoundPage: desiredWebsite.notFoundPage ?? null,
                     }) as unknown as storage.BucketWebsite)
               : undefined,
-          },
-        });
+            cors: corsChanged ? desiredCors : undefined,
+            lifecycle: lifecycleChanged ? { rule: news.lifecycle ?? [] } : undefined,
+            softDeletePolicy: softDeleteChanged
+              ? { retentionDurationSeconds: String(desiredSoftDelete) }
+              : undefined,
+            bucket: bucketName,
+            projection: "full",
+          })
+          .pipe(
+            Effect.retry({
+              while: (error) => error._tag === "Conflict",
+              times: 5,
+              schedule: Schedule.exponential("1 second"),
+            }),
+          );
       }
 
       return toAttrs(current);

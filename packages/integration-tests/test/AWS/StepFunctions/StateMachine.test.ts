@@ -12,9 +12,6 @@ import { driftOf, repairDrift, waitForDrift } from "../drift.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const plain = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 class StateMachineStillExists extends Data.TaggedError("StateMachineStillExists")<{
   readonly stateMachineArn: string;
 }> {}
@@ -83,7 +80,7 @@ test.provider(
       });
       expect(created.type).toBe("STANDARD");
       expect(created.roleArn).toBe(machine.roleArn);
-      expect(JSON.parse(plain(created.definition)).Comment).toBe("v1");
+      expect(JSON.parse(Redacted.value(created.definition)).Comment).toBe("v1");
 
       const tags = yield* sfn.listTagsForResource({
         resourceArn: machine.stateMachineArn,
@@ -106,7 +103,7 @@ test.provider(
       const afterUpdate = yield* sfn.describeStateMachine({
         stateMachineArn: machine.stateMachineArn,
       });
-      expect(JSON.parse(plain(afterUpdate.definition)).Comment).toBe("v2");
+      expect(JSON.parse(Redacted.value(afterUpdate.definition)).Comment).toBe("v2");
       const revisionAfterUpdate = afterUpdate.revisionId;
 
       const afterUpdateTags = yield* sfn.listTagsForResource({
@@ -226,7 +223,7 @@ test.provider(
       const observed = yield* sfn.describeStateMachine({
         stateMachineArn: machine.stateMachineArn,
       });
-      expect(JSON.parse(plain(observed.definition)).Comment).toBe("substituted-value");
+      expect(JSON.parse(Redacted.value(observed.definition)).Comment).toBe("substituted-value");
 
       yield* stack.destroy();
       yield* assertStateMachineDeleted(machine.stateMachineArn);
@@ -255,7 +252,7 @@ test.provider(
 
       yield* sfn.updateStateMachine({
         stateMachineArn: machine.stateMachineArn,
-        definition: JSON.stringify(passDefinition("out-of-band")),
+        definition: Redacted.make(JSON.stringify(passDefinition("out-of-band"))),
         tracingConfiguration: { enabled: true },
       });
       const { PolicyNames } = yield* iam.listRolePolicies({ RoleName: machine.roleName! });
@@ -280,7 +277,7 @@ test.provider(
       const restored = yield* sfn.describeStateMachine({
         stateMachineArn: machine.stateMachineArn,
       });
-      expect(JSON.parse(plain(restored.definition)).Comment).toBe("declared");
+      expect(JSON.parse(Redacted.value(restored.definition)).Comment).toBe("declared");
       expect(restored.tracingConfiguration?.enabled ?? false).toBe(false);
 
       yield* stack.destroy();

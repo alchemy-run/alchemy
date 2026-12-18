@@ -1,0 +1,66 @@
+---
+title: Customers and entitlements
+description: Create Polar customers keyed by your user ids, check what they're entitled to, and send them to the customer portal, from a Worker or Lambda.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A Polar **customer** is whoever buys. Polar creates one at checkout, or your app creates it when a user signs up. Give every customer your own user id as its **external id**, and you never store Polar ids: every customer binding has a `…ByExternalId` form. An external id is unique in the organization and can't change once set.
+
+A customer's **state** is what they have right now: their active subscriptions, the benefits granted to them, and their meter balances. It's the one call your app makes to decide what a user may do.
+
+<Tree
+  nodes={[
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
+    { id: "cust", label: "user-42", type: "Customer · external id" },
+    { id: "sub", label: "Pro", type: "subscription · active", parent: "cust" },
+    { id: "grant", label: "Single sign-on", type: "benefit grant", parent: "cust" },
+    { id: "meter", label: "API calls", type: "meter · 1,204 of 10,000", parent: "cust" },
+  ]}
+  areas={["api cust"]}
+  phoneAreas={["api", "cust"]}
+  colGap={6.5}
+  links={[{ from: "api", to: "cust", label: "reads state" }]}
+  caption="One call, GetCustomerStateByExternalId, returns everything the customer has. The Worker checks the grant and the meter balance, never the payment."
+/>
+
+## Create a customer on sign-up
+
+```typescript
+const createCustomer = yield* Polar.CreateCustomer();
+
+const customer = yield* createCustomer({ body: { email, name, external_id: userId } });
+```
+
+Polar checks that the email's domain accepts mail. Create operations whose body has several forms (a customer by id or by external id, an individual or a team) take it as `body`.
+
+## Check entitlements
+
+```typescript
+const customerState = yield* Polar.GetCustomerStateByExternalId();
+
+const state = yield* customerState({ external_id: userId });
+const hasSso = state.granted_benefits.some((grant) => grant.benefit_id === ssoId);
+```
+
+## Teams
+
+A customer is an individual until its first [per-seat](/polar/customers/seats) purchase, which makes it a **team** for good. A team has **members**, each with a role (`owner`, `billing_manager` or `member`), and its benefits go to members as they claim seats. Calls that act for a person on a team name a `member_id` or `external_member_id`, like a portal session or a usage event.
+
+## The customer portal
+
+Polar hosts a portal where customers manage their subscription and card. Send a user there with `Polar.CreateCustomerSession`. See [Customer portal](/polar/customers/customer-portal).
+
+## Subscriptions and orders
+
+`Polar.ListSubscriptions`, `Polar.GetOrder` and the rest read and change what customers bought. See [Subscriptions](/polar/billing/subscriptions) and [Orders, refunds and disputes](/polar/billing/orders-refunds-disputes).
+
+## Every binding
+
+Each binding is one Polar API operation, provided with its `*Http` Layer:
+
+```typescript
+Effect.provide([Polar.CreateCustomerHttp, Polar.GetCustomerStateByExternalIdHttp]);
+```
+
+The runtime gets the token it was deployed with. See [What runtimes hold](/polar/organizations-and-tokens#what-runtimes-hold), and the [API reference](/providers) for every binding.

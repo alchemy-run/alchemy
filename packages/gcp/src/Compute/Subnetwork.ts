@@ -597,36 +597,35 @@ export const SubnetworkProvider = () =>
         if (news.ipv6AccessType !== undefined) {
           body.ipv6AccessType = news.ipv6AccessType;
         }
-        yield* compute
-          .insertSubnetworks({
-            project: env.project,
-            region,
-            body,
-          })
-          .pipe(
-            Effect.flatMap((operation) =>
-              waitRegionOperation(env.project, region, operation, {
-                ignore: ["RESOURCE_ALREADY_EXISTS"],
-              }),
-            ),
-            Effect.retry({
-              while: (error) =>
-                (error._tag === "GCP.OperationFailed" || error._tag === "UnknownGCPError") &&
-                (error.message ?? "").startsWith("BACKUP subnet can be created only if"),
-              times: 24,
-              schedule: Schedule.spaced("5 seconds"),
+        yield* compute.insertSubnetworks({ ...body, project: env.project, region }).pipe(
+          Effect.flatMap((operation) =>
+            waitRegionOperation(env.project, region, operation, {
+              ignore: ["RESOURCE_ALREADY_EXISTS"],
             }),
-            Effect.catchTag("Conflict", () => Effect.void),
-          );
+          ),
+          Effect.retry({
+            // A BACKUP proxy-only subnet waits for its region's ACTIVE one,
+            // which the same deploy may still be creating: the insert is
+            // refused while it is missing, and the operation fails while it
+            // is not yet ready.
+            while: (error) =>
+              error._tag === "BackupSubnetworkRequiresActive" ||
+              (error._tag === "GCP.OperationFailed" &&
+                error.message.includes("ACTIVE subnet is in ready state")),
+            times: 24,
+            schedule: Schedule.spaced("5 seconds"),
+          }),
+          Effect.catchTag("Conflict", () => Effect.void),
+        );
         current = yield* requireSubnetwork(env.project, region, subnetworkName);
       }
 
       if (!proxyOnly && (current.privateIpGoogleAccess === true) !== privateIpGoogleAccess) {
         const updated = yield* compute.setPrivateIpGoogleAccessSubnetworks({
+          privateIpGoogleAccess,
           project: env.project,
           region,
           subnetwork: subnetworkName,
-          body: { privateIpGoogleAccess },
         });
         yield* waitRegionOperation(env.project, region, updated);
         current = yield* requireSubnetwork(env.project, region, subnetworkName);
@@ -679,10 +678,10 @@ export const SubnetworkProvider = () =>
       if (Object.keys(patchBody).length > 0) {
         patchBody.fingerprint = current.fingerprint;
         const patched = yield* compute.patchSubnetworks({
+          ...patchBody,
           project: env.project,
           region,
           subnetwork: subnetworkName,
-          body: patchBody,
         });
         yield* waitRegionOperation(env.project, region, patched);
         current = yield* requireSubnetwork(env.project, region, subnetworkName);
@@ -719,9 +718,9 @@ export const SubnetworkProvider = () =>
             schedule: Schedule.spaced("2 seconds"),
           }),
           Effect.retry({
-            while: (error) =>
-              error._tag === "BadRequest" &&
-              /because a BACKUP subnetwork exists/.test(error.message),
+            // The ACTIVE proxy-only subnet outlives its BACKUP, which the
+            // same destroy may still be deleting.
+            while: (error) => error._tag === "ActiveSubnetworkHasBackup",
             times: 24,
             schedule: Schedule.spaced("5 seconds"),
           }),

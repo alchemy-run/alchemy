@@ -1,12 +1,12 @@
 import type * as cf from "@cloudflare/workers-types";
 import * as Namespace from "alchemy/Namespace";
-import type { FunctionContext } from "alchemy/Runtime/Function";
-import { RuntimeContext } from "alchemy/RuntimeContext";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { listenCron } from "alchemy/Workers/Workerd/EventSources";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import { isWorkerEvent, Worker } from "./Worker.ts";
+import { Worker } from "./Worker.ts";
 
 /**
  * Subscribe to Cloudflare Cron Triggers with an Effect handler.
@@ -236,15 +236,7 @@ export const CronEventSourceLive = Layer.effect(
         );
       }
 
-      const ctx = (yield* RuntimeContext) as unknown as FunctionContext;
-      yield* ctx.listen<void, Req>((event) => {
-        if (!isWorkerEvent(event) || event.type !== "scheduled") return;
-
-        const controller = event.input as cf.ScheduledController;
-        if (controller.cron !== expression) return;
-
-        return process(controller).pipe(Effect.ignoreCause);
-      });
+      yield* listenCron(expression, process);
     }) as CronEventSourceService;
   }),
 );
