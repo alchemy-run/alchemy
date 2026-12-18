@@ -15,7 +15,7 @@ export {
   Workspace,
 } from "nanocode-ts";
 export { CodingTools } from "./CodingTools.ts";
-export { HarnessLive, harness, type HarnessOptions } from "./Harness.ts";
+export { HarnessLive, harness, type HarnessOptions, type ImageAttachment } from "./Harness.ts";
 export {
   currentSession,
   configuredModel,
@@ -27,7 +27,7 @@ export {
 export type { SessionMetric } from "./internal/telemetry.ts";
 export { mcpHttp } from "./McpHttp.ts";
 
-export { Harness, type StandaloneSession } from "./Standalone.ts";
+export { Harness, type MessageOptions, type StandaloneSession } from "./Standalone.ts";
 export { Models, type CatalogModel } from "./Models.ts";
 export { subagents } from "./Subagents.ts";
 export { AuthorizationError, ModelUnavailable, RecoveryError, StorageError } from "./Errors.ts";

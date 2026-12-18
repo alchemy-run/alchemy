@@ -215,7 +215,25 @@ export const ask = (sessionId: string, options: Nanocode.Contracts.RuntimeOption
 
 Generate a session ID with `Nanocode.Contracts.sessionUuid()`. `open` returns the [SDK’s AgentRuntime](https://github.com/nanocodexyz/nanocode-ts). The example runs one drive step. A standalone caller must handle waiting, retries and reopening. Use the SDK’s `Session.open` for its managed loop or `AI.Process` for Alchemy session APIs.
 
-
 Use `submit` with `images` for attachments and `hand` for a connected tool host. `attach` and `detach` manage hand connections. Use `settings` to change runtime settings, `preconnect` to warm the model and `snapshot()` to request a checkpoint. `pending` and `replaceQueued` delegate to the runtime. Minimum write set sessions reject queue edits with a typed `HarnessError`.
 
-To branch a session, call `exportBranch(sourceId, "latest")`, then `importBranch(targetId, exported)` with a fresh target ID. While the import returns a cursor, pass it to `exportPage` and feed the page to `importPage`. Call `publishBranch` after the last page. Keep all these operations inside the scope that opened the runtime.
+With the pinned Nanocode 1.0 runtime, SQLite, Durable Objects and PostgreSQL all use the same gate log. A branch export can contain **zero turns** even after a completed turn and a successful snapshot. Publishing that branch preserves lineage without copying the conversation. Check `exported.turns` before importing. Managed sessions omit branching and queued edits.
+
+For low-level branch transfer, call `exportBranch(sourceId, "latest")`, then `importBranch(targetId, exported)` with a fresh target ID. While the import returns a cursor, pass it to `exportPage` and feed the page to `importPage`. Call `publishBranch` after the last page. Keep all these operations inside the scope that opened the runtime.
+
+
+## Managed sessions without an AI.Process
+
+Provide `Nanocode.HarnessLive`, storage and a vision model layer. Register the harness at initialization. Authorize the session name before opening it. The session reuses its saved identity when you omit `as`.
+
+```ts
+const harness = yield* Nanocode.Harness({ models: [Vision] });
+const session = harness.session("ticket-123");
+const reply = yield* session.prompt("Describe this screenshot.", {
+  requestId: "upload-1",
+  attachments: [{ mediaType: "image/png", data: screenshotBytes }],
+});
+const result = yield* session.snapshot;
+```
+
+Both `prompt` and `send` accept PNG, JPEG, GIF and WebP bytes as a `Uint8Array`. You can also pass an SDK file reference with `name`, `path`, `type` and `size` for files already in the workspace. The model needs a permitted tool to read the file. A snapshot checkpoints the session in its own storage. If the result is `{ busy: true }`, try again after the turn finishes.

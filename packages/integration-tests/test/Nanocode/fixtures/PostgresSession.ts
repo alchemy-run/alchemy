@@ -57,6 +57,11 @@ await Effect.runPromise(
         metadata: {},
       };
       assert.equal((yield* sessionControls.submit("test", input)).submitted, "accepted");
+      const edit = yield* Effect.flip(
+        sessionControls.replaceQueued("test", phase, "edit", "replacement"),
+      );
+      assert.equal(edit._tag, "HarnessError");
+      assert.match(edit.message, /minimum write set session keeps no queued edits/);
       assert.equal((yield* sessionControls.drive(phase)).finished?.report.status, "completed");
       assert.equal((yield* sessionControls.submit("test", input)).submitted, "existing");
     });

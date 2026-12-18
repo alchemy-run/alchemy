@@ -41,6 +41,25 @@ open the session with `{ as: Owner.context(userId) }`. Later calls can omit
 `as` to reuse the saved identity. Authorize the session key before opening it.
 Use `session.state(MyThreadState)` to read or update the state shared with tools.
 Opening or deleting one session leaves other session names free to proceed.
+
+Pass image bytes to a vision model or reference a file already in the session workspace.
+
+```ts
+const answer = yield* session.prompt("Compare the screenshot with the report.", {
+  requestId: "delivery-2",
+  attachments: [
+    { mediaType: "image/png", data: screenshotBytes },
+    { name: "report", path: "/workspace/report", type: "text/plain", size: 120 },
+  ],
+});
+const checkpoint = yield* session.snapshot;
+```
+
+Both `send` and `prompt` persist image inputs with the queued message. The SDK
+formats file references as prompt text. A reference does not upload data or
+grant file access. A snapshot writes to the session's storage. If it returns
+`{ busy: true }`, wait until the turn finishes before trying again.
+
 When handling `AI.HarnessError`, inspect its `cause` for `AuthorizationError`,
 `ModelUnavailable`, `StorageError` or `RecoveryError` where applicable.
 The [GitHub issue bot](../../examples/cloudflare-nanocode-github)
@@ -124,7 +143,11 @@ const read = Effect.gen(function* () {
 Within the scope of `open`, use `Nanocode.controls(agent)` for typed Effects
 over submissions, drive steps, hands, snapshots, branch transfer, settings,
 `sideQuestion(text)`, `compact` and `setThinking(level)`. The SDK's minimum
-write set rejects `replaceQueued` with a `HarnessError`.
+write set [rejects queued edits](https://github.com/nanocodexyz/nanocode-ts/blob/a4c8bfd3ce63a74e23c2ba884a1228bd9d620918/src/wasm/logs.rs#L151-L161)
+with a `HarnessError` on SQLite, Durable Objects and PostgreSQL. The original
+message stays queued. The pinned SDK can publish branch lineage with zero
+inherited turns even after a successful snapshot. Managed sessions therefore
+do not offer a conversation fork.
 
 Persist the same session UUID and scope across restarts. The SDK writes gates
 while driving a turn. Save pending inputs separately if they must survive a

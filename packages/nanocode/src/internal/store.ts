@@ -148,7 +148,7 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       };
     }
     const historyRows = rows("history", "seq INTEGER PRIMARY KEY, item TEXT NOT NULL");
-    const messages = rows("inbox", "id TEXT UNIQUE, prompt TEXT, model TEXT");
+    const messages = rows("inbox", "id TEXT UNIQUE, prompt TEXT, model TEXT, images TEXT");
     const receipts = rows(
       "calls",
       "id TEXT PRIMARY KEY, turn TEXT, name TEXT, context TEXT, receipt TEXT",
@@ -294,25 +294,33 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       const execute = (statement: Contracts.Statement) => messages.execute("inbox", statement);
       return {
         pending: async () => (await execute(messages.select("1", "", " LIMIT 1"))).length > 0,
-        add: (request: string, text: string, model?: string) =>
+        add: (request: string, text: string, model?: string, images?: string[]) =>
           execute(
             messages.insert(
-              "id,prompt,model",
+              "id,prompt,model,images",
               " ON CONFLICT DO NOTHING",
               request,
               text,
               model ?? null,
+              images ? JSON.stringify(images) : null,
             ),
           ),
         clear: (request: string) => execute(messages.remove("id=?", request)),
-        list: async () =>
-          (await execute(messages.select("id,prompt,model", "", " ORDER BY rowid"))).map(
-            ([id, text, model]) => ({
-              id: id as string,
-              text: text as string,
-              model: typeof model === "string" ? model : undefined,
-            }),
-          ),
+        list: async () => {
+          if (!postgres) {
+            const columns = await execute(["PRAGMA table_info(" + prefix + "inbox)"]);
+            if (!columns.some((column) => column[1] === "images"))
+              await execute(["ALTER TABLE " + prefix + "inbox ADD COLUMN images TEXT"]);
+          }
+          return (
+            await execute(messages.select("id,prompt,model,images", "", " ORDER BY rowid"))
+          ).map(([id, text, model, images]) => ({
+            images: typeof images === "string" ? (JSON.parse(images) as string[]) : undefined,
+            id: id as string,
+            text: text as string,
+            model: typeof model === "string" ? model : undefined,
+          }));
+        },
       };
     }
   };

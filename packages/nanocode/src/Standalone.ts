@@ -28,7 +28,28 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { Transport } from "nanocode-ts/client";
 import { AuthorizationError, ModelUnavailable, harnessError } from "./Errors.ts";
+import type { ManagedSession, ImageAttachment } from "./Harness.ts";
+
+export interface MessageOptions {
+  readonly requestId?: string;
+  readonly attachments?: readonly (Transport.Attachment | ImageAttachment)[];
+}
+
+function message(text: string, options?: MessageOptions) {
+  const attachments = options?.attachments ?? [];
+  const files = attachments.filter((item) => "path" in item);
+  const images = attachments.filter((item) => "data" in item);
+  return [
+    Transport.prompt(text, { attachments: files }),
+    { requestId: options?.requestId, images: images.length ? images : undefined },
+  ] as const;
+}
+
+function managed(session: EngineSession): session is ManagedSession {
+  return "snapshot" in session;
+}
 
 type Tool = AnyTool | AnyToolTag | ToolGroup | AnyMcpServer;
 export type Listed = Tool | CodeModeGroup<ReadonlyArray<Tool>>;
@@ -73,10 +94,11 @@ export interface StandaloneSession extends Pick<
   "exists" | "steer" | "withdraw" | "interrupt" | "history" | "events" | "delete"
 > {
   state<S extends AnyThreadState>(declared: S): ThreadStateOf<S["spec"]["initial"], HarnessError>;
+  readonly snapshot: ManagedSession["snapshot"];
   readonly status: NonNullable<EngineSession["state"]>;
   open(): ReturnType<EngineSession["open"]>;
-  send(text: string, options?: { requestId?: string }): ReturnType<EngineSession["send"]>;
-  prompt(text: string, options?: { requestId?: string }): ReturnType<EngineSession["prompt"]>;
+  send(text: string, options?: MessageOptions): ReturnType<EngineSession["send"]>;
+  prompt(text: string, options?: MessageOptions): ReturnType<EngineSession["prompt"]>;
 }
 
 export interface Harness<M, T> {
@@ -155,7 +177,7 @@ export const Harness = <
     const getUnlocked = (
       name: string,
       requested?: Options,
-    ): Effect.Effect<EngineSession, HarnessError, RuntimeContext> =>
+    ): Effect.Effect<ManagedSession, HarnessError, RuntimeContext> =>
       Effect.gen(function* () {
         const engine = yield* registry.open;
         const stored = yield* engine.values.get(configKey(name));
@@ -212,11 +234,13 @@ export const Harness = <
             new AuthorizationError({ message: "Nanocode session identity changed" }),
           );
         }
-        return engine.session(prefix + name, {
+        const session = engine.session(prefix + name, {
           model,
           tools: selected.tools.map((key) => byName.get(key)!),
           instructions: selected.instructions,
         });
+        if (!managed(session)) return yield* Effect.die(new Error("Provide Nanocode.HarnessLive"));
+        return session;
       });
     const sessionFrom = (name: string, requested?: Options) =>
       getUnlocked(name, requested).pipe(exclusive(name));
@@ -235,11 +259,12 @@ export const Harness = <
             if (!(yield* engine.values.get(configKey(name)))) return false;
             return yield* (yield* get).exists;
           }),
+          snapshot: Effect.flatMap(get, (s) => s.snapshot),
           open: () => Effect.flatMap(get, (s) => s.open()),
-          prompt: (text: string, opts?: { requestId?: string }) =>
-            Effect.flatMap(get, (s) => s.prompt(text, { requestId: opts?.requestId })),
-          send: (text: string, opts?: { requestId?: string }) =>
-            Effect.flatMap(get, (s) => s.send(text, { requestId: opts?.requestId })),
+          prompt: (text: string, opts?: MessageOptions) =>
+            Effect.flatMap(get, (s) => s.prompt(...message(text, opts))),
+          send: (text: string, opts?: MessageOptions) =>
+            Effect.flatMap(get, (s) => s.send(...message(text, opts))),
           steer: (...args: Parameters<EngineSession["steer"]>) =>
             Effect.flatMap(get, (s) => s.steer(...args)),
           withdraw: (id: string) => Effect.flatMap(get, (s) => s.withdraw(id)),

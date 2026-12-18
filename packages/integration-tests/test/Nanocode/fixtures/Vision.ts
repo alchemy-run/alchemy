@@ -77,7 +77,7 @@ export const artClient = (http: Layer.Layer<HttpClient.HttpClient, never, Runtim
     ),
   );
 
-const usage = Response.Usage.make({
+export const usage = Response.Usage.make({
   inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 });

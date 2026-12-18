@@ -5,6 +5,8 @@ import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { make as RequestContext } from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { base64ToBytes } from "alchemy/Util/base64";
+import type { Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,10 +14,74 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { Scripted, scripted } from "./fixtures/Editor.ts";
 import { Canned, cannedLive } from "./fixtures/Notes.ts";
+import { Vision, vision, pixel, usage } from "./fixtures/Vision.ts";
 
 describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("sends images and existing workspace file references once", () => {
+    let calls = 0;
+    const live = Layer.mergeAll(
+      HarnessLive,
+      RuntimeContext.phantom,
+      vision((options) => {
+        calls++;
+        const content = options.prompt.content.flatMap((m) => (m.role === "user" ? m.content : []));
+        expect(content).toContainEqual(
+          expect.objectContaining({ type: "file", mediaType: "image/png", data: pixel }),
+        );
+        expect(content).toContainEqual(
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining("Attached: /workspace/report"),
+          }),
+        );
+        return Stream.make<Array<Response.StreamPartEncoded>>(
+          { type: "text-start", id: "answer" },
+          { type: "text-delta", id: "answer", delta: "received" },
+          { type: "text-end", id: "answer" },
+          { type: "finish", reason: "stop", usage },
+        );
+      }),
+    ).pipe(Layer.provide(SqliteStorage(":memory:")));
+    return Effect.gen(function* () {
+      const session = (yield* Harness({ models: [Vision] })).session("images");
+      const opts = {
+        requestId: "once",
+        attachments: [
+          { mediaType: "image/png", data: base64ToBytes(pixel) },
+          { name: "report", path: "/workspace/report", type: "text/plain", size: 10 },
+        ],
+      } as const;
+      yield* session.send("Describe", opts);
+      expect((yield* session.prompt("Describe", opts)).text).toBe("received");
+      expect(calls).toBe(1);
+      expect((yield* session.history()).items[0]?.item).toEqual({
+        type: "user",
+        text: "Describe\n\nAttached: /workspace/report (text/plain, 10 B)",
+      });
+    }).pipe(Effect.provide(live));
+  });
+  test.effect("reports a busy snapshot while the model owns the runtime", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const wait = Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(release));
+      const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom, cannedLive(wait)).pipe(
+        Layer.provide(SqliteStorage(":memory:")),
+      );
+      yield* Effect.gen(function* () {
+        const session = (yield* Harness({ models: [Canned] })).session("busy");
+        const reply = yield* session.prompt("first-marker").pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        expect(
+          yield* session.snapshot.pipe(Effect.ensuring(Deferred.succeed(release, undefined))),
+        ).toEqual({ busy: true });
+        expect((yield* Fiber.join(reply)).text).toBe("first-marker");
+      }).pipe(Effect.provide(live));
+    }).pipe(Effect.timeout("7 seconds")),
+  );
   test.effect("runs grouped tools as the session owner and shares state with the caller", () => {
     class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
     class Identity extends RpcMiddleware.Service<Identity, { provides: Owner }>()("NanoIdentity") {}
@@ -56,6 +122,9 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       expect(
         yield* Effect.flip(harness.session("issue", { as: Owner.context("bob") }).open()),
       ).toMatchObject({ _tag: "HarnessError" });
+      expect(
+        yield* Effect.flip(harness.session("issue", { as: Owner.context("bob") }).snapshot),
+      ).toMatchObject({ _tag: "HarnessError" });
       yield* session.delete;
       const next = harness.session("issue", { as: Owner.context("bob") });
       expect(yield* next.state(Calls)).toBe(0);
@@ -81,6 +150,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           expect((yield* session.prompt("first-marker", { requestId: "one" })).text).toBe(
             "first-marker",
           );
+          expect(yield* session.snapshot).toEqual({ snapshot: true });
         }).pipe(Effect.provide(live()));
         yield* Effect.gen(function* () {
           const harness = yield* Harness({ models: [Canned] });

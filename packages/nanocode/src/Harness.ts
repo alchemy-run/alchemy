@@ -20,6 +20,7 @@ import { ThreadStateStore, threadStateStoreOf } from "@alchemy.run/ai/ThreadStat
 import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
 import { makeCallback, type Callback } from "alchemy/Callback";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bytesToBase64 } from "alchemy/Util/base64";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
@@ -43,6 +44,19 @@ import { toolset } from "./internal/tools.ts";
 import { Native, ToolSession } from "./Native.ts";
 import { failure, open as openRuntime, sqlHost, Storage } from "./Runtime.ts";
 import { record } from "./Telemetry.ts";
+
+export interface ImageAttachment {
+  readonly mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  readonly data: Uint8Array;
+}
+
+type Input = SendOptions & { readonly images?: readonly ImageAttachment[] };
+
+export interface ManagedSession extends EngineSession {
+  readonly snapshot: Effect.Effect<Contracts.Snapshotted, HarnessError, RuntimeContext>;
+  readonly send: (text: string, options?: Input) => ReturnType<EngineSession["send"]>;
+  readonly prompt: (text: string, options?: Input) => ReturnType<EngineSession["prompt"]>;
+}
 
 interface Identity {
   id: string;
@@ -133,7 +147,7 @@ function makeEngine(
     const emitMetric = telemetry ? Effect.runSyncWith(context) : undefined;
     const metered = emitMetric ?? onMetric;
     const sandboxes = Option.getOrUndefined(yield* Effect.serviceOption(Sandboxes));
-    const sessions = new Map<string, EngineSession>();
+    const sessions = new Map<string, ManagedSession>();
 
     let alarm: Callback<string> | undefined;
     const setup = yield* Effect.serviceOption(InstanceSetup);
@@ -152,7 +166,7 @@ function makeEngine(
       );
     }
 
-    function make(name: string, options: EngineSessionOptions): EngineSession {
+    function make(name: string, options: EngineSessionOptions): ManagedSession {
       const key = "session:" + name;
       let current: Identity | undefined;
       let opened: Session | undefined;
@@ -263,10 +277,12 @@ function makeEngine(
         id: string,
         text: string,
         model?: string,
+        images?: string[],
       ) => {
         const result = await runtime.submit(name, {
           request_id: id,
           prompt: text,
+          images,
           metadata: { text, model },
         });
         if (result.submitted === "too_large" || result.submitted === "conflict") {
@@ -498,7 +514,7 @@ function makeEngine(
         for (const row of await inbox.list()) {
           const turn = await runtime.turn(name, row.id);
           if (turn?.last_seq != null && row.id !== entry.active) await inbox.clear(row.id);
-          else if (!turn) await submit(session, row.id, row.text, row.model);
+          else if (!turn) await submit(session, row.id, row.text, row.model, row.images);
         }
         return session;
       };
@@ -757,7 +773,7 @@ function makeEngine(
           update(stopped);
         }
       };
-      const send = (text: string, sent: SendOptions = {}, delivery: "prompt" | "queue" | "steer") =>
+      const send = (text: string, sent: Input = {}, delivery: "prompt" | "queue" | "steer") =>
         task(async () => {
           const id = sent.requestId ?? SecureRandom.uuidV4Unsafe();
           if (sent.model && !models.includes(sent.model))
@@ -787,8 +803,13 @@ function makeEngine(
           if (alarm && !driving)
             await run(alarm.schedule(name, { every: "10 seconds", payload: name }));
           if (!existing) {
-            await inbox.add(id, text, sent.model?.modelName);
-            await submit(session, id, text, sent.model?.modelName);
+            const images = sent.images?.map(({ mediaType, data }) => {
+              if (!/^image\/(png|jpeg|gif|webp)$/.test(mediaType))
+                throw new Error("Unsupported image type");
+              return "data:" + mediaType + ";base64," + bytesToBase64(data);
+            });
+            await inbox.add(id, text, sent.model?.modelName, images);
+            await submit(session, id, text, sent.model?.modelName, images);
           }
           if (entry.paused) {
             entry.paused = undefined;
@@ -879,6 +900,12 @@ function makeEngine(
         }
       };
       return {
+        snapshot: task(async () => {
+          if (inFlight || (await identity())?.active) return { busy: true } as const;
+          const { runtime } = await open();
+          if ((await runtime.pending(name)).length) return { busy: true } as const;
+          return runtime.snapshot();
+        }),
         exists: task(async () => !!(await identity())),
         open: (opts) =>
           task(async () => {

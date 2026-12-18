@@ -39,6 +39,12 @@ export function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): Sessi
         steers.add(p.request_id);
       }
       if (typeof p.input === "string") return { type: "user", text: p.input };
+      if (Array.isArray(p.input)) {
+        const text = p.input.flatMap((part) =>
+          part?.type === "text" && typeof part.text === "string" ? [part.text] : [],
+        );
+        return { type: "user", text: text.join("\n") };
+      }
       break;
     case "assistant.message":
       return { type: "assistant", text: String(p.text), toolCalls: [] };

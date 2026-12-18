@@ -112,10 +112,11 @@ const gemini = [
 ];
 
 describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
-  test.effect("native controls report unsupported edits and publish a checkpoint branch", () =>
+  test.effect("gate storage refuses queued edits and exports branch lineage without turns", () =>
     Effect.gen(function* () {
       const scope = "scope";
       const source = Contracts.sessionUuid();
+      let submitted = "";
       const runtime = yield* open(
         {
           scope,
@@ -126,18 +127,29 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           subscription: false,
           claude_orchestration: "direct",
         },
-        { dispatch: async () => stream(claude) },
+        {
+          dispatch: async (req) => {
+            submitted =
+              req.body instanceof Uint8Array
+                ? new TextDecoder().decode(req.body)
+                : await new Response(req.body).text();
+            return stream(claude);
+          },
+        },
       );
       const session = controls(runtime);
-      const input = { request_id: "queued", prompt: "draft", metadata: {} };
+      const input = { request_id: "queued", prompt: "queued-original-marker", metadata: {} };
       yield* session.submit(scope, input);
       const refusal = yield* Effect.flip(
-        session.replaceQueued(scope, input.request_id, "edit", "final"),
+        session.replaceQueued(scope, input.request_id, "edit", "queued-replacement-marker"),
       );
       expect(refusal.message).toContain("a minimum write set session keeps no queued edits");
       expect((yield* session.drive(input.request_id)).finished?.report.status).toBe("completed");
+      expect(submitted).toContain("queued-original-marker");
+      expect(submitted).not.toContain("queued-replacement-marker");
       expect(yield* session.snapshot()).toEqual({ snapshot: true });
       const exported = yield* session.exportBranch(source, "latest");
+      expect(exported.turns).toBe(0);
       expect(exported.boundary.source_session_id).toBe(source);
       const target = Contracts.sessionUuid();
       let cursor = yield* session.importBranch(target, exported);
