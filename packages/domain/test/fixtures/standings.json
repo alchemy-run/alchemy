@@ -131,7 +131,7 @@
     "Face.LabelSaysDial": "proved",
     "Face.LabelIsShort": "checked: the proof is not followed through the rule: line 36, `.length` is something only a search runs",
     "Face.LabelIsOnlyTheWord": "broken",
-    "models reached": 12800
+    "models reached": 29282
   },
   "Fleet.Fleet": {
     "AGarageHoldsItsVans": "checked: the proof is not followed through ParkVan: line 111, `.some(…)` is something only a search runs",
@@ -167,12 +167,22 @@
     "models reached": 4,
     "not run": ["Gate.model.ts:34: LATE, which is not declared in the model's file"]
   },
+  "Hold.Wallets": {
+    "Wallet.NeverOverdrawn": "proved",
+    "Till.NeverOverdrawn": "broken",
+    "models reached": 51,
+    "taken for granted": [
+      "no instance of Till records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "no instance of Wallet records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Idle.Springs": {
     "Spring.IsWound": "checked: it does not hold of where an instance starts",
     "Coil.WoundFurther": "proved",
     "Pair.BothAreWoundFurther": "proved",
     "taken for granted": [
-      "no instance of Coil records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+      "no instance of Coil records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "no instance of Spring records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
   "Jar.Pantry": {
@@ -229,7 +239,10 @@
   },
   "Ladder.Ladder": {
     "NobodyReachesTheTop": "broken",
-    "models reached": 41
+    "models reached": 41,
+    "taken for granted": [
+      "no instance of Climber records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
   },
   "Language.Language": {
     "Page.AnEmptyTextIsFalse": "proved",

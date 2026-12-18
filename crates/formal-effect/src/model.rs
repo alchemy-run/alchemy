@@ -168,6 +168,9 @@ pub enum Type {
     Any,
 }
 
+/// The most things tried of one aggregate that nobody wrote: see where they are made.
+const GUESSES: usize = 12;
+
 fn two() -> u32 {
     2
 }
@@ -1603,6 +1606,114 @@ impl Model {
             }
         }
         checks.extend(helpers);
+        // A rule is often kept only because of something nobody wrote down: an account is
+        // never overdrawn because what is held of it is never more than it has. Simple
+        // things of that kind are tried beside the rules an aggregate declares, of the whole
+        // numbers each kind of its state holds: that one is not below nothing, and that one
+        // is not above another. Each is kept only where every writer keeps it, as a rule
+        // tried for another kind is, and none is tried of an aggregate that declares nothing.
+        let mut guessed = Vec::new();
+        for aggregate in &aggregates {
+            if !checks.iter().any(|check| check.of == aggregate.name) {
+                continue;
+            }
+            let kinds: Vec<(Option<&str>, &indexmap::IndexMap<String, Type>)> = match &aggregate.state {
+                Some(Type::Struct { fields, .. }) => vec![(None, fields)],
+                Some(Type::Union { of }) => of
+                    .iter()
+                    .filter_map(|kind| match kind {
+                        Type::Struct { fields, .. } => match fields.get("_tag") {
+                            Some(Type::Lit {
+                                value: serde_json::Value::String(name),
+                            }) => Some((Some(name.as_str()), fields)),
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let state = program.names.met("a state");
+            let field = |name: &str| Expr::Member(Box::new(Expr::Var(state, 0)), program.names.met(name));
+            let mut made: Vec<(String, Expr)> = Vec::new();
+            for (kind, fields) in &kinds {
+                let whole: Vec<(&String, Option<f64>)> = fields
+                    .iter()
+                    .filter_map(|(name, ty)| match ty {
+                        Type::Num {
+                            int: true, min, xmin, ..
+                        } => Some((name, min.or(xmin.map(|bound| bound + 1.0)))),
+                        _ => None,
+                    })
+                    .collect();
+                let mut said: Vec<(String, Expr)> = Vec::new();
+                for (name, least) in &whole {
+                    // What its schema says already is nothing to try.
+                    if least.is_none_or(|least| least < 0.0) {
+                        said.push((
+                            format!("{name} is not below nothing"),
+                            Expr::Binary(
+                                Binary::Ge,
+                                Box::new(field(name)),
+                                Box::new(Expr::Lit(Value::Num(0.0))),
+                            ),
+                        ));
+                    }
+                }
+                for (one, _) in &whole {
+                    for (other, _) in &whole {
+                        if one != other {
+                            said.push((
+                                format!("{one} is not above {other}"),
+                                Expr::Binary(Binary::Le, Box::new(field(one)), Box::new(field(other))),
+                            ));
+                        }
+                    }
+                }
+                for (what, holds) in said {
+                    made.push(match kind {
+                        None => (what, holds),
+                        Some(kind) => (
+                            format!("{what}, of {kind}"),
+                            Expr::Cond(
+                                Box::new(Expr::Binary(
+                                    Binary::Ne,
+                                    Box::new(Expr::Member(Box::new(Expr::Var(state, 0)), tag)),
+                                    Box::new(Expr::Lit(Value::str(kind))),
+                                )),
+                                Box::new(Expr::Lit(Value::Bool(true))),
+                                Box::new(holds),
+                            ),
+                        ),
+                    });
+                }
+            }
+            // Each one more is asked of every way through every command.
+            if made.len() > GUESSES {
+                continue;
+            }
+            for (what, body) in made {
+                guessed.push(Check {
+                    name: format!("{}: {what}", program.names.text(aggregate.name)),
+                    of: aggregate.name,
+                    transition: false,
+                    rule: Value::Fn(Arc::new(Closure {
+                        function: Arc::new(Function {
+                            params: vec![Pattern::Name(state)],
+                            rest: None,
+                            body: Body::Expr(body),
+                            generator: false,
+                            written: 0,
+                        }),
+                        env: Env::default(),
+                    })),
+                    lifted: None,
+                    helper: true,
+                    eventual: false,
+                });
+            }
+        }
+        checks.extend(guessed);
         // An instance keeps what it recorded only where a rule can read it, or a projection
         // is given it: a model that keeps every history never runs out of new ones.
         let named: Vec<Sym> = aggregates.iter().map(|one: &Aggregate| one.name).collect();

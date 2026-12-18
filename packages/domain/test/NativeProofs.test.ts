@@ -97,3 +97,59 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
+
+it.effect(
+  "a rule kept only by something nobody wrote down is proved by trying what could keep it",
+  () =>
+    Effect.gen(function* () {
+      const hold = yield* Effect.promise(() => import("./fixtures/Hold.model.ts"));
+      const report = yield* Native.check(hold.Wallets, {
+        source: fixture("Hold.model.ts"),
+        apis: [hold.WalletsApi],
+        proofs: true,
+        depth: 2,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(report.refuted ?? []).toEqual([]);
+      const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
+      // The wallet is never overdrawn because no more is held of it than it has. Nobody
+      // declared that. It is tried, every command keeps it, and with it the rule is proved.
+      expect(rules["Wallet.NeverOverdrawn"]!.standing).toBe("proved");
+      // The till is written the same way with one guard wrong: more can be held than is
+      // there. What was tried is not kept, so it is not taken, and the rule is broken.
+      expect(rules["Till.NeverOverdrawn"]!.standing).toBe("broken");
+      // Only the rules that were declared are reported: what was tried is no rule of the model.
+      expect(report.rules.map((rule) => rule.name)).toEqual([
+        "Wallet.NeverOverdrawn",
+        "Till.NeverOverdrawn",
+      ]);
+      // The real code overdraws the till by the commands the search gives.
+      const real = (hold.Till as unknown as { readonly definition: Tills }).definition;
+      let till = { balance: 0, held: 0 };
+      for (const step of rules["Till.NeverOverdrawn"]!.trace!) {
+        const sent = /^(\w+) (\{.*\})/.exec(step);
+        if (!sent) continue;
+        const input = JSON.parse(sent[2]!) as { amount: number };
+        const events = real.decide[sent[1]!]!(till, input);
+        if (Array.isArray(events))
+          for (const event of events) till = real.evolve[event._tag]!(till, event);
+      }
+      expect(real.invariants.NeverOverdrawn!(till)).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+interface Tills {
+  readonly decide: Record<
+    string,
+    (state: { balance: number; held: number }, input: { amount: number }) => unknown
+  >;
+  readonly evolve: Record<
+    string,
+    (
+      state: { balance: number; held: number },
+      event: { _tag: string },
+    ) => { balance: number; held: number }
+  >;
+  readonly invariants: Record<string, (state: { balance: number; held: number }) => boolean>;
+}

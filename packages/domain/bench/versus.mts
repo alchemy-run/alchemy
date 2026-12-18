@@ -4,6 +4,10 @@
 //   node bench/versus.mts origin/main 1 8 against a commit, on some seeds
 //   VERSUS_SECONDS=300                    how long one file may take (default 300)
 //   VERSUS_FIXTURES=0                     leave the fixtures out
+//   VERSUS_ONLY=theirs                    run only the other commit's, and keep what it finds
+//
+// What the other commit finds of a file is kept in `bench/versus/`, by the commit: it is
+// the slow one, and it does not change. A later run reads it and runs only this checkout's.
 //
 // Both are asked the one line a test writes, of every model a file declares:
 //
@@ -186,13 +190,26 @@ const lost: Array<string> = [];
 const unverified: Array<string> = [];
 const rows: Array<string> = [];
 
+const sha = execFileSync("git", ["-C", root, "rev-parse", "--short", commit]).toString().trim();
+const keptFile = join(models(ours), `theirs-${sha}-${seconds}s.json`);
+const kept: Record<string, Ran> = existsSync(keptFile)
+  ? JSON.parse(readFileSync(keptFile, "utf8"))
+  : {};
+const none: Ran = { found: {}, cpu: 0 };
+const only = process.env.VERSUS_ONLY;
+
 for (const { set, name } of files) {
   const at = (tree: string) => join(models(tree), set, name);
+  const key = `${set}/${name}`;
+  if (kept[key] === undefined && only !== "ours") {
+    kept[key] = await run(theirs, at(theirs), {});
+    writeFileSync(keptFile, `${JSON.stringify(kept, null, 1)}\n`);
+  }
   const ran: Record<Side, Ran> = {
-    theirs: await run(theirs, at(theirs), {}),
-    ours: await run(ours, at(ours), { cache: false }),
+    theirs: kept[key] ?? none,
+    ours: only === "theirs" ? none : await run(ours, at(ours), { cache: false }),
     // As the other commit takes them: whole numbers exact, whatever a command is given.
-    exact: await run(ours, at(ours), { cache: false, exact: true }),
+    exact: only === "theirs" ? none : await run(ours, at(ours), { cache: false, exact: true }),
   };
   const real = new Set(
     baseline.models
@@ -249,7 +266,7 @@ for (const { set, name } of files) {
 const median = (all: ReadonlyArray<number>) =>
   [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)] ?? 0;
 const result = {
-  commit: execFileSync("git", ["-C", root, "rev-parse", "--short", commit]).toString().trim(),
+  commit: sha,
   head: execFileSync("git", ["-C", root, "rev-parse", "--short", "HEAD"]).toString().trim(),
   seeds: [first, last],
   tally,
