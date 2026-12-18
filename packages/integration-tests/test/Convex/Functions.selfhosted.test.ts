@@ -54,13 +54,12 @@ const app = (
     url?: string;
     allowUnstagingSchema?: boolean;
     skipLargeIndexesCheck?: boolean;
-    strategy?: Convex.PushStrategy;
   },
 ) =>
   Effect.gen(function* () {
     const container = yield* containerFor(`Backend-${suffix}`, backend);
     if (functions !== undefined) {
-      const resource = Convex.Functions("Functions", {
+      yield* Convex.Functions("Functions", {
         // Through the container, so the push waits for it and destroy removes
         // the variables before the container goes.
         backend: {
@@ -72,9 +71,6 @@ const app = (
         allowUnstagingSchema: functions.allowUnstagingSchema,
         skipLargeIndexesCheck: functions.skipLargeIndexesCheck,
       }).pipe(adopt(functions.adopting ?? false));
-      yield* functions.strategy
-        ? resource.pipe(Convex.withPushStrategy(functions.strategy))
-        : resource;
     }
   });
 
@@ -312,50 +308,6 @@ test.provider(
       yield* stack.deploy(original);
       expect(yield* variables(backend)).not.toHaveProperty("NEW");
       expect((yield* stack.plan(original)).resources.Functions).toMatchObject({ action: "noop" });
-      yield* stack.destroy();
-    }),
-  options,
-);
-
-test.provider(
-  "a concurrent edit survives a multi-push removal and its retry",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const backend = yield* makeBackend;
-      const rootDir = yield* scratchApp("edited-removal");
-      yield* startBackend(stack, "edited", backend);
-      yield* stack.deploy(
-        app("edited", backend, { rootDir, env: { MODE: "ours", OLD: "remove" } }),
-      );
-      const strategy: Convex.PushStrategy = {
-        inputKey: () => Effect.succeed("edit"),
-        run: (push) =>
-          Effect.gen(function* () {
-            yield* push;
-            yield* deployments
-              .updateEnvironmentVariables({ changes: [{ name: "MODE", value: "edited" }] })
-              .pipe(Effect.provide(fromDeployment({ url: backend.url, token: backend.adminKey })));
-            yield* push;
-          }),
-      };
-      const failed = yield* stack
-        .deploy(app("edited", backend, { rootDir, strategy }))
-        .pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
-      expect(yield* variables(backend)).toMatchObject({ MODE: "edited", OLD: "remove" });
-
-      const retry = app("edited", backend, { rootDir });
-      yield* stack.deploy(retry);
-      const current = yield* variables(backend);
-      expect(current.MODE).toBe("edited");
-      expect(current).not.toHaveProperty("OLD");
-      expect((yield* stack.plan(retry)).resources.Functions).toMatchObject({ action: "noop" });
-      const refused = yield* stack
-        .deploy(app("edited", backend, { rootDir, env: { MODE: "ours" } }))
-        .pipe(Effect.flip);
-      expect(refused).toMatchObject({ _tag: "VariablesOwnedBySomeoneElse", names: ["MODE"] });
-      expect((yield* variables(backend)).MODE).toBe("edited");
       yield* stack.destroy();
     }),
   options,

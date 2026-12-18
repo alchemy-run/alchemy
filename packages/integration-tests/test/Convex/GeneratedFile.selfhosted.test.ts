@@ -1,0 +1,276 @@
+// A resource makes a file from the deployed functions, and the functions import it.
+import * as Convex from "@alchemy.run/convex";
+import * as Docker from "@alchemy.run/docker";
+import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import { isResolved } from "alchemy/Diff";
+import * as Output from "alchemy/Output";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
+import { ConvexHttpClient } from "convex/browser";
+import { anyApi } from "convex/server";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import { codeOne, codeTwo } from "./fixtures/effect-modules/src/generated-file/code.ts";
+import { Site } from "./fixtures/effect-modules/src/generated-file/site.ts";
+import {
+  type SiteBackend,
+  containerFor,
+  makeSiteBackend,
+  options,
+  startBackend,
+} from "./selfhosted.ts";
+
+const FILE = `${import.meta.dirname}/fixtures/effect-modules/src/generated-file/generated/manifest.js`;
+const FINISH_PUSH = "/api/deploy2/finish_push";
+
+const live = (url: string, site: string) =>
+  Effect.tryPromise(async () => {
+    const code: string = await new ConvexHttpClient(url).query(anyApi.site!.code!, {});
+    const answer = await fetch(site);
+    return { code, made: answer.ok ? await answer.text() : undefined };
+  });
+
+const told = ({ code, made }: { code: string; made: string | undefined }) =>
+  `${code} ${made ?? "(no route)"}`;
+
+/** What each run of the maker found live, in order. */
+const saw: string[] = [];
+/** Set to make the maker fail, as an upload can. */
+const maker = { fails: false };
+
+/**
+ * Stands for an upload: it needs the pushed functions, and makes a file for
+ * them. `pushed` runs it again after each push, as an upload that then marks
+ * its version live would.
+ */
+interface Maker extends Resource<
+  "Test.Maker",
+  { url: string; site: string; files: string; pushed: string },
+  { file?: { revision: string; contents: string } }
+> {}
+const Maker = Resource<Maker>("Test.Maker");
+
+const makerProvider = () =>
+  Provider.effect(
+    Maker,
+    Effect.gen(function* () {
+      return {
+        list: () => Effect.succeed([]),
+        diff: Effect.fn(function* ({ news, olds }) {
+          if (!isResolved(news)) return undefined;
+          return news.files !== olds?.files || news.pushed !== olds?.pushed
+            ? ({ action: "update" } as const)
+            : undefined;
+        }),
+        reconcile: Effect.fn(function* ({ news }) {
+          const found = yield* live(news.url, news.site).pipe(Effect.orDie);
+          saw.push(told(found));
+          if (maker.fails) return yield* Effect.die(new Error("The maker failed."));
+          // The app has no route for the file yet: nothing to make it from.
+          if (found.made === undefined) return {};
+          return {
+            file: {
+              revision: news.files,
+              contents: `export const manifest = "manifest(${news.files})";\n`,
+            },
+          };
+        }),
+        delete: () => Effect.void,
+      };
+    }),
+  );
+
+const { test } = Test.make({
+  providers: Layer.mergeAll(Convex.providers(), Docker.providers(), makerProvider()),
+});
+
+/** Forwards to the backend and counts the pushes that commit. */
+const countingProxy = (backend: SiteBackend) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const counts = { pushes: 0 };
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: async (request) => {
+          const { pathname, search } = new URL(request.url);
+          if (pathname === FINISH_PUSH) counts.pushes += 1;
+          const headers = new Headers(request.headers);
+          headers.delete("host");
+          const body = request.method === "GET" ? undefined : await request.arrayBuffer();
+          const answer = await fetch(`${backend.url}${pathname}${search}`, {
+            method: request.method,
+            headers,
+            body,
+          });
+          const answered = new Headers(answer.headers);
+          answered.delete("content-encoding");
+          answered.delete("content-length");
+          return new Response(await answer.arrayBuffer(), {
+            status: answer.status,
+            headers: answered,
+          });
+        },
+      });
+      return { url: `http://127.0.0.1:${server.port}`, counts, server };
+    }),
+    ({ server }) => Effect.promise(() => server.stop(true)),
+  );
+
+/** Runs while the proxy is up: the teardown talks to the backend through it. */
+const tearDown = (stack: Test.ScratchStack, fs: FileSystem.FileSystem) =>
+  stack
+    .destroy()
+    .pipe(
+      Effect.ignore,
+      Effect.andThen(
+        fs.remove(FILE.slice(0, FILE.lastIndexOf("/")), { recursive: true, force: true }),
+      ),
+      Effect.ignore,
+    );
+
+const app = (backend: SiteBackend, url: string, code: "c1" | "c2", files: string) =>
+  Effect.gen(function* () {
+    const container = yield* containerFor("Backend-generated", backend);
+    const functions = yield* Convex.Functions("Functions-generated", {
+      backend: { url: Output.map(container.id, () => url), adminKey: backend.adminKey },
+      functions: [code === "c1" ? codeOne : codeTwo],
+      http: Site,
+    });
+    const made = yield* Maker("Maker", {
+      url: functions.url,
+      site: backend.siteUrl,
+      files,
+      pushed: functions.hash,
+    });
+    yield* functions.bind("Manifest", {
+      path: FILE,
+      placeholder: `export const manifest = "none";\n`,
+      revision: files,
+      made: made.file,
+    });
+  });
+
+test.provider(
+  "a file that a resource makes from the pushed functions reaches them in one push",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "generated", backend);
+      const proxy = yield* countingProxy(backend);
+      yield* Effect.addFinalizer(() => tearDown(stack, fs));
+
+      const deploy = (code: "c1" | "c2", files: string) =>
+        Effect.gen(function* () {
+          proxy.counts.pushes = 0;
+          saw.length = 0;
+          yield* stack.deploy(app(backend, proxy.url, code, files));
+          return {
+            pushes: proxy.counts.pushes,
+            saw: [...saw],
+            live: told(yield* live(backend.url, backend.siteUrl)),
+          };
+        });
+
+      // A new app: the placeholder goes out first, so the maker finds the functions.
+      expect(yield* deploy("c1", "f1")).toEqual({
+        pushes: 2,
+        saw: ["c1 none", "c1 manifest(f1)"],
+        live: "c1 manifest(f1)",
+      });
+      expect(yield* deploy("c1", "f1")).toEqual({ pushes: 0, saw: [], live: "c1 manifest(f1)" });
+
+      // Only the file changes.
+      const site = yield* deploy("c1", "f2");
+      expect(site.pushes).toBe(1);
+      expect(site.saw[0]).toBe("c1 manifest(f1)");
+      expect(site.live).toBe("c1 manifest(f2)");
+
+      // Only the code changes.
+      const code = yield* deploy("c2", "f2");
+      expect(code.pushes).toBe(1);
+      expect(code.live).toBe("c2 manifest(f2)");
+
+      // Both change: the maker runs on the old code, then one push carries both.
+      const both = yield* deploy("c1", "f3");
+      expect(both.pushes).toBe(1);
+      expect(both.saw[0]).toBe("c2 manifest(f2)");
+      expect(both.live).toBe("c1 manifest(f3)");
+    }).pipe(Effect.scoped),
+  options,
+);
+
+test.provider(
+  "an app that is already deployed gets a file that a resource makes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "generated", backend);
+      const proxy = yield* countingProxy(backend);
+      yield* Effect.addFinalizer(() => tearDown(stack, fs));
+
+      // The app as it was: the same functions, no route and no maker.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const container = yield* containerFor("Backend-generated", backend);
+          yield* Convex.Functions("Functions-generated", {
+            backend: {
+              url: Output.map(container.id, () => proxy.url),
+              adminKey: backend.adminKey,
+            },
+            functions: [codeOne],
+          });
+        }),
+      );
+      expect(told(yield* live(backend.url, backend.siteUrl))).toBe("c1 (no route)");
+
+      proxy.counts.pushes = 0;
+      saw.length = 0;
+      yield* stack.deploy(app(backend, proxy.url, "c1", "f1"));
+      expect({
+        pushes: proxy.counts.pushes,
+        saw: [...saw],
+        live: told(yield* live(backend.url, backend.siteUrl)),
+      }).toEqual({
+        pushes: 2,
+        saw: ["c1 (no route)", "c1 none", "c1 manifest(f1)"],
+        live: "c1 manifest(f1)",
+      });
+    }).pipe(Effect.scoped),
+  options,
+);
+
+test.provider(
+  "the next deploy continues after the resource failed on a new app",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "generated", backend);
+      const proxy = yield* countingProxy(backend);
+      yield* Effect.addFinalizer(() => tearDown(stack, fs));
+      const program = app(backend, proxy.url, "c1", "f1");
+
+      maker.fails = true;
+      const failed = yield* stack
+        .deploy(program)
+        .pipe(Effect.ensuring(Effect.sync(() => (maker.fails = false))), Effect.exit);
+      expect(Exit.isFailure(failed)).toBe(true);
+      // The functions are live with the placeholder.
+      expect(told(yield* live(backend.url, backend.siteUrl))).toBe("c1 none");
+
+      proxy.counts.pushes = 0;
+      yield* stack.deploy(program);
+      expect(proxy.counts.pushes).toBe(1);
+      expect(told(yield* live(backend.url, backend.siteUrl))).toBe("c1 manifest(f1)");
+    }).pipe(Effect.scoped),
+  options,
+);

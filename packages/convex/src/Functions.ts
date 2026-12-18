@@ -28,14 +28,13 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
-import type * as HttpClient from "effect/http/HttpClient";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import type { AnyComponent } from "./Component.ts";
-import { type Credentials, fromDeployment } from "./Credentials.ts";
+import { fromDeployment } from "./Credentials.ts";
 import type { CronJob } from "./CronJob.ts";
 import type { ServedHttp } from "./Http.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
@@ -53,7 +52,6 @@ import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import {
   checkedRemovals,
-  ConcurrentPush,
   type EnvChange,
   envHash,
   hashEnvValues,
@@ -71,7 +69,6 @@ import {
 } from "./internal/layers/modules.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
-import { runPush } from "./internal/runPush.ts";
 import type { Providers } from "./Providers.ts";
 import {
   type DeclarationServices,
@@ -144,8 +141,7 @@ type PushOptions = {
   env?: Record<string, string | Redacted.Redacted<string>>;
   /**
    * Use false to always push. By default Alchemy compares the built request.
-   * Folder projects can opt into file patterns. A push strategy
-   * watches files because the strategy can generate code before the build.
+   * Folder projects can opt into file patterns.
    * @default true
    */
   memo?: MemoOptions | boolean;
@@ -196,82 +192,44 @@ interface FunctionsState extends FunctionsAttributes {
   componentNames?: string[] | null;
 }
 
+/**
+ * A file that the app imports and another resource makes from the deployed
+ * functions, such as the manifest of an upload. Bind it with
+ * `functions.bind(id, file)`.
+ */
+export interface GeneratedFile {
+  /** The file, from `rootDir` or the folder that Alchemy runs from. */
+  path: string;
+  /** The text of the file until its resource has made it. The first push of a new app has it. */
+  placeholder: string;
+  /** The revision this deploy needs. The stack must know it before the resource runs. */
+  revision: string;
+  /** What the resource made. The same revision must always give the same contents. */
+  made?: { revision: string; contents: string };
+}
+
 export type Functions = Resource<
   "Convex.Functions",
   ProviderProps,
   FunctionsAttributes,
-  { kind: "strategy" },
+  GeneratedFile,
   Providers
 >;
 
+type Bound = ReadonlyArray<{ data: GeneratedFile }>;
+
+/** The generated files of a push, each with the text to build with. */
+const generatedFiles = (bindings: Bound, placeholders: boolean) =>
+  bindings.map(({ data: { path, placeholder, revision, made } }) => ({
+    path,
+    text: !placeholders && made?.revision === revision ? made.contents : placeholder,
+  }));
+
+/** A file is still the one of an earlier deploy: its resource has yet to run. */
+const waitsForFile = (bindings: Bound) =>
+  bindings.some(({ data: { revision, made } }) => made && made.revision !== revision);
+
 type FolderFunctions = Functions & { Props: FunctionsProps };
-
-/** Where a strategy works: the target of the push, and `rootDir` or the folder that Alchemy runs from. */
-export type PushStrategyTarget = FunctionsTarget & { rootDir: string };
-
-/** Control when Alchemy pushes, for example to build and upload a website around the push. */
-export interface PushStrategy {
-  /** Read-only. Return a stable key for extra inputs such as build settings. */
-  inputKey: (
-    target: PushStrategyTarget,
-  ) => Effect.Effect<string, Provider.ProviderError, FileSystem.FileSystem | Path.Path>;
-  /** Yield push at least once, sequentially in this fiber. A failed push ends the deployment even if caught.
-   * Trusted code only: receives stack credentials or the self-hosted admin key. */
-  run: (
-    push: Effect.Effect<void, Provider.ProviderError>,
-    target: PushStrategyTarget,
-  ) => Effect.Effect<
-    void,
-    Provider.ProviderError,
-    Credentials | HttpClient.HttpClient | Scope.Scope
-  >;
-}
-
-// A plugin may load another copy of this package. Keep the strategy on
-// the live resource, outside its props and persisted bindings.
-const Strategy = Symbol.for("@alchemy.run/convex/PushStrategy");
-const strategyOn = (resource: object): PushStrategy | undefined =>
-  Object.getOwnPropertyDescriptor(resource, Strategy)?.value;
-
-/** Attach one push strategy to a Functions resource. */
-export const withPushStrategy =
-  (strategy: PushStrategy) =>
-  <F extends Functions, E, R>(resource: Effect.Effect<F, E, R>) =>
-    Effect.tap(resource, (fn) =>
-      Effect.gen(function* () {
-        const existing = strategyOn(fn);
-        if (existing === strategy) return;
-        if (existing)
-          return yield* Effect.die(
-            new InvalidConvexProject({
-              path: fn.FQN,
-              message: "Only one push strategy is allowed per Convex.Functions.",
-            }),
-          );
-        Object.defineProperty(fn, Strategy, { value: strategy });
-        yield* fn.bind("strategy", { kind: "strategy" });
-      }),
-    );
-
-const strategyFor = Effect.fn(function* (
-  fqn: string,
-  bindings: ReadonlyArray<{ data: Functions["Binding"] }>,
-  { rootDir = initialCwd, deployment, backend }: ProviderProps,
-) {
-  if (!bindings.length) return undefined;
-  const resource = (yield* Stack).resources[fqn];
-  const strategy = resource && strategyOn(resource);
-  if (!strategy)
-    return yield* new InvalidConvexProject({
-      path: fqn,
-      message: "Missing push strategy for Convex.Functions.",
-    });
-  // A strategy gets the project location and target, never the app's variables.
-  const target = deployment
-    ? { rootDir, deployment: { deploymentName: deployment.deploymentName, url: deployment.url } }
-    : { rootDir, backend };
-  return { strategy, target };
-});
 
 const FunctionsResource = Resource<Functions>("Convex.Functions");
 
@@ -352,12 +310,31 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * });
  * ```
  *
- * Use `withPushStrategy` to prepare inputs and run effects after a successful
- * commit, such as building and uploading a website. A change to `inputKey` or to
- * a file under `rootDir` triggers `run(push, target)`. Without a `rootDir`,
- * Alchemy watches the folder it runs from. Each push bundles the current files.
- * Once code goes live its variables must stay in place, even if a later step fails. Retry the same revision with the same variables
- * so Alchemy can record which names it manages before you change or revert them.
+ * ### Files Made During the Deploy
+ * Another resource can make a file that the app imports, and need the
+ * deployed functions to make it: an upload that goes through the app's own
+ * functions and returns a manifest, for example. Give that resource an output
+ * of the functions, and bind its file to them. Each now needs the other, so
+ * Alchemy orders the steps. A new app is pushed with `placeholder`, the
+ * resource runs, and a second push carries its file. Later deploys push once:
+ * the push waits until the resource has made the file of `revision`.
+ *
+ * **Example:** Import a manifest that an upload returns
+ * ```typescript
+ * const functions = yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+ * const upload = yield* Upload("Upload", {
+ *   url: functions.url,
+ *   // Runs the upload again after each push.
+ *   pushed: functions.hash,
+ *   revision,
+ * });
+ * yield* functions.bind("Manifest", {
+ *   path: "convex/manifest.js",
+ *   placeholder: "export default null;\n",
+ *   revision,
+ *   made: upload.manifest,
+ * });
+ * ```
  *
  * ### Failed Pushes <!-- api-prose -->
  * If the initial variable write loses its reply or schema validation fails,
@@ -426,7 +403,7 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  *
  * ### Deciding When to Push
  * A change to the target or a variable triggers a push. Alchemy compares the
- * built request, including imports, unless a folder uses file patterns or a push strategy.
+ * built request, including imports, unless a folder uses file patterns.
  *
  * **Example:** Watch only some files
  * ```typescript
@@ -830,31 +807,37 @@ const authKitOf = Effect.fn(function* (props: ProviderProps, json: ProjectJson) 
   return section && (yield* fillBuildEnv(section.configure || {}));
 });
 
-/** Plan and apply compare the same inputs. Strategies rebuild after generating files. */
+/** Plan and apply compare the same inputs. */
 const prepareDeployment = Effect.fn(function* (
   props: ProviderProps,
   desired: Record<string, string>,
   salt: Redacted.Redacted<string>,
-  workflow: Effect.Success<ReturnType<typeof strategyFor>>,
+  generated: ReturnType<typeof generatedFiles>,
 ) {
-  const inputKey =
-    workflow && props.memo !== false
-      ? yield* workflow.strategy.inputKey(workflow.target)
-      : undefined;
   const path = yield* Path.Path;
   const cwd = props.rootDir ?? initialCwd;
   const root = path.resolve(initialCwd, cwd);
-  // Share one read between the build, file tracking and AuthKit. Strategies can
-  // generate new files, so each of their pushes must read the project afresh.
+  // The build reads a generated file from disk, as the app's imports do. An
+  // unchanged file is left alone, so a file watcher sees no edit.
+  const fs = yield* FileSystem.FileSystem;
+  for (const file of generated) {
+    const target = path.resolve(root, file.path);
+    const current = yield* fs.readFileString(target).pipe(Effect.catch(() => Effect.undefined));
+    if (current === file.text) continue;
+    yield* fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(Effect.orDie);
+    yield* fs.writeFileString(target, file.text).pipe(Effect.orDie);
+  }
+  // Share one read between the build, file tracking and AuthKit.
   const json = props.app ? Effect.undefined : yield* Effect.cached(readConvexJson(root));
   const input = props.app ? { spec: props.app } : { appDir: props.rootDir };
-  // A cyclic dependency can change an input such as the auth issuer during apply.
-  const build = workflow
-    ? buildPushRequest(input)
-    : buildPushRequest(input, json).pipe(
-        Artifacts.cached("convex-request:" + (yield* hashInput(input))),
-      );
-  const watchFiles = workflow !== undefined || typeof props.memo === "object";
+  // A cyclic dependency can change an input during apply, such as the auth
+  // issuer or a generated file.
+  const build = buildPushRequest(input, json).pipe(
+    Artifacts.cached(
+      "convex-request:" + (yield* hashInput(generated.length ? { input, generated } : input)),
+    ),
+  );
+  const watchFiles = typeof props.memo === "object";
   const app = watchFiles ? undefined : yield* build;
   let files: string | undefined;
   if (watchFiles && props.memo !== false) {
@@ -871,13 +854,11 @@ const prepareDeployment = Effect.fn(function* (
   const { version } = yield* Effect.promise(() => import("esbuild"));
   const hash = yield* hashInput({
     files,
+    generated: generated.length ? generated : undefined,
     authKit,
-    strategy: inputKey === undefined ? undefined : envHash({ inputKey }, Redacted.value(salt)),
     url: urlOf(props),
     revision: props.backend?.dataRevision,
     env: envHash(desired, Redacted.value(salt)),
-    // A strategy can generate files that the app imports, so compare the declarations.
-    declared: workflow ? props.app : undefined,
     app:
       app && !props.app
         ? { ...app, nodeDependencies: app.nodeDependencies.toSorted(byPackageName) }
@@ -993,8 +974,136 @@ export const FunctionsProvider = () =>
         );
       };
 
+      /** One push. With `placeholders`, each generated file is its placeholder. */
+      const deploy = Effect.fn(function* (
+        {
+          fqn,
+          news,
+          olds,
+          output,
+          session,
+          bindings,
+        }: {
+          fqn: string;
+          news: ProviderProps;
+          olds: ProviderProps | undefined;
+          output: FunctionsAttributes | undefined;
+          session: { note: (note: string) => Effect.Effect<void> };
+          bindings: ReadonlyArray<{ data: Functions["Binding"] }>;
+        },
+        placeholders: boolean,
+      ) {
+        // The file of an earlier deploy: push when this deploy's file is made.
+        if (output && !placeholders && waitsForFile(bindings)) {
+          yield* session.note("Waiting for a generated file...");
+          return output;
+        }
+        const generated = generatedFiles(bindings, placeholders);
+        const saved = output && previousState(output, olds);
+        const salt =
+          output?.salt ?? Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
+        const desired = yield* resolveEnv(news.env, news.boundEnv);
+        // Hashed before the push: a file that changes while the push runs
+        // makes the next plan push again.
+        const { hash, authKit, build } = yield* prepareDeployment(
+          news,
+          desired,
+          salt,
+          generated,
+        ).pipe(Effect.provide(services));
+
+        const url = deploymentUrl(urlOf(news));
+        const dataRevision = news.backend?.dataRevision ?? null;
+        const previous = saved && sameTarget(saved, news) ? saved : undefined;
+        const managed = previous?.envNames ?? [];
+        let after: ReadonlyArray<EnvChange> = [];
+        const expected = previous ? managedHashes(previous, olds) : {};
+        const envHashes = hashEnvValues(desired, salt);
+        const remove = Effect.fn(function* (target: PushTarget) {
+          const on = Effect.provide(fromDeployment(target));
+          const current = yield* on(readEnv());
+          after = yield* checkedRemovals(after, current, expected, salt, Effect.logWarning);
+          if (!after.length) return;
+          yield* session.note(`Removing ${after.length} environment variables...`);
+          yield* on(writeEnv(after));
+        });
+        // Once the code is live, record both new names and outstanding
+        // removals. Their presence in envNames makes diff retry cleanup.
+        const cleanup = <R>(effect: Effect.Effect<void, Provider.ProviderError, R>) =>
+          effect.pipe(
+            Effect.catch((error) => {
+              for (const { name } of after) envHashes[name] = expected[name]!;
+              return Effect.logWarning(
+                `Convex accepted the push. Cleanup of ${after.map(({ name }) => name).join(", ")} is pending (${error._tag}). Alchemy will retry removal on the next deploy.`,
+              );
+            }),
+          );
+        const request = yield* build.pipe(Effect.provide(services));
+        yield* withTarget(news, (target) =>
+          Effect.gen(function* () {
+            const on = Effect.provide(fromDeployment(target));
+
+            // Observe the deployment, never `output`: someone may have changed a value.
+            const observed = yield* on(readEnv());
+            let plan = planEnvSync(observed, desired, managed);
+            // Prior edits hand a dropped name back to its owner.
+            after = yield* checkedRemovals(plan.after, observed, expected, salt, Effect.logWarning);
+            if (plan.foreign.length > 0 && news.deployment !== undefined) {
+              plan = planEnvSync(
+                observed,
+                desired,
+                managed,
+                yield* inheritedOf(news.deployment.deploymentName),
+              );
+            }
+            if (plan.foreign.length > 0 && !(yield* adoptionAllowed(fqn))) {
+              return yield* new VariablesOwnedBySomeoneElse({
+                url: target.url,
+                names: plan.foreign,
+                message: `Environment variables ${plan.foreign.join(", ")} already hold other values on ${target.url}. Re-run with --adopt to overwrite them, or remove them from env.`,
+              });
+            }
+
+            if (authKit) {
+              yield* session.note("Setting up WorkOS AuthKit...");
+              const dropped = plan.after.map(({ name }) => [name, undefined] as const);
+              yield* setUpAuthKit(authKit, {
+                ...observed,
+                ...desired,
+                ...Object.fromEntries(dropped),
+              });
+            }
+
+            if (plan.before.length > 0) {
+              yield* session.note(`Setting ${plan.before.length} environment variables...`);
+            }
+            yield* session.note("Pushing functions...");
+            yield* pushCode({
+              request,
+              target,
+              observed,
+              desired,
+              plan,
+              skipLargeIndexesCheck: news.skipLargeIndexesCheck === true,
+              allowUnstagingSchema: news.allowUnstagingSchema === true,
+            });
+            if (after.length) yield* cleanup(remove(target));
+          }),
+        );
+
+        return {
+          dataRevision,
+          url,
+          envNames: Object.keys(envHashes).toSorted(),
+          envHashes,
+          componentNames: news.app ? componentNames(news.app.components) : null,
+          hash,
+          salt,
+        } satisfies FunctionsState;
+      });
+
       return {
-        diff: Effect.fn(function* ({ fqn, news, olds, output, newBindings }) {
+        diff: Effect.fn(function* ({ news, olds, output, newBindings }) {
           if (!output || !("rootDir" in news || "app" in news)) return;
           const target = news.deployment ?? news.backend;
           const url = target && "url" in target ? target.url : undefined;
@@ -1051,10 +1160,13 @@ export const FunctionsProvider = () =>
             return update;
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           if (!savedState.envHashes || news.memo === false || deletes.length) return update;
-          const workflow = yield* strategyFor(fqn, newBindings, news);
-          const { hash } = yield* prepareDeployment(news, desired, output.salt, workflow).pipe(
-            Effect.provide(services),
-          );
+          if (waitsForFile(newBindings)) return update;
+          const { hash } = yield* prepareDeployment(
+            news,
+            desired,
+            output.salt,
+            generatedFiles(newBindings, false),
+          ).pipe(Effect.provide(services));
           return { action: hash === output.hash ? "noop" : "update" } as const;
         }),
         read: Effect.fn(function* ({ output, previous, olds }) {
@@ -1064,136 +1176,31 @@ export const FunctionsProvider = () =>
           if (prior?.envHashes && sameTarget(prior, olds)) return prior;
           return output;
         }),
-        reconcile: Effect.fn(function* ({ fqn, news, olds, output, session, bindings }) {
-          const saved = output && previousState(output, olds);
-          const salt =
-            output?.salt ??
-            Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
-          const workflow = yield* strategyFor(fqn, bindings, news);
-          const desired = yield* resolveEnv(news.env, news.boundEnv);
-          // Hashed before the push: a file that changes while the push runs
-          // makes the next plan push again.
-          const { hash, authKit, build } = yield* prepareDeployment(
-            news,
-            desired,
-            salt,
-            workflow,
-          ).pipe(Effect.provide(services));
-
-          const url = deploymentUrl(urlOf(news));
-          const dataRevision = news.backend?.dataRevision ?? null;
-          const previous = saved && sameTarget(saved, news) ? saved : undefined;
-          const managed = previous?.envNames ?? [];
-          let after: ReadonlyArray<EnvChange> = [];
-          const expected = previous ? managedHashes(previous, olds) : {};
-          const envHashes = hashEnvValues(desired, salt);
-          const remove = Effect.fn(function* (target: PushTarget) {
-            const on = Effect.provide(fromDeployment(target));
-            const current = yield* on(readEnv());
-            after = yield* checkedRemovals(after, current, expected, salt, Effect.logWarning);
-            if (!after.length) return;
-            yield* session.note(`Removing ${after.length} environment variables...`);
-            yield* on(writeEnv(after));
-          });
-          // Once the code is live, record both new names and outstanding
-          // removals. Their presence in envNames makes diff retry cleanup.
-          const cleanup = <R>(effect: Effect.Effect<void, Provider.ProviderError, R>) =>
-            effect.pipe(
-              Effect.catch((error) => {
-                for (const { name } of after) envHashes[name] = expected[name]!;
-                return Effect.logWarning(
-                  `Convex accepted the push. Cleanup of ${after.map(({ name }) => name).join(", ")} is pending (${error._tag}). Alchemy will retry removal on the next deploy.`,
-                );
-              }),
+        reconcile: (input) => deploy(input, false),
+        // In a cycle, a resource that makes a file needs the functions live:
+        // push with the placeholder. Without such a file no peer needs them
+        // live, so peers get the address and `reconcile` makes the first push.
+        precreate: Effect.fn(function* ({ fqn, news, session, bindings }) {
+          if (bindings.length) {
+            const pushed = yield* deploy(
+              { fqn, news, olds: undefined, output: undefined, session, bindings },
+              true,
             );
-          const commit = Effect.fn(function* (first: boolean) {
-            const request = yield* build.pipe(Effect.provide(services));
-            yield* withTarget(news, (target) =>
-              Effect.gen(function* () {
-                const on = Effect.provide(fromDeployment(target));
-
-                // Observe the deployment, never `output`: someone may have changed a value.
-                const observed = yield* on(readEnv());
-                let plan = planEnvSync(observed, desired, managed);
-                // Prior edits hand a dropped name back to its owner. An edit
-                // between pushes conflicts with this deployment.
-                if (first) {
-                  after = yield* checkedRemovals(
-                    plan.after,
-                    observed,
-                    expected,
-                    salt,
-                    Effect.logWarning,
-                  );
-                } else if (after.length) {
-                  yield* checkedRemovals(after, observed, expected, salt);
-                }
-                if (!first && plan.before.length > 0) {
-                  return yield* new ConcurrentPush({
-                    message: "Environment variables changed between pushes. Deploy again.",
-                  });
-                }
-                if (plan.foreign.length > 0 && news.deployment !== undefined) {
-                  plan = planEnvSync(
-                    observed,
-                    desired,
-                    managed,
-                    yield* inheritedOf(news.deployment.deploymentName),
-                  );
-                }
-                if (plan.foreign.length > 0 && !(yield* adoptionAllowed(fqn))) {
-                  return yield* new VariablesOwnedBySomeoneElse({
-                    url: target.url,
-                    names: plan.foreign,
-                    message: `Environment variables ${plan.foreign.join(", ")} already hold other values on ${target.url}. Re-run with --adopt to overwrite them, or remove them from env.`,
-                  });
-                }
-
-                if (first && authKit) {
-                  yield* session.note("Setting up WorkOS AuthKit...");
-                  const dropped = plan.after.map(({ name }) => [name, undefined] as const);
-                  yield* setUpAuthKit(authKit, {
-                    ...observed,
-                    ...desired,
-                    ...Object.fromEntries(dropped),
-                  });
-                }
-
-                if (first && plan.before.length > 0) {
-                  yield* session.note(`Setting ${plan.before.length} environment variables...`);
-                }
-                yield* session.note("Pushing functions...");
-                yield* pushCode({
-                  request,
-                  target,
-                  observed,
-                  desired,
-                  plan,
-                  skipLargeIndexesCheck: news.skipLargeIndexesCheck === true,
-                  allowUnstagingSchema: news.allowUnstagingSchema === true,
-                });
-                if (!workflow && after.length) yield* cleanup(remove(target));
-              }),
-            );
-          });
-          if (workflow) {
-            const { strategy, target } = workflow;
-            yield* runPush(fqn, commit, (push) => strategy.run(push, target)).pipe(Effect.scoped);
-            // Intermediate code can still need these names. Wait for the entire strategy.
-            if (after.length) yield* cleanup(withTarget(news, remove));
-          } else {
-            yield* commit(true);
+            return { ...pushed, hash: "" };
           }
-
+          const url = urlOf(news);
+          if (typeof url !== "string")
+            return yield* new InvalidConvexProject({
+              path: fqn,
+              message:
+                "The target of these functions comes from a resource that needs them first. Take `deployment` or `backend` from a resource that does not depend on Convex.Functions.",
+            });
           return {
-            dataRevision,
-            url,
-            envNames: Object.keys(envHashes).toSorted(),
-            envHashes,
-            componentNames: news.app ? componentNames(news.app.components) : null,
-            hash,
-            salt,
-          } satisfies FunctionsState;
+            url: deploymentUrl(url),
+            envNames: [],
+            hash: "",
+            salt: Redacted.make(randomBytes(32).toString("hex")),
+          };
         }),
         // Variables live on their deployment and go with it.
         list: () => Effect.succeed([]),

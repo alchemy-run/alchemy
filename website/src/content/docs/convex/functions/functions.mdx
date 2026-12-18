@@ -353,11 +353,7 @@ By default, folder projects and explicit declarations compare the built request.
 
 Both styles track changes to deployment variables and support `memo: false` to always push. When switching between a folder and declarations, check the plan and include all functions you want to keep.
 
-With `withPushStrategy`, your own steps run around the push, such as building and uploading a website. A strategy can generate files that the backend imports, so Alchemy waits until the strategy calls `push` to build the code. Each push builds again. By default Alchemy watches non-ignored files under `rootDir`, the configured functions directory, the nearest lockfile and the strategy’s `inputKey`. Without a `convex/` folder it watches the folder you run Alchemy from.
-
-In the strategy, call `yield* push` directly. Each push must finish before the next one starts. Wrapping `push` in `Effect.timeout` runs it in a separate fiber, which Alchemy rejects. You can still put a timeout on your strategy’s own work, such as generating a manifest.
-
-With an explicit list of functions, your stack imports the files that hold them. Every file they import must exist when Alchemy starts. For a file that a strategy generates, use `await import("./built.js")` inside an HTTP handler. Run Alchemy from the same directory locally and in CI to avoid a push caused only by different paths in the bundle.
+With an explicit list of functions, your stack imports the files that hold them. Every file they import must exist when Alchemy starts. Run Alchemy from the same directory locally and in CI to avoid a push caused only by different paths in the bundle.
 
 In a folder project, passing a `memo` object selects file tracking. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
 
@@ -368,6 +364,39 @@ yield* Convex.Functions("Functions", {
   memo: { include: ["convex/**", "src/**", "package.json"] },
 });
 ```
+
+## Import a file that another resource makes
+
+Some resources need the deployed functions and also make a file that the functions import. An upload that goes through the app's own functions and returns a manifest is one example. Pass an output of the functions to that resource, and bind its file to the functions:
+
+```typescript
+const functions = yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+const upload = yield* Upload("Upload", {
+  url: functions.url,
+  pushed: functions.hash,
+  revision,
+});
+yield* functions.bind("Manifest", {
+  path: "convex/manifest.js",
+  placeholder: "export default null;\n",
+  revision,
+  made: upload.manifest,
+});
+```
+
+Each resource now needs the other, so Alchemy orders the steps:
+
+- **A new app:** Alchemy pushes with `placeholder`, runs the resource, then pushes again with its file.
+- **A later deploy:** the resource runs against the functions that are live, and one push carries the new code and the new file.
+- **A file added to a deployed app:** the same two pushes as a new app, when the resource returns no file until the functions it needs are live.
+
+`revision` names the file this deploy needs, such as a hash of the files to upload. The stack must know it before the resource runs. The push waits while `made.revision` differs from it. Return the same contents for the same revision, or each push triggers another one.
+
+`pushed: functions.hash` runs the resource again after each push. Use that run for a step that needs the new code live, such as marking an uploaded version as served.
+
+Alchemy writes the file before each build, also during a plan, under `rootDir` or the folder it runs from. Keep it out of version control. With an explicit list of functions the stack loads your handler files before the file exists, so import it inside an HTTP action with `await import("./manifest.js")`. A query cannot import at run time.
+
+If the resource fails on a new app, the functions stay live with the placeholder. The next deploy continues from there.
 
 ## Push to the right deployment
 
@@ -399,8 +428,6 @@ If the last request times out after five minutes or gets no clear answer, the de
 **If the push succeeds but cleanup fails**, the deploy succeeds with a warning that lists the outstanding variable names. For example, Convex can refuse to remove `AUTH_DOMAIN` while the new auth config still reads it. Fix the config and deploy again. Alchemy tracks both new and outstanding names, so a revert can also remove variables added by the last push.
 
 Alchemy checks each value again before removal. If someone edited a dropped variable after the push, Alchemy warns, leaves that value in place and stops managing it. Cleanup continues for the other names. On destroy, Alchemy also skips edited values. Errors from variable updates omit the backend's diagnostic because it can contain secrets.
-
-If a push strategy fails after Convex accepts a push, Alchemy warns that the code and variables may already be live. **Retry the same revision with the same variables before reverting or changing them.** Alchemy records which variables it manages when the deployment finishes. Reverting first can leave a new variable on the deployment.
 
 ## Checks before the push
 
