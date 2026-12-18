@@ -229,34 +229,26 @@ credentials never reach the Worker.
 Declare the binding in the Worker's `env`, with the role to assume:
 
 ```typescript title="src/Api.ts"
-import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import { ApiRole } from "./ApiRole.ts";
 
-export const roleName = "my-app-api";
-
-export const Api = Cloudflare.Worker("Api", {
-  main: "./src/worker.ts",
-  env: {
-    AWS: Cloudflare.Workers.FederatedCredential("AWS", {
-      provider: "aws",
-      roleArn: Output.fromEffect(
-        Effect.map(
-          AWS.AWSEnvironment.current,
-          ({ accountId, partition }) => `arn:${partition}:iam::${accountId}:role/${roleName}`,
-        ),
-      ),
-      region: Output.fromEffect(Effect.map(AWS.AWSEnvironment.current, (env) => env.region)),
-    }),
-  },
+export const Api = Effect.gen(function* () {
+  const role = yield* ApiRole;
+  return yield* Cloudflare.Worker("Api", {
+    main: "./src/worker.ts",
+    env: {
+      AWS: Cloudflare.Workers.FederatedCredential("AWS", {
+        provider: "aws",
+        roleArn: role.roleArn,
+        region: "us-east-1",
+      }),
+    },
+  });
 });
 
 export type ApiEnv = Cloudflare.InferEnv<typeof Api>;
 ```
-
-The Worker names the role and the role names the Worker, so choose the
-role's name up front and give the Worker its ARN as text.
 
 In the Worker, `env.AWS.fetch` takes an AWS URL and returns the signed
 request's response:
@@ -292,18 +284,76 @@ export default {
 
 ## Trust the Worker's credential binding
 
-This binding doesn't create the role. Declare it in the Stack, with a
-trust policy for this one Worker:
+The binding doesn't create the role. Declare it with `AWS.IAM.Role`,
+with a trust policy for this one Worker:
+
+```typescript title="src/ApiRole.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import * as Effect from "effect/Effect";
+
+export const ApiRole = Effect.gen(function* () {
+  const api = yield* Cloudflare.Worker.ref("Api");
+  const bucket = yield* AWS.S3.Bucket("Uploads");
+  const issuer = Output.interpolate`oidc.cloudflare.com/accounts/${api.accountId}/federated`;
+
+  const provider = yield* AWS.IAM.OpenIDConnectProvider("CloudflareFederated", {
+    url: Output.interpolate`https://${issuer}`,
+    clientIDList: ["sts.amazonaws.com"],
+  }).pipe(RemovalPolicy.retain());
+
+  return yield* AWS.IAM.Role("ApiRole", {
+    assumeRolePolicyDocument: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { Federated: provider.openIDConnectProviderArn },
+          Action: ["sts:AssumeRoleWithWebIdentity"],
+          Condition: Output.all(issuer, api.workerId).pipe(
+            Output.map(([issuer, workerId]) => ({
+              StringEquals: {
+                [`${issuer}:aud`]: "sts.amazonaws.com",
+                [`${issuer}:sub`]: `worker:${workerId}`,
+              },
+              Bool: { "sts:RoleAuthorizedByIdp": "true" },
+            })),
+          ),
+        },
+      ],
+    },
+    inlinePolicies: {
+      objects: {
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: ["s3:GetObject", "s3:PutObject"],
+            Resource: [Output.interpolate`${bucket.bucketArn}/*`],
+          },
+        ],
+      },
+    },
+  });
+});
+```
+
+The role's trust names the Worker's id, and the Worker names the role.
+`Cloudflare.Worker.ref("Api")` reads the Worker by its id before it is
+declared, so the two deploy together: the Worker is created, the role
+trusts its id, and the Worker is then uploaded with the role's ARN.
+
+The Stack needs both clouds' providers:
 
 ```typescript title="alchemy.run.ts"
 import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
-import * as Output from "alchemy/Output";
-import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Api, roleName } from "./src/Api.ts";
+import { Api } from "./src/Api.ts";
 
 export default Alchemy.Stack(
   "MyApp",
@@ -313,49 +363,6 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const api = yield* Api;
-    const bucket = yield* AWS.S3.Bucket("Uploads");
-    const issuer = Output.interpolate`oidc.cloudflare.com/accounts/${api.accountId}/federated`;
-
-    const provider = yield* AWS.IAM.OpenIDConnectProvider("CloudflareFederated", {
-      url: Output.interpolate`https://${issuer}`,
-      clientIDList: ["sts.amazonaws.com"],
-    }).pipe(RemovalPolicy.retain());
-
-    yield* AWS.IAM.Role("ApiRole", {
-      roleName,
-      assumeRolePolicyDocument: {
-        Version: "2012-10-17",
-        Statement: [
-          {
-            Effect: "Allow",
-            Principal: { Federated: provider.openIDConnectProviderArn },
-            Action: ["sts:AssumeRoleWithWebIdentity"],
-            Condition: Output.all(issuer, api.workerId).pipe(
-              Output.map(([issuer, workerId]) => ({
-                StringEquals: {
-                  [`${issuer}:aud`]: "sts.amazonaws.com",
-                  [`${issuer}:sub`]: `worker:${workerId}`,
-                },
-                Bool: { "sts:RoleAuthorizedByIdp": "true" },
-              })),
-            ),
-          },
-        ],
-      },
-      inlinePolicies: {
-        objects: {
-          Version: "2012-10-17",
-          Statement: [
-            {
-              Effect: "Allow",
-              Action: ["s3:GetObject", "s3:PutObject"],
-              Resource: [Output.interpolate`${bucket.bucketArn}/*`],
-            },
-          ],
-        },
-      },
-    });
-
     return { url: api.url };
   }),
 );

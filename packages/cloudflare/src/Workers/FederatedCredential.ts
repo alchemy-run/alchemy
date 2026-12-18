@@ -81,27 +81,16 @@ export type FederatedCredentialBinding = Binding.Binding<
  * ### Trusting the Worker in AWS
  * **Example:** An IAM role only this Worker can assume
  * ```typescript
- * // The role trusts the Worker's id and the Worker names the role, so the
- * // role's name is fixed up front and the Worker is given its ARN as text.
- * const roleName = "orders-worker";
- * const api = yield* Cloudflare.Worker("Api", {
- *   main: "./src/worker.ts",
- *   env: {
- *     AWS: Cloudflare.Workers.FederatedCredential("AWS", {
- *       provider: "aws",
- *       roleArn: `arn:aws:iam::123456789012:role/${roleName}`,
- *       region: "us-east-1",
- *     }),
- *   },
- * });
- * const issuer = Output.interpolate`oidc.cloudflare.com/accounts/${api.accountId}/federated`;
+ * // The role's trust names the Worker's id and the Worker names the role:
+ * // the role reads the Worker with a ref, before it is declared.
+ * const worker = yield* Cloudflare.Worker.ref("Api");
+ * const issuer = Output.interpolate`oidc.cloudflare.com/accounts/${worker.accountId}/federated`;
  * // IAM keeps one provider per issuer per account, shared by every stack.
  * const provider = yield* AWS.IAM.OpenIDConnectProvider("CloudflareFederated", {
  *   url: Output.interpolate`https://${issuer}`,
  *   clientIDList: ["sts.amazonaws.com"],
  * }).pipe(RemovalPolicy.retain());
- * yield* AWS.IAM.Role("ApiRole", {
- *   roleName,
+ * const role = yield* AWS.IAM.Role("ApiRole", {
  *   assumeRolePolicyDocument: {
  *     Version: "2012-10-17",
  *     Statement: [
@@ -109,7 +98,7 @@ export type FederatedCredentialBinding = Binding.Binding<
  *         Effect: "Allow",
  *         Principal: { Federated: provider.openIDConnectProviderArn },
  *         Action: ["sts:AssumeRoleWithWebIdentity"],
- *         Condition: Output.all(issuer, api.workerId).pipe(
+ *         Condition: Output.all(issuer, worker.workerId).pipe(
  *           Output.map(([issuer, workerId]) => ({
  *             StringEquals: {
  *               [`${issuer}:aud`]: "sts.amazonaws.com",
@@ -121,6 +110,16 @@ export type FederatedCredentialBinding = Binding.Binding<
  *         ),
  *       },
  *     ],
+ *   },
+ * });
+ * const api = yield* Cloudflare.Worker("Api", {
+ *   main: "./src/worker.ts",
+ *   env: {
+ *     AWS: Cloudflare.Workers.FederatedCredential("AWS", {
+ *       provider: "aws",
+ *       roleArn: role.roleArn,
+ *       region: "us-east-1",
+ *     }),
  *   },
  * });
  * ```

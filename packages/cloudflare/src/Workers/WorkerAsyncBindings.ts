@@ -352,7 +352,14 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
   const refKeys = Object.keys(env).filter((key) => {
     const value = env[key];
     const target = isWorkerEntrypoint(value) ? value.worker : value;
-    return isWorker(target) && Output.isRefExpr(target);
+    return (
+      (isWorker(target) && Output.isRefExpr(target)) ||
+      // A federated credential names a role whose trust names this Worker's
+      // id. The binding carries the role, so the cycle runs through bindings
+      // too: the Worker is pre-created, the role trusts its id, and the
+      // upload then names the role.
+      isFederatedCredential(value)
+    );
   });
   if (refKeys.length > 0 && resource.Props?.env) {
     const kept = Object.fromEntries(

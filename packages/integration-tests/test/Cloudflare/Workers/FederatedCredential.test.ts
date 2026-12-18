@@ -10,7 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
-import Stack from "./fixtures/federated-credential/stack.ts";
+import Stack, { Program } from "./fixtures/federated-credential/stack.ts";
 
 const providers = Layer.mergeAll(AWS.providers(), Cloudflare.providers());
 
@@ -61,6 +61,30 @@ describe(
           });
         }),
       { timeout: 60_000 },
+    );
+
+    // The role reads the Worker through a ref and the Worker binds the role.
+    // Neither may plan an update while nothing changed.
+    test.provider(
+      "a redeploy of the role and the Worker that names it plans no changes",
+      (scratch) =>
+        Effect.gen(function* () {
+          yield* scratch.destroy();
+          yield* scratch.deploy(Program);
+          const plan = yield* scratch.plan(Program);
+          expect(
+            Object.fromEntries(
+              Object.values(plan.resources).map((node) => [node.resource.LogicalId, node.action]),
+            ),
+          ).toEqual({
+            CloudflareFederatedOidcProvider: "noop",
+            FederatedCredentialBucket: "noop",
+            FederatedCredentialRole: "noop",
+            FederatedCredentialWorker: "noop",
+          });
+          yield* scratch.destroy();
+        }),
+      { timeout: 300_000 },
     );
 
     // `test.provider` supplies the AWS credentials for the out-of-band read.
