@@ -44,7 +44,7 @@ export interface RedisProps {
    */
   name?: string;
   /**
-   * Primary region (`iad`, `ord`, `sjc`, …). Fly cannot move a primary.
+   * Primary region (`iad`, `fra`, `sjc`, …). Fly cannot move a primary.
    * Changing it replaces the database.
    *
    * @default "iad"

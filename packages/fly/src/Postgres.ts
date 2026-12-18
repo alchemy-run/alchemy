@@ -44,7 +44,7 @@ export type PostgresPlan = "basic" | "starter" | "launch" | "scale" | "performan
 
 export interface PostgresProps {
   /**
-   * Region the cluster lives in (`iad`, `ord`, `sjc`, …). Required.
+   * Region the cluster lives in (`iad`, `fra`, `sjc`, …). Required.
    * The cluster is regional; a {@link App} is global. Changing it
    * replaces the cluster.
    */

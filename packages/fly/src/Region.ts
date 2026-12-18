@@ -1,29 +1,16 @@
 /**
- * A Fly.io region code. The literal codes are the regions Fly listed in
- * September 2026 and give editor completion; any other string is accepted
- * so new regions work without an Alchemy release. `bom` is deprecated by
- * Fly. See [Regions](/fly/compute/regions).
+ * A Fly.io region code. Editor completion lists Fly's six permanent regions
+ * (`fra`, `iad`, `lhr`, `nrt`, `sin`, `sjc`); any other string is accepted so
+ * existing stacks targeting closing regions still compile and new regions work
+ * without an Alchemy release.
+ *
+ * Fly is consolidating 11 closing regions between January and March 2027:
+ * `ams`, `arn`, `cdg`, `jnb` -> `fra`; `dfw`, `ewr`, `ord`, `yyz` -> `iad`;
+ * `gru`, `lax` -> `sjc`; `syd` -> `sin`.
+ * See [Regions](/fly/compute/regions) and
+ * [Fly's 2027 region consolidation](https://fly.io/changelog/2027-region-consolidation).
  */
-export type Region =
-  | "ams"
-  | "arn"
-  | "bom"
-  | "cdg"
-  | "dfw"
-  | "ewr"
-  | "fra"
-  | "gru"
-  | "iad"
-  | "jnb"
-  | "lax"
-  | "lhr"
-  | "nrt"
-  | "ord"
-  | "sin"
-  | "sjc"
-  | "syd"
-  | "yyz"
-  | (string & {});
+export type Region = "fra" | "iad" | "lhr" | "nrt" | "sin" | "sjc" | (string & {});
 
 /** Normalize a `Region | Region[]` prop into a de-duplicated list. */
 export const regionList = (
