@@ -1,4 +1,4 @@
-import type { TokensCreateRequestPoliciesItemPermissionGroupsItemMeta } from "@distilled.cloud/cloudflare/accounts";
+import type { IamResources, PermissionGroupInputMeta } from "@distilled.cloud/cloudflare/accounts";
 import { PERMISSION_GROUPS_BY_NAME, type PermissionGroupName } from "./PermissionGroups.ts";
 
 /**
@@ -33,7 +33,7 @@ export type PermissionGroupRef = PermissionGroupName | { id: string; meta?: Perm
  * Descriptive attributes of a permission group, as Cloudflare documents them
  * on token policies. Optional; Cloudflare does not store them on the token.
  */
-export type PermissionGroupMeta = TokensCreateRequestPoliciesItemPermissionGroupsItemMeta;
+export type PermissionGroupMeta = PermissionGroupInputMeta;
 
 /**
  * Value of a resource entry in an {@link Policy}. Usually `"*"`, but
@@ -43,10 +43,19 @@ export type PermissionGroupMeta = TokensCreateRequestPoliciesItemPermissionGroup
  */
 export type ResourceScope = string | { [K in ResourceKey]?: string };
 
+/**
+ * Resources of a {@link Policy}: every value is a string, or every value is
+ * a nested map. Cloudflare takes one of the two forms, not a mix
+ * (`map[string] or map[map[string]]`).
+ */
+export type PolicyResources =
+  | { [K in ResourceKey]?: string }
+  | { [K in ResourceKey]?: { [K in ResourceKey]?: string } };
+
 export interface Policy {
   effect: "allow" | "deny";
   permissionGroups: PermissionGroupRef[];
-  resources: { [K in ResourceKey]?: ResourceScope };
+  resources: PolicyResources;
 }
 
 export interface Condition {
@@ -109,7 +118,7 @@ export const collectPolicies = (
 export type ResolvedPolicy = {
   effect: "allow" | "deny";
   permissionGroups: { id: string; meta?: PermissionGroupMeta }[];
-  resources: Record<string, ResourceScope>;
+  resources: IamResources;
 };
 
 export const resolvePermissionGroup = (ref: PermissionGroupRef) => {
@@ -127,9 +136,17 @@ export const resolvePermissionGroup = (ref: PermissionGroupRef) => {
   return ref.meta ? { id: ref.id, meta: ref.meta } : { id: ref.id };
 };
 
-const resolveResources = (resources: Policy["resources"]): Record<string, ResourceScope> => {
-  const out: Record<string, ResourceScope> = {};
-  for (const [key, value] of Object.entries(resources)) {
+const resolveResources = (resources: PolicyResources): IamResources =>
+  isFlatResources(resources) ? withoutUndefined(resources) : withoutUndefined(resources);
+
+const isFlatResources = (
+  resources: PolicyResources,
+): resources is { [K in ResourceKey]?: string } =>
+  Object.values(resources).every((value) => value === undefined || typeof value === "string");
+
+const withoutUndefined = <V>(map: { [key: string]: V | undefined }): { [key: string]: V } => {
+  const out: { [key: string]: V } = {};
+  for (const [key, value] of Object.entries(map)) {
     if (value === undefined) continue;
     out[key] = value;
   }

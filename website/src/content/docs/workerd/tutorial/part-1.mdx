@@ -1,0 +1,131 @@
+---
+title: "Part 1: Your First Cluster"
+description: Run a three-instance workerd cluster on Docker, and deploy a Worker to it.
+sidebar:
+  order: 1
+---
+
+Build chat rooms in two parts. This part runs a workerd cluster on your machine and deploys a Worker to it. Part 2 gives each room a Durable Object with its own database.
+
+If workerd is new to you, read [What is workerd?](/workerd/what-is-workerd) first. The finished code is in [`examples/workerd-rooms`](https://github.com/alchemy-run/alchemy/tree/main/examples/workerd-rooms).
+
+You need [Docker](https://docs.docker.com/get-docker/) with swarm mode on (`docker swarm init`), and the packages from [Setup](/workerd/setup).
+
+## Declare the bucket
+
+The instances of a cluster find each other, and keep every write, through a bucket. On your machine that is a small S3-compatible store the swarm runs:
+
+```diff lang="typescript" title="src/cluster.ts"
++import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
++
++export const Bucket = WorkerdDocker.VersityBucket("State");
+```
+
+`VersityBucket` is a Layer: it declares the store, and gives a pool what it needs to reach it.
+
+## Declare the pool
+
+A pool is the instances that run your Workers. Give it the bucket:
+
+```diff lang="typescript" title="src/cluster.ts"
+ import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
++import * as Layer from "effect/Layer";
+
+ export const Bucket = WorkerdDocker.VersityBucket("State");
++
++export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
++  Layer.provide(Bucket),
++);
+```
+
+`replicas: 3` is three workerd instances, each a task of one swarm service.
+
+## Write a Worker
+
+A Worker is declared the way it is on Cloudflare. The outer Effect runs when an isolate starts and returns the handlers:
+
+```diff lang="typescript" title="src/api.ts"
++import * as Workerd from "@alchemy.run/workerd";
++import * as Effect from "effect/Effect";
++import * as HttpServerResponse from "effect/http/HttpServerResponse";
++
++export default class Api extends Workerd.Worker<Api>()(
++  "Api",
++  { main: import.meta.url },
++  Effect.gen(function* () {
++    return {
++      fetch: Effect.succeed(HttpServerResponse.text("Hello from workerd")),
++    };
++  }),
++) {}
+```
+
+`main: import.meta.url` says this file's default export is the Worker.
+
+## Put the Worker on the pool
+
+Provide the pool to the Worker's Effect:
+
+```diff lang="typescript" title="src/api.ts"
+ import * as Workerd from "@alchemy.run/workerd";
+ import * as Effect from "effect/Effect";
+ import * as HttpServerResponse from "effect/http/HttpServerResponse";
++import { Default } from "./cluster.ts";
+
+ export default class Api extends Workerd.Worker<Api>()(
+   "Api",
+   { main: import.meta.url },
+   Effect.gen(function* () {
+     return {
+       fetch: Effect.succeed(HttpServerResponse.text("Hello from workerd")),
+     };
+-  }),
++  }).pipe(Effect.provide(Default)),
+ ) {}
+```
+
+Every instance of the pool now runs this Worker.
+
+## Declare the Stack
+
+The Stack names the providers and yields the Worker:
+
+```diff lang="typescript" title="alchemy.run.ts"
++import * as Docker from "@alchemy.run/docker";
++import * as Workerd from "@alchemy.run/workerd";
++import * as Alchemy from "alchemy";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import Api from "./src/api.ts";
++
++export default Alchemy.Stack(
++  "WorkerdRooms",
++  {
++    providers: Layer.mergeAll(Docker.providers(), Workerd.providers()),
++    state: Alchemy.localState(),
++  },
++  Effect.gen(function* () {
++    const api = yield* Api;
++    return { url: api.url };
++  }),
++);
+```
+
+`api.url` is where the swarm publishes the Worker's port.
+
+## Run it
+
+```sh
+alchemy dev
+```
+
+The first run builds the node image and starts the store and the three instances. It prints the Worker's URL:
+
+```sh
+curl http://localhost:33662
+# Hello from workerd
+```
+
+Your port will differ: the pool chooses it from the Worker's name.
+
+Next, in [Part 2](/workerd/tutorial/part-2), each room gets a Durable Object.

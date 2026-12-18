@@ -167,7 +167,7 @@ export const UserApiTokenProvider = () =>
         if (!result.value) {
           return yield* Effect.die(`Cloudflare did not return a value for token "${name}".`);
         }
-        return buildAttributes(result, Redacted.make(result.value));
+        return buildAttributes(result, result.value);
       }
 
       // Sync — the update API replaces all mutable fields. Cloudflare

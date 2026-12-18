@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
@@ -153,7 +154,7 @@ export type AutonomousDatabaseProps = {
    * ADMIN user password. Create-only. Mutually exclusive with
    * `adminPasswordSecretVersion`.
    */
-  adminPassword?: string;
+  adminPassword?: Redacted.Redacted<string>;
   /**
    * Secret Manager version holding the ADMIN password
    * (`projects/{project}/secrets/{secret}/versions/{version}`).
@@ -609,9 +610,9 @@ export const AutonomousDatabaseProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsAutonomousDatabases({
+            ...toCreateBody(news, desiredLabels, env.project),
             parent: parentOf(env.project, location),
             autonomousDatabaseId,
-            body: toCreateBody(news, desiredLabels, env.project),
           })
           .pipe(
             retryQuota,
@@ -691,24 +692,21 @@ export const AutonomousDatabaseProvider = () =>
 
         const operation = yield* retryQuota(
           oracle.patchProjectsLocationsAutonomousDatabases({
+            labels: desiredLabels,
+            properties: {
+              cpuCoreCount: props.cpuCoreCount,
+              computeCount: props.computeCount,
+              dataStorageSizeGb: props.dataStorageSizeGb,
+              dataStorageSizeTb: props.dataStorageSizeTb,
+              isAutoScalingEnabled: props.isAutoScalingEnabled,
+              isStorageAutoScalingEnabled: props.isStorageAutoScalingEnabled,
+              encryptionKey: props.encryptionKey,
+              localDataGuardEnabled: props.localDataGuardEnabled,
+              localAdgAutoFailoverMaxDataLossLimitDuration:
+                props.localAdgAutoFailoverMaxDataLossLimitDuration,
+            },
             name: ready.name ?? name,
             updateMask: mask.join(","),
-            body: {
-              name: ready.name ?? name,
-              labels: desiredLabels,
-              properties: {
-                cpuCoreCount: props.cpuCoreCount,
-                computeCount: props.computeCount,
-                dataStorageSizeGb: props.dataStorageSizeGb,
-                dataStorageSizeTb: props.dataStorageSizeTb,
-                isAutoScalingEnabled: props.isAutoScalingEnabled,
-                isStorageAutoScalingEnabled: props.isStorageAutoScalingEnabled,
-                encryptionKey: props.encryptionKey,
-                localDataGuardEnabled: props.localDataGuardEnabled,
-                localAdgAutoFailoverMaxDataLossLimitDuration:
-                  props.localAdgAutoFailoverMaxDataLossLimitDuration,
-              },
-            },
           }),
         );
         yield* waitForOperation(operation);

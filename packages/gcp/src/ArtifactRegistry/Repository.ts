@@ -134,12 +134,8 @@ export type Repository = Resource<
     immutableTags: boolean;
     /** Whether cleanup policies run in dry-run mode. */
     cleanupPolicyDryRun: boolean;
-    /** Server-reported size of stored artifacts, in bytes. */
-    sizeBytes: string | undefined;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
   Providers,
@@ -294,9 +290,10 @@ const toAttrs = (repo: artifactregistry.Repository, project: string, region: str
     kmsKeyName: repo.kmsKeyName,
     immutableTags: repo.dockerConfig?.immutableTags === true,
     cleanupPolicyDryRun: repo.cleanupPolicyDryRun === true,
-    sizeBytes: repo.sizeBytes,
+    // `sizeBytes` and `updateTime` are left out on purpose: both change with
+    // every push, and an attribute that moves on its own reads as drift on an
+    // untouched repository.
     createTime: repo.createTime,
-    updateTime: repo.updateTime,
   };
 };
 
@@ -450,20 +447,18 @@ export const RepositoryProvider = () =>
       if (current === undefined) {
         const created = yield* artifactregistry
           .createProjectsLocationsRepositories({
+            format,
+            mode,
+            description: news.description,
+            labels: desiredLabels,
+            kmsKeyName: news.kmsKeyName,
+            remoteRepositoryConfig: news.remoteRepositoryConfig,
+            dockerConfig: desiredDocker,
+            mavenConfig: desiredMaven,
+            cleanupPolicies: news.cleanupPolicies,
+            cleanupPolicyDryRun: desiredCleanupDryRun,
             parent: `projects/${env.project}/locations/${location}`,
             repositoryId,
-            body: {
-              format,
-              mode,
-              description: news.description,
-              labels: desiredLabels,
-              kmsKeyName: news.kmsKeyName,
-              remoteRepositoryConfig: news.remoteRepositoryConfig,
-              dockerConfig: desiredDocker,
-              mavenConfig: desiredMaven,
-              cleanupPolicies: news.cleanupPolicies,
-              cleanupPolicyDryRun: desiredCleanupDryRun,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -503,16 +498,13 @@ export const RepositoryProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         current = yield* artifactregistry.patchProjectsLocationsRepositories({
+          labels: desiredLabels,
+          description: news.description,
+          dockerConfig: desiredDocker,
+          cleanupPolicyDryRun: desiredCleanupDryRun,
+          cleanupPolicies: news.cleanupPolicies ?? {},
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            labels: desiredLabels,
-            description: news.description,
-            dockerConfig: desiredDocker,
-            cleanupPolicyDryRun: desiredCleanupDryRun,
-            cleanupPolicies: news.cleanupPolicies ?? {},
-          },
         });
       }
 

@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -63,7 +64,7 @@ export type ActiveDirectoryProps = {
   /**
    * Domain administrator password. Write-only — never returned on read.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * Active Directory site used to limit Domain Controller discovery.
    */
@@ -411,9 +412,9 @@ export const ActiveDirectoryProvider = () =>
       if (current === undefined) {
         const created = yield* netapp
           .createProjectsLocationsActiveDirectories({
+            ...body,
             parent: parentOf(env.project, location),
             activeDirectoryId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -460,12 +461,9 @@ export const ActiveDirectoryProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* netapp.patchProjectsLocationsActiveDirectories({
+          ...body,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            ...body,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

@@ -63,7 +63,7 @@ test.provider(
           Effect.catchTag("NoSuchBucket", () => Effect.succeed(false)),
         );
       const databaseExists = (databaseId: string) =>
-        d1.getDatabase({ accountId, databaseId }).pipe(
+        d1.getD1({ accountId, databaseId }).pipe(
           Effect.as(true),
           Effect.catchTag("DatabaseNotFound", () => Effect.succeed(false)),
         );

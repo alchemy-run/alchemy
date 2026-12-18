@@ -58,6 +58,17 @@ export interface DeploymentPoolOptions extends PoolSettings {
  * );
  * ```
  *
+ * ### Sizing database connections
+ * **Example:** At most 4 connections per runner
+ * ```typescript
+ * // Each runner holds one pool to the database, which Effect Cluster and
+ * // the storage of the runner's Domain models share.
+ * export const Default = ClusterKubernetes.DeploymentPool("Default", {
+ *   replicas: 2,
+ *   databaseConnections: 4,
+ * }).pipe(Layer.provide(Database));
+ * ```
+ *
  * @primitive
  */
 export const DeploymentPool = (id: string, options: DeploymentPoolOptions = {}) =>

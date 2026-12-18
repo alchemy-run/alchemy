@@ -53,7 +53,7 @@ const InSession = Context.Reference<boolean>("Alchemy::Interaction/InSession", {
  */
 interface Item {
   readonly key: number;
-  readonly view: View;
+  readonly view: ReactNode;
   readonly placement?: LiveViewOptions["placement"];
 }
 
@@ -90,21 +90,25 @@ class TerminalStore {
     return this.nextKey++;
   }
 
-  append(view: View) {
+  append(view: ReactNode) {
     this.commit({
       ...this.state,
       transcript: [...this.state.transcript, { key: this.alloc(), view }],
     });
   }
 
-  appendStatic(view: View) {
+  appendStatic(view: ReactNode) {
     this.commit({
       ...this.state,
       staticItems: [...this.state.staticItems, { key: this.alloc(), view }],
     });
   }
 
-  addLive(key: number, view: View, placement: LiveViewOptions["placement"] = "afterTranscript") {
+  addLive(
+    key: number,
+    view: ReactNode,
+    placement: LiveViewOptions["placement"] = "afterTranscript",
+  ) {
     this.commit({ ...this.state, live: [...this.state.live, { key, view, placement }] });
   }
 
@@ -126,7 +130,7 @@ class TerminalStore {
     });
   }
 
-  activate(view: View) {
+  activate(view: ReactNode) {
     this.commit({ ...this.state, active: { key: this.alloc(), view } });
   }
 
@@ -477,11 +481,10 @@ export const makeRuntime = (
   const print = (view: View) =>
     Effect.gen(function* () {
       const inSession = yield* InSession;
-      view = normalizeView(view);
       if (inSession) {
-        yield* Effect.sync(() => store.append(view));
+        yield* Effect.sync(() => store.append(normalizeView(view)));
       } else if (mounted !== undefined) {
-        yield* Effect.sync(() => store.appendStatic(view));
+        yield* Effect.sync(() => store.appendStatic(normalizeView(view)));
       } else {
         const output = formatView(view, {
           ...capabilities,
@@ -537,10 +540,12 @@ export const makeRuntime = (
             failActive = (error) => finish(Effect.die(error));
             store.activate(
               <ScreenCancelGuard onCancel={cancel}>
-                {screen.render({
-                  submit: (value, summary) => finish(Effect.succeed(value), summary),
-                  cancel,
-                })}
+                {normalizeView(
+                  screen.render({
+                    submit: (value, summary) => finish(Effect.succeed(value), summary),
+                    cancel,
+                  }),
+                )}
               </ScreenCancelGuard>,
             );
             // Not awaited (Effect.callback's register is synchronous), but

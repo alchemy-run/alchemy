@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { isGone, logLevel } from "../support.ts";
 import EffectFunction, { Fns } from "./fixtures/effect-function.ts";
 
@@ -101,5 +102,21 @@ test.provider(
         true,
       );
     }).pipe(logLevel),
+  { tags: LIVE_TAGS, timeout: 600_000 },
+);
+
+test.provider(
+  "Effect-native function updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change", import.meta.url),
+        resource: "SourceChangeFunction",
+      });
+      expect(updated.name).toBe(created.name);
+      expect(updated.code.hash).not.toBe(created.code.hash);
+      yield* stack.destroy();
+    }).pipe(Effect.asVoid),
   { tags: LIVE_TAGS, timeout: 600_000 },
 );

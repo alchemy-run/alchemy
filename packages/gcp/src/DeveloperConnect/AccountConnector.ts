@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -36,7 +37,7 @@ export type CustomOAuthConfig = {
    * Client secret of the OAuth application. Input only — not returned
    * on read.
    */
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   /**
    * Service Directory config for a private OAuth host.
    */
@@ -492,9 +493,9 @@ export const AccountConnectorProvider = () =>
       if (current === undefined) {
         const created = yield* developerconnect
           .createProjectsLocationsAccountConnectors({
+            ...body,
             parent: parentOf(env.project, location),
             accountConnectorId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -526,20 +527,20 @@ export const AccountConnectorProvider = () =>
       if (mask.length > 0) {
         const operation = yield* developerconnect
           .patchProjectsLocationsAccountConnectors({
-            name: current.name ?? name,
-            updateMask: mask,
-            body: compact({
+            ...compact({
               etag: current.etag,
               ...body,
             }),
+            name: current.name ?? name,
+            updateMask: mask,
           })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (operation === undefined) {
           const created = yield* developerconnect
             .createProjectsLocationsAccountConnectors({
+              ...body,
               parent: parentOf(env.project, location),
               accountConnectorId,
-              body,
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {

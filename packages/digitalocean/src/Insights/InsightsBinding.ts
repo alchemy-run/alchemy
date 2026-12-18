@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 
 /**
  * Shared scaffolding for the Insights query bindings. NOT exported from
@@ -46,12 +46,8 @@ export const makeInsightsBinding = <I, A, E>(
     // Read in the construction phase, where the host's runtime context is
     // present; request handlers close over the value.
     const runtime = globalThis.__ALCHEMY_RUNTIME__ ? yield* CurrentRuntimeContext : undefined;
-    const bound =
-      runtime === undefined
-        ? undefined
-        : yield* runtime.get<string | Redacted.Redacted<string>>(TOKEN_ENV);
     const token =
-      bound === undefined ? undefined : typeof bound === "string" ? Redacted.make(bound) : bound;
+      runtime === undefined ? undefined : yield* runtime.get<Redacted.Redacted<string>>(TOKEN_ENV);
     const layer =
       token === undefined
         ? undefined

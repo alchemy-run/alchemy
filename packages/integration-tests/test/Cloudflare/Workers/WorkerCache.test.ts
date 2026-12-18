@@ -160,10 +160,13 @@ test.provider(
           schedule: Schedule.spaced("2 seconds"),
           times: 10,
         }),
+        // Under account-wide load Cloudflare also answers "Unable to purge.
+        // Internal error." for a while: a minute was not enough beside the
+        // rest of the Workers suite, where it passes alone in seconds.
         Effect.repeat({
           until: (result) => result.success,
-          schedule: Schedule.spaced("2 seconds"),
-          times: 10,
+          schedule: Schedule.spaced("3 seconds"),
+          times: 50,
         }),
       );
       expect(purged).toMatchObject({ success: true });
@@ -191,7 +194,7 @@ test.provider(
       "provider:cloudflare:worker",
       "live",
     ],
-    timeout: 240_000,
+    timeout: 360_000,
   },
 );
 
@@ -253,9 +256,9 @@ const pollForLayers = (
 const liveExports = (scriptName: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const { deployments } = yield* workers.listScriptDeployments({ accountId, scriptName });
+    const { deployments } = yield* workers.listDeployments({ accountId, scriptName });
     const versionId = deployments[0]!.versions[0]!.versionId;
-    const version = yield* workers.getScriptVersion({ accountId, scriptName, versionId });
+    const version = yield* workers.getLegacyScriptVersion({ accountId, scriptName, versionId });
     return version.resources?.scriptRuntime?.exports ?? {};
   });
 
@@ -334,7 +337,7 @@ test.provider(
 const versionExports = (scriptName: string, versionId: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const version = yield* workers.getScriptVersion({ accountId, scriptName, versionId });
+    const version = yield* workers.getLegacyScriptVersion({ accountId, scriptName, versionId });
     return version.resources?.scriptRuntime?.exports ?? {};
   });
 
@@ -358,7 +361,7 @@ test.provider(
       expect(gradual.versionId).toBeDefined();
 
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const { deployments } = yield* workers.listScriptDeployments({
+      const { deployments } = yield* workers.listDeployments({
         accountId,
         scriptName: base.workerName,
       });
