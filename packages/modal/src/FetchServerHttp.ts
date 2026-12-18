@@ -1,7 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import { makeFetchRpcStub } from "alchemy/Rpc";
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -69,11 +68,11 @@ export const FetchServerHttp = Layer.effect(
       const headers = Effect.gen(function* () {
         if (runtime === undefined) return {};
         const key = yield* runtime.get<string>(PROXY_ENV.key);
-        const secret = yield* runtime.get<string | Redacted.Redacted<string>>(PROXY_ENV.secret);
+        const secret = yield* runtime.get<Redacted.Redacted<string>>(PROXY_ENV.secret);
         if (key === undefined || secret === undefined) return {};
         return {
           "Modal-Key": key,
-          "Modal-Secret": reveal(secret),
+          "Modal-Secret": Redacted.value(secret),
         };
       });
       const client = {

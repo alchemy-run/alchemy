@@ -36,14 +36,14 @@ type Variant = {
     allowedPorts: { port: number }[];
   }) => Effect.Effect<
     {
-      authToken: Record<string, string | Redacted.Redacted<string> | undefined>;
+      authToken: Record<string, Redacted.Redacted<string> | undefined>;
     },
     any
   >;
   readonly term: (req: { microvmIdentifier: string }) => Effect.Effect<unknown, any>;
   readonly reachable: (
     endpoint: string,
-    authToken: Record<string, string | Redacted.Redacted<string> | undefined>,
+    authToken: Record<string, Redacted.Redacted<string> | undefined>,
   ) => Effect.Effect<unknown, any, any>;
 };
 
@@ -53,7 +53,7 @@ export default Cloudflare.Worker(
   Effect.gen(function* () {
     const rawReachable = (
       endpoint: string,
-      authToken: Record<string, string | Redacted.Redacted<string> | undefined>,
+      authToken: Record<string, Redacted.Redacted<string> | undefined>,
     ) =>
       Effect.gen(function* () {
         const client = yield* HttpClient.HttpClient;

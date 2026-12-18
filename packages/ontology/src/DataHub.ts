@@ -56,7 +56,7 @@ export const publish = Effect.fn(function* (
     /** The metadata service's address, such as `https://datahub.internal:8080`. */
     readonly url: string;
     /** A personal access token, where the service asks for one. */
-    readonly token?: string | Redacted.Redacted<string>;
+    readonly token?: Redacted.Redacted<string>;
     /** What the glossary covers. */
     readonly description?: string;
   },
