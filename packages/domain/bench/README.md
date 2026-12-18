@@ -161,7 +161,9 @@ The times are the clock's. The engine here searches on every core, so its proces
 
 **What `main` settles and this does not**, with whole numbers taken as exact:
 
-- Ten fixture rules its search breaks are left checked here: `Patrons.WhoAskedIsForgotten`, `Foyer.NoPatronIsLeftQueued`, `Gates.NoGateFires`, `Spring.IsWound`, `Draft.HasFewMarks`, `Stub.IsStampedByNobody`, `Spout.CrateFilledNoMoreThanPurseDrawn`, `Tag.NeverLong`, `Theatre.NoGuestIsLeftWaiting` and `Wary.APlacedOrderIsHeld`.
+- Five fixture rules its search breaks are left checked here, with nothing said: `Patrons.WhoAskedIsForgotten`, `Foyer.NoPatronIsLeftQueued`, `Theatre.NoGuestIsLeftWaiting`, `Spout.CrateFilledNoMoreThanPurseDrawn` and `Tag.NeverLong`. Its search sends commands whose values stand for any value, and the one here sends values it picked.
+- Four more are in code the engine does not run: a constant from another file, `Duration.millis`, `try`, and a command's id. Each is named under **It did not run** and fails the verification, where `main` reads the code and breaks the rule.
+- `Spring.IsWound` is false of a spring nothing has wound. `main` breaks it there, and the engine holds a rule to an instance that has recorded.
 - Six it proves are left checked: `Till.NeverNegative` twice, where a decision reads two instances of one aggregate; `Face.LabelIsShort`, a rule of how long a text is; and three of `Coffer` beside a rewrite, where `main` also proves the false one above.
 - Two it breaks need an external system declared in another file, which this benchmark does not pass: `NativeCorpus.test.ts` passes it, and they are broken there.
 - Five are a decision's rules, named after the decision here and after its command there.
