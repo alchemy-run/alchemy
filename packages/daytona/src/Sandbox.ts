@@ -1577,7 +1577,7 @@ export const SandboxProvider = () =>
         diff: Effect.fn(function* ({ id, olds, news, output, oldBindings, newBindings }) {
           const props = news as SandboxProps;
           const known = isResolved;
-          if (props.snapshot !== undefined && known(props.snapshot)) {
+          if (props.snapshot !== undefined && known<Ref<SandboxSnapshotRef>>(props.snapshot)) {
             yield* validateSnapshotProps(props);
           }
           if (known(props.state) && known(props.persistent) && props.snapshot === undefined) {
@@ -1592,11 +1592,11 @@ export const SandboxProvider = () =>
             : output.name;
           const classChanged = known(props.class) && (props.class ?? "linux") !== output.class;
           const image =
-            props.image !== undefined && known(props.image)
+            props.image !== undefined && known<Ref<SandboxImageRef>>(props.image)
               ? resolveImageName(props.image)
               : undefined;
           const snapshot =
-            props.snapshot !== undefined && known(props.snapshot)
+            props.snapshot !== undefined && known<Ref<SandboxSnapshotRef>>(props.snapshot)
               ? resolveSnapshotName(props.snapshot)
               : undefined;
           const isSnapshotSandbox = props.snapshot !== undefined;

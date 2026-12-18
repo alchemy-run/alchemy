@@ -147,7 +147,8 @@ export const OrganizationMemberProvider = () =>
         // created or replaced: join the new one, and leave (and restore) the old.
         if (
           parentPending(props.organization) ||
-          ((props.organization === undefined || isResolved(props.organization)) &&
+          ((props.organization === undefined ||
+            isResolved<Ref<OrganizationRef>>(props.organization)) &&
             (yield* movesOrganization(props.organization, output))) ||
           (isResolved(props.userId) && props.userId !== output.userId)
         ) {
