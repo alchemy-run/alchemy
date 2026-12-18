@@ -41,8 +41,11 @@ Tear the default local-dev stage down with
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `ALCHEMY_WORKERD_PATH`     | Path to the `workerd` binary every local Workers runtime runs, instead of the one from npm (e.g. on NixOS)        |
 | `ALCHEMY_WORKERD_V8_FLAGS` | Extra V8 flags for every local Workers runtime, separated by whitespace (e.g. `--max-old-space-size=4096`)        |
+| `ALCHEMY_WATCH_POLLING`    | Set to `1` to poll for source changes every 500 ms instead of using native file watches (see below)               |
 
 A Worker's `dev.workerd` option sets the same things for that Worker alone, and wins over these.
+
+On macOS, each native file watch holds a file descriptor for every watched directory and each of its parents. With many Workers in a large monorepo, dev can run out of file descriptors, and a Worker then fails with `The Workers runtime failed to start (exit 1). It wrote nothing to stderr.` Set `ALCHEMY_WATCH_POLLING=1` to watch by polling instead, which holds no file descriptors but uses a little more idle CPU.
 
 ## Examples
 

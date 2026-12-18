@@ -448,12 +448,25 @@ export const watch = (
   extra?: BundleExtraOptions,
 ): Stream.Stream<BundleWatchEvent> =>
   Stream.unwrap(
-    Effect.zipWith(
-      resolveOutputOptions(outputOptions),
-      Effect.context<never>(),
-      (options, context) => watchResolved(withRolldownLogs(inputOptions, context), extra)(options),
+    Effect.map(
+      Effect.all([resolveOutputOptions(outputOptions), Effect.context<never>(), watchPolling]),
+      ([options, context, polling]) =>
+        watchResolved(withRolldownLogs(inputOptions, context), extra, polling)(options),
     ),
   );
+
+/**
+ * Set `ALCHEMY_WATCH_POLLING=1` to make {@link watch} poll for changes
+ * instead of holding native OS watches. On macOS, rolldown's native watcher
+ * holds a directory handle for every watched directory and each of its
+ * ancestors, so a dozen watched Workers in a monorepo can pass the 10,240 fd
+ * limit; past it, child processes such as workerd start without stdio
+ * (#3769). Polling holds none, at the cost of some idle CPU.
+ */
+const watchPolling: Effect.Effect<boolean> = Effect.map(
+  optionalEnv("ALCHEMY_WATCH_POLLING"),
+  (value) => value !== undefined && value !== "0" && value.toLowerCase() !== "false",
+);
 
 /**
  * The framework's own sources, when alchemy runs from its source checkout
@@ -501,7 +514,7 @@ const watchLoadedFiles: rolldown.Plugin = {
 };
 
 const watchResolved =
-  (inputOptions: rolldown.InputOptions, extra: BundleExtraOptions | undefined) =>
+  (inputOptions: rolldown.InputOptions, extra: BundleExtraOptions | undefined, polling: boolean) =>
   (outputOptions: rolldown.OutputOptions): Stream.Stream<BundleWatchEvent> =>
     Stream.callback<
       | BundleWatchEvent.Start
@@ -545,6 +558,7 @@ const watchResolved =
             // `node_modules`), so they stay watched; the framework's sources
             // in an alchemy checkout do not (see `frameworkSourceGlobs`).
             exclude: ["**/node_modules/**", ...frameworkSourceGlobs],
+            ...(polling ? { watcher: { usePolling: true, pollInterval: 500 } } : {}),
             // `generateBundle` still fires, so the output is captured either way.
             skipWrite: !hasOutputLocation(outputOptions),
           },
