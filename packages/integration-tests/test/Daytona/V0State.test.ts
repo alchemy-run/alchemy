@@ -112,7 +112,8 @@ test.provider(
         expect(Exit.isFailure(exit)).toBe(true);
         const cause = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
         expect(cause).toContain(tag);
-        expect(cause).toContain("Daytona.Sandbox");
+        // The plan dies on the first v0 row it meets, of whichever type.
+        expect(cause).toMatch(/Daytona\.(Sandbox|Snapshot|Volume)/);
         expect(yield* persisted).toBe(before);
       });
       // (d) only orphans: one with attributes, one without, one with incomplete props
