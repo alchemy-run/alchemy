@@ -852,7 +852,7 @@ export const InstanceProvider = () =>
             project: env.project,
             zone,
             instance: instanceName,
-            body: { machineType: machineTypeUrl(zone, desiredType) },
+            machineType: machineTypeUrl(zone, desiredType),
           }),
         );
         if (running)
