@@ -1,18 +1,25 @@
 import * as GCP from "@alchemy.run/gcp";
 import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
+import * as Kubernetes from "@alchemy.run/kubernetes";
+import { connectCluster, readObject } from "@alchemy.run/kubernetes/Client";
 import { findClusterAdapter } from "@alchemy.run/kubernetes/ClusterAdapter";
+import type { Connection } from "@alchemy.run/kubernetes/Connection";
+import type { KubernetesObjectRef } from "@alchemy.run/kubernetes/Objects";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as container from "@distilled.cloud/gcp/container_v1";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
 import { CAPACITY_REGION, CAPACITY_ZONE, CAPACITY_ZONE_2, withGkeClusterSlot } from "../zones.ts";
 
-const { test } = Test.make({ providers: GCP.providers() });
+const { test } = Test.make({
+  providers: Layer.mergeAll(GCP.providers(), Kubernetes.providers()),
+});
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -310,6 +317,97 @@ test.provider.skipIf(!runLifecycle)(
       }),
     ).pipe(logLevel),
   // Autopilot create ~10 min, delete ~5 min.
+  {
+    tags: ["provider:gcp", "provider:gcp:container", "live"],
+    timeout: 1_800_000,
+    retry: 0,
+  },
+);
+
+test.provider.skipIf(!!process.env.FAST)(
+  "connects through the DNS endpoint when IP endpoints are off",
+  (stack) =>
+    withGkeClusterSlot(
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const program = (ipEndpointsEnabled: boolean, value: string) =>
+          Effect.gen(function* () {
+            const cluster = yield* GCP.Container.Cluster("Dns", {
+              location: CAPACITY_ZONE,
+              machineType: "e2-medium",
+              initialNodeCount: 1,
+              diskSizeGb: 20,
+              spot: true,
+              removeDefaultNodePool: true,
+              controlPlaneEndpointsConfig: {
+                dnsEndpointConfig: { allowExternalTraffic: true },
+                ipEndpointsConfig: { enabled: ipEndpointsEnabled },
+              },
+            });
+            const settings = yield* Kubernetes.Manifest("Settings", {
+              cluster,
+              manifest: {
+                apiVersion: "v1",
+                kind: "ConfigMap",
+                metadata: { name: "dns-endpoint", namespace: "default" },
+                data: { value },
+              },
+            });
+            return { cluster, settings };
+          });
+
+        const readValue = (connection: Connection, ref: KubernetesObjectRef) =>
+          Effect.gen(function* () {
+            const transport = yield* connectCluster(connection);
+            const object = (yield* readObject({ transport, object: ref })) as {
+              data?: { value?: string };
+            };
+            return { endpoint: transport.endpoint, value: object.data?.value };
+          });
+
+        const { cluster, settings } = yield* stack.deploy(program(false, "over-dns"));
+
+        expect(cluster.dnsEndpoint).toEqual(expect.stringMatching(/^https:\/\/.+\.gke\.goog$/));
+        expect(cluster.connection.endpoint).toEqual(cluster.dnsEndpoint);
+        // The DNS endpoint's certificate chains to a public CA.
+        expect(cluster.connection.certificateAuthorityData).toBeUndefined();
+
+        const fetched = yield* container.getProjectsLocationsClusters({ name: cluster.name });
+        expect(fetched.controlPlaneEndpointsConfig?.dnsEndpointConfig?.allowExternalTraffic).toBe(
+          true,
+        );
+        expect(fetched.controlPlaneEndpointsConfig?.ipEndpointsConfig?.enabled ?? false).toBe(
+          false,
+        );
+        expect(yield* readValue(cluster.connection, settings.ref)).toEqual({
+          endpoint: cluster.dnsEndpoint,
+          value: "over-dns",
+        });
+
+        // Turning IP endpoints back on updates the cluster in place.
+        expect((yield* stack.plan(program(true, "over-ip"))).resources.Dns.action).toBe("update");
+        const reopened = yield* stack.deploy(program(true, "over-ip"));
+        expect(reopened.cluster.clusterUid).toEqual(cluster.clusterUid);
+        const refetched = yield* container.getProjectsLocationsClusters({ name: cluster.name });
+        expect(refetched.controlPlaneEndpointsConfig?.ipEndpointsConfig?.enabled).toBe(true);
+        // With the public IP endpoint reachable, Alchemy uses it and its cluster CA.
+        expect(reopened.cluster.connection.endpoint).toEqual(reopened.cluster.endpoint);
+        expect(reopened.cluster.connection.certificateAuthorityData).toEqual(expect.any(String));
+        expect(yield* readValue(reopened.cluster.connection, reopened.settings.ref)).toEqual({
+          endpoint: reopened.cluster.endpoint,
+          value: "over-ip",
+        });
+        // A redeploy with nothing changed plans no cluster update.
+        expect((yield* stack.plan(program(true, "over-ip"))).resources.Dns.action).toBe("noop");
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(cluster.name);
+        expect(gone).toEqual("gone");
+      }),
+    ).pipe(logLevel),
+  // Create ~6 min, endpoint update ~3 min, delete ~5 min.
   {
     tags: ["provider:gcp", "provider:gcp:container", "live"],
     timeout: 1_800_000,
