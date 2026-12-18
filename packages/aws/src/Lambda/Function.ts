@@ -2184,16 +2184,69 @@ export const FunctionProvider = () =>
       });
 
       /**
+       * Strip the execution role of everything but the log-group guard, which
+       * must stay until the function can no longer write logs. The role may
+       * already be gone, so every step is idempotent.
+       */
+      const stripExecutionRole = Effect.fn(function* (roleName: string) {
+        const inline = yield* iam
+          .listRolePolicies({ RoleName: roleName })
+          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+        yield* Effect.forEach(
+          (inline?.PolicyNames ?? []).filter(
+            (policyName) => policyName !== logGroupGuardPolicyName,
+          ),
+          (policyName) =>
+            iam
+              .deleteRolePolicy({ RoleName: roleName, PolicyName: policyName })
+              .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
+          { discard: true },
+        );
+
+        const attached = yield* iam
+          .listAttachedRolePolicies({ RoleName: roleName })
+          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+        yield* Effect.forEach(
+          attached?.AttachedPolicies ?? [],
+          (policy) =>
+            iam
+              .detachRolePolicy({ RoleName: roleName, PolicyArn: policy.PolicyArn! })
+              .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
+          { discard: true },
+        );
+      });
+
+      /**
+       * Delete a stripped execution role. Call it once no function uses the
+       * role: with the managed policies detached the role cannot create a log
+       * group, so the guard can go with it.
+       */
+      const deleteExecutionRole = Effect.fn(function* (roleName: string) {
+        yield* iam
+          .deleteRolePolicy({ RoleName: roleName, PolicyName: logGroupGuardPolicyName })
+          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+        // IAM can briefly report a just-detached role as still in use.
+        yield* iam.deleteRole({ RoleName: roleName }).pipe(
+          Effect.catchTag("NoSuchEntityException", () => Effect.void),
+          Effect.retry({
+            while: (error) =>
+              error._tag === "DeleteConflictException" ||
+              error._tag === "ConcurrentModificationException",
+            schedule: Schedule.spaced("2 seconds"),
+            times: 10,
+          }),
+        );
+      });
+
+      /**
        * Release the execution role and log group a failed precreate created.
        *
-       * A failed precreate records no Attributes, so destroy's recovery `read`
-       * finds no function and drops the row — anything precreate created
-       * before the failure would be stranded. Only the instance-scoped
-       * resources this precreate owns are removed, and only while no function
-       * exists: a concurrent or ambiguous create that did land leaves a
-       * function that still needs its role.
+       * A failed precreate records no Attributes, so a later destroy reads no
+       * function and drops the row, stranding both. They are removed only
+       * while no function exists (a create that did land still needs its
+       * role) and only when the role carries this resource's ownership tags.
        */
-      const releasePrecreatedRole = Effect.fn(
+      const releaseFailedPrecreate = Effect.fn(
         function* ({
           id,
           roleName,
@@ -2211,45 +2264,13 @@ export const FunctionProvider = () =>
           const role = yield* iam
             .getRole({ RoleName: roleName })
             .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
-          // A role without this instance's ownership tags is not ours to delete.
           if (role === undefined || !(yield* hasAlchemyTags(id, role.Role.Tags))) return;
 
-          const attached = yield* iam
-            .listAttachedRolePolicies({ RoleName: roleName })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
-          yield* Effect.forEach(
-            attached?.AttachedPolicies ?? [],
-            (policy) =>
-              iam
-                .detachRolePolicy({ RoleName: roleName, PolicyArn: policy.PolicyArn! })
-                .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
-            { discard: true },
-          );
+          yield* stripExecutionRole(roleName);
+          yield* deleteExecutionRole(roleName);
 
-          const inline = yield* iam
-            .listRolePolicies({ RoleName: roleName })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
-          yield* Effect.forEach(
-            inline?.PolicyNames ?? [],
-            (policyName) =>
-              iam
-                .deleteRolePolicy({ RoleName: roleName, PolicyName: policyName })
-                .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
-            { discard: true },
-          );
-
-          // IAM can briefly report a just-detached role as still in use.
-          yield* iam.deleteRole({ RoleName: roleName }).pipe(
-            Effect.catchTag("NoSuchEntityException", () => Effect.void),
-            Effect.retry({
-              while: (error) =>
-                error._tag === "DeleteConflictException" ||
-                error._tag === "ConcurrentModificationException",
-              schedule: Schedule.spaced("2 seconds"),
-              times: 5,
-            }),
-          );
-
+          // An explicit `functionName` can name a log group that was already
+          // there: delete only the one this resource tagged.
           const logGroupName = `/aws/lambda/${functionName}`;
           const { accountId, region } = yield* AWSEnvironment.current;
           const logGroupTags = yield* logs
@@ -3698,12 +3719,7 @@ export const FunctionProvider = () =>
               preferUpdate: true,
             });
             return prepared;
-          }).pipe(
-            // A failed precreate records no Attributes, so destroy's recovery
-            // `read` finds no function and drops the row. Release the
-            // instance-scoped role and log group now, or they are stranded.
-            Effect.onError(() => releasePrecreatedRole({ id, roleName, functionName })),
-          );
+          }).pipe(Effect.onError(() => releaseFailedPrecreate({ id, roleName, functionName })));
 
           const functionArn = `arn:${partitionOf(region)}:lambda:${region}:${accountId}:function:${functionName}`;
           // Consumers in a cycle with this Function wire the alias before
@@ -4031,48 +4047,9 @@ export const FunctionProvider = () =>
           };
         }),
         delete: Effect.fn(function* ({ output }) {
-          // The role may already be gone (e.g. deleted out-of-band or by a
-          // previous partial delete) — treat every step as idempotent.
-          yield* iam
-            .listRolePolicies({
-              RoleName: output.roleName,
-            })
-            .pipe(
-              Effect.flatMap((policies) =>
-                Effect.forEach(
-                  // The log-group guard stays until the function is deleted.
-                  (policies.PolicyNames ?? []).filter(
-                    (policyName) => policyName !== logGroupGuardPolicyName,
-                  ),
-                  (policyName) =>
-                    iam
-                      .deleteRolePolicy({
-                        RoleName: output.roleName,
-                        PolicyName: policyName,
-                      })
-                      .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
-                ),
-              ),
-              Effect.catchTag("NoSuchEntityException", () => Effect.void),
-            );
-
-          yield* iam
-            .listAttachedRolePolicies({
-              RoleName: output.roleName,
-            })
-            .pipe(
-              Effect.flatMap((policies) =>
-                Effect.forEach(policies.AttachedPolicies ?? [], (policy) =>
-                  iam
-                    .detachRolePolicy({
-                      RoleName: output.roleName,
-                      PolicyArn: policy.PolicyArn!,
-                    })
-                    .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
-                ),
-              ),
-              Effect.catchTag("NoSuchEntityException", () => Effect.void),
-            );
+          // The managed policies go before the function, so it can no longer
+          // create a log group once it is deleted.
+          yield* stripExecutionRole(output.roleName);
 
           yield* Lambda.deleteFunction({
             FunctionName: output.functionName,
@@ -4086,23 +4063,7 @@ export const FunctionProvider = () =>
             yield* functionImage.deleteRepository(output.code.image.repositoryName);
           }
 
-          // The managed policies were detached before deleteFunction, so the
-          // role no longer allows logs:CreateLogGroup and the guard can go with
-          // it. IAM can briefly report a just-detached role as still in use, so
-          // retry those eventual-consistency conflicts on a bounded schedule.
-          yield* iam
-            .deleteRolePolicy({ RoleName: output.roleName, PolicyName: logGroupGuardPolicyName })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-          yield* iam.deleteRole({ RoleName: output.roleName }).pipe(
-            Effect.catchTag("NoSuchEntityException", () => Effect.void),
-            Effect.retry({
-              while: (error) =>
-                error._tag === "DeleteConflictException" ||
-                error._tag === "ConcurrentModificationException",
-              schedule: Schedule.spaced("2 seconds"),
-              times: 10,
-            }),
-          );
+          yield* deleteExecutionRole(output.roleName);
 
           // Alchemy created /aws/lambda/<name> and the role could never
           // create it (see `syncLogGroupGuard`), so a late log flush after
