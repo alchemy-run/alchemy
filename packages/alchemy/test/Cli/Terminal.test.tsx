@@ -720,6 +720,63 @@ it.effect(
   { tags: ["unit", "local"] },
 );
 
+it.effect(
+  "filters past and incoming dev logs by resource and restores hidden history",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream();
+      const { service, stdout } = yield* makeLive({ stdin, captureConsole: true });
+      const cli = sigilCli().pipe(Layer.provide(Layer.succeed(Interaction, service)));
+      yield* Effect.gen(function* () {
+        const { startApplySession } = yield* Cli;
+        const session = yield* startApplySession(planWith([]), { dev: true });
+        yield* session.done("success");
+        const api = makeResourceLogger("Site/Api");
+        const web = makeResourceLogger("Web");
+        yield* api("stdout", "earlier request");
+        yield* web("stdout", "Api mentioned in message");
+        yield* Effect.promise(() => stdout.waitFor("Api mentioned in message"));
+        yield* Effect.promise(() => stdin.ready);
+        const press = (key: string, marker: string) =>
+          Effect.promise(async () => {
+            stdout.output = "";
+            stdin.write(key);
+            await stdout.waitFor(marker);
+            return stripVTControlCharacters(stdout.output);
+          });
+        yield* press("p", "p show plan/output");
+        const history = yield* press("/", "filter by resource");
+        expect(history).toContain("earlier request");
+        expect(history).toContain("Api mentioned in message");
+        const filtered = yield* press("api", "1 matching");
+        expect(filtered).not.toContain("Api mentioned in message");
+        yield* press("\r", "End follow");
+        stdout.output = "";
+        yield* web("stdout", "hidden update");
+        yield* api("stderr", "new request");
+        yield* Effect.promise(() => stdout.waitFor("new request"));
+        expect(stdout.output).not.toContain("hidden update");
+        yield* press("/", "Enter apply");
+        yield* press("\x15", "hidden update");
+        yield* press("\x1b", "End follow");
+        for (let i = 0; i < 30; i++) yield* api("stdout", `request number ${i}`);
+        yield* Effect.promise(() => stdout.waitFor("request number 29"));
+        yield* press("\x1b[H", "earlier request");
+        stdout.output = "";
+        yield* api("stdout", "latest request");
+        yield* Effect.promise(() => stdout.waitFor("33 matching"));
+        expect(stdout.output).not.toContain("latest request");
+        yield* press("\x1b[F", "latest request");
+        yield* press("\x1b", "p show plan/output");
+        yield* session.close!;
+      }).pipe(Effect.provide(cli));
+    }).pipe(
+      Effect.provide(Logger.layer([makePlainConsoleSink({ colors: false })])),
+      Effect.provideService(Console.Console, globalThis.console),
+    ),
+  { tags: ["unit", "local"] },
+);
+
 // `p` hides the dev widget; a hot reload opens a fresh session and must not
 // bring it back — the user's choice outlives the generation that made it.
 it.effect(

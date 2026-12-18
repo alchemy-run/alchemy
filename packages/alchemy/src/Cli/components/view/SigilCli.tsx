@@ -9,8 +9,10 @@ import type { ApplyEvent } from "../../../Events.ts";
 import { Interaction } from "../../../Interaction.ts";
 import type { Plan } from "../../../Plan.ts";
 import { type PlanStatusSession, Cli } from "../../../Report.ts";
+import { ResourceLogViewer } from "../../../Util/ConsoleSink.ts";
 import { formatElapsed } from "../../Format.ts";
 import { approvePlanScreen } from "./ApprovePlan.tsx";
+import { DevLogHistory, DevPlan } from "./DevLogs.tsx";
 import { Plan as PlanComponent, PlanTree } from "./PlanView.tsx";
 
 /**
@@ -20,21 +22,32 @@ import { Plan as PlanComponent, PlanTree } from "./PlanView.tsx";
  */
 interface SessionPreferences {
   planExpanded: boolean;
+  history?: DevLogHistory;
 }
 
 export const sigilCli = () =>
   Interaction.pipe(
     Effect.map((cli) => {
       const preferences: SessionPreferences = { planExpanded: true };
-      return Cli.of({
-        startPlanningSession: (label, detail, title) =>
-          startPlanningSession(cli, label, detail, title),
-        approvePlan: (plan, options) => approvePlan(cli, plan, options),
-        displayPlan: (plan, options) => displayPlan(cli, plan, options),
-        startApplySession: (plan, options) => startApplySession(cli, plan, options, preferences),
-      });
+      return Layer.merge(
+        Layer.succeed(
+          ResourceLogViewer,
+          (fqn, line) => preferences.history?.append(fqn, line) ?? false,
+        ),
+        Layer.succeed(
+          Cli,
+          Cli.of({
+            startPlanningSession: (label, detail, title) =>
+              startPlanningSession(cli, label, detail, title),
+            approvePlan: (plan, options) => approvePlan(cli, plan, options),
+            displayPlan: (plan, options) => displayPlan(cli, plan, options),
+            startApplySession: (plan, options) =>
+              startApplySession(cli, plan, options, preferences),
+          }),
+        ),
+      );
     }),
-    Layer.effect(Cli),
+    Layer.unwrap,
   );
 
 const approvePlan = Effect.fn(function* <P extends Plan>(
@@ -154,8 +167,13 @@ const startApplySession = Effect.fn(function* <P extends Plan>(
   // generation is interrupted (a reload or Ctrl+C), so a replaced
   // generation never leaves its widget behind.
   const scope = yield* Scope.make();
+  const view = options?.dev ? (
+    <DevPlan tree={progress} history={(preferences.history ??= new DevLogHistory())} />
+  ) : (
+    <PlanComponent tree={progress} />
+  );
   const live = yield* cli
-    .live(<PlanComponent tree={progress} collapsible={options?.dev} />, {
+    .live(view, {
       persistOnClose: !options?.dev,
     })
     .pipe(Scope.provide(scope));

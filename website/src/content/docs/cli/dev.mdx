@@ -17,6 +17,12 @@ Run your stack in development mode with hot reloading. Resources are deployed to
 
 A failed apply keeps dev alive so healthy resources keep serving — fix the error and save to redeploy.
 
+## Filter resource logs
+
+Press `/` in an interactive terminal to search the last 2,000 resource log lines, including lines printed before you opened the viewer. Type any part of a resource path, such as `api` or `Site/Worker`. Matching ignores case. Clear the query to see all buffered resources.
+
+Press Enter to keep the filter, then `/` to edit it again. Scroll with the arrow keys or Page Up and Page Down. End resumes following new matches. Escape cancels an edit or closes the viewer and returns to the plan. The viewer leaves the saved run log unchanged.
+
 ## Flags
 
 | Option              | Description                                                        |
