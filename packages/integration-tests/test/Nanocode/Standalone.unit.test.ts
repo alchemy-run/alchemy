@@ -142,6 +142,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           );
         yield* Effect.gen(function* () {
           const harness = yield* Harness({ models: [Canned] });
+          expect(yield* harness.session("issue").snapshot).toEqual({ snapshot: false });
           const session = harness.session("issue", {
             model: Canned,
             instructions: "Remember this.",

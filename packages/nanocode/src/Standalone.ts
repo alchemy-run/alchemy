@@ -253,13 +253,17 @@ export const Harness = <
     return {
       session: (name: string, defaults?: Options) => {
         const get = sessionFrom(name, defaults);
+        const existing = Effect.gen(function* () {
+          const engine = yield* registry.open;
+          if (!(yield* engine.values.get(configKey(name)))) return;
+          return yield* getUnlocked(name, defaults);
+        }).pipe(exclusive(name));
         return {
-          exists: Effect.gen(function* () {
-            const engine = yield* registry.open;
-            if (!(yield* engine.values.get(configKey(name)))) return false;
-            return yield* (yield* get).exists;
-          }),
-          snapshot: Effect.flatMap(get, (s) => s.snapshot),
+          exists: Effect.flatMap(existing, (s) => s?.exists ?? Effect.succeed(false)),
+          snapshot: Effect.flatMap(
+            existing,
+            (s) => s?.snapshot ?? Effect.succeed({ snapshot: false } as const),
+          ),
           open: () => Effect.flatMap(get, (s) => s.open()),
           prompt: (text: string, opts?: MessageOptions) =>
             Effect.flatMap(get, (s) => s.prompt(...message(text, opts))),

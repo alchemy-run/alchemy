@@ -800,14 +800,16 @@ function makeEngine(
             )
               return accepted;
           }
+          const images = existing
+            ? undefined
+            : sent.images?.map(({ mediaType, data }) => {
+                if (!/^image\/(png|jpeg|gif|webp)$/.test(mediaType))
+                  throw new Error("Unsupported image type");
+                return "data:" + mediaType + ";base64," + bytesToBase64(data);
+              });
           if (alarm && !driving)
             await run(alarm.schedule(name, { every: "10 seconds", payload: name }));
           if (!existing) {
-            const images = sent.images?.map(({ mediaType, data }) => {
-              if (!/^image\/(png|jpeg|gif|webp)$/.test(mediaType))
-                throw new Error("Unsupported image type");
-              return "data:" + mediaType + ";base64," + bytesToBase64(data);
-            });
             await inbox.add(id, text, sent.model?.modelName, images);
             await submit(session, id, text, sent.model?.modelName, images);
           }
@@ -901,7 +903,9 @@ function makeEngine(
       };
       return {
         snapshot: task(async () => {
-          if (inFlight || (await identity())?.active) return { busy: true } as const;
+          const entry = await identity();
+          if (!entry) return { snapshot: false } as const;
+          if (inFlight || entry.active) return { busy: true } as const;
           const { runtime } = await open();
           if ((await runtime.pending(name)).length) return { busy: true } as const;
           return runtime.snapshot();
