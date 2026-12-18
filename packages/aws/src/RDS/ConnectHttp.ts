@@ -248,7 +248,7 @@ export const ConnectHttp = Layer.effect(
             port: resolvedPort,
             database: options.database,
             username: secret.username,
-            password: secret.password,
+            password: secret.password === undefined ? undefined : Redacted.make(secret.password),
             ssl,
             // See the IAM branch — RDS certs chain to a private CA.
             sslMode: "no-verify",

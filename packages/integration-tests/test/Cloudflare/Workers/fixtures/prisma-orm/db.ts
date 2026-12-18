@@ -3,7 +3,9 @@ import { fileURLToPath } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Neon from "@alchemy.run/neon";
 import * as Prisma from "@alchemy.run/prisma";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 /**
  * Neon + Prisma wiring for the Prisma ORM Worker E2E test: the contract
@@ -30,7 +32,7 @@ export const Db = Effect.gen(function* () {
   const branch = yield* Neon.Branch("PrismaOrmBranch", { project });
 
   const migrate = yield* Prisma.Migrate("PrismaOrmMigrate", {
-    url: branch.connectionUri,
+    url: branch.connectionUri.pipe(Output.map(Redacted.make)),
     contract,
   });
 

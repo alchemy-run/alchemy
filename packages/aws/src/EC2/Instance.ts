@@ -13,7 +13,6 @@ import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
 import { createAlchemyTagFilters, createInternalTags, diffTags } from "alchemy/Tags";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -86,11 +85,10 @@ export interface InstanceProps extends PlatformProps {
    * Changes force replacement — EC2 does not re-run user data on an
    * in-place update.
    *
-   * Pass a `Redacted` when the script carries credentials: it is revealed
-   * only when building the `RunInstances` request and compared by value,
-   * so it never appears in plan output.
+   * `Redacted`, as EC2 marks user data sensitive: it is revealed only when
+   * building the `RunInstances` request, so it never appears in plan output.
    */
-  userData?: string | Redacted.Redacted<string>;
+  userData?: Redacted.Redacted<string>;
   /**
    * Whether to associate a public IPv4 address on launch.
    */
@@ -1128,7 +1126,7 @@ export const InstanceProvider = () =>
             id,
             news: {
               ...news,
-              userData: reveal(news.userData),
+              userData: news.userData === undefined ? undefined : Redacted.value(news.userData),
             },
             bindings,
             output,

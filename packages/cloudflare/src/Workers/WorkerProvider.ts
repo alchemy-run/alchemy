@@ -316,7 +316,7 @@ const toPreviewWire = (value: unknown): unknown => {
 const previewVerbatimFields = new Set(["json", "algorithm", "keyJwk", "props"]);
 
 /** Convert Alchemy's binding array into wrangler's Preview `env` map. */
-const bindingsToPreviewEnv = (bindings: WorkerBinding[]): workersUnstable.WorkersEnv => {
+const bindingsToPreviewEnv = (bindings: WireWorkerBinding[]): workersUnstable.WorkersEnv => {
   const env: workersUnstable.WorkersEnv = {};
   for (const binding of bindings) {
     const { name, ...rest } = binding as unknown as { name?: unknown } & Record<string, unknown>;
@@ -2468,7 +2468,7 @@ export const LiveWorkerProvider = () =>
           .sort();
 
       const getExpectedDurableObjectClassNames = (
-        bindings: readonly WorkerBinding[] | undefined,
+        bindings: ReadonlyArray<WorkerBinding | WireWorkerBinding> | undefined,
         workerName: string,
       ) =>
         Array.from(
@@ -2691,7 +2691,7 @@ export const LiveWorkerProvider = () =>
        * Shared between the full script upload and the version upload.
        */
       const appendAlchemyAndEnvBindings = (
-        metadataBindings: WorkerBinding[],
+        metadataBindings: WireWorkerBinding[],
         news: WorkerProps,
         accountId: string,
         workerName: string,

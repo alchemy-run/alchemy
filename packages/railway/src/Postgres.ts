@@ -166,7 +166,7 @@ export interface PostgresProps {
    * password is generated on first create and stored as
    * `POSTGRES_PASSWORD`. Create-only.
    */
-  password?: Redacted.Redacted<string> | string;
+  password?: Redacted.Redacted<string>;
   /**
    * Initial database name. Create-only.
    *
@@ -1136,7 +1136,7 @@ export const PostgresProvider = () =>
       const database = existingVars.POSTGRES_DB ?? props.database ?? DEFAULT_POSTGRES_DATABASE;
       const password =
         existingVars.POSTGRES_PASSWORD ??
-        (props.password !== undefined ? reveal(props.password) : undefined) ??
+        (props.password !== undefined ? Redacted.value(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 

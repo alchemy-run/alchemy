@@ -3,6 +3,7 @@ import * as Prisma from "@alchemy.run/prisma";
 import * as PrismaPostgres from "@alchemy.run/prisma/ORM/Postgres";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -37,7 +38,7 @@ test.provider(
           const branch = yield* Neon.Branch("PrismaPslBranch", { project });
           yield* Prisma.Migrate("psl-migrate", {
             contract,
-            url: branch.connectionUri,
+            url: branch.connectionUri.pipe(Output.map(Redacted.make)),
           });
           return { branch };
         }),
@@ -107,7 +108,7 @@ test.provider(
           const branch = yield* Neon.Branch("PrismaVariantBranch", { project });
           yield* Prisma.Migrate("variant-migrate", {
             contract,
-            url: branch.connectionUri,
+            url: branch.connectionUri.pipe(Output.map(Redacted.make)),
           });
           return { branch };
         }),
@@ -198,7 +199,7 @@ const deployDatabase = (stack: { deploy: <A, E, R>(e: Effect.Effect<A, E, R>) =>
         const project = yield* Neon.Project("PrismaClientProject");
         const branch = yield* Neon.Branch("PrismaClientBranch", { project });
         yield* Prisma.Migrate("client-migrate", {
-          url: branch.connectionUri,
+          url: branch.connectionUri.pipe(Output.map(Redacted.make)),
           contract,
         });
         return { branch };

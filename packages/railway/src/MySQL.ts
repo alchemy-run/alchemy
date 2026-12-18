@@ -215,7 +215,7 @@ export interface MySQLProps {
    * password is generated on first create and stored as
    * `MYSQL_ROOT_PASSWORD`. Create-only.
    */
-  password?: Redacted.Redacted<string> | string;
+  password?: Redacted.Redacted<string>;
   /**
    * Initial database name. Create-only.
    *
@@ -1093,7 +1093,7 @@ export const MySQLProvider = () =>
         DEFAULT_MYSQL_DATABASE;
       const password =
         passwordFromVars(existingVars) ??
-        (props.password !== undefined ? reveal(props.password) : undefined) ??
+        (props.password !== undefined ? Redacted.value(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 

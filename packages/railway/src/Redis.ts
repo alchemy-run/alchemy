@@ -107,7 +107,7 @@ export interface RedisProps {
    * password is generated on first create and kept. Never persisted in
    * attributes.
    */
-  password?: Redacted.Redacted<string> | string;
+  password?: Redacted.Redacted<string>;
 }
 
 export type Redis = Resource<
@@ -754,7 +754,7 @@ export const RedisProvider = () =>
         current !== undefined ? yield* listVariableMap(projectId, environmentId, current.id) : {};
       const password =
         props.password !== undefined
-          ? reveal(props.password)
+          ? Redacted.value(props.password)
           : existingVars[REDIS_PASSWORD_ENV] !== undefined &&
               existingVars[REDIS_PASSWORD_ENV].length > 0 &&
               !existingVars[REDIS_PASSWORD_ENV].includes("${{")

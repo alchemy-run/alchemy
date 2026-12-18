@@ -220,7 +220,7 @@ describe.sequential("Instance", { tags: ["provider:aws", "provider:aws:ec2", "li
               imageId,
               instanceType: "t3.micro",
               subnetId: subnet.subnetId,
-              userData,
+              userData: Redacted.make(userData),
               privateIpAddress,
               tags: { Name: "alchemy-replace-instance-test" },
             });
@@ -292,7 +292,7 @@ describe.sequential("Instance", { tags: ["provider:aws", "provider:aws:ec2", "li
               subnetId: subnet.subnetId,
               userData: Output.interpolate`#!/bin/bash
 echo ${queue.queueUrl}
-`,
+`.pipe(Output.map(Redacted.make)),
             });
             return { vpc, queue, instance };
           });
@@ -575,7 +575,7 @@ echo ${queue.queueUrl}
         instanceType: "t3.micro",
         subnetId: subnet.subnetId,
         privateIpAddress: "10.0.1.10",
-        userData: "#!/bin/bash\necho generation-one\n",
+        userData: Redacted.make("#!/bin/bash\necho generation-one\n"),
         ...props,
       });
       return { vpc, subnet, otherVpc, otherSubnet, instance };
@@ -609,7 +609,10 @@ echo ${queue.queueUrl}
           deleteFirst: false,
         });
 
-        const next = fixedIpProgram({ userData: "#!/bin/bash\necho generation-two\n", tags });
+        const next = fixedIpProgram({
+          userData: Redacted.make("#!/bin/bash\necho generation-two\n"),
+          tags,
+        });
         const replacement = yield* stack.plan(next);
         expect(replacement.resources.FixedIpInstance).toMatchObject({
           action: "replace",

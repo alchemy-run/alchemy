@@ -3,6 +3,7 @@ import * as Prisma from "@alchemy.run/prisma";
 import * as SQL from "@alchemy.run/sql/Postgres";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Output from "alchemy/Output";
 import * as Stack from "alchemy/Stack";
 import { State } from "alchemy/State";
 import * as Effect from "effect/Effect";
@@ -119,7 +120,7 @@ test.provider(
               project,
             });
             const migrate = yield* Prisma.Migrate("app-migrate", {
-              url: branch.connectionUri,
+              url: branch.connectionUri.pipe(Output.map(Redacted.make)),
               contract,
             });
             return { contract, branch, migrate };
