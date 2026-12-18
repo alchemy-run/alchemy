@@ -452,7 +452,9 @@ export const watch = (
       const options = yield* resolveOutputOptions(outputOptions);
       const context = yield* Effect.context<never>();
       const polling = yield* watchPolling;
-      return watchResolved(withRolldownLogs(inputOptions, context), extra, polling)(options);
+      return watchResolved({ input: withRolldownLogs(inputOptions, context), extra, polling })(
+        options,
+      );
     }),
   );
 
@@ -514,8 +516,15 @@ const watchLoadedFiles: rolldown.Plugin = {
   },
 };
 
+interface WatchResolvedOptions {
+  readonly input: rolldown.InputOptions;
+  readonly extra: BundleExtraOptions | undefined;
+  /** Poll for changes instead of holding native OS watches (see {@link watchPolling}). */
+  readonly polling: boolean;
+}
+
 const watchResolved =
-  (inputOptions: rolldown.InputOptions, extra: BundleExtraOptions | undefined, polling: boolean) =>
+  ({ input: inputOptions, extra, polling }: WatchResolvedOptions) =>
   (outputOptions: rolldown.OutputOptions): Stream.Stream<BundleWatchEvent> =>
     Stream.callback<
       | BundleWatchEvent.Start
