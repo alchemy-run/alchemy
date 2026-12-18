@@ -143,5 +143,5 @@ test.provider(
 
       yield* stack.destroy();
     }),
-  { timeout: 120_000 },
+  { timeout: 120_000, tags: ["unit", "local", "provider:aws", "provider:aws:acm"] },
 );
