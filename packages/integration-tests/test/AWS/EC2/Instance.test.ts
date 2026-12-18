@@ -126,6 +126,12 @@ describe.sequential("Instance", { tags: ["provider:aws", "provider:aws:ec2", "li
         expect(second.instance.instanceId).toBe(first.instance.instanceId);
         expect(yield* rootVolumeSize(second.instance.instanceId)).toBe(12);
 
+        // EBS cannot shrink a volume: lowering the size fails the deploy and
+        // leaves the volume as it was.
+        const shrink = yield* deploy(10).pipe(Effect.flip);
+        expect(shrink._tag).toBe("RootVolumeShrinkUnsupported");
+        expect(yield* rootVolumeSize(second.instance.instanceId)).toBe(12);
+
         yield* stack.destroy();
         yield* assertInstanceTerminated(first.instance.instanceId);
         yield* assertVpcGone(first.vpc.vpcId);

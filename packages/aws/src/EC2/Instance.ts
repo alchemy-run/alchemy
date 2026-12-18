@@ -93,9 +93,12 @@ export interface InstanceProps extends PlatformProps {
   /**
    * Size of the root EBS volume in GiB, set on the AMI's root device at
    * launch. Defaults to the AMI's size. Raising it grows the live volume in
-   * place; EBS volumes cannot shrink, so lowering it fails. Growing the
-   * filesystem is the guest's job: cloud-init does it at boot, and a running
-   * instance needs `growpart` and `resize2fs` (or `xfs_growfs`).
+   * place, on the same instance; EBS volumes cannot shrink, so lowering it
+   * fails with `RootVolumeShrinkUnsupported`. EBS allows one modification
+   * per volume every 6 hours, so a second increase within that window fails.
+   * Growing the filesystem is the guest's job: cloud-init does it at boot,
+   * and a running instance needs `growpart` and `resize2fs` (or
+   * `xfs_growfs`).
    */
   rootVolumeSize?: number;
   /**
@@ -462,6 +465,17 @@ export type InstanceRuntimeContext = Ec2HostRuntimeContext;
  *     httpTokens: "required",
  *     httpPutResponseHopLimit: 1,
  *   },
+ * });
+ * ```
+ *
+ * **Example:** A larger root volume
+ * The AMI's root volume is sized in GiB at launch. Raising the size later
+ * grows the same volume in place; it can't shrink.
+ * ```typescript
+ * const instance = yield* AWS.EC2.Instance("AppInstance", {
+ *   imageId: AWS.EC2.amazonLinux2023(),
+ *   instanceType: "t3.micro",
+ *   rootVolumeSize: 30,
  * });
  * ```
  *
@@ -1356,7 +1370,10 @@ export const InstanceProvider = () =>
               });
             }
             if (observedSize > news.rootVolumeSize) {
-              return yield* new RootVolumeUnresolved({
+              return yield* new RootVolumeShrinkUnsupported({
+                volumeId,
+                observedSize,
+                desiredSize: news.rootVolumeSize,
                 message: `root volume ${volumeId} is ${observedSize} GiB; EBS cannot shrink it to ${news.rootVolumeSize} GiB`,
               });
             }
@@ -1439,6 +1456,13 @@ class InstanceLaunchFailed extends Data.TaggedError("InstanceLaunchFailed")<{
 }> {}
 
 class RootVolumeUnresolved extends Data.TaggedError("RootVolumeUnresolved")<{
+  message: string;
+}> {}
+
+class RootVolumeShrinkUnsupported extends Data.TaggedError("RootVolumeShrinkUnsupported")<{
+  volumeId: string;
+  observedSize: number;
+  desiredSize: number;
   message: string;
 }> {}
 
