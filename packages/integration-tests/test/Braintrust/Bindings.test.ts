@@ -3,6 +3,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type { ConfigError } from "@distilled.cloud/core/errors";
 import * as Drift from "alchemy/Drift";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
@@ -265,7 +266,7 @@ const keyOf = (env: Env) => env.BRAINTRUST_API_KEY as Redacted.Redacted<string>;
 const asHost = <A, E>(
   env: Env,
   call: Effect.Effect<A, E, braintrust.BraintrustOpContext>,
-): Effect.Effect<A, E> =>
+): Effect.Effect<A, E | ConfigError> =>
   call.pipe(
     Effect.provide(
       Layer.mergeAll(Braintrust.fromApiKey({ apiKey: keyOf(env) }), FetchHttpClient.layer),
