@@ -66,6 +66,15 @@ export interface SecretProps {
    */
   resourcePolicy?: PolicyDocument | string;
   /**
+   * Fail the deploy with `PublicPolicyException` when `resourcePolicy` grants
+   * broad access to the secret, such as a wildcard principal
+   * (`PutResourcePolicy`'s `BlockPublicPolicy`). AWS checks the policy on each
+   * deploy while this is on, including a policy attached before it was
+   * turned on.
+   * @default false
+   */
+  blockPublicPolicy?: boolean;
+  /**
    * Number of days (a whole number from 7 to 30) AWS keeps the secret recoverable after Alchemy
    * deletes it (`DeleteSecret`'s `RecoveryWindowInDays`).
    *
@@ -125,8 +134,23 @@ export interface Secret extends Resource<
     resourcePolicy?: string;
   },
   never,
-  Providers
+  Providers,
+  SecretLookup
 > {}
+
+/**
+ * Props for {@link Secret.lookup}: find a secret this stack doesn't manage,
+ * in the ambient account and region, by its name or ARN.
+ */
+export type SecretLookup =
+  | {
+      /** The name of the existing secret. */
+      secretName: string;
+    }
+  | {
+      /** The ARN of the existing secret. */
+      secretArn: string;
+    };
 
 /**
  * An AWS Secrets Manager secret.
@@ -173,6 +197,29 @@ export interface Secret extends Resource<
  *     ],
  *   },
  * });
+ * ```
+ *
+ * **Example:** Block Public Policies
+ * ```typescript
+ * // the deploy fails with PublicPolicyException if the policy grants broad access
+ * const secret = yield* Secret("SharedSecret", {
+ *   secretString: Redacted.make("shared-value"),
+ *   resourcePolicy,
+ *   blockPublicPolicy: true,
+ * });
+ * ```
+ *
+ * ### Looking up an existing secret
+ * `Secret.lookup` references a secret Alchemy doesn't manage (created in the
+ * console or by another stack), found by `secretName` or `secretArn`. It is
+ * read during plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Read an existing secret from a function
+ * ```typescript
+ * const apiKey = AWS.SecretsManager.Secret.lookup({ secretName: "prod/api-key" });
+ *
+ * // init
+ * const getSecretValue = yield* AWS.SecretsManager.GetSecretValue(apiKey);
  * ```
  *
  * @resource
@@ -275,17 +322,16 @@ export const SecretProvider = () =>
             ...request
           } = props.generateSecretString;
           const password = yield* secretsmanager.getRandomPassword(request);
-          const generated = password.RandomPassword
-            ? typeof password.RandomPassword === "string"
-              ? password.RandomPassword
-              : Redacted.value(password.RandomPassword)
-            : "";
+          // The password goes into the template's JSON, so it is read plain here.
+          const generated = password.RandomPassword ? Redacted.value(password.RandomPassword) : "";
           const template = JSON.parse(secretStringTemplate) as Record<string, unknown>;
           return {
-            SecretString: JSON.stringify({
-              ...template,
-              [generateStringKey]: generated,
-            }),
+            SecretString: Redacted.make(
+              JSON.stringify({
+                ...template,
+                [generateStringKey]: generated,
+              }),
+            ),
           } as const;
         }
 
@@ -394,6 +440,17 @@ export const SecretProvider = () =>
           if ((yield* toSecretName(id, olds ?? {})) !== (yield* toSecretName(id, news ?? {}))) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* (props) {
+          const described = yield* readSecret(
+            "secretArn" in props ? props.secretArn : props.secretName,
+          );
+          if (!described?.ARN || !described.Name) return undefined;
+          return yield* observeSecretAttributes({
+            ...described,
+            ARN: described.ARN,
+            Name: described.Name,
+          });
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const secretName = output?.secretName ?? (yield* toSecretName(id, olds ?? {}));
@@ -515,13 +572,18 @@ export const SecretProvider = () =>
             );
 
           if (desiredPolicy !== undefined) {
+            // AWS checks `BlockPublicPolicy` only on the call that carries it
+            // and never stores it, so re-put the policy whenever the check is
+            // on: enabling it must catch a public policy already attached.
             if (
+              news.blockPublicPolicy === true ||
               observedPolicy === undefined ||
               normalizePolicyDocument(observedPolicy) !== normalizePolicyDocument(desiredPolicy)
             ) {
               yield* secretsmanager.putResourcePolicy({
                 SecretId: secretArn,
                 ResourcePolicy: desiredPolicy,
+                BlockPublicPolicy: news.blockPublicPolicy,
               });
             }
           } else if (observedPolicy !== undefined) {

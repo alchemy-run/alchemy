@@ -3,6 +3,7 @@ import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,6 +19,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { dotAlchemyDirectory } from "../AlchemyContext.ts";
 import { rootDir } from "../Auth/Paths.ts";
 import { makePlainConsoleSink } from "../Util/ConsoleSink.ts";
+import { optionalEnv } from "../Util/Env.ts";
 import { LogAnnotation } from "../Util/LogAnnotation.ts";
 import {
   formatJsonRecord,
@@ -27,7 +29,7 @@ import {
   type LogRecord,
   safeStringify,
 } from "../Util/LogRecord.ts";
-import { processTrace } from "../Util/TraceParent.ts";
+import { ProcessTrace } from "../Util/TraceParent.ts";
 
 /** Logs older than this are pruned (by mtime) on CLI start. */
 const MAX_LOG_AGE = Duration.days(7);
@@ -64,12 +66,12 @@ export type LogFormat = "pretty" | "json";
 
 /**
  * `--log-format pretty|json`: `json` prints one {@link LogRecord} per line
- * on stderr and leaves rendering to the reader. Registered on the CLI root;
+ * on stdout and leaves rendering to the reader; errors stay text on stderr. Registered on the CLI root;
  * the console logger reads the parsed value (see {@link consoleSettings}).
  */
 export const LogFormatFlag = GlobalFlag.Setting("log-format")({
   flag: Flag.Literals("log-format", ["pretty", "json"]).pipe(
-    Flag.withDescription("Print log records as text or as JSON lines on stderr"),
+    Flag.withDescription("Print log records as text or as JSON lines on stdout"),
     Flag.optional,
   ),
 });
@@ -85,22 +87,43 @@ const flagValue = <A>(context: Context.Context<never>, flag: Context.Key<any, Op
   Context.getOption(context, flag).pipe(Option.flatten, Option.getOrUndefined);
 
 /**
+ * The `ALCHEMY_LOG_*` environment variables, read through `Config` when the
+ * console logger's layer is built. A child process that renders the run's
+ * logs gets its parent's settings this way (see {@link consoleSettingsEnv}).
+ */
+export const ConsoleEnvSettings = Context.Reference<Partial<ConsoleSettings>>(
+  "alchemy/Cli/ConsoleEnvSettings",
+  { defaultValue: () => ({}) },
+);
+
+/** Reads {@link ConsoleEnvSettings} from configuration. */
+export const ConsoleEnvSettingsLive = Layer.effect(
+  ConsoleEnvSettings,
+  Effect.gen(function* () {
+    const level = yield* optionalEnv(LOG_LEVEL_ENV);
+    const format = yield* optionalEnv(LOG_FORMAT_ENV);
+    const floor = level === undefined ? undefined : logLevelChoices[level.toLowerCase()];
+    return {
+      ...(floor === undefined ? {} : { floor }),
+      ...(format === "json" || format === "pretty" ? { format } : {}),
+    };
+  }),
+);
+
+/**
  * The console settings in `context`: the parsed `--log-level` and
  * `--log-format` flags inside a command, and otherwise (before the command
- * line is parsed, or in a child process that never sees it) the `ALCHEMY_LOG_*` environment variables. The console keeps its
- * usual Info+ noise floor by default; the run log captures Debug regardless
- * (#1231).
+ * line is parsed, or in a child process that never sees it)
+ * {@link ConsoleEnvSettings}. The console keeps its usual Info+ noise floor
+ * by default; the run log captures Debug regardless (#1231).
  */
-export const consoleSettings = (context: Context.Context<never>): ConsoleSettings => ({
-  floor:
-    flagValue(context, LogLevelFlag) ??
-    logLevelChoices[process.env[LOG_LEVEL_ENV]?.toLowerCase() ?? ""] ??
-    "Info",
-  format:
-    (flagValue(context, LogFormatFlag) ?? process.env[LOG_FORMAT_ENV]) === "json"
-      ? "json"
-      : "pretty",
-});
+export const consoleSettings = (context: Context.Context<never>): ConsoleSettings => {
+  const env = Context.get(context, ConsoleEnvSettings);
+  return {
+    floor: flagValue(context, LogLevelFlag) ?? env.floor ?? "Info",
+    format: (flagValue(context, LogFormatFlag) ?? env.format) === "json" ? "json" : "pretty",
+  };
+};
 
 /** The current fiber's {@link consoleSettings}. */
 export const currentConsoleSettings: Effect.Effect<ConsoleSettings> = Effect.map(
@@ -114,7 +137,10 @@ export const consoleSettingsEnv = (settings: ConsoleSettings): Record<string, st
   [LOG_FORMAT_ENV]: settings.format,
 });
 
-const jsonSink = jsonLogger((line) => process.stderr.write(`${line}\n`));
+// Bound now: under `--log-format json` everything else written to stdout is
+// captured as records (see `JsonConsole`), and this is how records get out.
+const writeStdout = process.stdout.write.bind(process.stdout);
+const jsonSink = jsonLogger((line) => writeStdout(`${line}\n`));
 const prettySink = makePlainConsoleSink();
 
 /**
@@ -133,6 +159,7 @@ export const makeConsoleLogger = (sink?: Logger.Logger<unknown, void>) =>
 /** Shared terminal logger for CLI entrypoints that do not need a run file. */
 export const ConsoleLogLive = Layer.mergeAll(
   Logger.layer([makeConsoleLogger()]),
+  ConsoleEnvSettingsLive,
   Layer.succeed(MinimumLogLevel, "Debug"),
 );
 
@@ -194,11 +221,21 @@ export const lazyRunLog = Effect.fn(function* (
   const path = yield* Path;
   const file = path.join(dir, name);
   const lines = yield* Queue.unbounded<string, Cause.Done>();
+  // The run log records the full command line (argv) and provider auth-flow
+  // breadcrumbs, so it can contain secrets (e.g. `profile edit --set
+  // apiToken=…`). `mode: 0o600` applies on creation (the first append), so the
+  // file is never briefly world-readable the way a create-then-chmod would be;
+  // on later appends the flag is a no-op.
   const append = (batch: ReadonlyArray<string>) =>
-    fs.writeFileString(file, batch.map((line) => `${line}\n`).join(""), { flag: "a" });
+    fs.writeFileString(file, batch.map((line) => `${line}\n`).join(""), {
+      flag: "a",
+      mode: 0o600,
+    });
   const writer = yield* Effect.gen(function* () {
     const first = yield* Queue.take(lines);
     yield* fs.makeDirectory(dir, { recursive: true });
+    // Keep the directory owner-only on shared machines too.
+    yield* fs.chmod(dir, 0o700).pipe(Effect.ignore);
     yield* pruneRunLogs(dir);
     yield* append([safeStringify(yield* runRecord(scope)), first]);
     return yield* Effect.forever(Effect.flatMap(Queue.takeAll(lines), append));
@@ -233,12 +270,11 @@ export const lazyRunLog = Effect.fn(function* (
 export const GlobalLogLive = Layer.unwrap(
   Effect.gen(function* () {
     const path = yield* Path;
-    const stamp = new Date(yield* Clock.currentTimeMillis)
-      .toISOString()
+    const stamp = DateTime.formatIso(yield* DateTime.now)
       .slice(0, 19)
       .replaceAll(":", "-");
     const name = `${stamp}-pid${process.pid}.ndjson`;
-    const global = yield* lazyRunLog(path.join(rootDir(), "logs"), name, "global");
+    const global = yield* lazyRunLog(path.join(yield* rootDir, "logs"), name, "global");
     const project = yield* lazyRunLog(
       path.resolve(yield* dotAlchemyDirectory, "log"),
       name,
@@ -253,6 +289,7 @@ export const GlobalLogLive = Layer.unwrap(
     return Layer.mergeAll(
       // Logs stay on this machine: telemetry exports spans and metrics only.
       Logger.layer([makeConsoleLogger(), runLog]),
+      ConsoleEnvSettingsLive,
       Layer.succeed(RunLog, runLog),
       Layer.succeed(MinimumLogLevel, "Debug"),
     );
@@ -261,13 +298,13 @@ export const GlobalLogLive = Layer.unwrap(
 
 /** First line of every run log: enough context to read it standalone. */
 const runRecord = (scope: LogRecord["scope"]) =>
-  Effect.map(Clock.currentTimeMillis, (time): LogRecord => ({
+  Effect.map(Effect.all([Clock.currentTimeMillis, ProcessTrace]), ([time, trace]): LogRecord => ({
     time,
     level: "info",
     kind: "run",
     process: "cli",
     scope,
-    trace: processTrace,
+    trace,
     attributes: {},
     data: {
       version: packageJson.version,

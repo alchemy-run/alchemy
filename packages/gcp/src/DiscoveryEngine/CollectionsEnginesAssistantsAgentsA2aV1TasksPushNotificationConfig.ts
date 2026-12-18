@@ -1,10 +1,11 @@
 import * as discoveryengine from "@distilled.cloud/gcp/discoveryengine_v1";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { lastSegment, parentBefore, parseResourceName, toResourceId } from "./internal.ts";
@@ -33,7 +34,7 @@ export type CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigPr
   /**
    * Token sent with the notification.
    */
-  token?: string;
+  token?: Redacted.Redacted<string>;
   /**
    * Authentication schemes (Basic, Bearer, …).
    */
@@ -41,7 +42,7 @@ export type CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigPr
   /**
    * Authentication credentials.
    */
-  credentials?: string;
+  credentials?: Redacted.Redacted<string>;
 };
 
 export type CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfig = Resource<
@@ -61,7 +62,7 @@ export type CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfig =
     /** Notification callback URL. */
     url: string | undefined;
     /** Token. */
-    token: string | undefined;
+    token: Redacted.Redacted<string> | undefined;
   },
   never,
   Providers
@@ -155,7 +156,7 @@ export const CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigP
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const tenant = olds?.tenant ?? output?.tenant;
       const parent = olds?.parent ?? output?.parent;
@@ -167,7 +168,7 @@ export const CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigP
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, env.project, tenant);
       // No labels field: without prior state it may not be ours.
-      return output !== undefined ? attrs : Unowned(attrs);
+      return output !== undefined ? attrs : unownedUnlessPrevious(attrs, previous, "name");
     }),
 
     reconcile: Effect.fn(function* ({ id, news, output }) {
@@ -182,24 +183,22 @@ export const CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigP
         const created = yield* discoveryengine
           .createProjectsLocationsCollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigs(
             {
+              name: fallbackName,
+              pushNotificationConfig: {
+                url: news.url,
+                token,
+                id: configId,
+                authentication:
+                  news.schemes !== undefined || news.credentials !== undefined
+                    ? {
+                        schemes: news.schemes,
+                        credentials: news.credentials,
+                      }
+                    : undefined,
+              },
               tenant: news.tenant,
               parent: news.parent,
               configId,
-              body: {
-                name: fallbackName,
-                pushNotificationConfig: {
-                  url: news.url,
-                  token,
-                  id: configId,
-                  authentication:
-                    news.schemes !== undefined || news.credentials !== undefined
-                      ? {
-                          schemes: news.schemes,
-                          credentials: news.credentials,
-                        }
-                      : undefined,
-                },
-              },
             },
           )
           .pipe(Effect.catchTag("Conflict", () => getByName(news.tenant, fallbackName)));

@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -167,6 +168,15 @@ export type NodePoolProps = {
    */
   advancedMachineFeatures?: container.AdvancedMachineFeatures;
   /**
+   * GKE Sandbox settings for each node. `{ type: "GVISOR" }` runs pods that
+   * request the `gvisor` RuntimeClass inside gVisor. GKE needs the
+   * `COS_CONTAINERD` image and another pool without GKE Sandbox in the
+   * cluster. Omitting it leaves the pool's current setting alone;
+   * `{ type: "UNSPECIFIED" }` asks for a pool without GKE Sandbox. Changing
+   * it replaces the pool (GKE cannot update it in place).
+   */
+  sandboxConfig?: container.SandboxConfig;
+  /**
    * Network tags applied to each node.
    */
   tags?: string[];
@@ -257,6 +267,8 @@ export type NodePool = Resource<
     shieldedInstanceConfig: container.ShieldedInstanceConfig | undefined;
     /** Advanced Compute Engine VM features. */
     advancedMachineFeatures: container.AdvancedMachineFeatures | undefined;
+    /** GKE Sandbox settings, if GKE Sandbox is enabled. */
+    sandboxConfig: container.SandboxConfig | undefined;
     /** Network tags. */
     tags: string[];
     /** Node locations. */
@@ -271,8 +283,38 @@ export type NodePool = Resource<
     selfLink: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NodePoolLookup
 >;
+
+/**
+ * Props for {@link NodePool.lookup}: find a node pool this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface NodePoolLookup {
+  /**
+   * Node pool id (the `{nodePool}` segment of
+   * `.../clusters/{cluster}/nodePools/{nodePool}`). Must be 1-40 characters
+   * and match `[a-z]([a-z0-9-]*[a-z0-9])?`.
+   */
+  nodePoolId: string;
+  /**
+   * Zone or region of the parent cluster (`us-central1-a`, `us-central1`,
+   * …). Ignored when `cluster` is a full resource name.
+   */
+  location?: string;
+  /**
+   * Parent cluster id or full resource name
+   * (`projects/{project}/locations/{location}/clusters/{cluster}`).
+   */
+  cluster: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Kubernetes Engine node pool.
@@ -280,9 +322,10 @@ export type NodePool = Resource<
  * Node pools belong to a {@link Cluster}. Changing `cluster`, `location`,
  * `nodePoolId`, `spot`, `preemptible`, `serviceAccount`, `oauthScopes`,
  * `localSsdCount`, `bootDiskKmsKey`, `maxPodsPerNode`, `metadata`,
- * `shieldedInstanceConfig`, or `advancedMachineFeatures` replaces the pool.
- * Size, labels, machine type, disk, image, version, workload metadata,
- * management, autoscaling, and upgrade settings update in place.
+ * `shieldedInstanceConfig`, `advancedMachineFeatures`, or `sandboxConfig`
+ * replaces the pool. Size, labels, machine type, disk, image, version,
+ * workload metadata, management, autoscaling, and upgrade settings update in
+ * place.
  *
  * Provisioning typically takes several minutes.
  *
@@ -319,11 +362,36 @@ export type NodePool = Resource<
  * });
  * ```
  *
+ * ### GKE Sandbox
+ * **Example:** A gVisor pool for untrusted workloads
+ * ```typescript
+ * const sandbox = yield* GCP.Container.NodePool("Sandbox", {
+ *   cluster: cluster.clusterId,
+ *   location: cluster.location,
+ *   machineType: "e2-standard-4",
+ *   imageType: "COS_CONTAINERD",
+ *   sandboxConfig: { type: "GVISOR" },
+ * });
+ * ```
+ *
  * ### Reading a Node Pool
  * **Example:** Get the bound node pool
  * ```typescript
  * const getNodePool = yield* GCP.Container.GetNodePool(pool);
  * const live = yield* getNodePool();
+ * ```
+ *
+ * ### Looking up an existing node pool
+ * `NodePool.lookup` references a node pool Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared node pool.
+ *
+ * **Example:** Reference an existing node pool
+ * ```typescript
+ * const nodePool = GCP.Container.NodePool.lookup({
+ *   nodePoolId: "my-node-pool",
+ *   cluster: "my-cluster",
+ * });
  * ```
  *
  * @resource
@@ -489,6 +557,12 @@ const upgradeKey = (value: NodePoolUpgradeSettings | undefined) =>
     strategy: (value?.strategy ?? "").toUpperCase(),
   });
 
+// GKE omits `sandboxConfig` on pools without GKE Sandbox.
+const sandboxType = (value: container.SandboxConfig | undefined) => {
+  const type = (value?.type ?? "").toUpperCase();
+  return type === "" ? "UNSPECIFIED" : type;
+};
+
 const toId = (id: string, nodePoolId: string | undefined, existing?: string) =>
   Effect.gen(function* () {
     return (
@@ -542,6 +616,7 @@ const toAttrs = (
     workloadMetadataConfig: config?.workloadMetadataConfig,
     shieldedInstanceConfig: config?.shieldedInstanceConfig,
     advancedMachineFeatures: config?.advancedMachineFeatures,
+    sandboxConfig: config?.sandboxConfig,
     tags: [...(config?.tags ?? [])],
     nodeLocations: [...(pool.locations ?? [])],
     autoscaling: pool.autoscaling,
@@ -713,6 +788,8 @@ const toCreatePool = (
       news.workloadMetadataConfig ?? (workloadIdentity ? { mode: "GKE_METADATA" } : undefined),
     shieldedInstanceConfig: news.shieldedInstanceConfig,
     advancedMachineFeatures: news.advancedMachineFeatures,
+    sandboxConfig:
+      sandboxType(news.sandboxConfig) === "UNSPECIFIED" ? undefined : news.sandboxConfig,
   },
   autoscaling: news.autoscaling,
   management: news.management,
@@ -778,6 +855,9 @@ export const NodePoolProvider = () =>
       const previousMetadata = output?.metadata ?? olds?.metadata ?? {};
       const previousShielded = output?.shieldedInstanceConfig ?? olds?.shieldedInstanceConfig;
       const previousAdvanced = output?.advancedMachineFeatures ?? olds?.advancedMachineFeatures;
+      // GKE omits the field on a pool without GKE Sandbox, so an observed
+      // `undefined` must not fall back to the previous props.
+      const previousSandbox = output !== undefined ? output.sandboxConfig : olds?.sandboxConfig;
 
       const replace =
         (previousId !== undefined && nextId !== undefined && nextId !== previousId) ||
@@ -794,7 +874,9 @@ export const NodePoolProvider = () =>
         (news.shieldedInstanceConfig !== undefined &&
           !matchesDesired(previousShielded, news.shieldedInstanceConfig)) ||
         (news.advancedMachineFeatures !== undefined &&
-          !matchesDesired(previousAdvanced, news.advancedMachineFeatures));
+          !matchesDesired(previousAdvanced, news.advancedMachineFeatures)) ||
+        (news.sandboxConfig !== undefined &&
+          sandboxType(previousSandbox) !== sandboxType(news.sandboxConfig));
 
       if (!replace) return undefined;
       return {
@@ -806,6 +888,21 @@ export const NodePoolProvider = () =>
           nextId === previousId,
       };
     }),
+
+    lookup: Effect.fn(function* ({ nodePoolId, location, cluster }) {
+      const env = yield* GcpEnvironment.current;
+      const clusterRef = (typeof cluster === "string" ? cluster : undefined) ?? "";
+      // A pool whose cluster never resolved (e.g. the cluster create failed)
+      // was never created and cannot be looked up.
+      if (clusterRef.trim().length === 0) {
+        return undefined;
+      }
+      const ref = parseClusterRef(clusterRef, env.project, location);
+      const name = resourceName(ref.project, ref.location, ref.clusterId, nodePoolId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, ref.project, ref.location, ref.clusterId);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -913,10 +1010,8 @@ export const NodePoolProvider = () =>
         const created = yield* retryConflict(
           container
             .createProjectsLocationsClustersNodePools({
+              nodePool: toCreatePool(news, nodePoolId, desiredLabels, workloadIdentity),
               parent,
-              body: {
-                nodePool: toCreatePool(news, nodePoolId, desiredLabels, workloadIdentity),
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined)),
         );
@@ -1006,10 +1101,7 @@ export const NodePoolProvider = () =>
         }
         if (upgradeChanged) body.upgradeSettings = news.upgradeSettings;
         const updated = yield* retryConflict(
-          container.updateProjectsLocationsClustersNodePools({
-            name,
-            body,
-          }),
+          container.updateProjectsLocationsClustersNodePools({ ...body, name }),
         );
         live = yield* apply(updated);
       }
@@ -1019,12 +1111,10 @@ export const NodePoolProvider = () =>
         const nodeVersion = news.version ?? live.version;
         const relocated = yield* retryConflict(
           container.updateProjectsLocationsClustersNodePools({
+            locations: news.nodeLocations,
+            ...(imageType !== undefined ? { imageType } : {}),
+            ...(nodeVersion !== undefined ? { nodeVersion } : {}),
             name,
-            body: {
-              locations: news.nodeLocations,
-              ...(imageType !== undefined ? { imageType } : {}),
-              ...(nodeVersion !== undefined ? { nodeVersion } : {}),
-            },
           }),
         );
         live = yield* apply(relocated);
@@ -1036,8 +1126,8 @@ export const NodePoolProvider = () =>
       ) {
         const scaled = yield* retryConflict(
           container.setAutoscalingProjectsLocationsClustersNodePools({
+            autoscaling: news.autoscaling,
             name,
-            body: { autoscaling: news.autoscaling },
           }),
         );
         live = yield* apply(scaled);
@@ -1048,8 +1138,8 @@ export const NodePoolProvider = () =>
         if (managementKey(live.management) !== managementKey(nextManagement)) {
           const managed = yield* retryConflict(
             container.setManagementProjectsLocationsClustersNodePools({
+              management: nextManagement,
               name,
-              body: { management: nextManagement },
             }),
           );
           live = yield* apply(managed);
@@ -1060,10 +1150,7 @@ export const NodePoolProvider = () =>
         news.autoscaling?.enabled === true || live.autoscaling?.enabled === true;
       if (!autoscalingOn && (live.initialNodeCount ?? 0) !== nodeCount) {
         const resized = yield* retryConflict(
-          container.setSizeProjectsLocationsClustersNodePools({
-            name,
-            body: { nodeCount },
-          }),
+          container.setSizeProjectsLocationsClustersNodePools({ nodeCount, name }),
         );
         live = yield* apply(resized);
       }

@@ -12,6 +12,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import { plainJson } from "../internal/Observe.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 export type StartingPosition = "TRIM_HORIZON" | "LATEST" | "AT_TIMESTAMP";
@@ -20,6 +21,35 @@ export type StartingPosition = "TRIM_HORIZON" | "LATEST" | "AT_TIMESTAMP";
 class MappingNotSettled extends Data.TaggedError("MappingNotSettled")<{
   readonly state: string | undefined;
 }> {}
+
+/**
+ * An SQS queue's visibility timeout is shorter than the function's Lambda
+ * timeout, which AWS refuses for an SQS event source. Lambda's timeout is the
+ * function's `timeout` plus its `timeoutMargin` (1 second by default).
+ */
+export class QueueVisibilityTimeoutBelowFunctionTimeout extends Data.TaggedError(
+  "QueueVisibilityTimeoutBelowFunctionTimeout",
+)<{
+  readonly functionName: string;
+  readonly eventSourceArn: string;
+  readonly message: string;
+}> {}
+
+/** AWS's rejection, restated with the setting to change. */
+const visibilityTimeoutError = (
+  functionName: string,
+  eventSourceArn: string,
+  error: lambda.QueueVisibilityTimeoutTooShort,
+) =>
+  new QueueVisibilityTimeoutBelowFunctionTimeout({
+    functionName,
+    eventSourceArn,
+    message:
+      `${error.message ?? "Queue visibility timeout is less than Function timeout"}. ` +
+      "Lambda runs the function for its `timeout` plus `timeoutMargin` (1 second by " +
+      "default), so set the queue's `visibilityTimeout` to at least that sum (AWS " +
+      "recommends six times the function timeout), or lower the function's `timeout`.",
+  });
 
 export type FunctionResponseType = "ReportBatchItemFailures";
 
@@ -35,7 +65,7 @@ export interface EventSourceMappingProps {
   /**
    * The maximum number of records in each batch that Lambda pulls and sends to the function.
    *
-   * - SQS: default 10, max 10,000 (FIFO max 10)
+   * - SQS: default 10, max 10,000 (FIFO max 10, or 10,000 with `provisionedPollerConfig`)
    * - Kinesis: default 100, max 10,000
    * - DynamoDB Streams: default 100, max 10,000
    */
@@ -190,7 +220,24 @@ export interface EventSourceMapping extends Resource<
      * defaults), and the tags, as observed. Lets `alchemy drift` detect a
      * consumer disabled or reconfigured out of band.
      */
-    configuration?: Record<string, unknown>;
+    configuration?: {
+      enabled: boolean;
+      batchSize?: number;
+      maximumBatchingWindowInSeconds?: number;
+      bisectBatchOnFunctionError?: boolean;
+      maximumRecordAgeInSeconds?: number;
+      maximumRetryAttempts?: number;
+      tumblingWindowInSeconds?: number;
+      functionResponseTypes?: lambda.FunctionResponseType[];
+      scalingConfig?: lambda.EventSourceMappingConfiguration["ScalingConfig"];
+      destinationConfig?: lambda.EventSourceMappingConfiguration["DestinationConfig"];
+      filterCriteria?: lambda.EventSourceMappingConfiguration["FilterCriteria"];
+      kmsKeyArn?: string;
+      metricsConfig?: lambda.EventSourceMappingConfiguration["MetricsConfig"];
+      provisionedPollerConfig?: lambda.EventSourceMappingConfiguration["ProvisionedPollerConfig"];
+      loggingConfig?: lambda.EventSourceMappingConfiguration["LoggingConfig"];
+      tags: Record<string, string>;
+    };
   },
   never,
   Providers
@@ -709,7 +756,7 @@ export const EventSourceMappingProvider = () =>
                 Stream.filter((m) => m.EventSourceArn === olds.eventSourceArn && !!m.UUID),
                 Stream.filterEffect((m) =>
                   readMappingTags(
-                    `arn:aws:lambda:${region}:${accountId}:event-source-mapping:${m.UUID}`,
+                    `arn:${partitionOf(region)}:lambda:${region}:${accountId}:event-source-mapping:${m.UUID}`,
                   ).pipe(Effect.map((tags) => hasTags(expectedInternalTags, tags))),
                 ),
                 Stream.runHead,
@@ -719,7 +766,7 @@ export const EventSourceMappingProvider = () =>
           }
           if (!config?.UUID || config.State === "Deleting") return undefined;
           const tags = yield* readMappingTags(
-            `arn:aws:lambda:${region}:${accountId}:event-source-mapping:${config.UUID}`,
+            `arn:${partitionOf(region)}:lambda:${region}:${accountId}:event-source-mapping:${config.UUID}`,
           ).pipe(
             Effect.catchTag("ResourceNotFoundException", () =>
               Effect.succeed({} as Record<string, string>),
@@ -815,7 +862,7 @@ export const EventSourceMappingProvider = () =>
                     if (mapping?.UUID) {
                       const { Tags } = yield* lambda
                         .listTags({
-                          Resource: `arn:aws:lambda:${region}:${accountId}:event-source-mapping:${mapping.UUID}`,
+                          Resource: `arn:${partitionOf(region)}:lambda:${region}:${accountId}:event-source-mapping:${mapping.UUID}`,
                         })
                         .pipe(retryTransient);
                       if (hasTags(expectedInternalTags, Tags)) {
@@ -848,7 +895,7 @@ export const EventSourceMappingProvider = () =>
                           if (mapping?.UUID) {
                             const { Tags } = yield* lambda
                               .listTags({
-                                Resource: `arn:aws:lambda:${region}:${accountId}:event-source-mapping:${mapping.UUID}`,
+                                Resource: `arn:${partitionOf(region)}:lambda:${region}:${accountId}:event-source-mapping:${mapping.UUID}`,
                               })
                               .pipe(retryTransient);
                             if (hasTags(expectedInternalTags, Tags)) {
@@ -873,6 +920,9 @@ export const EventSourceMappingProvider = () =>
                 }),
                 retryPermissionsPropagation,
                 retryTransient,
+                Effect.catchTag("QueueVisibilityTimeoutTooShort", (error) =>
+                  Effect.fail(visibilityTimeoutError(functionName, eventSourceArn, error)),
+                ),
               );
           }
 
@@ -886,7 +936,7 @@ export const EventSourceMappingProvider = () =>
           if (stale !== undefined && stale !== uuid) {
             yield* deleteMapping(stale);
           }
-          const mappingArn = `arn:aws:lambda:${region}:${accountId}:event-source-mapping:${uuid}`;
+          const mappingArn = `arn:${partitionOf(region)}:lambda:${region}:${accountId}:event-source-mapping:${uuid}`;
 
           // Sync configuration — `updateEventSourceMapping` is a full PUT
           // for mutable fields. We always send the full desired config so
@@ -900,6 +950,9 @@ export const EventSourceMappingProvider = () =>
             }),
             retryPermissionsPropagation,
             retryTransient,
+            Effect.catchTag("QueueVisibilityTimeoutTooShort", (error) =>
+              Effect.fail(visibilityTimeoutError(functionName, eventSourceArn, error)),
+            ),
           );
 
           // Wait for the mapping to settle into its desired terminal state.

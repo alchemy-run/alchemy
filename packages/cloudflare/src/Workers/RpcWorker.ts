@@ -13,8 +13,16 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import { type Rpc, RpcClient, type RpcGroup, RpcSerialization } from "effect/rpc";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
-import type { Worker, WorkerProps } from "./Worker.ts";
+import { declareServiceBinding } from "./internal/ServiceBinding.ts";
+import type {
+  Worker,
+  WorkerEntrypoints,
+  WorkerHosted,
+  WorkerHostedInstance,
+  WorkerProps,
+} from "./Worker.ts";
 import { Worker as WorkerCtor, WorkerEnvironment } from "./Worker.ts";
+import type { WorkerEntrypointOptions } from "./WorkerEntrypoint.ts";
 
 /**
  * Props for {@link RpcWorker}. Same shape as {@link WorkerProps} with
@@ -47,19 +55,27 @@ const SchemaSymbol = Symbol.for("alchemy.RpcWorker.schema");
 // requirements come from the underlying `Cloudflare.Worker` factory
 // and shouldn't leak into the Stack-side service signature.
 //
-// `Deps` mirrors `Cloudflare.Worker<Self, Bindings, Deps>` — declares
-// the DOs / Workers this script publishes for cross-script binding so
-// `Counter.from(WorkerA)` type-checks from another script.
+// `Objects` and `Entrypoints` are the classes the modular form lists under
+// `objects` and `entrypoints`, so `Counter.from(WorkerA)` type-checks from
+// another script.
 //
 // `Id` is the const logical id (`Named<Id>`), matching `Cloudflare.Worker`.
 export interface RpcWorkerYieldable<
   Self,
   Rpcs extends Rpc.Any,
-  Deps = never,
+  Objects extends WorkerHosted = [],
+  Entrypoints extends WorkerHosted = [],
   Id extends string = string,
 >
   extends
-    Effect.Effect<Worker<{}> & RpcShape<Self> & Dependencies<Deps>, never, any>,
+    Effect.Effect<
+      Worker<{}> &
+        RpcShape<Self> &
+        Dependencies<WorkerHostedInstance<Objects>> &
+        WorkerEntrypoints<WorkerHostedInstance<Entrypoints>>,
+      never,
+      any
+    >,
     Named<Id>,
     PlatformIdentity<Id> {
   /** @internal */
@@ -76,28 +92,37 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
   /**
    * Class-based form: `class X extends RpcWorker<X>()(name, props, impl)`.
    *
-   * The optional second type argument `Deps` mirrors
-   * `Cloudflare.Worker<Self, Bindings, Deps>` — it declares the DOs
-   * this Worker publishes for cross-script binding so consumers can
-   * write `Counter.from(WorkerA)` and have it type-check. `Rpcs` is
-   * always inferred from `props.schema`.
+   * The modular form's `objects` and `entrypoints` list the Durable Objects
+   * and entrypoints this Worker hosts, so consumers can write
+   * `Counter.from(WorkerA)` and have it type-check. `Rpcs` is always
+   * inferred from `props.schema`.
    *
    * Yielding the class in a Stack returns the {@link Worker} resource
    * (so `worker.url`, `worker.workerName`, etc. work as usual). To get
    * a typed `RpcClient` for *this* worker's rpc group from inside
    * another worker's init, call {@link RpcWorker.bind}.
    */
-  <Self, Deps = never>(): {
+  <Self>(): {
     /**
      * Modular form (no impl). Mirrors `Cloudflare.Worker<Self>()(id, props)`.
      * Use `WorkerClass.make(impl)` to provide the runtime as a
      * `Layer.Layer<Self>` so consumers that don't host the worker can
      * import the class without pulling its runtime into their bundle.
      */
-    <const Id extends string, Rpcs extends Rpc.Any>(
+    <
+      const Id extends string,
+      Rpcs extends Rpc.Any,
+      const Objects extends WorkerHosted = [],
+      const Entrypoints extends WorkerHosted = [],
+    >(
       id: Id,
-      props: RpcWorkerProps<Rpcs>,
-    ): RpcWorkerYieldable<Self, Rpcs, Deps, Id> & {
+      props: RpcWorkerProps<Rpcs> & {
+        /** Durable Objects the Worker hosts, bound with `Counter.from(WorkerA)`. */
+        objects?: Objects;
+        /** `WorkerEntrypoint` classes the Worker exports. */
+        entrypoints?: Entrypoints;
+      },
+    ): RpcWorkerYieldable<Self, Rpcs, Objects, Entrypoints, Id> & {
       new (_: never): Named<Id>;
       make<InnerR = never, InitReq = never>(
         props: InputProps<WorkerProps>,
@@ -109,7 +134,7 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
       id: Id,
       props: RpcWorkerProps<Rpcs> & InputProps<WorkerProps>,
       impl: Effect.Effect<Effect.Effect<HttpEffect<InnerR>, never, InnerR>, ConfigError, InitReq>,
-    ): RpcWorkerYieldable<Self, Rpcs, Deps, Id> & {
+    ): RpcWorkerYieldable<Self, Rpcs, [], [], Id> & {
       // Phantom — `class X extends RpcWorker<X>()(...)` carries `X`
       // through the result type via `Rpc<Self>` on the binding side;
       // the instance shape itself is empty besides `Named<Id>` (no
@@ -141,9 +166,15 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
    * // PER-REQUEST: call methods directly
    * proxyGetTask: ({ id }) => tasks.getTask({ id }),
    * ```
+   *
+   * Pass `{ entrypoint }` to send the rpc to a named `WorkerEntrypoint`
+   * class of the target whose `fetch` serves the same group, instead of
+   * its default export. Each entrypoint is its own service binding, so a
+   * Worker can bind several entrypoints of one target.
    */
   readonly bind: <Self, Rpcs extends Rpc.Any>(
     workerEff: RpcWorkerYieldable<Self, Rpcs>,
+    options?: WorkerEntrypointOptions,
   ) => Effect.Effect<
     RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError> & RpcShape<Self>,
     never,
@@ -154,11 +185,13 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
 /** @internal helper — exposed as `RpcWorker.bind` below. */
 const bind = <Self, Rpcs extends Rpc.Any>(
   workerEff: RpcWorkerYieldable<Self, Rpcs>,
+  options?: WorkerEntrypointOptions,
 ): Effect.Effect<
   RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError> & RpcShape<Self>,
   never,
   Worker
 > =>
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- `RpcWorkerYieldable` extends `Effect<…, never, any>`; the declared return type pins R to `Worker`
   Effect.gen(function* () {
     const schema = (workerEff as unknown as Record<symbol, unknown>)[SchemaSymbol] as
       | RpcGroup.RpcGroup<Rpcs>
@@ -174,9 +207,7 @@ const bind = <Self, Rpcs extends Rpc.Any>(
     // enough; we need an explicit `self.bind\`${worker}\`(...)` so
     // workerd surfaces the stub on `env` at request time.
     const self = yield* WorkerCtor;
-    yield* self.bind`${worker}`({
-      bindings: [{ type: "service", name: worker.LogicalId, service: worker.workerName }],
-    });
+    const bindingName = yield* declareServiceBinding(self, worker, options);
 
     // Build a per-call factory that wraps the Cloudflare service-
     // binding stub (Promise-based fetch) into an Effect `HttpClient`,
@@ -185,7 +216,7 @@ const bind = <Self, Rpcs extends Rpc.Any>(
     // stub.fetch body) that were created on a previous request.
     const makeFreshClient = Effect.gen(function* () {
       const env = yield* WorkerEnvironment;
-      const stub = (env as Record<string, { fetch: typeof fetch }>)[worker.LogicalId];
+      const stub = (env as Record<string, { fetch: typeof fetch }>)[bindingName];
       const httpClient = HttpClient.make((req) =>
         Effect.promise((signal) =>
           stub.fetch(
@@ -228,6 +259,7 @@ const bind = <Self, Rpcs extends Rpc.Any>(
                   (...a: unknown[]) => Effect.Effect<unknown, unknown, unknown>
                 >
               )[method];
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- RPC methods are looked up by name on an untyped stub
               return yield* fn(...args);
             }).pipe(Effect.scoped);
         },
@@ -341,18 +373,17 @@ const bind = <Self, Rpcs extends Rpc.Any>(
  * ```
  *
  * ### Hosting a Durable Object for cross-script binding
- * **Example:** `RpcWorker<Self, Deps>()` declares published DOs
- * The optional second type argument `Deps` mirrors
- * `Cloudflare.Worker<Self, Bindings, Deps>` — it declares the DOs
- * this Worker publishes for cross-script binding. With `Counter`
- * named in `Deps`, any other Worker can write
+ * **Example:** `objects` declares published DOs
+ * `objects` mirrors `Cloudflare.Worker<Self>()(id, { objects })` — it
+ * lists the Durable Objects this Worker hosts for cross-script binding.
+ * With `Counter` listed, any other Worker can write
  * `Counter.from(TaskWorker)` and have it type-check.
  * ```typescript
  * import { Counter } from "./counter.ts";
  *
- * export class TaskWorker extends Cloudflare.RpcWorker<TaskWorker, Counter>()(
+ * export class TaskWorker extends Cloudflare.RpcWorker<TaskWorker>()(
  *   "TaskWorker",
- *   { main: import.meta.url, schema: TaskRpcs },
+ *   { schema: TaskRpcs, objects: [Counter] },
  * ) {}
  * ```
  * See {@link RpcDurableObject} for the consumer side
@@ -497,14 +528,20 @@ const stampLogicalId = (
   return klass;
 };
 
-const buildModular = (id: string, props: RpcWorkerProps<any>) => {
-  const { schema } = props;
+const buildModular = (
+  id: string,
+  props: RpcWorkerProps<any> & { objects?: unknown[]; entrypoints?: unknown[] },
+) => {
+  const { schema, objects, entrypoints } = props;
   // Delegate to `Cloudflare.Worker<Self>()(id, props)` (modular form)
   // so we inherit its `static make(impl)` plumbing for free. We just
   // wrap the user's HttpEffect-returning impl into the `{ fetch }`
   // shape `Cloudflare.Worker` expects, and stash the rpc schema on
   // the class so `RpcWorker.bind(WorkerClass)` can recover it.
-  const Underlying: any = (WorkerCtor as any)()(id);
+  const Underlying: any =
+    objects === undefined && entrypoints === undefined
+      ? (WorkerCtor as any)()(id)
+      : (WorkerCtor as any)()(id, { objects, entrypoints });
   // `Underlying` is itself an Effect (the no-impl Worker class), so hand it
   // straight to `effectClass` rather than reaching for a removed `.asEffect()`.
   const klass = class extends effectClass(Underlying as Effect.Effect<Worker>) {

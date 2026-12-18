@@ -1,6 +1,6 @@
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -478,8 +478,8 @@ const syncRules = (
           securityPolicyId,
           parentId,
           compute.addRuleOrganizationSecurityPolicies({
+            ...toRuleBody(rule),
             securityPolicy: securityPolicyId,
-            body: toRuleBody(rule),
           }),
           { ignoreAlreadyExists: true },
         );
@@ -490,9 +490,9 @@ const syncRules = (
           securityPolicyId,
           parentId,
           compute.patchRuleOrganizationSecurityPolicies({
+            ...toRuleBody(rule),
             securityPolicy: securityPolicyId,
-            priority,
-            body: toRuleBody(rule),
+            rulePriority: priority,
           }),
         );
       }
@@ -549,7 +549,7 @@ export const OrganizationSecurityPolicyProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const shortName = yield* toPhysicalName(id, olds?.shortName, output?.shortName, "policy");
       const parent = yield* resolveParent(olds ?? {}, output).pipe(
@@ -561,7 +561,9 @@ export const OrganizationSecurityPolicyProvider = () =>
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, env.project);
       const { labels } = parseDescription(existing.description);
-      return (yield* hasAlchemyLabels(id, labels)) ? attrs : Unowned(attrs);
+      return (yield* hasAlchemyLabels(id, labels))
+        ? attrs
+        : unownedUnlessPrevious(attrs, previous, "shortName");
     }),
 
     list: () =>
@@ -605,18 +607,16 @@ export const OrganizationSecurityPolicyProvider = () =>
           shortName,
           parentId,
           compute.insertOrganizationSecurityPolicies({
+            shortName,
+            description: desiredDescription,
+            type: typeOf(news.type),
+            rules: withDefaultRule(news.rules),
+            advancedOptionsConfig: news.advancedOptionsConfig,
+            adaptiveProtectionConfig: news.adaptiveProtectionConfig,
+            recaptchaOptionsConfig: news.recaptchaOptionsConfig,
+            ddosProtectionConfig: news.ddosProtectionConfig,
+            userDefinedFields: news.userDefinedFields,
             parentId,
-            body: {
-              shortName,
-              description: desiredDescription,
-              type: typeOf(news.type),
-              rules: withDefaultRule(news.rules),
-              advancedOptionsConfig: news.advancedOptionsConfig,
-              adaptiveProtectionConfig: news.adaptiveProtectionConfig,
-              recaptchaOptionsConfig: news.recaptchaOptionsConfig,
-              ddosProtectionConfig: news.ddosProtectionConfig,
-              userDefinedFields: news.userDefinedFields,
-            },
           }),
           { ignoreAlreadyExists: true },
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
@@ -683,10 +683,7 @@ export const OrganizationSecurityPolicyProvider = () =>
         yield* runOp(
           securityPolicyId,
           parentId,
-          compute.patchOrganizationSecurityPolicies({
-            securityPolicy: securityPolicyId,
-            body: patch,
-          }),
+          compute.patchOrganizationSecurityPolicies({ ...patch, securityPolicy: securityPolicyId }),
         );
         current = (yield* getById(securityPolicyId)) ?? current;
       }

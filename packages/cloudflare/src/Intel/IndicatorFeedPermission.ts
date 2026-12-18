@@ -123,7 +123,7 @@ export const IndicatorFeedPermissionProvider = () =>
       // Ensure — the add endpoint is an idempotent PUT: granting an
       // already-granted account succeeds, so there is no race to tolerate
       // and no observe step possible (no provider-side list API).
-      yield* intel.createIndicatorFeedPermission({
+      yield* intel.grantIndicatorFeedPermissions({
         accountId: output?.accountId ?? accountId,
         feedId,
         accountTag,
@@ -141,7 +141,7 @@ export const IndicatorFeedPermissionProvider = () =>
       // A feed deleted out-of-band (or never visible) surfaces as the
       // typed IndicatorFeedNotFound, which also means the grant is gone.
       yield* intel
-        .deleteIndicatorFeedPermission({
+        .revokeIndicatorFeedPermissions({
           accountId: output.accountId,
           feedId: output.feedId,
           accountTag: output.accountTag,

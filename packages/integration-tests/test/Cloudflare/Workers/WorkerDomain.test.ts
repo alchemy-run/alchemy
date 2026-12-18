@@ -3,13 +3,19 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
 import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as zones from "@distilled.cloud/cloudflare/zones";
 import * as Drift from "alchemy/Drift";
+import type * as Plan from "alchemy/Plan";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
-import { waitForWorkerToBeDeleted } from "../Utils/Worker.ts";
+import { stageSuffix, testName } from "../../names.ts";
+import { expectWorkerExists, waitForWorkerToBeDeleted } from "../Utils/Worker.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -24,12 +30,20 @@ const zoneName =
 
 // Deterministic per-run hostnames on the standing test zone. Each rerun
 // reuses the same hostnames (never derive names from Date.now()).
-const domainSuffix = `alchemy-worker-domain-${process.env.PULL_REQUEST ?? process.env.USER}`;
+const domainSuffix = `alchemy-worker-domain-${stageSuffix()}`;
 
 const DECLARED_HOSTNAME = `wd1-${domainSuffix}.${zoneName}`;
 const OUT_OF_BAND_HOSTNAME = `wd2-${domainSuffix}.${zoneName}`;
+const REDIRECT_NAME_A = `wd3-${domainSuffix}.${zoneName}`;
+const REDIRECT_NAME_B = `wd4-${domainSuffix}.${zoneName}`;
+const REDIRECT_FROM = `wd5-${domainSuffix}.${zoneName}`;
 const ZONED_HOSTNAME = `wd6-${domainSuffix}.${zoneName}`;
 const ZONED_DRIFT_HOSTNAME = `wd7-${domainSuffix}.${zoneName}`;
+const RENAMED_HOSTNAME = `wd8-${domainSuffix}.${zoneName}`;
+const CLAIMED_HOSTNAME = `wd9-${domainSuffix}.${zoneName}`;
+const LOOKUP_HOSTNAME = `wd10-${domainSuffix}.${zoneName}`;
+
+const actionOf = (plan: Plan.Plan, fqn: string) => plan.resources[fqn]?.action;
 
 const resolveZoneId = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
@@ -122,7 +136,7 @@ test.provider(
         // Attach a second hostname to the same script out-of-band — the
         // reconciler never recorded it, so it is unmanaged drift.
         yield* workers
-          .putDomain({
+          .updateDomain({
             accountId,
             hostname: OUT_OF_BAND_HOSTNAME,
             service: worker.workerName,
@@ -249,7 +263,7 @@ test.provider(
 
         // A hostname attached outside Alchemy is still real drift.
         yield* workers
-          .putDomain({
+          .updateDomain({
             accountId,
             hostname: ZONED_DRIFT_HOSTNAME,
             service: worker.workerName,
@@ -281,6 +295,276 @@ test.provider(
           }),
         ),
       );
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "provider:cloudflare:zone", "live"],
+    timeout: 300_000,
+  },
+);
+
+/**
+ * The redirect-target expression of every redirect rule this Worker owns
+ * in the zone's dynamic-redirect phase, keyed by the redirected hostname.
+ */
+const listRedirectTargets = Effect.fn(function* (zoneId: string, scriptName: string) {
+  const prefix = `alchemy:worker:${scriptName}:redirect:`;
+  const entrypoint = yield* rulesets
+    .getEntrypointForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
+    .pipe(Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)));
+  return Object.fromEntries(
+    (entrypoint?.rules ?? []).flatMap((rule) => {
+      const description = rule.description ?? "";
+      if (!description.startsWith(prefix)) return [];
+      const fromValue =
+        "actionParameters" in rule
+          ? (
+              rule.actionParameters as
+                | { fromValue?: { targetUrl?: { expression?: unknown } | null } | null }
+                | null
+                | undefined
+            )?.fromValue
+          : undefined;
+      return [[description.slice(prefix.length), fromValue?.targetUrl?.expression]];
+    }),
+  );
+});
+
+// #2759: renaming the canonical `name` keeps every redirect rule's
+// description and match expression, so a convergence check on those alone
+// skipped the PUT and the redirects kept pointing at the old host.
+test.provider(
+  "changing the canonical name retargets domain redirects",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const zoneId = yield* resolveZoneId;
+
+      yield* stack.destroy();
+      yield* purgeDomains(REDIRECT_NAME_A, REDIRECT_NAME_B, REDIRECT_FROM);
+
+      let workerName: string | undefined;
+
+      const deploy = (name: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* Cloudflare.Worker("RedirectWorker", {
+              main,
+              workersDev: false,
+              compatibility: { date: "2024-01-01" },
+              domain: { name, redirects: [REDIRECT_FROM] },
+            });
+          }),
+        );
+
+      yield* Effect.gen(function* () {
+        const worker = yield* deploy(REDIRECT_NAME_A);
+        workerName = worker.workerName;
+        expect(worker.domain).toEqual({
+          name: REDIRECT_NAME_A,
+          aliases: [],
+          redirects: [REDIRECT_FROM],
+        });
+        expect(yield* listRedirectTargets(zoneId, worker.workerName)).toEqual({
+          [REDIRECT_FROM]: `concat("https://${REDIRECT_NAME_A}", http.request.uri.path)`,
+        });
+
+        // Same redirect hostname, new canonical name: the rule must follow.
+        const renamed = yield* deploy(REDIRECT_NAME_B);
+        expect(renamed.domain?.name).toEqual(REDIRECT_NAME_B);
+        expect(yield* listRedirectTargets(zoneId, worker.workerName)).toEqual({
+          [REDIRECT_FROM]: `concat("https://${REDIRECT_NAME_B}", http.request.uri.path)`,
+        });
+
+        yield* stack.destroy();
+        expect(yield* listRedirectTargets(zoneId, worker.workerName)).toEqual({});
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* stack.destroy().pipe(Effect.ignore);
+            yield* purgeDomains(REDIRECT_NAME_A, REDIRECT_NAME_B, REDIRECT_FROM).pipe(
+              Effect.ignore,
+            );
+            if (workerName) {
+              yield* waitForWorkerToBeDeleted(workerName, accountId).pipe(Effect.ignore);
+            }
+          }),
+        ),
+      );
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "provider:cloudflare:zone", "live"],
+    timeout: 300_000,
+  },
+);
+
+// A rename replaces the Worker, creating the new one while the old one still
+// holds the custom domain. The replacement must take the hostname over from
+// its previous generation instead of refusing it as another Worker's.
+test.provider(
+  "renaming a worker moves its custom domain to the replacement",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const nameV1 = testName("alchemy-test-worker-domain-rename-a");
+      const nameV2 = testName("alchemy-test-worker-domain-rename-b");
+
+      yield* stack.destroy();
+      yield* purgeDomains(RENAMED_HOSTNAME);
+
+      const deploy = (name: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* Cloudflare.Worker("RenamedDomainWorker", {
+              main,
+              name,
+              workersDev: false,
+              compatibility: { date: "2024-01-01" },
+              domain: RENAMED_HOSTNAME,
+            });
+          }),
+        );
+
+      yield* Effect.gen(function* () {
+        const v1 = yield* deploy(nameV1);
+        expect(v1.workerName).toEqual(nameV1);
+        expect((yield* findAttachment(RENAMED_HOSTNAME))?.service).toEqual(nameV1);
+
+        const v2 = yield* deploy(nameV2);
+        expect(v2.workerName).toEqual(nameV2);
+        expect(v2.urls).toEqual([`https://${RENAMED_HOSTNAME}`]);
+        yield* expectWorkerExists(nameV2, accountId);
+        yield* waitForWorkerToBeDeleted(nameV1, accountId);
+        // Deleting the old generation leaves the moved hostname attached.
+        expect((yield* findAttachment(RENAMED_HOSTNAME))?.service).toEqual(nameV2);
+
+        yield* stack.destroy();
+        yield* waitForWorkerToBeDeleted(nameV2, accountId);
+        expect(yield* listAttachments(RENAMED_HOSTNAME)).toEqual([]);
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* stack.destroy().pipe(Effect.ignore);
+            yield* purgeDomains(RENAMED_HOSTNAME).pipe(Effect.ignore);
+          }),
+        ),
+      );
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "provider:cloudflare:zone", "live"],
+    timeout: 300_000,
+  },
+);
+
+// Only this resource's previous generation may give up a hostname. Another
+// Worker in the same stack and stage holding it still refuses the attach.
+test.provider(
+  "a hostname held by another worker in the stack is not taken over",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      yield* purgeDomains(CLAIMED_HOSTNAME);
+
+      const holder = Cloudflare.Worker("HolderWorker", {
+        main,
+        workersDev: false,
+        compatibility: { date: "2024-01-01" },
+        domain: CLAIMED_HOSTNAME,
+      });
+
+      yield* Effect.gen(function* () {
+        const held = yield* stack.deploy(holder);
+        expect((yield* findAttachment(CLAIMED_HOSTNAME))?.service).toEqual(held.workerName);
+
+        const exit = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              yield* holder;
+              return yield* Cloudflare.Worker("ClaimingWorker", {
+                main,
+                workersDev: false,
+                compatibility: { date: "2024-01-01" },
+                domain: CLAIMED_HOSTNAME,
+              });
+            }),
+          )
+          .pipe(Effect.exit);
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          expect(Cause.pretty(exit.cause)).toContain(
+            `Cannot attach hostname '${CLAIMED_HOSTNAME}'`,
+          );
+        }
+        expect((yield* findAttachment(CLAIMED_HOSTNAME))?.service).toEqual(held.workerName);
+
+        yield* stack.destroy();
+        expect(yield* listAttachments(CLAIMED_HOSTNAME)).toEqual([]);
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* stack.destroy().pipe(Effect.ignore);
+            yield* purgeDomains(CLAIMED_HOSTNAME).pipe(Effect.ignore);
+          }),
+        ),
+      );
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "provider:cloudflare:zone", "live"],
+    timeout: 300_000,
+  },
+);
+
+// `Zone.lookup` re-reads the zone on every plan, so its volatile attributes
+// (`developmentMode` counts seconds, `modifiedOn`) differ from the props
+// persisted at the last deploy while the zone id stays the same. Toggling
+// development mode moves them for real; the Worker must still plan a no-op,
+// and a real prop change must still plan an update.
+test.provider(
+  "a domain and route on a looked-up zone don't update the worker when the zone's attributes change",
+  (stack) =>
+    Effect.gen(function* () {
+      const zoneId = yield* resolveZoneId;
+      yield* stack.destroy();
+      yield* purgeDomains(LOOKUP_HOSTNAME);
+
+      const program = (workersDev: boolean) =>
+        Effect.gen(function* () {
+          return yield* Cloudflare.Worker("LookupZoneWorker", {
+            main,
+            workersDev,
+            compatibility: { date: "2024-01-01" },
+            domain: {
+              name: LOOKUP_HOSTNAME,
+              zone: Cloudflare.Zone.Zone.lookup({ name: zoneName }),
+            },
+            routes: [
+              {
+                pattern: `${LOOKUP_HOSTNAME}/route/*`,
+                zone: Cloudflare.Zone.Zone.lookup({ name: zoneName }),
+              },
+            ],
+          });
+        });
+
+      yield* Effect.gen(function* () {
+        const worker = yield* stack.deploy(program(false));
+        expect((yield* findAttachment(LOOKUP_HOSTNAME))?.service).toEqual(worker.workerName);
+
+        const developmentMode = (value: "on" | "off") =>
+          zones.editSettings({ zoneId, settingId: "development_mode", value });
+        yield* Effect.addFinalizer(() => developmentMode("off").pipe(Effect.ignore));
+        yield* developmentMode("on");
+
+        expect(actionOf(yield* stack.plan(program(false)), "LookupZoneWorker")).toBe("noop");
+        expect(actionOf(yield* stack.plan(program(true)), "LookupZoneWorker")).toBe("update");
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* stack.destroy().pipe(Effect.ignore);
+            yield* purgeDomains(LOOKUP_HOSTNAME).pipe(Effect.ignore);
+          }),
+        ),
+      );
+      expect(yield* findAttachment(LOOKUP_HOSTNAME)).toBeUndefined();
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:worker", "provider:cloudflare:zone", "live"],

@@ -5,6 +5,7 @@ import * as Core from "@alchemy.run/test/Core";
 import * as repostspace from "@distilled.cloud/aws/repostspace";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import RePostSpaceBindingsFunctionLive, { RePostSpaceBindingsFunction } from "./bindings-handler";
 
@@ -53,8 +54,8 @@ test.provider(
         repostspace.sendInvites({
           spaceId: BOGUS_SPACE_ID,
           accessorIds: ["00000000-0000-0000-0000-000000000000"],
-          title: "alchemy probe",
-          body: "alchemy probe",
+          title: Redacted.make("alchemy probe"),
+          body: Redacted.make("alchemy probe"),
         }),
       );
       expect(["ResourceNotFoundException", "ValidationException"]).toContain(error._tag);

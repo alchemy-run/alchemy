@@ -1,3 +1,4 @@
+import * as logs from "@distilled.cloud/aws/cloudwatch-logs";
 import * as mwaa from "@distilled.cloud/aws/mwaa";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -5,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -157,13 +159,12 @@ export interface EnvironmentProps {
    */
   endpointManagement?: string;
   /**
-   * Apache Airflow configuration overrides, keyed by
-   * `section.option`, e.g. `{ "core.default_task_retries": "3" }`. Values
-   * carrying secrets (SMTP passwords, connection URIs, …) may be passed as
-   * `Redacted.Redacted<string>` so they never appear in logs. Updateable in
-   * place.
+   * Apache Airflow configuration overrides, keyed by `section.option`, e.g.
+   * `{ "core.default_task_retries": Redacted.make("3") }`. MWAA marks every
+   * value sensitive (they can hold SMTP passwords and connection URIs), so
+   * each value is `Redacted`. Updateable in place.
    */
-  airflowConfigurationOptions?: Record<string, string | Redacted.Redacted<string>>;
+  airflowConfigurationOptions?: Record<string, Redacted.Redacted<string>>;
   /**
    * Relative path to the plugins `.zip` in the source bucket. Updateable in
    * place.
@@ -236,8 +237,18 @@ export interface Environment extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  EnvironmentLookup
 > {}
+
+/**
+ * Props for {@link Environment.lookup}: find an environment this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface EnvironmentLookup {
+  /** The environment name of the existing environment. */
+  environmentName: string;
+}
 
 /**
  * An Amazon Managed Workflows for Apache Airflow (MWAA) environment — a fully
@@ -277,9 +288,19 @@ export interface Environment extends Resource<
  *     taskLogs: { enabled: true, logLevel: "INFO" },
  *   },
  *   airflowConfigurationOptions: {
- *     "core.default_task_retries": "3",
+ *     "core.default_task_retries": Redacted.make("3"),
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing environment
+ * `Environment.lookup` references an environment Alchemy doesn't manage (created in the
+ * console or by another stack), found by `environmentName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing environment
+ * ```typescript
+ * const existing = AWS.MWAA.Environment.lookup({ environmentName: "my-environment" });
  * ```
  *
  * @resource
@@ -335,23 +356,21 @@ const sameStringSet = (a: string[], b: string[]): boolean => {
   return a.every((v) => setB.has(v));
 };
 
-const configValue = (v: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  Redacted.isRedacted(v) ? Redacted.value(v) : v;
-
-// Compare desired Airflow configuration options against the observed ones.
-// Both sides may carry Redacted values (the props by choice, the observed
-// options because distilled decodes them as SensitiveString) — unwrap for the
-// comparison only.
+// Compare desired Airflow configuration options against the observed ones,
+// value by value.
 const sameConfigOptions = (
-  a: Record<string, string | Redacted.Redacted<string>> | undefined,
-  b: { [key: string]: string | Redacted.Redacted<string> | undefined } | undefined,
+  a: Record<string, Redacted.Redacted<string>> | undefined,
+  b: { [key: string]: Redacted.Redacted<string> | undefined } | undefined,
 ): boolean => {
   const ea = Object.entries(a ?? {});
   const eb = Object.entries(b ?? {}).filter(([, v]) => v !== undefined);
   if (ea.length !== eb.length) return false;
   const bMap = b ?? {};
-  return ea.every(([k, v]) => configValue(bMap[k]) === configValue(v));
+  return ea.every(([k, v]) => sameValue(bMap[k], v));
 };
+
+/** The modules MWAA creates `airflow-{environment}-{module}` log groups for. */
+const MWAA_LOG_MODULES = ["DAGProcessing", "Scheduler", "Task", "WebServer", "Worker"] as const;
 
 export const EnvironmentProvider = () =>
   Provider.effect(
@@ -459,6 +478,13 @@ export const EnvironmentProvider = () =>
           if ((n.endpointManagement ?? undefined) !== (o.endpointManagement ?? undefined)) {
             return { action: "replace" } as const;
           }
+        }),
+
+        lookup: Effect.fn(function* ({ environmentName: name }) {
+          const env = yield* readEnvironment(name);
+          if (!env?.Arn) return undefined;
+          const attrs = yield* toAttrs(env);
+          return attrs;
         }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
@@ -709,6 +735,16 @@ export const EnvironmentProvider = () =>
               while: (e) => e instanceof Error && !e.message.includes("terminal state"),
               schedule: Schedule.max([Schedule.fixed("30 seconds"), Schedule.recurs(90)]),
             }),
+          );
+          // MWAA creates a log group per enabled module and leaves them when
+          // the environment is deleted, so every environment would leak them.
+          yield* Effect.forEach(
+            MWAA_LOG_MODULES,
+            (module) =>
+              logs
+                .deleteLogGroup({ logGroupName: `airflow-${name}-${module}` })
+                .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void)),
+            { discard: true },
           );
         }),
 

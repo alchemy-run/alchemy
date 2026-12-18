@@ -1,0 +1,105 @@
+---
+title: Relational database
+description: Keep an ontology's facts in Postgres, MySQL, SQLite or Cloud Spanner. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
+---
+
+import Records from "../../../components/diagrams/Records.astro";
+
+A relational database keeps an ontology's facts as they stand now: a row per individual, updated in place. `OntologySql.Store` keeps them there and answers every expression with a query.
+
+It speaks Postgres, MySQL and SQLite, and takes whichever the `SqlClient` it is given speaks.
+
+## Provide the store
+
+```typescript title="src/BankStore.ts"
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+import * as SQL from "@alchemy.run/sql/Postgres";
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.PostgresLayer({ url: hyperdrive.connectionString })),
+);
+```
+
+The same `Facts.Projection` that filled the in-memory store now fills tables.
+
+## Pick where to keep them
+
+Each has a page of its own:
+
+- [Neon](/ontology/neon), Postgres with a branch per stage.
+- [PlanetScale](/ontology/planetscale), in Postgres or MySQL.
+- [Aurora DSQL](/ontology/aurora-dsql), Postgres on AWS with no password.
+- [Cloud Spanner](/ontology/cloud-spanner), which has a Layer of its own.
+- [SQLite](/ontology/sqlite), for a small store or one per tenant: a Durable Object, Cloudflare D1 or Turso.
+
+Any other Postgres, MySQL 8 or SQLite takes the same store: give it that database's `SqlClient`.
+
+## Know how the ontology is laid out
+
+Each kind of thing is a table with a row per individual. A functional property is a column of it, and a property with many values is a table of pairs. A defined class is a view.
+
+<Records
+  title="account"
+  columns={["id", "balance", "held_by"]}
+  rows={[
+    ["a-1", "-20", "sam"],
+    ["a-2", "75", "sam"],
+    ["a-3", "5", "kim"],
+  ]}
+  query={{ label: "SELECT id FROM overdrawn", rows: [0] }}
+  caption="Balance and HeldBy are functional, so each is a column of account. Overdrawn is a view over it."
+/>
+
+`OntologySql.ddl` gives the statements:
+
+```typescript title="src/schema.ts"
+OntologySql.ddl(BankOntology, "postgres");
+// CREATE TABLE IF NOT EXISTS "account" ("id" TEXT NOT NULL, "_declared" INTEGER NOT NULL DEFAULT 0,
+//   "balance" BIGINT, "held_by" TEXT, PRIMARY KEY ("id"))
+// CREATE OR REPLACE VIEW "overdrawn" AS SELECT …
+```
+
+## Query it with plain SQL
+
+The tables and views need nothing of the ontology. A dashboard, a notebook or another service reads them directly:
+
+```sql
+SELECT a.held_by AS customer, a.balance
+  FROM account a JOIN overdrawn o ON o.id = a.id;
+```
+
+## Get the query for an expression
+
+`select` gives the query that lists any class's members, for a report or a job that runs outside the program:
+
+```typescript title="src/report.ts"
+OntologySql.select(BankOntology, PremiumCustomer, "postgres");
+```
+
+It is `undefined` when the class can't be listed, or SQL can't state it.
+
+## Let it make the schema, or use migrations
+
+On first use the store makes the tables and views that are missing. It never drops or changes a column.
+
+To manage the schema yourself, turn that off and put the statements from `ddl` in a migration. Every one is safe to run again.
+
+```typescript title="src/BankStore.ts"
+export const BankStore = OntologySql.Store(BankOntology, { setup: false });
+```
+
+## Add a property later
+
+A property added to the ontology is a column added to its table on first use. The rows already there have no value for it.
+
+## Know what differs in MySQL
+
+MySQL compares text without regard to case unless told otherwise, so the store's text columns compare bytes: `a-1` and `A-1` are two individuals, as they are everywhere else.
+
+A text that is a key or is indexed is a `VARCHAR(255)` in MySQL, so an id is at most 255 characters there.
+
+## Know what SQL cannot state
+
+A schema check with no SQL form fails the read with a `StoreError` that names the check. Nothing is answered approximately. See [Datatype](/ontology/datatype#know-what-a-store-cannot-state).
+
+A `SqlClient` that speaks none of Postgres, MySQL and SQLite fails the Layer with `NotCompilable`.

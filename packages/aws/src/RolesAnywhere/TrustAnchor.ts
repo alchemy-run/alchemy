@@ -8,7 +8,9 @@ import { toWireDays } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import { readRolesAnywhereTags, syncRolesAnywhereTags, toWireTags } from "./internal.ts";
 
@@ -83,7 +85,7 @@ export interface TrustAnchorProps {
   /**
    * User-defined tags for the trust anchor.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface TrustAnchor extends Resource<
@@ -108,8 +110,18 @@ export interface TrustAnchor extends Resource<
     enabled: boolean;
   },
   never,
-  Providers
+  Providers,
+  TrustAnchorLookup
 > {}
+
+/**
+ * Props for {@link TrustAnchor.lookup}: find a trust anchor this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface TrustAnchorLookup {
+  /** The id of the existing trust anchor. */
+  trustAnchorId: string;
+}
 
 /**
  * An IAM Roles Anywhere trust anchor. A trust anchor establishes trust
@@ -150,6 +162,16 @@ export interface TrustAnchor extends Resource<
  *     { event: "CA_CERTIFICATE_EXPIRY", threshold: "30 days" },
  *   ],
  * });
+ * ```
+ *
+ * ### Looking up an existing trust anchor
+ * `TrustAnchor.lookup` references a trust anchor Alchemy doesn't manage (created in the
+ * console or by another stack), found by `trustAnchorId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing trust anchor
+ * ```typescript
+ * const existing = AWS.RolesAnywhere.TrustAnchor.lookup({ trustAnchorId: "..." });
  * ```
  *
  * @resource
@@ -241,6 +263,13 @@ export const TrustAnchorProvider = () =>
       return {
         stables: ["trustAnchorId", "trustAnchorArn"],
 
+        lookup: Effect.fn(function* ({ trustAnchorId }) {
+          const found = yield* getById(trustAnchorId);
+          if (found === undefined) return undefined;
+          const attrs = toAttrs(found);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const found = output?.trustAnchorId
             ? yield* getById(output.trustAnchorId)
@@ -254,7 +283,7 @@ export const TrustAnchorProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const name = output?.trustAnchorName ?? (yield* createName(id, news));
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
           const source = yield* desiredSource(news);
           const desiredEnabled = news.enabled ?? true;
           const desiredNotifications = toWireNotificationSettings(news.notificationSettings ?? []);

@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as calls from "@distilled.cloud/cloudflare/calls";
+import * as calls from "@distilled.cloud/cloudflare/realtime";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -18,7 +18,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // (`Forbidden`, declared in the distilled error union) on the test's
 // own out-of-band verification calls.
 const getTurnKey = (accountId: string, keyId: string) =>
-  calls.getTurn({ accountId, keyId }).pipe(
+  calls.getTurnKey({ accountId, keyId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -123,7 +123,7 @@ test.provider(
       // a planner no-op, so change a prop to force reconcile — it must
       // observe the key as missing and recreate it instead of failing on
       // the 20008.
-      yield* calls.deleteTurn({ accountId, keyId: turnKey.keyId }).pipe(
+      yield* calls.deleteTurnKey({ accountId, keyId: turnKey.keyId }).pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
           schedule: Schedule.exponential("500 millis"),
@@ -168,5 +168,18 @@ test.provider(
 
       yield* stack.destroy();
     }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:calls", "live"] },
+);
+
+test.provider(
+  "declared without props, it deploys and destroys",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      // Every prop is optional, so the declaration needs no props object.
+      const deployed = yield* stack.deploy(Cloudflare.Calls.TurnKey("NoProps"));
+      expect(deployed.keyId).toBeTruthy();
+      yield* stack.destroy();
+    }),
   { tags: ["provider:cloudflare", "provider:cloudflare:calls", "live"] },
 );

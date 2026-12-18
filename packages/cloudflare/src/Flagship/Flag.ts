@@ -1,11 +1,12 @@
 import * as LocalFlagship from "@alchemy.run/cloudflare-runtime/core/bindings/flagship";
-import * as flagship from "@distilled.cloud/cloudflare/flagship";
+import * as flagship from "@distilled.cloud/cloudflare/unstable/flagship";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
@@ -43,7 +44,7 @@ export type FlagConditionOperator =
  * Value a flat condition compares against — a scalar, a JSON object, or a
  * list (for `in` / `not_in`).
  */
-export type FlagConditionValue = string | number | boolean | { [key: string]: unknown } | unknown[];
+export type FlagConditionValue = flagship.JsonValue;
 
 export type FlagCondition =
   | {
@@ -411,15 +412,17 @@ export const FlagProviderLive = () =>
       return toAttributes(updated, accountId, appId);
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* flagship
-        .deleteAppFlag({
-          accountId: output.accountId,
-          appId: output.appId,
-          flagKey: output.key,
-        })
-        // A missing flag or a missing parent app both mean it's already
-        // gone.
-        .pipe(Effect.catchTag(["FlagshipFlagNotFound", "FlagshipAppNotFound"], () => Effect.void));
+      yield* (
+        flagship
+          .deleteAppFlag({
+            accountId: output.accountId,
+            appId: output.appId,
+            flagKey: output.key,
+          })
+          // A missing flag or a missing parent app both mean it's already
+          // gone.
+          .pipe(Effect.catchTag(["FlagshipFlagNotFound", "FlagshipAppNotFound"], () => Effect.void))
+      );
     }),
     // Flags are sub-resources keyed by (accountId, appId, key). There is no
     // account-wide flag enumeration, so enumerate every Flagship app first,
@@ -510,7 +513,7 @@ export const FlagProviderLocal = () =>
         ...definition,
         description: news.description,
         type: news.type ?? inferFlagType(news.variations),
-        updatedAt: yield* Effect.sync(() => new Date().toISOString()),
+        updatedAt: DateTime.formatIso(yield* DateTime.now),
         updatedBy: "local",
       };
     }),

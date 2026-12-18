@@ -2,6 +2,7 @@ import type * as Credentials from "@distilled.cloud/aws/Credentials";
 import type * as Region from "@distilled.cloud/aws/Region";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,6 +32,7 @@ const rdsDbUserArn = (sourceArn: string, resourceId: string, username: string): 
 /**
  * The `rds-db:connect` resource for IAM database authentication.
  *
+ * - Branch — the branch's `BranchResourceId` (`br-XXXX`).
  * - DBCluster — the cluster's `DbClusterResourceId` (`cluster-XXXX`).
  * - DBInstance — the instance's `DbiResourceId` (`db-XXXX`).
  * - DBProxy — the proxy id (`prx-XXXX`), the last segment of the proxy ARN.
@@ -40,6 +42,11 @@ const rdsDbUserArn = (sourceArn: string, resourceId: string, username: string): 
  */
 const dbUserArn = (resource: ConnectResource, username: string) => {
   switch (resource.Type) {
+    case "AWS.RDS.Branch":
+      return Output.map(
+        Output.all(resource.branchArn, resource.branchResourceId),
+        ([arn, resourceId]) => rdsDbUserArn(arn, resourceId ?? "*", username),
+      );
     case "AWS.RDS.DBCluster":
       return Output.map(
         Output.all(resource.dbClusterArn, resource.dbClusterResourceId),
@@ -69,7 +76,10 @@ const managedSecretArn = (resource: ConnectResource): Output.Output<string, neve
         ? Effect.succeed(arn)
         : Effect.die(
             new ManagedMasterSecretNotFound({
-              message: `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\` and ${resource.LogicalId} has no RDS-managed master user secret. Pass \`secret\`, set \`manageMasterUserPassword: true\`, or use \`auth: "iam"\`.`,
+              message:
+                resource.Type === "AWS.RDS.Branch"
+                  ? `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\`. A branch has no RDS-managed secret of its own: pass the \`secret\` of the cluster it was forked from, or use \`auth: "iam"\`.`
+                  : `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\` and ${resource.LogicalId} has no RDS-managed master user secret. Pass \`secret\`, set \`manageMasterUserPassword: true\`, or use \`auth: "iam"\`.`,
             }),
           ),
     ),
@@ -109,7 +119,7 @@ export const ConnectHttp = Layer.effect(
           ? yield* resource.endpointAddress
           : yield* resource.endpoint;
       const Port =
-        resource.Type === "AWS.RDS.DBCluster"
+        resource.Type === "AWS.RDS.DBCluster" || resource.Type === "AWS.RDS.Branch"
           ? yield* resource.port
           : resource.Type === "AWS.RDS.DBInstance"
             ? yield* resource.endpointPort
@@ -117,7 +127,9 @@ export const ConnectHttp = Layer.effect(
       // Engine flavor drives the connection-URL scheme. Proxy endpoints
       // carry no engine attribute — they default to postgres below.
       const Engine =
-        resource.Type === "AWS.RDS.DBCluster" || resource.Type === "AWS.RDS.DBInstance"
+        resource.Type === "AWS.RDS.DBCluster" ||
+        resource.Type === "AWS.RDS.DBInstance" ||
+        resource.Type === "AWS.RDS.Branch"
           ? yield* resource.engine
           : resource.Type === "AWS.RDS.DBProxy"
             ? yield* resource.engineFamily
@@ -186,7 +198,7 @@ export const ConnectHttp = Layer.effect(
             port: resolvedPort,
             database: options.database,
             username: options.username,
-            password: Redacted.value(token),
+            password: token,
             ssl,
             url: formatSqlConnectionUrl({
               scheme,
@@ -216,23 +228,20 @@ export const ConnectHttp = Layer.effect(
         const value = yield* getSecretValue({
           SecretId: secretId,
         });
-        const secretString = value.SecretString
-          ? typeof value.SecretString === "string"
-            ? value.SecretString
-            : Redacted.value(value.SecretString)
-          : "{}";
+        const secretString = value.SecretString ? reveal(value.SecretString) : "{}";
         const secret = JSON.parse(secretString) as {
           username?: string;
           password?: string;
         };
 
         const ssl = options.ssl ?? true;
+        const password = secret.password === undefined ? undefined : Redacted.make(secret.password);
         return {
           host,
           port: resolvedPort,
           database: options.database,
           username: secret.username,
-          password: secret.password,
+          password,
           ssl,
           url: formatSqlConnectionUrl({
             scheme,
@@ -240,7 +249,7 @@ export const ConnectHttp = Layer.effect(
             port: resolvedPort,
             database: options.database,
             username: secret.username,
-            password: secret.password,
+            password,
             ssl,
             // See the IAM branch — RDS certs chain to a private CA.
             sslMode: "no-verify",

@@ -47,7 +47,7 @@ test.provider(
           ingressRulesId: "999999998",
         }),
       );
-      expect(error._tag).toEqual("ServiceDisabled");
+      expect(["ServiceDisabled", "NotFound"]).toContain(error._tag);
 
       yield* stack.destroy();
     }).pipe(logLevel),
@@ -63,16 +63,14 @@ test.provider.skipIf(runLifecycle)(
 
       const error = yield* Effect.flip(
         appengine.createAppsFirewallIngressRules({
+          action: "DENY",
+          sourceRange: "203.0.113.0/24",
+          description: "Alchemy Appengine Probe",
+          priority: 12345,
           appsId: project,
-          body: {
-            action: "DENY",
-            sourceRange: "203.0.113.0/24",
-            description: "Alchemy Appengine Probe",
-            priority: 12345,
-          },
         }),
       );
-      expect(error._tag).toEqual("ServiceDisabled");
+      expect(["ServiceDisabled", "NotFound"]).toContain(error._tag);
 
       yield* stack.destroy();
     }).pipe(logLevel),

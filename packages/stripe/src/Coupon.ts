@@ -1,4 +1,3 @@
-import { withRequestOptions } from "@distilled.cloud/stripe";
 import {
   DeleteCoupon,
   GetCoupons,
@@ -10,9 +9,11 @@ import {
 } from "@distilled.cloud/stripe/stripe";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
+import type { Input, InputProps } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { isPlainData } from "alchemy/Util/data";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import {
@@ -35,7 +36,8 @@ export type CouponDuration = "forever" | "once" | "repeating";
 export interface CouponAppliesTo {
   /**
    * Product ids this coupon applies to. Create-only — changing it
-   * replaces the coupon.
+   * replaces the coupon, including when a listed product is created in
+   * the same deploy.
    */
   products?: string[];
 }
@@ -146,8 +148,18 @@ export type Coupon = Resource<
     metadata: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  CouponLookup
 >;
+
+/**
+ * Props for {@link Coupon.lookup}: find a coupon this stack
+ * doesn't manage by its id.
+ */
+export interface CouponLookup {
+  /** Stripe coupon id, e.g. `"SUMMER25"`. */
+  id: string;
+}
 
 /**
  * A Stripe Coupon — a percent-off or amount-off discount applied to
@@ -192,6 +204,21 @@ export type Coupon = Resource<
  * });
  * ```
  *
+ * ### Restricting to products
+ * Changing `appliesTo` replaces the coupon, so a product added in the same
+ * deploy is covered once it exists.
+ *
+ * **Example:** 15% off two products
+ * ```typescript
+ * const pro = yield* Stripe.Product("pro", { name: "Pro" });
+ * const team = yield* Stripe.Product("team", { name: "Team" });
+ * const launch = yield* Stripe.Coupon("launch", {
+ *   percentOff: 15,
+ *   duration: "once",
+ *   appliesTo: { products: [pro.id, team.id] },
+ * });
+ * ```
+ *
  * ### Updating a Coupon
  * **Example:** Rename and retag
  * ```typescript
@@ -201,6 +228,16 @@ export type Coupon = Resource<
  *   name: "Welcome 20% (updated)",
  *   metadata: { campaign: "spring" },
  * });
+ * ```
+ *
+ * ### Looking up an existing coupon
+ * `Coupon.lookup` references a coupon Alchemy doesn't manage (created in
+ * the Stripe Dashboard or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ *
+ * **Example:** Reference an existing coupon
+ * ```typescript
+ * const ref = Stripe.Coupon.lookup({ id: "SUMMER25" });
  * ```
  *
  * @resource
@@ -267,8 +304,13 @@ const toAttrs = (coupon: StripeCoupon): CouponAttributes => ({
 
 const isMissingCoupon = isMissingStripeResource;
 
+// Stripe returns a coupon's `applies_to` only when it is expanded.
+const EXPAND = ["applies_to"];
+
 const getById = (coupon: string) =>
-  GetCoupon({ coupon }).pipe(Effect.catchIf(isMissingCoupon, () => Effect.undefined));
+  GetCoupon({ coupon, expand: EXPAND }).pipe(
+    Effect.catchIf(isMissingCoupon, () => Effect.undefined),
+  );
 
 const listAllCoupons = Effect.fn(function* () {
   const coupons: StripeCoupon[] = [];
@@ -276,6 +318,7 @@ const listAllCoupons = Effect.fn(function* () {
   for (let page = 0; page < LIST_MAX_PAGES; page++) {
     const response = yield* GetCoupons({
       limit: LIST_PAGE_SIZE,
+      expand: ["data.applies_to"],
       ...(startingAfter !== undefined ? { starting_after: startingAfter } : {}),
     });
     coupons.push(...response.data);
@@ -320,54 +363,37 @@ const desiredMetadata = Effect.fn(function* (
   };
 });
 
+/**
+ * Whether a create-only prop differs from what the coupon was created with.
+ * A prop that is still unresolved at plan time counts as changed: it names a
+ * value an upstream resource only produces during this apply (a product
+ * created or replaced in it), which the existing coupon cannot already hold.
+ * Updating in place would leave the coupon with its old value, and the next
+ * plan, comparing against the new props, would never correct it (#4444).
+ */
 const replaceOnCreateOnlyChange = (
   olds: CouponProps | undefined,
-  news: CouponProps,
+  news: InputProps<CouponProps>,
   output: CouponAttributes | undefined,
 ): boolean => {
+  const changed = <T>(value: Input<T | undefined>, observed: T | undefined, fallback?: T) =>
+    !isResolved(value) || (value ?? observed ?? fallback) !== (observed ?? fallback);
+  if (!isResolved(news.couponId)) return true;
   if (news.couponId !== undefined && news.couponId !== (output?.id ?? olds?.couponId)) {
     return true;
   }
   if (
-    (news.percentOff ?? output?.percentOff ?? olds?.percentOff) !==
-    (output?.percentOff ?? olds?.percentOff)
+    changed(news.percentOff, output?.percentOff ?? olds?.percentOff) ||
+    changed(news.amountOff, output?.amountOff ?? olds?.amountOff) ||
+    changed(news.currency, output?.currency ?? olds?.currency) ||
+    changed(news.duration, output?.duration ?? olds?.duration, "once") ||
+    changed(news.durationInMonths, output?.durationInMonths ?? olds?.durationInMonths) ||
+    changed(news.maxRedemptions, output?.maxRedemptions ?? olds?.maxRedemptions) ||
+    changed(news.redeemBy, output?.redeemBy ?? olds?.redeemBy)
   ) {
     return true;
   }
-  if (
-    (news.amountOff ?? output?.amountOff ?? olds?.amountOff) !==
-    (output?.amountOff ?? olds?.amountOff)
-  ) {
-    return true;
-  }
-  if (
-    (news.currency ?? output?.currency ?? olds?.currency) !== (output?.currency ?? olds?.currency)
-  ) {
-    return true;
-  }
-  if (
-    (news.duration ?? output?.duration ?? olds?.duration ?? "once") !==
-    (output?.duration ?? olds?.duration ?? "once")
-  ) {
-    return true;
-  }
-  if (
-    (news.durationInMonths ?? output?.durationInMonths ?? olds?.durationInMonths) !==
-    (output?.durationInMonths ?? olds?.durationInMonths)
-  ) {
-    return true;
-  }
-  if (
-    (news.maxRedemptions ?? output?.maxRedemptions ?? olds?.maxRedemptions) !==
-    (output?.maxRedemptions ?? olds?.maxRedemptions)
-  ) {
-    return true;
-  }
-  if (
-    (news.redeemBy ?? output?.redeemBy ?? olds?.redeemBy) !== (output?.redeemBy ?? olds?.redeemBy)
-  ) {
-    return true;
-  }
+  if (!isResolved(news.appliesTo)) return true;
   if (
     news.appliesTo !== undefined &&
     !deepEqual(news.appliesTo, output?.appliesTo ?? olds?.appliesTo, {
@@ -378,6 +404,11 @@ const replaceOnCreateOnlyChange = (
   }
   return false;
 };
+
+// The engine hands `diff` the props record with each field resolved where it
+// can be; only a field, never the whole record, is left unresolved.
+const isPropsRecord = (news: Input<CouponProps>): news is InputProps<CouponProps> =>
+  isPlainData(news) && !Array.isArray(news);
 
 export const CouponProvider = () =>
   Provider.succeed(Coupon, {
@@ -393,16 +424,23 @@ export const CouponProvider = () =>
     ],
 
     diff: Effect.fn(function* ({ olds, news, output }) {
-      if (!isResolved(news)) return undefined;
+      if (!isPropsRecord(news)) return undefined;
       if (replaceOnCreateOnlyChange(olds, news, output)) {
         const previousId = output?.id ?? olds?.couponId;
-        const nextId = news.couponId ?? previousId;
+        // An unresolved couponId may still resolve to the current id, which
+        // Stripe would refuse to create alongside the old coupon.
+        const nextId = isResolved(news.couponId) ? (news.couponId ?? previousId) : previousId;
         return {
           action: "replace" as const,
           deleteFirst: nextId !== undefined && nextId === previousId,
         };
       }
       return undefined;
+    }),
+
+    lookup: Effect.fn(function* ({ id }) {
+      const existing = yield* getById(id);
+      return existing === undefined ? undefined : toAttrs(existing);
     }),
 
     read: Effect.fn(function* ({ id, output }) {
@@ -452,11 +490,9 @@ export const CouponProvider = () =>
             ? { applies_to: { products: news.appliesTo.products } }
             : {}),
           metadata,
-        }).pipe(
-          withRequestOptions({
-            idempotencyKey: `alchemy-coupon-${instanceId}`,
-          }),
-        );
+          expand: EXPAND,
+          idempotencyKey: `alchemy-coupon-${instanceId}`,
+        });
       }
 
       if (current === undefined) {
@@ -480,6 +516,7 @@ export const CouponProvider = () =>
 
       const updated = yield* UpdateCoupon({
         coupon: current.id,
+        expand: EXPAND,
         ...(nameChanged ? { name: news.name } : {}),
         ...(currencyOptionsChanged ? { currency_options: currencyOptions } : {}),
         ...(metadataChanged

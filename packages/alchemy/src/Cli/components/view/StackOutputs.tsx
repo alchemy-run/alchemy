@@ -5,6 +5,9 @@ import { AnsiText } from "@alchemy.run/sigil";
 import type { ReactNode } from "react";
 import { Box, useCliEnvironment } from "../ui/index.ts";
 
+// Print stack outputs in full: no nesting, array or string limits.
+const full = { depth: null, maxArrayLength: null, maxStringLength: null } as const;
+
 export interface StackOutputsProps {
   readonly value: unknown;
   readonly offset?: number;
@@ -17,7 +20,7 @@ export function StackOutputs({
   limit = Number.POSITIVE_INFINITY,
 }: StackOutputsProps) {
   const { colors } = useCliEnvironment();
-  const output = inspect(value, { colors });
+  const output = inspect(value, { ...full, colors });
   const lines = output.split("\n").slice(offset, offset + limit);
 
   return (
@@ -32,6 +35,6 @@ export function StackOutputs({
 }
 
 export const stackOutputLineCount = (value: unknown): number =>
-  inspect(value, { colors: false }).split("\n").length;
+  inspect(value, { ...full, colors: false }).split("\n").length;
 
 export const stackOutputsView = (value: unknown): ReactNode => <StackOutputs value={value} />;

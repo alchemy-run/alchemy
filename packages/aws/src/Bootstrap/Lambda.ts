@@ -8,17 +8,18 @@ import * as Credentials from "@distilled.cloud/aws/Credentials";
 import * as Endpoint from "@distilled.cloud/aws/Endpoint";
 import * as Region from "@distilled.cloud/aws/Region";
 import { layer as nodeServicesLayer } from "@effect/platform-node/NodeServices";
-import { reifyBoundConfigProvider } from "alchemy/Runtime";
+import { RuntimeConfigProviderLive } from "alchemy/Runtime";
 import { entrypointLayer, entrypointTag, stackFromEnv } from "alchemy/Runtime/Bootstrap";
-import * as ConfigProvider from "effect/ConfigProvider";
+import { DebugLogLevel } from "alchemy/Util/Env";
+import { layerWebCrypto as secureRandomLayer } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { layer as fetchHttpClientLayer } from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import { MinimumLogLevel } from "effect/References";
 import * as Scope from "effect/Scope";
 import { registerLambdaExtension } from "../Lambda/RuntimeExtension.ts";
+import { SecretEnvLive } from "../Lambda/SecretEnv.ts";
 
 /**
  * Build the sandbox-lifetime layer stack and return the Lambda handler the
@@ -40,6 +41,7 @@ export const bootstrap = async (entrypoint: unknown): Promise<unknown> => {
   const platform = Layer.mergeAll(
     nodeServicesLayer,
     fetchHttpClientLayer,
+    secureRandomLayer,
     // TODO(sam): wire this up to telemetry more directly
     Logger.layer([Logger.consolePretty()]),
   );
@@ -54,16 +56,11 @@ export const bootstrap = async (entrypoint: unknown): Promise<unknown> => {
     // Resolves undefined when unset, so live deploys are unaffected.
     Layer.provideMerge(Endpoint.fromEnv()),
     Layer.provideMerge(platform),
-    Layer.provideMerge(
-      Layer.succeed(
-        ConfigProvider.ConfigProvider,
-        // Auto-bound `Config` values arrive in the env as
-        // `{"_tag":"Redacted","value":...}` markers; reify them so a `Config`
-        // re-read inside a handler decodes the raw source value.
-        reifyBoundConfigProvider(ConfigProvider.fromEnv(), process.env),
-      ),
-    ),
-    Layer.provideMerge(Layer.succeed(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info")),
+    Layer.provideMerge(RuntimeConfigProviderLive),
+    // Secrets the function's configuration only names, read into
+    // `process.env` first: the runtime ConfigProvider snapshots it.
+    Layer.provideMerge(SecretEnvLive),
+    Layer.provideMerge(DebugLogLevel),
   );
 
   const handlerEffect: Effect.Effect<unknown, unknown> = Layer.buildWithScope(

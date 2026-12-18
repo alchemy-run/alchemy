@@ -149,6 +149,53 @@ describe.sequential("Instance", { tags: ["provider:aws", "provider:aws:ec2", "li
     { timeout: 300_000 },
   );
 
+  // Nitro Enclaves are enabled at launch (they also let the instance run
+  // Nitro Sandboxes) and can't change afterwards, so turning them off plans a
+  // replacement. Intel and AMD types need 4 vCPUs for enclaves.
+  test.provider(
+    "enclaveOptions enable Nitro Enclaves at launch and replace on change",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const imageId = amazonLinux2023();
+
+        const program = (enabled: boolean) =>
+          Effect.gen(function* () {
+            const vpc = yield* Vpc("EnclaveInstanceVpc", { cidrBlock: "10.0.0.0/16" });
+            const subnet = yield* Subnet("EnclaveInstanceSubnet", {
+              vpcId: vpc.vpcId,
+              cidrBlock: "10.0.1.0/24",
+            });
+            const instance = yield* Instance("EnclaveInstance", {
+              imageId,
+              instanceType: "m6i.xlarge",
+              subnetId: subnet.subnetId,
+              enclaveOptions: { enabled },
+            });
+            return { vpc, instance };
+          });
+
+        const deployed = yield* stack.deploy(program(true));
+        const observed = yield* ec2
+          .describeInstances({ InstanceIds: [deployed.instance.instanceId] })
+          .pipe(Effect.map((r) => r.Reservations?.[0]?.Instances?.[0]?.EnclaveOptions));
+        expect(observed?.Enabled).toBe(true);
+        expect(deployed.instance.enclaveOptions).toEqual({ enabled: true });
+
+        const unchanged = yield* stack.plan(program(true));
+        expect(unchanged.resources.EnclaveInstance).toMatchObject({ action: "noop" });
+        const disabled = yield* stack.plan(program(false));
+        expect(disabled.resources.EnclaveInstance).toMatchObject({ action: "replace" });
+
+        yield* stack.destroy();
+
+        yield* assertInstanceTerminated(deployed.instance.instanceId);
+        yield* assertVpcGone(deployed.vpc.vpcId);
+      }).pipe(logLevel),
+    { timeout: 300_000 },
+  );
+
   // Replacement must launch a distinct physical instance. The create phase of a
   // replacement runs under a freshly minted generation id, so the tag-based
   // recovery lookup (branded with `alchemy::instance`) can never re-adopt the
@@ -173,7 +220,7 @@ describe.sequential("Instance", { tags: ["provider:aws", "provider:aws:ec2", "li
               imageId,
               instanceType: "t3.micro",
               subnetId: subnet.subnetId,
-              userData,
+              userData: Redacted.make(userData),
               privateIpAddress,
               tags: { Name: "alchemy-replace-instance-test" },
             });
@@ -245,7 +292,7 @@ describe.sequential("Instance", { tags: ["provider:aws", "provider:aws:ec2", "li
               subnetId: subnet.subnetId,
               userData: Output.interpolate`#!/bin/bash
 echo ${queue.queueUrl}
-`,
+`.pipe(Output.map(Redacted.make)),
             });
             return { vpc, queue, instance };
           });
@@ -504,6 +551,22 @@ echo ${queue.queueUrl}
 
         const unchanged = yield* stack.plan(program("one"));
         expect(unchanged.resources.RedactedUserDataInstance?.action).toBe("noop");
+
+        // State written before `userData` became `Redacted` holds the same
+        // script as a plain string; it must not replace the instance.
+        const state = yield* yield* State;
+        const key = { stack: stack.name, stage: stack.stage, fqn: "RedactedUserDataInstance" };
+        const row = yield* state.get(key);
+        if (row?.status !== "created" && row?.status !== "updated") {
+          return yield* Effect.die(new Error("Expected a deployed instance"));
+        }
+        yield* state.set({
+          ...key,
+          value: { ...row, props: { ...row.props, userData: "#!/bin/bash\necho TOKEN=one\n" } },
+        });
+        const upgraded = yield* stack.plan(program("one"));
+        expect(upgraded.resources.RedactedUserDataInstance?.action).not.toBe("replace");
+
         const changed = yield* stack.plan(program("two"));
         expect(changed.resources.RedactedUserDataInstance?.action).toBe("replace");
 
@@ -528,7 +591,7 @@ echo ${queue.queueUrl}
         instanceType: "t3.micro",
         subnetId: subnet.subnetId,
         privateIpAddress: "10.0.1.10",
-        userData: "#!/bin/bash\necho generation-one\n",
+        userData: Redacted.make("#!/bin/bash\necho generation-one\n"),
         ...props,
       });
       return { vpc, subnet, otherVpc, otherSubnet, instance };
@@ -562,7 +625,10 @@ echo ${queue.queueUrl}
           deleteFirst: false,
         });
 
-        const next = fixedIpProgram({ userData: "#!/bin/bash\necho generation-two\n", tags });
+        const next = fixedIpProgram({
+          userData: Redacted.make("#!/bin/bash\necho generation-two\n"),
+          tags,
+        });
         const replacement = yield* stack.plan(next);
         expect(replacement.resources.FixedIpInstance).toMatchObject({
           action: "replace",

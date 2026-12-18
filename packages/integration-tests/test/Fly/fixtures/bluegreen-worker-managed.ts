@@ -1,7 +1,7 @@
 import * as Fly from "@alchemy.run/fly";
 import * as Redis from "@alchemy.run/redis";
 import { HttpServer, NodeHttpServer } from "alchemy/Http";
-import { ServerHost } from "alchemy/Runtime/Process";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -10,7 +10,6 @@ import * as Fiber from "effect/Fiber";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { Cache, WorkerSite, scripts, services, type Job } from "./bluegreen-worker-shared.ts";
@@ -75,7 +74,7 @@ export const workerLayer = (options: WorkerOptions) =>
       const url = Effect.gen(function* () {
         const value = yield* boundUrl;
         if (!value) return yield* Effect.die(new Error("Redis URL missing"));
-        return Redacted.value(value);
+        return value;
       });
       const identify = Effect.gen(function* () {
         return {

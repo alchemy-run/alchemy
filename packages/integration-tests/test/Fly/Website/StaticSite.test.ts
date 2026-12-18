@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { MinimumLogLevel } from "effect/References";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
+import { flyApi } from "../limit.ts";
 import {
   assertAppGone,
   assertMachineGone,
@@ -19,7 +20,7 @@ import {
   websiteServices,
 } from "./fixtures/deployment.ts";
 
-const { test } = Test.make({ providers: Fly.providers() });
+const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 test.provider(
@@ -59,6 +60,12 @@ test.provider(
         const url = first.site.url!;
         const oldId = first.site.service!.machineId;
         expect(url).toBe(`https://${appName}.fly.dev`);
+        expect(yield* fs.exists(path.join(cwd, "serve-node.mjs"))).toBe(false);
+        expect(first.site.ip?.ip).toEqual(expect.any(String));
+        expect(first.site.ipv6?.ip).toEqual(expect.any(String));
+        const ips = (yield* machines.listAppIPAssignments({ app_name: appName })).ips ?? [];
+        expect(ips.map((entry) => entry.ip)).toContain(first.site.ip!.ip);
+        expect(ips.map((entry) => entry.ip)).toContain(first.site.ipv6!.ip);
         const firstBody = yield* initialText(`${url}/`);
         expect(firstBody).toContain("StaticSite fixture v1");
         const observed = yield* machines.getMachine({
@@ -117,5 +124,70 @@ test.provider(
   {
     tags: ["provider:fly", "provider:fly:machine", "provider:fly:website", "live"],
     timeout: 720_000,
+  },
+);
+
+test.provider(
+  "StaticSite with props.app shares existing shared_v4 IP and preserves it on removal",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* cloneFixture(
+        path.resolve(import.meta.dirname, "../../Cloudflare/Website/staticsite-fixture"),
+        {
+          prefix: "alchemy-staticsite-fly-shared-",
+          tempRoot: path.resolve(import.meta.dirname, "../../../.tmp"),
+          entries: ["src", "build.sh"],
+        },
+      );
+      let appName: string | undefined;
+      yield* Effect.gen(function* () {
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("SharedApp");
+            const ownV4 = yield* Fly.IpAssignment("OwnV4", { app, type: "shared_v4" });
+            const site = yield* Fly.Website.StaticSite("SharedBlog", {
+              app,
+              path: cwd,
+              build: { command: "bash build.sh", output: "dist" },
+              memo: { include: ["src/**", "build.sh"] },
+            });
+            return { app, ownV4, site };
+          }),
+        );
+        appName = deployed.app.appName;
+        expect(deployed.site.app?.appName).toBe(appName);
+
+        const ipsWithSite = (yield* machines.listAppIPAssignments({ app_name: appName })).ips ?? [];
+        expect(ipsWithSite.map((entry) => entry.ip)).toContain(deployed.ownV4.ip);
+
+        // Removing StaticSite must leave the shared App's shared_v4 IP intact.
+        yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("SharedApp");
+            const ownV4 = yield* Fly.IpAssignment("OwnV4", { app, type: "shared_v4" });
+            return { app, ownV4 };
+          }),
+        );
+        const ipsAfterRemoval =
+          (yield* machines.listAppIPAssignments({ app_name: appName })).ips ?? [];
+        expect(ipsAfterRemoval.map((entry) => entry.ip)).toContain(deployed.ownV4.ip);
+        // The site declared no IPs of its own on the shared App.
+        expect(deployed.site.ip).toBeUndefined();
+        expect(deployed.site.ipv6).toBeUndefined();
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* stack.destroy();
+            if (appName) yield* assertAppGone(appName);
+          }).pipe(Effect.orDie),
+        ),
+      );
+    }).pipe(logLevel),
+  {
+    tags: ["provider:fly", "provider:fly:machine", "provider:fly:website", "live"],
+    timeout: 360_000,
   },
 );

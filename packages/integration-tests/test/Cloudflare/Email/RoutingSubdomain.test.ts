@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { emailRoutingScoped } from "./scope.ts";
+import { EMAIL_ROUTING_ZONE, emailRoutingScoped } from "./scope.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -78,7 +78,7 @@ describe.skipIf(!emailRoutingScoped)(
           yield* stack.destroy();
 
           // The subdomain needs Email Routing on the zone; capture it to restore.
-          const before = yield* retryForbidden(emailRouting.getEmailRouting({ zoneId }));
+          const before = yield* retryForbidden(emailRouting.getSettings({ zoneId }));
           if (!before.enabled) yield* retryForbidden(emailRouting.enableEmailRouting({ zoneId }));
 
           const subdomainProgram = (name: string) =>
@@ -115,12 +115,12 @@ describe.skipIf(!emailRoutingScoped)(
 
           // The subdomain's records are gone, and the apex still routes mail.
           expect(yield* recordsAt(zoneId, nameB)).toEqual([]);
-          const after = yield* retryForbidden(emailRouting.getEmailRouting({ zoneId }));
+          const after = yield* retryForbidden(emailRouting.getSettings({ zoneId }));
           expect(after.enabled).toEqual(true);
 
           if (!before.enabled) yield* retryForbidden(emailRouting.disableEmailRouting({ zoneId }));
         }).pipe(logLevel),
-      { timeout: 120_000 },
+      { timeout: 120_000, exclusive: EMAIL_ROUTING_ZONE },
     );
   },
 );

@@ -92,7 +92,7 @@ export interface ConfigurationSetEventDestination extends Resource<
       matchingEventTypes: string[];
       snsTopicArn?: string;
       eventBusArn?: string;
-      cloudWatchDimensionConfigurations?: unknown;
+      cloudWatchDimensionConfigurations?: sesv2Types.CloudWatchDimensionConfiguration[];
     };
   },
   never,

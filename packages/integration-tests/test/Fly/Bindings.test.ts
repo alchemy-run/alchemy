@@ -1,6 +1,7 @@
 import * as Fly from "@alchemy.run/fly";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Alchemy from "alchemy";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -20,8 +21,17 @@ import {
   SignKey,
   Site,
 } from "./fixtures/bindings-shared.ts";
+import KmsOnlyApi, {
+  KMS_ONLY_PLAINTEXT,
+  KmsOnlyBoxKey,
+  KmsOnlyIp,
+  KmsOnlySignKey,
+  KmsOnlySite,
+} from "./fixtures/kms-only-api.ts";
+import { flyApi } from "./limit.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  limit: flyApi,
   providers: Fly.providers(),
 });
 
@@ -53,6 +63,7 @@ const Stack = Alchemy.Stack(
     const api = yield* BindingsApi;
     return {
       appName: site.appName,
+      machineId: api.machineId,
       secretName: secret.name,
       boxName: box.name,
       signName: signing.name,
@@ -133,25 +144,43 @@ describe(
     ],
   },
   () => {
-    test(
+    test.provider(
       "fixture is reachable over fly.dev",
-      Effect.gen(function* () {
-        const out = yield* stack;
-        expect(out.url).toContain(".fly.dev");
-        expect(out.ip).toEqual(expect.any(String));
-        const body = (yield* getJson("/health")) as {
-          ok: boolean;
-          appName?: string;
-          secretName?: string;
-          hasFlySecretMarkerEnv?: boolean;
-          hasToken?: boolean;
-        };
-        expect(body.ok).toEqual(true);
-        expect(body.appName).toEqual(out.appName);
-        expect(body.secretName).toEqual(out.secretName);
-        expect(body.hasToken).toEqual(true);
-        expect(body.hasFlySecretMarkerEnv).toEqual(false);
-      }).pipe(logLevel),
+      () =>
+        Effect.gen(function* () {
+          const out = yield* stack;
+          expect(out.url).toContain(".fly.dev");
+          expect(out.ip).toEqual(expect.any(String));
+          const body = (yield* getJson("/health")) as {
+            ok: boolean;
+            appName?: string;
+            secretName?: string;
+            hasFlySecretMarkerEnv?: boolean;
+            tokenKind?: string;
+          };
+          expect(body.ok).toEqual(true);
+          expect(body.appName).toEqual(out.appName);
+          expect(body.secretName).toEqual(out.secretName);
+          // Config unpacks the bound Redacted token to the raw FlyV1 macaroon.
+          expect(body.tokenKind).toEqual("flyv1");
+          expect(body.hasFlySecretMarkerEnv).toEqual(false);
+
+          // Even on a shared App (`ownsApp === false`), bound tokens live in
+          // scoped App secrets rather than plaintext Machine `config.env`.
+          const machine = yield* machines.getMachine({
+            app_name: out.appName,
+            machine_id: out.machineId,
+          });
+          expect(machine.config?.env?.FLY_API_TOKEN).toBeUndefined();
+          expect(machine.config?.env?.SPRITES_TOKEN).toBeUndefined();
+          expect(machine.config?.processes?.[0]?.ignore_app_secrets).toBe(true);
+          expect(machine.config?.processes?.[0]?.secrets).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ env_var: "FLY_API_TOKEN" }),
+              expect.objectContaining({ env_var: "SPRITES_TOKEN" }),
+            ]),
+          );
+        }).pipe(logLevel),
       { timeout: 120_000 },
     );
 
@@ -249,6 +278,62 @@ describe(
           expect(checked.valid).toEqual(true);
         }).pipe(logLevel),
         { timeout: 60_000 },
+      );
+    });
+
+    describe("KMS-only Service", () => {
+      test.provider(
+        "omits FLY_API_TOKEN and authenticates over /.fly/api",
+        (kmsStack) =>
+          Effect.gen(function* () {
+            yield* kmsStack.destroy();
+
+            const deployed = yield* kmsStack.deploy(
+              Effect.gen(function* () {
+                const site = yield* KmsOnlySite;
+                const ip = yield* KmsOnlyIp;
+                const box = yield* KmsOnlyBoxKey;
+                const signing = yield* KmsOnlySignKey;
+                const api = yield* KmsOnlyApi;
+                return { site, ip, box, signing, api };
+              }),
+            );
+
+            const machine = yield* machines.getMachine({
+              app_name: deployed.site.appName,
+              machine_id: deployed.api.machineId,
+            });
+            expect(machine.config?.env?.FLY_API_TOKEN).toBeUndefined();
+
+            const listed = yield* machines.listSecrets({
+              app_name: deployed.site.appName,
+              show_secrets: false,
+            });
+            const secretNames = (listed.secrets ?? []).map((secret) => secret.name ?? "");
+            expect(secretNames.some((name) => name.includes("FLY_API_TOKEN"))).toBe(false);
+
+            const client = yield* HttpClient.HttpClient;
+            const url = deployed.api.url ?? `https://${deployed.site.appName}.fly.dev`;
+            const body = (yield* client.get(`${url}/kms`).pipe(
+              Effect.timeoutOrElse({
+                duration: "8 seconds",
+                orElse: () => Effect.fail(new NotReady({ status: 0 })),
+              }),
+              Effect.flatMap(readJson),
+              Effect.retry(retryTransient),
+              Effect.timeout("60 seconds"),
+            )) as {
+              hasFlyApiToken: boolean;
+              decrypted: string;
+              valid: boolean;
+            };
+            expect(body.hasFlyApiToken).toBe(false);
+            expect(body.decrypted).toEqual(KMS_ONLY_PLAINTEXT);
+            expect(body.valid).toBe(true);
+
+            yield* kmsStack.destroy();
+          }).pipe(logLevel),
+        { timeout: 240_000 },
       );
     });
   },
