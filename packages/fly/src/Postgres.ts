@@ -388,18 +388,23 @@ const backoff = Schedule.min([
 export const isLiveCluster = (cluster: ManagedCluster | undefined): cluster is ManagedCluster =>
   cluster !== undefined && (cluster.id ?? "").length > 0 && cluster.status !== "deleted";
 
-const redact = (
-  value: string | Redacted.Redacted<string> | undefined,
-): Redacted.Redacted<string> | undefined => {
-  const plain = reveal(value);
-  return plain !== undefined && plain.length > 0 ? Redacted.make(plain) : undefined;
-};
+/** Redacts a URI the Fly API returned; an empty one counts as missing. */
+const redact = (uri: string | undefined): Redacted.Redacted<string> | undefined =>
+  uri !== undefined && uri.length > 0 ? Redacted.make(uri) : undefined;
+
+/**
+ * Re-seals a URI carried over from state. State written before the URIs
+ * were Redacted holds a plain string at runtime, so it is revealed first.
+ */
+const reseal = (
+  uri: Redacted.Redacted<string> | undefined,
+): Redacted.Redacted<string> | undefined => redact(uri === undefined ? undefined : reveal(uri));
 
 type AttrFallback = {
   name?: string;
   orgSlug?: string;
-  connectionUri?: string | Redacted.Redacted<string>;
-  pooledConnectionUri?: string | Redacted.Redacted<string>;
+  connectionUri?: Redacted.Redacted<string>;
+  pooledConnectionUri?: Redacted.Redacted<string>;
   migrationsDir?: string | undefined;
   migrationsTable?: string | undefined;
   migrationsHashes?: Record<string, string>;
@@ -423,10 +428,10 @@ const toAttrs = (
   replicas: cluster.replicas,
   mpgdClusterId: cluster.mpgd_cluster_id,
   connectionUri:
-    redact(directUri(cluster, credentials)) ?? redact(fallback?.connectionUri) ?? Redacted.make(""),
+    redact(directUri(cluster, credentials)) ?? reseal(fallback?.connectionUri) ?? Redacted.make(""),
   pooledConnectionUri:
     redact(credentialsUri(credentials)) ??
-    redact(fallback?.pooledConnectionUri) ??
+    reseal(fallback?.pooledConnectionUri) ??
     Redacted.make(""),
   migrationsDir: fallback?.migrationsDir,
   migrationsTable: fallback?.migrationsTable,

@@ -73,7 +73,7 @@ const writeLegacyRow = Effect.fn(function* (
   const { state, row, attr } = yield* readRow(stack, fqn);
   const legacy = { ...attr };
   for (const key of connectionUriKeys) {
-    const value = reveal(attr[key] as string | Redacted.Redacted<string>);
+    const value = reveal(attr[key]);
     legacy[key] = plain.includes(key) ? value : Redacted.make(value);
   }
   yield* state.set({ ...addressOf(stack, fqn), value: { ...row, attr: legacy } });
