@@ -27,6 +27,7 @@
  */
 import * as braintrust from "@distilled.cloud/braintrust/braintrust";
 import {
+  check,
   Credentials,
   CredentialsFromEnv,
   DEFAULT_API_URL,
@@ -87,7 +88,15 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
       const ambient = Layer.mergeAll(
         Option.isSome(credentials)
           ? Layer.succeed(Credentials, credentials.value)
-          : CredentialsFromEnv,
+          : Layer.effect(
+              Credentials,
+              // The env layer fails when it is built, and `authorize` is typed
+              // as adding no failure, so a missing key dies.
+              Credentials.pipe(
+                Effect.provide(CredentialsFromEnv),
+                orDieCredentialsUnavailable("Braintrust"),
+              ),
+            ),
         FetchHttpClient.layer,
       );
       return {
@@ -132,7 +141,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
     );
     apiKey = token.key as Output.Output<Redacted.Redacted<string>, never>;
     if (Option.isSome(credentials)) {
-      apiUrl = (yield* credentials.value.pipe(orDieCredentialsUnavailable("Braintrust"))).apiUrl;
+      apiUrl = (yield* credentials.value).apiUrl;
     }
   }
   const key = yield* Output.named(apiKey, "BRAINTRUST_API_KEY").asEffect();
@@ -141,10 +150,10 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
     Layer.succeed(
       Credentials,
       Effect.all([key, url]).pipe(
-        Effect.map(([apiKey, apiUrl]) => ({
-          apiKey,
-          apiUrl: (apiUrl || DEFAULT_API_URL).replace(/\/+$/, ""),
-        })),
+        Effect.flatMap(([apiKey, apiUrl]) => check({ apiKey, apiUrl: apiUrl || DEFAULT_API_URL })),
+        // `Credentials` has no error channel, so a bound URL that isn't an
+        // origin dies; the engine reports it as `CredentialsRequired`.
+        orDieCredentialsUnavailable("Braintrust"),
       ),
     ),
     FetchHttpClient.layer,
