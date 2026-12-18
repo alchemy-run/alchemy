@@ -63,52 +63,6 @@ export class StagedValidatorDeletion extends Data.TaggedError("StagedValidatorDe
   readonly tables: ReadonlyArray<DiscardedValidator>;
 }> {}
 
-const predictions = (evaluation: Push.EvaluateSchemaResponse) =>
-  Object.entries(evaluation.componentSchemaEvaluations).flatMap(([componentPath, prediction]) =>
-    prediction === undefined ? [] : [{ componentPath, prediction }],
-  );
-
-/** The indexes that the push drops on large tables. */
-const droppedIndexes = (
-  evaluation: Push.EvaluateSchemaResponse,
-): ReadonlyArray<IndexOnLargeTable> =>
-  predictions(evaluation).flatMap(({ componentPath, prediction }) =>
-    prediction.indexes
-      .filter((index) => index.change === "dropped" && index.numDocs >= LARGE_TABLE_DOCUMENTS)
-      .map((index) => ({ componentPath, name: index.name, documents: index.numDocs })),
-  );
-
-/**
- * The indexes of large tables whose backfill the push waits for: added by this
- * push, or enabled before their staged backfill finished. A staged index is
- * backfilled in the background.
- */
-const blockingIndexes = (
-  evaluation: Push.EvaluateSchemaResponse,
-): ReadonlyArray<IndexOnLargeTable> =>
-  predictions(evaluation).flatMap(({ componentPath, prediction }) =>
-    prediction.indexes
-      .filter(
-        (index) =>
-          index.needsBackfill &&
-          index.staged !== true &&
-          (index.change === "added" || index.change === "enabled") &&
-          index.numDocs >= LARGE_TABLE_DOCUMENTS,
-      )
-      .map((index) => ({ componentPath, name: index.name, documents: index.numDocs })),
-  );
-
-/** The tables whose staged validation the push throws away. */
-const discardedValidators = (
-  evaluation: Push.EvaluateSchemaResponse,
-): ReadonlyArray<DiscardedValidator> =>
-  predictions(evaluation).flatMap(({ componentPath, prediction }) =>
-    (prediction.discardedStagedValidators ?? []).map(({ tableName }) => ({
-      componentPath,
-      tableName,
-    })),
-  );
-
 const inComponent = (componentPath: string, name: string) =>
   componentPath === "" ? name : `${componentPath}:${name}`;
 
@@ -130,29 +84,47 @@ export const checkSchema = Effect.fn(function* (
   },
 ) {
   const { url } = options;
-  if (!options.skipLargeIndexesCheck) {
-    const dropped = droppedIndexes(evaluation);
-    if (dropped.length > 0) {
-      return yield* new LargeIndexDeletion({
-        indexes: dropped,
-        message: `This push drops indexes of tables with ${LARGE_TABLE_DOCUMENTS} documents or more on ${url}: ${listed(dropped)}. The documents stay, but a dropped index must be backfilled again to get it back. Set skipLargeIndexesCheck to allow it.`,
-      });
+  const dropped: IndexOnLargeTable[] = [];
+  const blocking: IndexOnLargeTable[] = [];
+  const tables: DiscardedValidator[] = [];
+  for (const [componentPath, prediction] of Object.entries(evaluation.componentSchemaEvaluations)) {
+    if (!prediction) continue;
+    if (!options.allowUnstagingSchema) {
+      for (const { tableName } of prediction.discardedStagedValidators ?? []) {
+        tables.push({ componentPath, tableName });
+      }
     }
-    const blocking = blockingIndexes(evaluation);
-    if (blocking.length > 0) {
-      return yield* new LargeIndexBackfill({
-        indexes: blocking,
-        message: `This push adds indexes to tables with ${LARGE_TABLE_DOCUMENTS} documents or more on ${url}: ${listed(blocking)}. The deploy would wait until each backfill ends. Mark the index as staged to backfill it in the background, or set skipLargeIndexesCheck to allow it.`,
-      });
+    if (options.skipLargeIndexesCheck) continue;
+    for (const index of prediction.indexes) {
+      if (index.numDocs < LARGE_TABLE_DOCUMENTS) continue;
+      const entry = { componentPath, name: index.name, documents: index.numDocs };
+      if (index.change === "dropped") dropped.push(entry);
+      // Staged indexes backfill in the background without blocking the push.
+      else if (
+        index.needsBackfill &&
+        !index.staged &&
+        (index.change === "added" || index.change === "enabled")
+      ) {
+        blocking.push(entry);
+      }
     }
   }
-  if (!options.allowUnstagingSchema) {
-    const tables = discardedValidators(evaluation);
-    if (tables.length > 0) {
-      return yield* new StagedValidatorDeletion({
-        tables,
-        message: `This push discards the staged schema validation of ${tables.map((table) => inComponent(table.componentPath, table.tableName)).join(", ")} on ${url}. A validator that is staged again starts its validation from zero. Set allowUnstagingSchema to allow it.`,
-      });
-    }
+  if (dropped.length > 0) {
+    return yield* new LargeIndexDeletion({
+      indexes: dropped,
+      message: `This push drops indexes of tables with ${LARGE_TABLE_DOCUMENTS} documents or more on ${url}: ${listed(dropped)}. The documents stay, but a dropped index must be backfilled again to get it back. Set skipLargeIndexesCheck to allow it.`,
+    });
+  }
+  if (blocking.length > 0) {
+    return yield* new LargeIndexBackfill({
+      indexes: blocking,
+      message: `This push adds indexes to tables with ${LARGE_TABLE_DOCUMENTS} documents or more on ${url}: ${listed(blocking)}. The deploy would wait until each backfill ends. Mark the index as staged to backfill it in the background, or set skipLargeIndexesCheck to allow it.`,
+    });
+  }
+  if (tables.length > 0) {
+    return yield* new StagedValidatorDeletion({
+      tables,
+      message: `This push discards the staged schema validation of ${tables.map((table) => inComponent(table.componentPath, table.tableName)).join(", ")} on ${url}. A validator that is staged again starts its validation from zero. Set allowUnstagingSchema to allow it.`,
+    });
   }
 });

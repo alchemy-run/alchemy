@@ -74,7 +74,7 @@ const ConvexJson = Schema.Struct({
 export type BuildOptions = Pick<typeof ConvexJson.Type, "node" | "bundler">;
 
 /** Read `convex.json` as written. Undefined when the project has none. */
-const readConvexJson = Effect.fn(function* (appDir: string) {
+export const readConvexJson = Effect.fn(function* (appDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const configPath = path.join(appDir, "convex.json");
@@ -86,16 +86,26 @@ const readConvexJson = Effect.fn(function* (appDir: string) {
     });
   const text = yield* fs.readFileString(configPath).pipe(Effect.mapError(unreadable));
   const decode = Schema.decodeEffect(Schema.fromJsonString(ConvexJson));
-  const json = yield* decode(text).pipe(Effect.mapError(unreadable));
-  return { configPath, json, strict: decode(text, { errors: "all", onExcessProperty: "error" }) };
+  // The CLI warns about unknown keys but still accepts the supported settings.
+  return yield* decode(text, { errors: "all", onExcessProperty: "error" }).pipe(
+    Effect.catch((cause) =>
+      decode(text).pipe(
+        Effect.tap(() =>
+          Effect.logWarning(`${configPath} has keys that this push does not use. ${cause.message}`),
+        ),
+      ),
+    ),
+    Effect.mapError(unreadable),
+  );
 });
 
-/** The `authKit` object of `convex.json`: one section for each type of deployment. */
-export const readAuthKit = (appDir: string) =>
-  readConvexJson(appDir).pipe(Effect.map((config) => config?.json.authKit));
+export type ProjectJson = ReturnType<typeof readConvexJson>;
 
 /** Read `convex.json` and apply the CLI's default functions folder. */
-export const readProjectConfig = Effect.fn(function* (appDir: string) {
+export const readProjectConfig = Effect.fn(function* (
+  appDir: string,
+  json: ProjectJson = readConvexJson(appDir),
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const configPath = path.join(appDir, "convex.json");
@@ -112,7 +122,7 @@ export const readProjectConfig = Effect.fn(function* (appDir: string) {
     });
   }
 
-  const config = yield* readConvexJson(appDir);
+  const config = yield* json;
   if (!config) {
     // create-react-app refuses imports from outside `src/`.
     const createReactApp = "react-scripts" in dependencies;
@@ -126,11 +136,5 @@ export const readProjectConfig = Effect.fn(function* (appDir: string) {
       message: `Both ${configPath} and ${wrongPath} exist. Remove ${wrongPath}.`,
     });
   }
-  // The CLI also warns about a key that it does not know, and goes on.
-  yield* config.strict.pipe(
-    Effect.catch((cause) =>
-      Effect.logWarning(`${configPath} has keys that this push does not use. ${cause.message}`),
-    ),
-  );
-  return { ...config.json, functions: config.json.functions ?? DEFAULT_FUNCTIONS };
+  return { ...config, functions: config.functions ?? DEFAULT_FUNCTIONS };
 });

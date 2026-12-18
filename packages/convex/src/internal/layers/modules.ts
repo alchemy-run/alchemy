@@ -156,7 +156,12 @@ export const describeModules = Effect.fn(function* (
     );
   }
 
+  // Scope discovery to this app. Different import URLs can resolve to the same file.
+  type Source = { real: string; url: URL; names?: Map<unknown, string[]> };
+  const sources = new Map<string, Source>();
   const source = Effect.fn(function* (main: string, label: string) {
+    const cached = sources.get(main);
+    if (cached) return cached;
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
     const missing = () =>
@@ -169,11 +174,12 @@ export const describeModules = Effect.fn(function* (
       ? URL.parse(main)
       : yield* path.toFileUrl(path.resolve(main)).pipe(Effect.mapError(missing));
     if (!url) return yield* missing();
-    const file = yield* path.fromFileUrl(url).pipe(Effect.mapError(missing));
-    const real = yield* resolveMainPath(file).pipe(Effect.mapError(missing));
+    const real = yield* resolveMainPath(main).pipe(Effect.mapError(missing));
     const stat = yield* fs.stat(real).pipe(Effect.mapError(missing));
     if (stat.type !== "File") return yield* missing();
-    return { url, real, file };
+    const entry: Source = { url, real };
+    sources.set(main, entry);
+    return entry;
   });
 
   // Different runtimes cannot safely share a source file, even across components.
@@ -184,7 +190,8 @@ export const describeModules = Effect.fn(function* (
     node: boolean,
     target: ServedFunction | ServedHttp,
   ) {
-    const { url, real, file } = yield* source(main, label);
+    const entry = yield* source(main, label);
+    const { real } = entry;
     const sibling = placed.get(real);
     if (sibling !== undefined && sibling.node !== node) {
       return yield* invalid(
@@ -193,21 +200,29 @@ export const describeModules = Effect.fn(function* (
       );
     }
     placed.set(real, { label, node });
-    const exports: Readonly<Record<string, unknown>> = yield* Effect.tryPromise({
-      try: () => import(url.href),
-      catch: () =>
-        invalid(
-          main,
-          `Cannot import ${file} to discover the export of ${label}. Check its imports and module initialization.`,
-        ),
-    });
-    // A declaration can have several implementations. Only the selected value is safe to import.
-    const matches = Object.entries(exports).filter(([, value]) => value === target);
-    const exportName = matches[0]?.[0];
+    if (!entry.names) {
+      const exports: Readonly<Record<string, unknown>> = yield* Effect.tryPromise({
+        try: () => import(entry.url.href),
+        catch: () =>
+          invalid(
+            main,
+            `Cannot import ${real} to discover the export of ${label}. Check its imports and module initialization.`,
+          ),
+      });
+      // Index by identity. Multiple names for the selected value are ambiguous.
+      entry.names = new Map();
+      for (const [name, value] of Object.entries(exports)) {
+        const names = entry.names.get(value);
+        if (names) names.push(name);
+        else entry.names.set(value, [name]);
+      }
+    }
+    const matches = entry.names.get(target) ?? [];
+    const [exportName] = matches;
     if (matches.length !== 1 || exportName === undefined || !IDENTIFIER.test(exportName)) {
       return yield* invalid(
         main,
-        `${file} must export the selected ${label} exactly once under a valid identifier. Found ${matches.length} matching exports. Export the value itself from the file that supplies main: import.meta.url.`,
+        `${real} must export the selected ${label} exactly once under a valid identifier. Found ${matches.length} matching exports. Export the value itself from the file that supplies main: import.meta.url.`,
       );
     }
     return { main: real, name: exportName };
@@ -458,46 +473,40 @@ const COMPONENT_NAME = /^[A-Za-z0-9_]+$/;
 
 export const componentAddress = (path: string) => "./_componentDeps/" + Base64Url.encode(path);
 
-/** Build virtual entries after resource outputs have resolved. */
+export interface PartGlue {
+  readonly modules: ReadonlyArray<GlueModule>;
+  readonly mounts: ReadonlyArray<ComponentSpec>;
+  readonly dependencies: ReadonlyArray<string>;
+}
+
+/** Build each local definition and its import together, after outputs have resolved. */
 export const glueOf = Effect.fn(function* (spec: AppSpec) {
   yield* checkAuth(spec.auth);
-  return { app: moduleGlue(spec), components: componentGlue(spec.components) };
+  const components = new Map<string, PartGlue>();
+  const build = (part: AppSpec | LocalComponentSpec, parent?: string): PartGlue => {
+    const mounts = part.components ?? [];
+    const dependencies: string[] = [];
+    const imports = mounts.map((child, index) => {
+      if (!isLocalSpec(child)) return `alchemy-component:${index}`;
+      const mount = mountPath(parent, child.name);
+      const path = localDefinitionPath(mount);
+      dependencies.push(path);
+      components.set(path, build(child, mount));
+      return componentAddress(path);
+    });
+    const modules = partGlue(part);
+    if ("auth" in part && part.auth !== undefined) {
+      modules.push({
+        module: "auth.config",
+        node: false,
+        text: `export default ${JSON.stringify({ providers: part.auth.providers })};\n`,
+      });
+    }
+    modules.push(configGlue(mounts, imports, "name" in part ? part : undefined));
+    return { modules, mounts, dependencies };
+  };
+  return { app: build(spec), components };
 });
-
-/** The modules of every component that the app defines, at any depth, by definition path. */
-const componentGlue = (
-  components: ReadonlyArray<ComponentSpec> = [],
-  parent?: string,
-): ReadonlyArray<{
-  readonly path: string;
-  readonly mount: string;
-  readonly mounts: ReadonlyArray<ComponentSpec>;
-  readonly modules: ReadonlyArray<GlueModule>;
-}> =>
-  components.filter(isLocalSpec).flatMap((component) => {
-    const mount = mountPath(parent, component.name);
-    return [
-      {
-        path: localDefinitionPath(mount),
-        mount,
-        mounts: component.components ?? [],
-        modules: [
-          ...partGlue(component),
-          configGlue(component.components, { ...component, mount }),
-        ],
-      },
-      ...componentGlue(component.components, mount),
-    ];
-  });
-
-/** The definitions that a part with these `mounts` imports, for the components that the app defines. */
-export const localDependencies = (
-  mounts: ReadonlyArray<ComponentSpec> = [],
-  parent?: string,
-): ReadonlyArray<string> =>
-  mounts
-    .filter(isLocalSpec)
-    .map((component) => localDefinitionPath(mountPath(parent, component.name)));
 
 /** Resource outputs resolve at push time. Only public strings belong in the auth module. */
 const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
@@ -520,8 +529,9 @@ const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
  * component also the ones that it reads.
  */
 const configGlue = (
-  components: ReadonlyArray<ComponentSpec> = [],
-  self?: { readonly name: string; readonly mount: string; readonly env?: MountProps["env"] },
+  components: ReadonlyArray<ComponentSpec>,
+  imports: ReadonlyArray<string>,
+  self?: LocalComponentSpec,
 ): GlueModule => {
   const variables =
     self === undefined ? variablesFor(components) : Object.keys(self.env ?? {}).sort();
@@ -552,10 +562,7 @@ const configGlue = (
     text: [
       `import { ${define} } from "convex/server";`,
       ...(variables.length === 0 ? [] : [`import { v } from "convex/values";`]),
-      ...components.map(
-        (component, index) =>
-          `import component${index} from ${JSON.stringify(isLocalSpec(component) ? componentAddress(localDefinitionPath(mountPath(self?.mount, component.name))) : `alchemy-component:${index}`)};`,
-      ),
+      ...imports.map((source, index) => `import component${index} from ${JSON.stringify(source)};`),
       ``,
       `const definition = ${define}(${args.join(", ")});`,
       ...components.map(
@@ -621,7 +628,7 @@ const httpGlue = ({ name, main }: SourceExport): GlueModule => ({
  * The modules of functions, the schema, the jobs and the routes of the app or of a
  * component. Only listed functions become exports of the generated module.
  */
-const partGlue = (spec: PartSpec): ReadonlyArray<GlueModule> => {
+const partGlue = (spec: PartSpec): GlueModule[] => {
   const modules = spec.modules.map((module): GlueModule => {
     const lines = module.functions.map((fn) => {
       const name = splitPath(fn.path).name;
@@ -637,20 +644,3 @@ const partGlue = (spec: PartSpec): ReadonlyArray<GlueModule> => {
     ...(spec.http === undefined ? [] : [httpGlue(spec.http)]),
   ];
 };
-
-/** The modules of the functions folder of the app for `spec`. */
-function moduleGlue(spec: AppSpec): ReadonlyArray<GlueModule> {
-  return [
-    ...partGlue(spec),
-    ...(spec.auth === undefined
-      ? []
-      : [
-          {
-            module: "auth.config",
-            node: false,
-            text: `export default ${JSON.stringify({ providers: spec.auth.providers })};\n`,
-          },
-        ]),
-    configGlue(spec.components),
-  ];
-}

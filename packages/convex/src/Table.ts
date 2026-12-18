@@ -12,7 +12,7 @@ import type { GenericId } from "convex/values";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Reader, Writer } from "./Function.ts";
+import { type Codec, Reader, Writer } from "./Function.ts";
 import { exact, Id, validator, type ValidatorOf } from "./Value.ts";
 
 type ObjectSchema = Schema.Struct<Schema.Struct.Fields> &
@@ -186,24 +186,15 @@ export function Table(
   const base = defineTable(validator(schema) as ValidatorOf<Record<string, unknown>>);
   const id = Id(name);
   const shapes = "members" in schema ? schema.members : [schema];
-  const oneOf = (members: ReadonlyArray<Schema.Constraint>) =>
-    (members.length === 1 ? members[0] : Schema.Union(members)) as Schema.Codec<
-      any,
-      any,
-      never,
-      never
-    >;
+  const documents = shapes.map(({ fields }) =>
+    Schema.Struct({ ...fields, _id: id, _creationTime: Schema.Number }),
+  );
   // Effect drops fields that a shape does not have, so a document could match
   // the wrong shape and lose data. Convex's objects are exact too.
   const several = shapes.length > 1;
-  const oneShape = (codec: Schema.Codec<any, any, never, never>) =>
-    several ? exact(codec) : codec;
+  const oneShape = (codec: Codec) => (several ? exact(codec) : codec);
   const DocumentSchema = oneShape(
-    oneOf(
-      shapes.map(({ fields }) =>
-        Schema.Struct({ ...fields, _id: id, _creationTime: Schema.Number }),
-      ),
-    ),
+    (documents.length === 1 ? documents[0] : Schema.Union(documents)) as Codec,
   );
   const stored = oneShape(schema);
   const decode = (document: unknown) =>
@@ -214,13 +205,15 @@ export function Table(
       Record<string, any>,
       Schema.SchemaError
     >;
+  // Multi-shape patches encode the full document below.
+  const fields = (shapes[0]?.fields ?? {}) as Record<string, Schema.Codec<unknown>>;
   const encodeSome = (value: Record<string, unknown>) =>
     Effect.forEach(Object.entries(value), ([key, field]) =>
       field === undefined
         ? Effect.succeed([key, undefined] as const)
-        : Schema.encodeEffect(oneOf(shapes.flatMap(({ fields }) => fields[key] ?? [])))(field).pipe(
-            Effect.map((encoded): readonly [string, unknown] => [key, encoded]),
-          ),
+        : Schema.encodeUnknownEffect(Object.hasOwn(fields, key) ? fields[key]! : Schema.Never)(
+            field,
+          ).pipe(Effect.map((encoded): readonly [string, unknown] => [key, encoded])),
     ).pipe(Effect.map(Object.fromEntries));
   // The shape of a document decides how a field is stored, and a patch can
   // move the document to another shape. So the whole document is encoded.

@@ -45,7 +45,8 @@ import { byPackageName } from "./internal/bundle/externalPackages.ts";
 import {
   type AuthKitSettings,
   type BuildOptions,
-  readAuthKit,
+  type ProjectJson,
+  readConvexJson,
   readProjectConfig,
 } from "./internal/bundle/projectConfig.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
@@ -75,6 +76,7 @@ import type { Providers } from "./Providers.ts";
 import {
   type DeclarationServices,
   type DeclarationsOf,
+  type FunctionEntry,
   FunctionSource,
   isServedFunction,
   type ServedFunction,
@@ -656,6 +658,8 @@ const localParts = (
     return [{ name, functions: component.functions }, ...localParts(component.components, name)];
   });
 
+type LayerUses = Map<FunctionsLayer, Array<{ fn: FunctionEntry; owner: string | undefined }>>;
+
 /** Build shared Layers once. Only the explicit list determines what Convex exports. */
 const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>) =>
   Effect.gen(function* () {
@@ -673,7 +677,7 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
         "File patterns apply only to a folder. Explicit declarations track the built request.",
       );
     }
-    const layers = new Set<FunctionsLayer>();
+    const layers: LayerUses = new Map();
     const parts = [{ name: undefined, functions }, ...localParts(components)];
     for (const part of parts) {
       for (const served of part.functions) {
@@ -683,32 +687,19 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
             "Each entry in `functions` must come from Convex.serve with { main: import.meta.url }. Pass HTTP routes as `http`.",
           );
         }
-        const { layer } = served[FunctionSource];
-        if (layer !== undefined) layers.add(layer);
-      }
-    }
-    const { boundEnv, implementations } = yield* constructed(id, layers);
-    for (const { name, functions } of parts) {
-      for (const served of functions) {
         const { fn, layer } = served[FunctionSource];
-        if (layer === undefined) continue;
-        const { context } = implementations.get(layer)!;
-        if (!Context.isKey(fn) || Context.getOrUndefined(context, fn) === undefined) {
-          const owner = name === undefined ? "" : ` of the component "${name}"`;
-          return yield* invalid(
-            "functions",
-            `The Layer for "${fn.path}"${owner} does not implement that function.`,
-          );
-        }
+        if (!layer) continue;
+        const uses = layers.get(layer) ?? [];
+        uses.push({ fn, owner: part.name });
+        layers.set(layer, uses);
       }
     }
+    const { boundEnv, bindings } = yield* constructed(id, layers);
     const app = yield* describeModules(
       { functions, schema, crons, http, auth, components, node, bundler },
       (served) => {
         const { layer } = served[FunctionSource];
-        const bound = layer === undefined ? [] : (implementations.get(layer)?.bound ?? []);
-        // A resource that the Layer binds resolves against the stack.
-        return bound.length === 0 ? [] : ["ALCHEMY_STACK_NAME", "ALCHEMY_STAGE", ...bound];
+        return layer ? (bindings.get(layer) ?? []) : [];
       },
     );
     return {
@@ -720,7 +711,7 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
   }).pipe(Effect.orDie);
 
 // Keep bindings separate until Alchemy resolves the user's entire env input.
-const constructed = (id: string, functions: Iterable<FunctionsLayer>) =>
+const constructed = (id: string, layers: LayerUses) =>
   Effect.gen(function* () {
     const env: Record<string, Output.Output<string | Redacted.Redacted<string>>> = {};
     // Names captured while building the current Layer.
@@ -756,11 +747,8 @@ const constructed = (id: string, functions: Iterable<FunctionsLayer>) =>
     yield* runtime.set("ALCHEMY_STACK_NAME", Output.literal(stack.name));
     yield* runtime.set("ALCHEMY_STAGE", Output.literal(stack.stage));
     // One Layer at a time, so that `bound` holds the names of that Layer.
-    const implementations = new Map<
-      FunctionsLayer,
-      { context: Context.Context<unknown>; bound: string[] }
-    >();
-    for (const layer of functions) {
+    const bindings = new Map<FunctionsLayer, string[]>();
+    for (const [layer, uses] of layers) {
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
       const build = Layer.build(layer) as Effect.Effect<
         Context.Context<unknown>,
@@ -768,15 +756,30 @@ const constructed = (id: string, functions: Iterable<FunctionsLayer>) =>
         Scope.Scope
       >;
       bound = [];
-      const context = yield* build.pipe(
+      yield* build.pipe(
+        Effect.tap((context) => {
+          for (const { fn, owner } of uses) {
+            if (!Context.isKey(fn) || Context.getOrUndefined(context, fn) === undefined) {
+              const where = owner === undefined ? "" : ` of the component "${owner}"`;
+              return Effect.die(
+                new InvalidConvexProject({
+                  path: "functions",
+                  message: `The Layer for "${fn.path}"${where} does not implement that function.`,
+                }),
+              );
+            }
+          }
+          return Effect.void;
+        }),
         Effect.scoped,
         Effect.provideService(RuntimeContext, runtime),
         Effect.provideService(ConfigProvider.ConfigProvider, capturing),
         Effect.orDie,
       );
-      implementations.set(layer, { context, bound });
+      // A resource that the Layer binds resolves against the stack.
+      if (bound.length) bindings.set(layer, ["ALCHEMY_STACK_NAME", "ALCHEMY_STAGE", ...bound]);
     }
-    return { boundEnv: env, implementations };
+    return { boundEnv: env, bindings };
   });
 
 /** The props for an app with a hand-written `convex/` folder, which `rootDir` names. */
@@ -799,32 +802,19 @@ const fromFolder = (id: string, props: Folder) => {
   }
   return functions === undefined
     ? Effect.succeed(folder)
-    : constructed(id, [functions]).pipe(Effect.map(({ boundEnv }) => ({ ...folder, boundEnv })));
+    : constructed(id, new Map([[functions, []]])).pipe(
+        Effect.map(({ boundEnv }) => ({ ...folder, boundEnv })),
+      );
 };
 
 const urlOf = (props: FunctionsTarget) => (props.deployment ?? props.backend).url;
 
-const requestInput = (props: ProviderProps) =>
-  props.app ? { spec: props.app } : { appDir: props.rootDir };
-
-// Reuse the planned request only while its inputs match. A cyclic dependency
-// can replace a provisional value (such as an auth issuer) during apply.
-const requestFor = (props: ProviderProps) => {
-  const input = requestInput(props);
-  return hashInput(input).pipe(
-    Effect.flatMap((key) =>
-      buildPushRequest(input).pipe(Artifacts.cached("convex-request:" + key)),
-    ),
-  );
-};
-
 /** What to add to WorkOS before a push. A folder says so in `convex.json`, per deployment type. */
-const authKitOf = Effect.fn(function* (props: ProviderProps) {
+const authKitOf = Effect.fn(function* (props: ProviderProps, json: ProjectJson) {
   if (props.app) return props.authKit;
   // Like the CLI, which reads the section only for a cloud deployment.
   if (!props.deployment) return undefined;
-  const path = yield* Path.Path;
-  const authKit = yield* readAuthKit(path.resolve(initialCwd, props.rootDir));
+  const authKit = (yield* json)?.authKit;
   if (!authKit) return undefined;
   const { deploymentName } = props.deployment;
   const { deploymentType } = yield* management.getDeployment({ deploymentName });
@@ -843,25 +833,33 @@ const prepareDeployment = Effect.fn(function* (
     workflow && props.memo !== false
       ? yield* workflow.strategy.inputKey(workflow.target)
       : undefined;
-  // Only an ordinary push can reuse a request built during planning.
-  const build = workflow ? buildPushRequest(requestInput(props)) : requestFor(props);
+  const path = yield* Path.Path;
+  const cwd = props.rootDir ?? initialCwd;
+  const root = path.resolve(initialCwd, cwd);
+  // Share one read between the build, file tracking and AuthKit. Strategies can
+  // generate new files, so each of their pushes must read the project afresh.
+  const json = props.app ? Effect.undefined : yield* Effect.cached(readConvexJson(root));
+  const input = props.app ? { spec: props.app } : { appDir: props.rootDir };
+  // A cyclic dependency can change an input such as the auth issuer during apply.
+  const build = workflow
+    ? buildPushRequest(input)
+    : buildPushRequest(input, json).pipe(
+        Artifacts.cached("convex-request:" + (yield* hashInput(input))),
+      );
   const watchFiles = workflow !== undefined || typeof props.memo === "object";
   const app = watchFiles ? undefined : yield* build;
   let files: string | undefined;
   if (watchFiles && props.memo !== false) {
-    const cwd = props.rootDir ?? initialCwd;
     const memo = typeof props.memo === "object" ? props.memo : {};
     files = yield* hashDirectory({ cwd, memo });
     if (!props.app && !memo.include && !memo.exclude) {
-      const path = yield* Path.Path;
-      const root = path.resolve(initialCwd, cwd);
-      const { functions } = yield* readProjectConfig(root);
+      const { functions } = yield* readProjectConfig(root, json);
       if (!isPathWithin(root, functions, root)) {
         files += yield* hashDirectory({ cwd: path.resolve(root, functions), memo });
       }
     }
   }
-  const authKit = yield* authKitOf(props);
+  const authKit = yield* authKitOf(props, json);
   const { version } = yield* Effect.promise(() => import("esbuild"));
   const hash = yield* hashInput({
     files,

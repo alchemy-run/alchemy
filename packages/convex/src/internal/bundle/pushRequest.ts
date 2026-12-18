@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
-import { type AppSpec, glueOf, localDependencies } from "../layers/modules.ts";
+import { type AppSpec, glueOf, type PartGlue } from "../layers/modules.ts";
 import { directoryEntries } from "./components.ts";
 import { InvalidConvexProject } from "./errors.ts";
 import { bundle, type Entry } from "./esbuild.ts";
@@ -16,7 +16,7 @@ import {
   externalPackageVersions,
   findExternalPackages,
 } from "./externalPackages.ts";
-import { DEFAULT_FUNCTIONS, readProjectConfig } from "./projectConfig.ts";
+import { DEFAULT_FUNCTIONS, type ProjectJson, readProjectConfig } from "./projectConfig.ts";
 import { resolveConvexPackage } from "./toolchain.ts";
 
 export type PushRequest = Effect.Success<ReturnType<typeof buildPushRequest>>;
@@ -33,6 +33,7 @@ export const buildPushRequest = Effect.fn(function* (
   input:
     | { readonly appDir: string; readonly spec?: never }
     | { readonly spec: AppSpec; readonly appDir?: never },
+  json?: ProjectJson,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -42,29 +43,19 @@ export const buildPushRequest = Effect.fn(function* (
   const { version } = yield* resolveConvexPackage(spec ? import.meta.dirname : rootDir);
   const config =
     spec === undefined
-      ? yield* readProjectConfig(rootDir)
+      ? yield* readProjectConfig(rootDir, json)
       : { functions: DEFAULT_FUNCTIONS, node: spec.node, bundler: spec.bundler };
   const { externalPackages = [], nodeVersion, defaultMemoryMb } = config.node ?? {};
   const sourcesContent = config.bundler?.includeSourcesContent ?? false;
   const functionsDir = path.resolve(rootDir, config.functions);
-  /** The components still to build: a folder, or one that the app defines. */
-  const pending = new Map<
-    string,
-    string | Effect.Success<ReturnType<typeof glueOf>>["components"][number]
-  >();
-  let entries: ReadonlyArray<Entry>;
-  if (spec === undefined) {
-    entries = yield* directoryEntries(functionsDir, true);
-    if (entries.length === 0)
-      return yield* new InvalidConvexProject({
-        path: functionsDir,
-        message: `No Convex entry points in ${functionsDir}. Check rootDir and convex.json before replacing the deployed app.`,
-      });
-  } else {
-    const glue = yield* glueOf(spec);
-    entries = glue.app;
-    for (const component of glue.components) pending.set(component.path, component);
-  }
+  const glue = spec ? yield* glueOf(spec) : undefined;
+  const root = glue?.app ?? { modules: yield* directoryEntries(functionsDir, true) };
+  if (!root.modules.length)
+    return yield* new InvalidConvexProject({
+      path: functionsDir,
+      message: `No Convex entry points in ${functionsDir}. Check rootDir and convex.json before replacing the deployed app.`,
+    });
+  const pending = new Map<string, string | PartGlue>(glue?.components);
   const allowed = yield* findExternalPackages(
     spec
       ? spec.modules
@@ -78,13 +69,26 @@ export const buildPushRequest = Effect.fn(function* (
   // Compiling a definition discovers its direct imports. Each gets its own
   // deployment slot, even when mounted more than once or by several parents.
   const buildPart = Effect.fn(function* (
-    modules: ReadonlyArray<Entry>,
+    part: {
+      modules: ReadonlyArray<Entry>;
+      mounts?: AppSpec["components"];
+      dependencies?: ReadonlyArray<string>;
+    },
     dir: string,
-    mounts?: AppSpec["components"],
-    parent?: string,
   ) {
+    const { modules, mounts } = part;
     const options = { rootDir, dir };
-    const dependencies = new Set<string>(localDependencies(mounts, parent));
+    const dependencies = new Set(part.dependencies);
+    const register = (file: string) => {
+      const directory = path.dirname(file);
+      const key = path.relative(functionsDir, directory).split(path.sep).join("/");
+      if (!key) throw new Error("A component cannot import the root app.");
+      if (!pending.has(key)) pending.set(key, directory);
+      else if (pending.get(key) !== directory)
+        throw new Error(`Conflicting definitions of component ${key}.`);
+      dependencies.add(key);
+      return key;
+    };
     const single = Effect.fn(function* (name: string) {
       const entry =
         modules.find((m) => m.module === name) ??
@@ -96,21 +100,7 @@ export const buildPushRequest = Effect.fn(function* (
         defaultConfig: entry === defaultDefinition,
         environment: "isolate",
         sourcesContent: false,
-        ...(name === "convex.config"
-          ? {
-              mounts,
-              component: (file: string) => {
-                const directory = path.dirname(file);
-                const key = path.relative(functionsDir, directory).split(path.sep).join("/");
-                if (!key) throw new Error("A component cannot import the root app.");
-                if (!pending.has(key)) pending.set(key, directory);
-                else if (pending.get(key) !== directory)
-                  throw new Error(`Conflicting definitions of component ${key}.`);
-                dependencies.add(key);
-                return key;
-              },
-            }
-          : {}),
+        ...(name === "convex.config" ? { mounts, component: register } : {}),
       });
       if (files.length !== 1)
         return yield* new InvalidConvexProject({
@@ -154,17 +144,14 @@ export const buildPushRequest = Effect.fn(function* (
     functions: changedModules,
     udfServerVersion,
     ...app
-  } = yield* buildPart(entries, functionsDir, spec?.components);
+  } = yield* buildPart(root, functionsDir);
   const componentDefinitions: ComponentDefinitionConfig[] = [];
   // Map iteration includes new components discovered while building parents.
   for (const [definitionPath, source] of pending) {
     const dir = path.resolve(functionsDir, definitionPath);
-    componentDefinitions.push({
-      definitionPath,
-      ...(typeof source === "string"
-        ? yield* buildPart(yield* directoryEntries(source, false), dir)
-        : yield* buildPart(source.modules, dir, source.mounts, source.mount)),
-    });
+    const part =
+      typeof source === "string" ? { modules: yield* directoryEntries(source, false) } : source;
+    componentDefinitions.push({ definitionPath, ...(yield* buildPart(part, dir)) });
   }
   componentDefinitions.sort((a, b) => Order.String(a.definitionPath, b.definitionPath));
   const nodeDependencies = yield* externalPackageVersions(allowed, imported);
