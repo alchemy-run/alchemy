@@ -233,12 +233,6 @@ interface Client {
   readonly disconnected: Effect.Effect<Frame, unknown>;
 }
 
-/** The plain value of a token distilled decodes as `Redacted` (a plain string fails the test). */
-const reveal = (value: string | Redacted.Redacted<string>) => {
-  expect(Redacted.isRedacted(value)).toBe(true);
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
-};
-
 /** Open a client socket with `token`; lives until the test's scope closes. */
 const open = (token: string) =>
   Effect.gen(function* () {
@@ -280,7 +274,7 @@ const connect = (userId?: string) =>
     const { token } = yield* data
       .GenerateClientToken({ ...where, userId })
       .pipe(Effect.retry(whileDenied));
-    return yield* open(reveal(token));
+    return yield* open(Redacted.value(token));
   });
 
 const live = { timeout: 600_000 };

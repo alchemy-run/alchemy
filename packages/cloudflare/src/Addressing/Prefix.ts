@@ -259,7 +259,7 @@ export const PrefixProvider = () =>
       //    entirely on a no-op.
       const desiredDescription = news.description ?? "";
       if ((observed.description ?? "") !== desiredDescription) {
-        const patched = yield* addressing.patchPrefix({
+        const patched = yield* addressing.editPrefix({
           accountId: acct,
           prefixId: observed.id ?? "",
           description: desiredDescription,

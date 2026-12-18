@@ -162,7 +162,7 @@ export const VariantProvider = () =>
       // fails. The fix is a distilled response-schema patch (see neededPatch
       // in the agent report); once applied, the successful-decode path below
       // works unchanged.
-      const names = yield* images.listV1Variants({ accountId }).pipe(
+      const names = yield* images.listVariants({ accountId }).pipe(
         Effect.map(variantNamesFrom),
         // The built-in `public` variant is not managed by this resource —
         // Cloudflare silently ignores deletes of it (the DELETE returns 200
@@ -242,7 +242,7 @@ export const VariantProvider = () =>
       //    re-reading the variant that won the race.
       if (!observed) {
         observed = yield* images
-          .createV1Variant({
+          .createVariant({
             accountId: acct,
             id: name,
             options: desiredOptions(news),
@@ -276,7 +276,7 @@ export const VariantProvider = () =>
         (observed.neverRequireSignedURLs ?? false) !== desiredSigned;
 
       if (dirty) {
-        const patched = yield* images.patchV1Variant({
+        const patched = yield* images.editVariant({
           accountId: acct,
           variantId: name,
           options: desired,
@@ -290,7 +290,7 @@ export const VariantProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* images
-        .deleteV1Variant({
+        .deleteVariant({
           accountId: output.accountId,
           variantId: output.variantName,
         })
@@ -312,7 +312,7 @@ export const VariantProvider = () =>
     }),
   });
 
-type ObservedVariant = NonNullable<images.GetV1VariantResponse["variant"]>;
+type ObservedVariant = images.ImageVariantDefinition;
 
 /**
  * Read a variant by name, mapping "gone" (`VariantNotFound` — Cloudflare
@@ -320,7 +320,7 @@ type ObservedVariant = NonNullable<images.GetV1VariantResponse["variant"]>;
  * returns) to `undefined`.
  */
 const getVariant = (accountId: string, variantId: string) =>
-  images.getV1Variant({ accountId, variantId }).pipe(
+  images.getVariant({ accountId, variantId }).pipe(
     Effect.map((response) => response.variant ?? undefined),
     Effect.catchTag("VariantNotFound", () => Effect.undefined),
   );

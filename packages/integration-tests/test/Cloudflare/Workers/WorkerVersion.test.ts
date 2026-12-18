@@ -26,7 +26,7 @@ const script = (marker: string) =>
  */
 const latestDeployment = Effect.fn(function* (scriptName: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  const { deployments } = yield* workers.listScriptDeployments({ accountId, scriptName });
+  const { deployments } = yield* workers.listDeployments({ accountId, scriptName });
   return deployments[0];
 });
 
@@ -53,7 +53,7 @@ describe.concurrent(
               );
               const { deployment, version } = yield* Effect.gen(function* () {
                 const deployment = yield* latestDeployment(worker.workerName);
-                const version = yield* workers.getScriptScriptAndVersionSetting({
+                const version = yield* workers.getLegacyScriptAndVersionSettings({
                   accountId,
                   scriptName: worker.workerName,
                 });

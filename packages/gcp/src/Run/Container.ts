@@ -3,7 +3,7 @@ import type { ContainerRuntime } from "@alchemy.run/docker/ContainerRuntime";
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -302,7 +302,8 @@ export const ContainerProvider = () =>
       return {
         stables: ["name", "project", "location", "repository"],
 
-        diff: Effect.fn(function* ({ news, output }) {
+        diff: Effect.fn(function* ({ news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
           // A code-only change leaves the props untouched; hash the bundle.
           if (output !== undefined && news.main !== undefined) {

@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -53,7 +54,7 @@ export interface NamedValueProps {
    * Literal value. Exactly one of `value` and `keyVault` must be set.
    * @default not set
    */
-  value?: string | Redacted.Redacted<string>;
+  value?: Redacted.Redacted<string>;
   /**
    * Store the value encrypted and hide it in the portal and API responses.
    * @default false (always `true` for Key Vault references)
@@ -235,12 +236,7 @@ export const NamedValueProvider = () =>
         serviceName,
         namedValueId: name,
       };
-      const value =
-        news.value === undefined
-          ? undefined
-          : typeof news.value === "string"
-            ? news.value
-            : Redacted.value(news.value);
+      const value = reveal(news.value);
       const secret = news.keyVault !== undefined ? true : (news.secret ?? false);
       const desired: apim.NamedValueCreateContractProperties = {
         displayName: news.displayName ?? name,

@@ -17,6 +17,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -39,6 +40,7 @@ import {
   type RailwayBuildOptions,
   type RailwayHostRuntimeContext,
 } from "./hosted.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { assertHostDisk, type MountSpec, type ServiceBinding } from "./MountVolume.ts";
 import { ownedProjects, projectEnvironmentIds, type Project } from "./Project.ts";
@@ -47,6 +49,7 @@ import { mintRpcToken, RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { ensureServiceDomain, type ServiceDomainRecord } from "./ServiceDomain.ts";
 import { readServiceIpv6Egress, syncServiceIpv6Egress } from "./ServiceIpv6Egress.ts";
 import { readServicePlacement, syncServicePlacement } from "./ServiceRegion.ts";
+import { withEnvironmentConfigLock } from "./transient.ts";
 import { attachVolumeToService } from "./Volume.ts";
 
 const serviceFields = <E>(service: Query<RailwayService, E>) => ({
@@ -760,7 +763,7 @@ const waitForDeployment = (environmentId: string, serviceId: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -797,7 +800,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
@@ -1237,7 +1240,10 @@ export const FunctionProvider = () =>
             props,
           });
           if (instanceDelta !== undefined) {
-            yield* serviceInstanceUpdate(environmentId, current.id, instanceDelta);
+            yield* withEnvironmentConfigLock(
+              environmentId,
+              serviceInstanceUpdate(environmentId, current.id, instanceDelta),
+            );
             needsDeploy = true;
             instance = (yield* getInstance(environmentId, current.id)) ?? instance;
           }
@@ -1345,6 +1351,9 @@ export const FunctionProvider = () =>
             getById(serviceId).pipe(Effect.map((service) => service === undefined)),
           );
         }),
+
+        logs: ({ output, options }) => serviceLogs(output, options),
+        tail: ({ output }) => serviceTail(output),
       });
     }),
   );

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -186,7 +187,7 @@ const MigrationsInstances = Effect.gen(function* () {
   const user = (id: string, of: typeof postgres) =>
     GCP.SQL.User(id, {
       instance: of.instanceName,
-      password: MIGRATIONS_PASSWORD,
+      password: Redacted.make(MIGRATIONS_PASSWORD),
       // Deleting the instance removes it.
       deletionPolicy: "ABANDON",
     });
@@ -290,7 +291,7 @@ describe.skipIf(!!process.env.FAST)(
           migrations: migrations.dir,
           migrationsTransport: options.transport,
           migrationsUser: user,
-          migrationsPassword: MIGRATIONS_PASSWORD,
+          migrationsPassword: Redacted.make(MIGRATIONS_PASSWORD),
         });
 
         yield* stack.destroy();

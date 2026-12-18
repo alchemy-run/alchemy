@@ -1,3 +1,5 @@
 FROM busybox:stable
+# Dockerfile.api.dockerignore keeps ignored.txt out of the build context.
+COPY . /www
 EXPOSE 8080
-CMD ["httpd", "-f", "-p", "8080"]
+CMD ["httpd", "-f", "-p", "8080", "-h", "/www"]

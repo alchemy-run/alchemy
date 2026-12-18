@@ -1,5 +1,6 @@
 import * as Azure from "@alchemy.run/azure";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -53,8 +54,8 @@ const failureTag = <A, E extends { _tag: string }, R>(effect: Effect.Effect<A, E
   );
 
 /** A secret member as `{ redacted: value }`, so the test sees the binding returned it `Redacted`. */
-const exposeRedacted = (value: string | Redacted.Redacted<string> | undefined) =>
-  Redacted.isRedacted(value) ? { redacted: Redacted.value(value) } : value;
+const exposeRedacted = (value: Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : { redacted: Redacted.value(value) };
 
 const versionOf = (id: string | undefined) => id?.split("/").pop();
 const nameOf = (id: string | undefined) => id?.split("/secrets/")[1]?.split("/")[0];
@@ -141,10 +142,13 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
 
           case "/set":
             return yield* respond(
-              Effect.map(setSecret({ value, contentType: "text/plain" }), (bundle) => ({
-                version: versionOf(bundle.id),
-                contentType: bundle.contentType,
-              })),
+              Effect.map(
+                setSecret({ value: Redacted.make(value), contentType: "text/plain" }),
+                (bundle) => ({
+                  version: versionOf(bundle.id),
+                  contentType: bundle.contentType,
+                }),
+              ),
             );
           case "/update":
             return yield* respond(
@@ -171,7 +175,7 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
           case "/read-write":
             return yield* respond(
               Effect.gen(function* () {
-                const written = yield* readWrite.set(value);
+                const written = yield* readWrite.set(Redacted.make(value));
                 const back = yield* readWrite.get(written.version);
                 const versions = yield* readWrite.versions();
                 return {
@@ -186,9 +190,7 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
             return yield* respond(
               Effect.map(backupSecret(), (backup) => ({
                 // The backup blob is secret: unwrap it to hand it to the test.
-                blob: Redacted.isRedacted(backup.value)
-                  ? Redacted.value(backup.value)
-                  : backup.value,
+                blob: reveal(backup.value),
               })),
             );
           case "/delete":
@@ -234,7 +236,7 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
             return yield* respond(
               Effect.gen(function* () {
                 const blob = yield* request.text;
-                const bundle = yield* restore({ value: blob });
+                const bundle = yield* restore({ value: Redacted.make(blob) });
                 return { name: nameOf(bundle.id) };
               }),
             );

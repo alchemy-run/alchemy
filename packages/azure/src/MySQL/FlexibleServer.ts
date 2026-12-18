@@ -5,6 +5,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -695,9 +696,6 @@ const generatePassword = Effect.sync(() =>
   Redacted.make(`Aa1-${Buffer.from(crypto.randomBytes(24)).toString("base64url")}`),
 );
 
-const reveal = (value: Redacted.Redacted<string> | string | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const lower = (value: string | undefined) => value?.toLowerCase();
 
 /** ARM may report locations by display name (`Central US`). */
@@ -1081,7 +1079,7 @@ export const FlexibleServerProvider = () =>
       let passwordPending =
         !created &&
         news.administratorLoginPassword !== undefined &&
-        reveal(news.administratorLoginPassword) !== reveal(applied);
+        !sameValue(news.administratorLoginPassword, applied);
       const isApplied = (server: ObservedServer) => !hasDelta(serverDelta(server, news, sku, tags));
       const awaitApplied = Effect.gen(function* () {
         let readyButDrifted = 0;

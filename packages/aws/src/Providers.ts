@@ -494,6 +494,8 @@ export const providers = () =>
         DataZone.Domain,
         DataZone.Environment,
         DataZone.EnvironmentBlueprintConfiguration,
+        DataZone.Glossary,
+        DataZone.GlossaryTerm,
         DataZone.Project,
         CustomerProfiles.Domain,
         CustomerProfiles.IntentDefinition,
@@ -1269,6 +1271,8 @@ export const providers = () =>
           flociDual(DataZone.EnvironmentBlueprintConfiguration, () =>
             DataZone.EnvironmentBlueprintConfigurationProvider(),
           ),
+          flociDual(DataZone.Glossary, () => DataZone.GlossaryProvider()),
+          flociDual(DataZone.GlossaryTerm, () => DataZone.GlossaryTermProvider()),
           flociDual(DataZone.Project, () => DataZone.ProjectProvider()),
           flociDual(CustomerProfiles.Domain, () => CustomerProfiles.DomainProvider()),
           flociDual(CustomerProfiles.IntentDefinition, () =>
@@ -1537,8 +1541,14 @@ export const providers = () =>
           flociDual(Lambda.RuntimeAlias, () => Lambda.RuntimeAliasProvider()),
           flociDual(Lambda.RuntimeVersion, () => Lambda.RuntimeVersionProvider()),
           // Requires the alchemy floci fork ≥ 2.4.0-alchemy.1, which serves
-          // the Web Function API (web functions, revisions, endpoints).
-          flociDual(Lambda.WebFunction, () => Lambda.WebFunctionProvider()),
+          // the Web Function API (web functions, revisions, endpoints). Dual:
+          // floci-emulated (RPC-sidecar-hosted, hot-reloading) in dev — see
+          // FlociWebFunctionProvider.
+          ProviderLayer.dual(Lambda.WebFunction, {
+            live: () => Lambda.WebFunctionProvider(),
+            local: () => Lambda.FlociWebFunctionProvider(),
+            dataPlane: flociServices,
+          }),
           flociDual(Lambda.WebFunctionEndpoint, () => Lambda.WebFunctionEndpointProvider()),
           flociDual(Lambda.WebFunctionPermission, () => Lambda.WebFunctionPermissionProvider()),
           flociDual(Logs.Destination, () => Logs.DestinationProvider()),

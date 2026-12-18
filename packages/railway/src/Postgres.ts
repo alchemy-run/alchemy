@@ -18,20 +18,32 @@ import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
+  addServiceInstance,
   environmentServiceInstances,
-  waitUntilDeleted,
-  projectServices,
   environmentVolumes,
+  projectServices,
+  sharedWithOtherEnvironments,
+  waitUntilDeleted,
 } from "./GraphQL.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import {
+  readServiceImageUpdates,
+  syncServiceImageUpdates,
+  validateImageUpdates,
+  type ImageUpdates,
+  type ObservedImageUpdates,
+} from "./ServiceImageUpdates.ts";
+import { waitOutVolumeCreateThrottle, withEnvironmentConfigLock } from "./transient.ts";
 
 /**
  * A resource-valued prop: the resource itself, or an Effect that produces
@@ -118,11 +130,25 @@ export interface PostgresProps {
    */
   name?: string;
   /**
-   * Postgres image. Default is the official SSL image tag 16.
+   * Postgres image. Defaults to `ghcr.io/railwayapp-templates/postgres-ssl:16`
+   * on create. When omitted on an existing or adopted database, the observed
+   * image is kept rather than downgraded.
    *
    * @default "ghcr.io/railwayapp-templates/postgres-ssl:16"
    */
   image?: string;
+  /**
+   * Image update policy (`source.autoUpdates`): which new versions of
+   * {@link image} Railway takes, how it compares tags, and the weekly UTC
+   * windows in which it may apply them. Railway supports it only for Docker
+   * Hub and GHCR images.
+   *
+   * Omit to leave the current policy alone. Fields you set are converged;
+   * fields you leave out keep Railway's value. To clear a schedule (apply
+   * updates at any time) pass `schedule: []`. Changing the policy does not
+   * redeploy the database.
+   */
+  imageUpdates?: ImageUpdates;
   /**
    * Region for the service instance and volume (`us-west2`, `us-east4`,
    * …). If omitted, Railway picks the default. Changing it replaces
@@ -171,6 +197,12 @@ export type Postgres = Resource<
     environmentId: string;
     /** Observed `source.image`. */
     image: string | undefined;
+    /**
+     * Observed image update policy (`source.autoUpdates`), schedule sorted
+     * by day and hour. `{}` when Railway has none; `undefined` when the
+     * environment config could not be read.
+     */
+    imageUpdates: ObservedImageUpdates | undefined;
     /** Observed region, if Railway reported one. */
     region: string | undefined;
     /** Volume id holding PGDATA. */
@@ -191,12 +223,12 @@ export type Postgres = Resource<
      * Private Postgres URI (`{name}.railway.internal:5432`). Prefer
      * {@link ConnectPostgres} from a {@link Service}.
      */
-    connectionUri: string;
+    connectionUri: Redacted.Redacted<string>;
     /**
      * Public TCP-proxy URI. Empty when `public` is false. Use this from
      * the laptop / deploy-time migrations.
      */
-    publicConnectionUri: string;
+    publicConnectionUri: Redacted.Redacted<string>;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
   },
@@ -305,14 +337,60 @@ const PostgresResource = Resource<Postgres>("Railway.Postgres");
  * });
  * ```
  *
+ * ### Connection URIs are Redacted
+ * `connectionUri` and `publicConnectionUri` are `Redacted<string>`, so
+ * state encryption seals them and logs print `<redacted>`. Bound into a
+ * host's `env`, they arrive as the plain URI. Anywhere else, unwrap them
+ * with `Redacted.value`.
+ *
+ * **Example:** Bind the URI into env
+ * ```typescript
+ * const ping = yield* Railway.Function("Ping", {
+ *   project: site,
+ *   main: "./src/ping.ts",
+ *   env: { DATABASE_URL: db.connectionUri }, // a plain string in process.env
+ * });
+ * ```
+ *
+ * **Example:** Read the plain URI at deploy time
+ * ```typescript
+ * import * as Output from "alchemy/Output";
+ * import * as Redacted from "effect/Redacted";
+ *
+ * const url = db.publicConnectionUri.pipe(Output.map(Redacted.value));
+ * ```
+ *
  * ### Image
- * Default is Postgres 16 with SSL. Pass `image` to pin another tag.
+ * A new database runs Postgres 16 with SSL. Pass `image` to pin another
+ * tag. Without `image`, an existing or adopted database keeps the image it
+ * runs: the Postgres 16 default applies only when Alchemy creates the
+ * service or its instance, so adopting a `postgres-ssl:18` database never
+ * points it at an older server.
  *
  * **Example:** Postgres 17
  * ```typescript
  * const db = yield* Railway.Postgres("Db", {
  *   project: site,
  *   image: "ghcr.io/railwayapp-templates/postgres-ssl:17",
+ * });
+ * ```
+ *
+ * `imageUpdates` sets which new versions of the image Railway takes
+ * (`source.autoUpdates`): `type` is `disabled`, `patch` or `minor`,
+ * `tagMode` is `semver` or `sha`, and `schedule` lists the weekly UTC
+ * windows (`day` 0 is Sunday, `endHour` is exclusive) in which Railway may
+ * apply an update. Docker Hub and GHCR images only. Omit it to leave the
+ * policy as it is.
+ *
+ * **Example:** Patch updates on Saturday mornings
+ * ```typescript
+ * const db = yield* Railway.Postgres("Db", {
+ *   project: site,
+ *   imageUpdates: {
+ *     type: "patch",
+ *     tagMode: "semver",
+ *     schedule: [{ day: 6, startHour: 2, endHour: 6 }],
+ *   },
  * });
  * ```
  *
@@ -404,9 +482,6 @@ const environmentIdOf = (value: unknown): string | undefined => {
     ? rec.environmentId
     : undefined;
 };
-
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 const generatePassword = Effect.sync(() => {
   const bytes = randomBytes(16);
@@ -512,6 +587,7 @@ const toAttrs = (input: {
   user: string;
   password: string;
   database: string;
+  imageUpdates?: ObservedImageUpdates | undefined;
 }): Postgres["Attributes"] => {
   const name = input.service.name;
   const domain = input.proxy !== undefined ? normalizeDomain(input.proxy.domain) : undefined;
@@ -522,6 +598,7 @@ const toAttrs = (input: {
     projectId: input.projectId,
     environmentId: input.environmentId,
     image: input.instance?.source?.image ?? undefined,
+    imageUpdates: input.imageUpdates,
     region: input.instance?.region ?? undefined,
     volumeId: input.volume?.volumeId || input.volume?.volume.id || "",
     volumeInstanceId: input.volume?.id ?? "",
@@ -530,7 +607,7 @@ const toAttrs = (input: {
     tcpProxyPort: proxyPort,
     user: input.user,
     database: input.database,
-    connectionUri:
+    connectionUri: Redacted.make(
       input.password.length > 0
         ? privateConnectionUri({
             user: input.user,
@@ -539,11 +616,12 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
-    publicConnectionUri:
+    ),
+    publicConnectionUri: Redacted.make(
       input.password.length > 0 &&
-      domain !== undefined &&
-      domain.length > 0 &&
-      proxyPort !== undefined
+        domain !== undefined &&
+        domain.length > 0 &&
+        proxyPort !== undefined
         ? publicConnectionUri({
             user: input.user,
             password: input.password,
@@ -552,6 +630,7 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
+    ),
     deploymentId: input.instance?.latestDeployment?.id,
   };
 };
@@ -593,10 +672,11 @@ const serviceInstanceUpdate = Query.fn(
     Railway.serviceInstanceUpdate({ environmentId, serviceId, input }),
 );
 
-const volumeCreate = Query.fn((input: VolumeCreateInput) => {
+const createVolume = Query.fn((input: VolumeCreateInput) => {
   const volume = Railway.volumeCreate({ input });
   return { id: volume.id, name: volume.name };
 });
+const volumeCreate = (input: VolumeCreateInput) => waitOutVolumeCreateThrottle(createVolume(input));
 
 const volumeInstanceUpdate = Query.fn(
   (volumeId: string, environmentId: string, input: VolumeInstanceUpdateInput) =>
@@ -613,7 +693,12 @@ const serviceInstanceDeploy = Query.fn((environmentId: string, serviceId: string
 
 const deploymentCancel = Query.fn((id: string) => Railway.deploymentCancel({ id }));
 
-const serviceDelete = Query.fn((id: string) => Railway.serviceDelete({ id }));
+// Railway keeps one service per project with an instance per environment.
+// Scoping by `environmentId` removes only that instance; Railway drops the
+// service once no instances remain. Omitting it deletes every environment.
+const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
+  Railway.serviceDelete({ id, environmentId }),
+);
 
 const volumeDelete = Query.fn((volumeId: string) => Railway.volumeDelete({ volumeId }));
 
@@ -697,7 +782,7 @@ const deleteProxy = (id: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -728,7 +813,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
@@ -773,6 +858,25 @@ const waitForInstance = (environmentId: string, serviceId: string) =>
     Effect.catchTag("Railway.PostgresPending", () => getInstance(environmentId, serviceId)),
   );
 
+/**
+ * Wait for the instance {@link addServiceInstance} added. A new environment
+ * gets many at once, so this waits longer than for a created service's, and
+ * fails rather than continue without one.
+ */
+const waitForAddedInstance = (environmentId: string, serviceId: string) =>
+  getInstance(environmentId, serviceId).pipe(
+    Effect.flatMap((instance) =>
+      instance === undefined
+        ? Effect.fail(new PostgresPending({ serviceId, status: "creating" }))
+        : Effect.succeed(instance),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "Railway.PostgresPending",
+      times: 40,
+      schedule: Schedule.spaced("2 seconds"),
+    }),
+  );
+
 const waitForDeployment = (environmentId: string, serviceId: string) =>
   getInstance(environmentId, serviceId).pipe(
     Effect.flatMap((instance) => {
@@ -810,8 +914,8 @@ const waitForVolume = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.PostgresVolumePending",
-      times: 10,
-      // Volume attachment can lag creation beyond 30 seconds.
+      times: 18,
+      // Volume attachment lags creation in a new environment.
       // Keep the wait bounded and retain the volume ID/state on exhaustion.
       schedule: Schedule.spaced("5 seconds"),
     }),
@@ -870,6 +974,11 @@ const readPostgresAttributes = Effect.fn(function* ({
     resolvedProjectId.length > 0 && resolvedEnvId.length > 0
       ? yield* listVariableMap(resolvedProjectId, resolvedEnvId, found.id)
       : {};
+  const imageUpdates = yield* readServiceImageUpdates({
+    environmentId: resolvedEnvId,
+    projectId: resolvedProjectId,
+    serviceId: found.id,
+  });
   const attrs = toAttrs({
     service: found,
     instance,
@@ -880,6 +989,7 @@ const readPostgresAttributes = Effect.fn(function* ({
     user: vars.POSTGRES_USER ?? output?.user ?? DEFAULT_POSTGRES_USER,
     password: vars.POSTGRES_PASSWORD ?? "",
     database: vars.POSTGRES_DB ?? output?.database ?? DEFAULT_POSTGRES_DATABASE,
+    imageUpdates,
   });
   if (output !== undefined) return attrs;
   return matchesAlchemyPhysicalName(found.name) ? attrs : Unowned(attrs);
@@ -900,6 +1010,14 @@ export const PostgresProvider = () =>
       const regionChanged = news.region !== undefined && news.region !== output.region;
       if (projectChanged || environmentChanged || regionChanged) {
         return { action: "replace" as const };
+      }
+      // State written before the URIs were Redacted holds them as plain
+      // strings, password included. Re-observe so they are stored Redacted.
+      if (
+        !Redacted.isRedacted(output.connectionUri) ||
+        !Redacted.isRedacted(output.publicConnectionUri)
+      ) {
+        return { action: "update" as const };
       }
       return undefined;
     }),
@@ -997,7 +1115,10 @@ export const PostgresProvider = () =>
         });
       }
       const name = yield* resolveName(id, props.name, output?.name);
-      const sourceImage = props.image ?? DEFAULT_POSTGRES_IMAGE;
+      if (props.imageUpdates !== undefined) {
+        yield* validateImageUpdates(props.imageUpdates);
+      }
+      const createImage = props.image ?? DEFAULT_POSTGRES_IMAGE;
       const wantPublic = props.public !== false;
       const volumeName = yield* createRailwayName(`${id}-pgdata`);
 
@@ -1015,17 +1136,19 @@ export const PostgresProvider = () =>
       const database = existingVars.POSTGRES_DB ?? props.database ?? DEFAULT_POSTGRES_DATABASE;
       const password =
         existingVars.POSTGRES_PASSWORD ??
-        (props.password !== undefined ? unwrapSecret(props.password) : undefined) ??
+        (props.password !== undefined ? reveal(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
+
+      const existed = current !== undefined;
 
       if (current === undefined) {
         const created = yield* serviceCreate({
           projectId,
           environmentId,
           name,
-          source: { image: sourceImage },
-          variables,
+          source: { image: createImage },
+          variables: Redacted.make(variables),
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }
@@ -1038,20 +1161,37 @@ export const PostgresProvider = () =>
         current = yield* serviceUpdateName(current.id, name);
       }
 
-      let instance = yield* waitForInstance(environmentId, current.id);
+      // Railway doesn't fan an existing service out to other environments: a
+      // database another environment created has no instance in this one.
+      const added = existed && (yield* getInstance(environmentId, current.id)) === undefined;
+      if (added) yield* addServiceInstance(environmentId, current.id, createImage);
+      let instance = added
+        ? yield* waitForAddedInstance(environmentId, current.id)
+        : yield* waitForInstance(environmentId, current.id);
       let needsDeploy = false;
 
+      // Only apply DEFAULT_POSTGRES_IMAGE when creating or when the instance
+      // has no image yet — adopting an existing Postgres (e.g. postgres-ssl:18)
+      // without `image` must keep its current version rather than downgrade.
       const observedImage = instance?.source?.image ?? undefined;
-      const imageChanged = sourceImage !== undefined && !sameImage(observedImage, sourceImage);
+      const desiredImage =
+        props.image ??
+        (observedImage === undefined || observedImage.length === 0
+          ? DEFAULT_POSTGRES_IMAGE
+          : undefined);
+      const imageChanged = desiredImage !== undefined && !sameImage(observedImage, desiredImage);
       const observedRegion = instance?.region ?? undefined;
       const regionChanged = props.region !== undefined && props.region !== observedRegion;
       const sleepOn = instance?.sleepApplication !== false;
       if (imageChanged || regionChanged || sleepOn) {
-        yield* serviceInstanceUpdate(environmentId, current.id, {
-          ...(imageChanged ? { source: { image: sourceImage } } : {}),
-          ...(regionChanged ? { region: props.region } : {}),
-          ...(sleepOn ? { sleepApplication: false } : {}),
-        });
+        yield* withEnvironmentConfigLock(
+          environmentId,
+          serviceInstanceUpdate(environmentId, current.id, {
+            ...(imageChanged ? { source: { image: desiredImage } } : {}),
+            ...(regionChanged ? { region: props.region } : {}),
+            ...(sleepOn ? { sleepApplication: false } : {}),
+          }),
+        );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
@@ -1076,13 +1216,25 @@ export const PostgresProvider = () =>
         );
       }
       if (volume === undefined) {
+        // An earlier, interrupted run's volume can be listed only a while after
+        // it was created: when the service already had its instance here, wait
+        // for it rather than create a second one.
+        const mayBeUnlisted = existed && !added;
         volume = yield* findVolume(
           environmentId,
           projectId,
           (row) => (row.serviceId ?? undefined) === current!.id || row.volume.name === volumeName,
+        ).pipe(
+          Effect.repeat({
+            until: (found) => found !== undefined || !mayBeUnlisted,
+            times: 6,
+            schedule: Schedule.spaced("5 seconds"),
+          }),
         );
       }
       if (volume === undefined) {
+        // Only a volume Alchemy creates gets the generated name; an adopted
+        // or pre-existing volume keeps its own.
         const created = yield* volumeCreate({
           projectId,
           environmentId,
@@ -1100,9 +1252,6 @@ export const PostgresProvider = () =>
           resourceName: volumeName,
           serviceId: current.id,
         });
-      }
-      if (volume.volume.name !== volumeName) {
-        yield* stampVolumeName(volume.volumeId, volumeName);
       }
       const observedMount = volume.mountPath;
       const observedServiceId = volume.serviceId ?? undefined;
@@ -1132,6 +1281,15 @@ export const PostgresProvider = () =>
       if (!wantPublic && proxy !== undefined) {
         yield* deleteProxy(proxy.id);
         proxy = undefined;
+      }
+
+      if (props.imageUpdates !== undefined) {
+        yield* syncServiceImageUpdates({
+          projectId,
+          environmentId,
+          serviceId: current.id,
+          desired: props.imageUpdates,
+        });
       }
 
       if (needsDeploy || instance?.latestDeployment == null) {
@@ -1167,6 +1325,12 @@ export const PostgresProvider = () =>
         });
       }
 
+      const imageUpdates = yield* readServiceImageUpdates({
+        environmentId,
+        projectId,
+        serviceId: current.id,
+      });
+
       return toAttrs({
         service: current,
         instance,
@@ -1177,6 +1341,7 @@ export const PostgresProvider = () =>
         user,
         password,
         database,
+        imageUpdates,
       });
     }),
 
@@ -1202,14 +1367,29 @@ export const PostgresProvider = () =>
         }
       }
       // Delete the SERVICE next — its teardown cascades onto the proxies.
+      // Another environment may share it (see addServiceInstance), so delete
+      // only this environment's instance; Railway drops the service with its
+      // last instance.
+      const scoped = environmentId.length > 0;
       if (serviceId.length > 0) {
-        yield* serviceDelete(serviceId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
+        yield* serviceDelete(serviceId, scoped ? environmentId : undefined).pipe(
+          Effect.catchTag("RailwayNotFound", () => Effect.void),
+        );
         yield* waitUntilDeleted(
           "Service",
           serviceId,
-          getById(serviceId).pipe(Effect.map((service) => service === undefined)),
+          scoped
+            ? getInstance(environmentId, serviceId).pipe(
+                Effect.map((instance) => instance === undefined),
+              )
+            : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
         );
       }
+      // The volume is shared too: delete it only once no environment uses it.
+      const shared =
+        scoped &&
+        serviceId.length > 0 &&
+        (yield* sharedWithOtherEnvironments(serviceId, environmentId));
       // Proxies usually disappear with the service; wait for the cascade
       // instead of fighting the teardown's lock, then force-delete any
       // survivor (which no-ops on NotFound).
@@ -1230,7 +1410,7 @@ export const PostgresProvider = () =>
       } else if (output.tcpProxyId !== undefined && output.tcpProxyId.length > 0) {
         yield* deleteProxy(output.tcpProxyId);
       }
-      if (output.volumeId.length > 0) {
+      if (output.volumeId.length > 0 && !shared) {
         yield* volumeDelete(output.volumeId).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
@@ -1243,4 +1423,7 @@ export const PostgresProvider = () =>
         yield* waitUntilDeleted("Volume", output.volumeId, check);
       }
     }),
+
+    logs: ({ output, options }) => serviceLogs(output, options),
+    tail: ({ output }) => serviceTail(output),
   });
