@@ -31,10 +31,19 @@ export interface AgentClient {
  * ### Reading an agent
  * **Example:** The version a new session would run
  * ```typescript
- * const coder = yield* Anthropic.ReadAgent(Coder);
- * // in fetch:
- * const agent = yield* coder.get();
- * return yield* HttpServerResponse.json({ version: agent.version, model: agent.model });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const coder = yield* Anthropic.ReadAgent(Coder);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const agent = yield* coder.get();
+ *         return yield* HttpServerResponse.json({ version: agent.version, model: agent.model });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadAgentHttp)),
+ * ) {}
  * ```
  *
  * **Example:** List its versions

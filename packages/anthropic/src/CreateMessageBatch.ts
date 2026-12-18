@@ -84,19 +84,31 @@ export interface MessageBatchesClient {
  * ### Starting a batch
  * **Example:** Classify tickets overnight
  * ```typescript
- * const batches = yield* Anthropic.CreateMessageBatch();
- * // in fetch:
- * const batch = yield* batches.create(
- *   tickets.map((ticket) => ({
- *     custom_id: ticket.id,
- *     params: {
- *       model: "claude-haiku-4-5",
- *       max_tokens: 16,
- *       system: "Answer with one word: bug, feature or question.",
- *       messages: [{ role: "user", content: ticket.text }],
- *     },
- *   })),
- * );
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const batches = yield* Anthropic.CreateMessageBatch();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const tickets = (yield* request.json) as Array<{ id: string; text: string }>;
+ *         const batch = yield* batches.create(
+ *           tickets.map((ticket) => ({
+ *             custom_id: ticket.id,
+ *             params: {
+ *               model: "claude-haiku-4-5",
+ *               max_tokens: 16,
+ *               system: "Answer with one word: bug, feature or question.",
+ *               messages: [{ role: "user", content: ticket.text }],
+ *             },
+ *           })),
+ *         );
+ *         return yield* HttpServerResponse.json({ batchId: batch.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.CreateMessageBatchHttp)),
+ * ) {}
  * ```
  *
  * ### Reading the results

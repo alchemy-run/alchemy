@@ -20,9 +20,19 @@ export type {
  * ### Reading memories
  * **Example:** Read one document
  * ```typescript
- * const memory = yield* Anthropic.ReadMemoryStore(Preferences);
- * // in fetch:
- * const formatting = yield* memory.get("/formatting_standards.md");
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const memory = yield* Anthropic.ReadMemoryStore(Preferences);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const formatting = yield* memory.get("/formatting_standards.md");
+ *         return yield* HttpServerResponse.json({ formatting: formatting?.content });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadMemoryStoreHttp)),
+ * ) {}
  * ```
  *
  * **Example:** List a directory

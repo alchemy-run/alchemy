@@ -16,10 +16,20 @@ import type { MemoryStore } from "./MemoryStore.ts";
  * ### Reading and writing memories
  * **Example:** Append to a document
  * ```typescript
- * const memory = yield* Anthropic.ReadWriteMemoryStore(Preferences);
- * // in fetch:
- * const log = yield* memory.get("/log.md");
- * yield* memory.put("/log.md", `${log?.content ?? ""}\n- signed up`);
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const memory = yield* Anthropic.ReadWriteMemoryStore(Preferences);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const log = yield* memory.get("/log.md");
+ *         yield* memory.put("/log.md", `${log?.content ?? ""}\n- signed up`);
+ *         return yield* HttpServerResponse.json({ logged: true });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadWriteMemoryStoreHttp)),
+ * ) {}
  * ```
  *
  * @binding

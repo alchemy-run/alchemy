@@ -55,10 +55,19 @@ export interface DeploymentRunsClient {
  * ### Running a deployment now
  * **Example:** Trigger the nightly triage from a webhook
  * ```typescript
- * const triage = yield* Anthropic.RunDeployment(NightlyTriage);
- * // in fetch:
- * const run = yield* triage.run();
- * return yield* HttpServerResponse.json({ runId: run.id, sessionId: run.session_id });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const triage = yield* Anthropic.RunDeployment(NightlyTriage);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const run = yield* triage.run();
+ *         return yield* HttpServerResponse.json({ runId: run.id, sessionId: run.session_id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.RunDeploymentHttp)),
+ * ) {}
  * ```
  *
  * ### Reading runs

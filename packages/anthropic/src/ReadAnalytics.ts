@@ -125,9 +125,19 @@ export interface AnalyticsClient {
  * ### Reading activity
  * **Example:** Each member's activity
  * ```typescript
- * const analytics = yield* Anthropic.ReadAnalytics();
- * // in fetch:
- * const users = yield* analytics.users().pipe(Stream.runCollect);
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const analytics = yield* Anthropic.ReadAnalytics();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const users = yield* analytics.users().pipe(Stream.runCollect);
+ *         return yield* HttpServerResponse.json(users);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadAnalyticsHttp)),
+ * ) {}
  * ```
  *
  * **Example:** What each member's usage cost this month

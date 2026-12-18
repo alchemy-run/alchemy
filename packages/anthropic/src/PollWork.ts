@@ -99,15 +99,25 @@ export interface WorkQueueClient {
  * ### Taking work
  * **Example:** Poll, acknowledge and heartbeat
  * ```typescript
- * const queue = yield* Anthropic.PollWork(Fleet, {
- *   environmentKey: Config.Redacted("ANTHROPIC_ENVIRONMENT_KEY"),
- * });
- * // in the worker's loop:
- * const work = yield* queue.poll({ blockMs: 20_000, workerId: "worker-1" });
- * if (work !== undefined) {
- *   yield* queue.acknowledge(work.id);
- *   yield* queue.heartbeat(work.id, { desiredTtlSeconds: 60 });
- * }
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const queue = yield* Anthropic.PollWork(Fleet, {
+ *       environmentKey: Config.Redacted("ANTHROPIC_ENVIRONMENT_KEY"),
+ *     });
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const work = yield* queue.poll({ blockMs: 20_000, workerId: "worker-1" });
+ *         if (work !== undefined) {
+ *           yield* queue.acknowledge(work.id);
+ *           yield* queue.heartbeat(work.id, { desiredTtlSeconds: 60 });
+ *         }
+ *         return yield* HttpServerResponse.json({ work: work?.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.PollWorkHttp)),
+ * ) {}
  * ```
  *
  * ### Watching the queue

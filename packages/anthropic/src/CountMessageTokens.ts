@@ -22,16 +22,28 @@ export type CountMessageTokensRequest = Body<messages.CountMessageTokensRequest>
  * ### Counting tokens
  * **Example:** Reject a prompt that is too long
  * ```typescript
- * const countTokens = yield* Anthropic.CountMessageTokens();
- * // in fetch:
- * const { input_tokens } = yield* countTokens({
- *   model: "claude-haiku-4-5",
- *   system: "Summarize the document.",
- *   messages: [{ role: "user", content: document }],
- * });
- * if (input_tokens > 150_000) {
- *   return HttpServerResponse.text("Document too long", { status: 413 });
- * }
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const countTokens = yield* Anthropic.CountMessageTokens();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const document = yield* request.text;
+ *         const { input_tokens } = yield* countTokens({
+ *           model: "claude-haiku-4-5",
+ *           system: "Summarize the document.",
+ *           messages: [{ role: "user", content: document }],
+ *         });
+ *         if (input_tokens > 150_000) {
+ *           return HttpServerResponse.text("Document too long", { status: 413 });
+ *         }
+ *         return yield* HttpServerResponse.json({ input_tokens });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.CountMessageTokensHttp)),
+ * ) {}
  * ```
  *
  * @binding

@@ -131,12 +131,22 @@ export interface OrganizationClient {
  * ### Reading the organization
  * **Example:** List the members of every workspace
  * ```typescript
- * const organization = yield* Anthropic.ReadOrganization();
- * // in fetch:
- * const workspaces = yield* organization.workspaces().pipe(Stream.runCollect);
- * for (const workspace of workspaces) {
- *   const members = yield* organization.workspaceMembers(workspace.id).pipe(Stream.runCollect);
- * }
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const organization = yield* Anthropic.ReadOrganization();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const workspaces = yield* organization.workspaces().pipe(Stream.runCollect);
+ *         for (const workspace of workspaces) {
+ *           const members = yield* organization.workspaceMembers(workspace.id).pipe(Stream.runCollect);
+ *         }
+ *         return yield* HttpServerResponse.json({ workspaces: workspaces.length });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadOrganizationHttp)),
+ * ) {}
  * ```
  *
  * **Example:** Find active API keys

@@ -42,10 +42,20 @@ export interface SkillClient {
  * ### Reading a skill
  * **Example:** The version agents get by default
  * ```typescript
- * const reports = yield* Anthropic.ReadSkill(Reports);
- * // in fetch:
- * const skill = yield* reports.get();
- * const latest = yield* reports.version(skill.latest_version_id);
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const reports = yield* Anthropic.ReadSkill(Reports);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const skill = yield* reports.get();
+ *         const latest = yield* reports.version(skill.latest_version_id);
+ *         return yield* HttpServerResponse.json({ skill: skill.id, latest: latest?.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadSkillHttp)),
+ * ) {}
  * ```
  *
  * **Example:** Download a version's files

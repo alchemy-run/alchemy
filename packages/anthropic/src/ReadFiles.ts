@@ -18,9 +18,22 @@ export type { FileMetadata, ReadFilesClient } from "./internal/FilesClient.ts";
  * ### Reading files
  * **Example:** Look a file up
  * ```typescript
- * const files = yield* Anthropic.ReadFiles();
- * // in fetch:
- * const file = yield* files.get(fileId);
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const files = yield* Anthropic.ReadFiles();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const url = new URL(request.url, "http://worker");
+ *         const fileId = url.searchParams.get("fileId") ?? "";
+ *         const file = yield* files.get(fileId);
+ *         return yield* HttpServerResponse.json(file);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadFilesHttp)),
+ * ) {}
  * ```
  *
  * **Example:** Download what a tool produced

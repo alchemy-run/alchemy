@@ -36,10 +36,20 @@ export interface ModelsClient {
  * ### Reading models
  * **Example:** Resolve an alias and read its limits
  * ```typescript
- * const models = yield* Anthropic.ReadModels();
- * // in fetch:
- * const model = yield* models.get("claude-haiku-4-5");
- * const contextWindow = model?.max_input_tokens;
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const models = yield* Anthropic.ReadModels();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const model = yield* models.get("claude-haiku-4-5");
+ *         const contextWindow = model?.max_input_tokens;
+ *         return yield* HttpServerResponse.json({ contextWindow });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadModelsHttp)),
+ * ) {}
  * ```
  *
  * **Example:** List the models that are still active

@@ -46,12 +46,25 @@ export interface EligibilityListsClient {
  * ### Reading a list
  * **Example:** Download the newest version of a policy's list
  * ```typescript
- * const lists = yield* Anthropic.ReadEligibilityLists();
- * // in fetch:
- * const newest = yield* lists.list(policy).pipe(Stream.runHead);
- * if (Option.isSome(newest)) {
- *   const bytes = yield* lists.download(newest.value.id).pipe(Stream.runCollect);
- * }
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const lists = yield* Anthropic.ReadEligibilityLists();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const url = new URL(request.url, "http://worker");
+ *         const policy = url.searchParams.get("policy") ?? "";
+ *         const newest = yield* lists.list(policy).pipe(Stream.runHead);
+ *         if (Option.isSome(newest)) {
+ *           const bytes = yield* lists.download(newest.value.id).pipe(Stream.runCollect);
+ *         }
+ *         return yield* HttpServerResponse.json({ newest: Option.getOrUndefined(newest)?.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadEligibilityListsHttp)),
+ * ) {}
  * ```
  *
  * @binding

@@ -15,9 +15,19 @@ export type { WriteMemoryStoreClient } from "./internal/MemoryStoreClient.ts";
  * ### Writing memories
  * **Example:** Save a preference
  * ```typescript
- * const memory = yield* Anthropic.WriteMemoryStore(Preferences);
- * // in fetch:
- * yield* memory.put("/preferences/units.md", "Use metric units.");
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const memory = yield* Anthropic.WriteMemoryStore(Preferences);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         yield* memory.put("/preferences/units.md", "Use metric units.");
+ *         return yield* HttpServerResponse.json({ saved: true });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.WriteMemoryStoreHttp)),
+ * ) {}
  * ```
  *
  * **Example:** Forget one

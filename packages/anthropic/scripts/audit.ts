@@ -42,7 +42,6 @@ const INTERNAL: ReadonlyArray<readonly [pattern: RegExp, reason: string]> = [
     /^(listWorkspacesForServiceAccount|addWorkspaceToServiceAccount|removeWorkspaceFromServiceAccount|listServiceAccountWorkspaceMembers)$/,
     "the same membership as ServiceAccountWorkspaceMember, addressed from the account",
   ],
-  [/^(listTunnelCertificates)$/, "certificates are read by id"],
   [
     /^(archiveEnvironment|archiveMemoryStore)$/,
     "the resource deletes; archiving is the softer choice it does not make",

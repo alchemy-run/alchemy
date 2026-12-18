@@ -78,12 +78,24 @@ export interface UserProfilesClient {
  * ### Creating a profile at sign-up
  * **Example:** A profile per user, keyed by your own user id
  * ```typescript
- * const profiles = yield* Anthropic.CreateUserProfile();
- * // in fetch:
- * const profile = yield* profiles.create({
- *   external_user_details: { reference_id: user.id, entity_type: "individual" },
- *   metadata: { plan: user.plan },
- * });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const profiles = yield* Anthropic.CreateUserProfile();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const user = (yield* request.json) as { id: string; plan: string };
+ *         const profile = yield* profiles.create({
+ *           external_user_details: { reference_id: user.id, entity_type: "individual" },
+ *           metadata: { plan: user.plan },
+ *         });
+ *         return yield* HttpServerResponse.json({ profileId: profile.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.CreateUserProfileHttp)),
+ * ) {}
  * ```
  *
  * ### Sending a user to verify

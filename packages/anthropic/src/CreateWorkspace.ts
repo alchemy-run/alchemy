@@ -99,12 +99,24 @@ export interface WorkspacesClient {
  * ### Creating a workspace per customer
  * **Example:** A workspace when a customer signs up
  * ```typescript
- * const workspaces = yield* Anthropic.CreateWorkspace();
- * // in fetch:
- * const workspace = yield* workspaces.create({
- *   name: customer.slug,
- *   tags: { customer_id: customer.id },
- * });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const workspaces = yield* Anthropic.CreateWorkspace();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const customer = (yield* request.json) as { id: string; slug: string };
+ *         const workspace = yield* workspaces.create({
+ *           name: customer.slug,
+ *           tags: { customer_id: customer.id },
+ *         });
+ *         return yield* HttpServerResponse.json({ workspaceId: workspace.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.CreateWorkspaceHttp)),
+ * ) {}
  * ```
  *
  * ### Managing members

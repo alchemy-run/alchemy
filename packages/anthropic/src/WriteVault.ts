@@ -29,16 +29,28 @@ export type {
  * ### Storing a credential
  * **Example:** Save the token from an OAuth callback
  * ```typescript
- * const credentials = yield* Anthropic.WriteVault(Team);
- * // in fetch:
- * const credential = yield* credentials.create({
- *   display_name: "Linear",
- *   auth: {
- *     type: "static_bearer",
- *     mcp_server_url: "https://mcp.linear.app/mcp",
- *     token: Redacted.make(accessToken),
- *   },
- * });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const credentials = yield* Anthropic.WriteVault(Team);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const accessToken = yield* request.text;
+ *         const credential = yield* credentials.create({
+ *           display_name: "Linear",
+ *           auth: {
+ *             type: "static_bearer",
+ *             mcp_server_url: "https://mcp.linear.app/mcp",
+ *             token: Redacted.make(accessToken),
+ *           },
+ *         });
+ *         return yield* HttpServerResponse.json({ credentialId: credential.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.WriteVaultHttp)),
+ * ) {}
  * ```
  *
  * ### Rotating a credential

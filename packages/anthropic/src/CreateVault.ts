@@ -65,19 +65,34 @@ export interface VaultsClient {
  * ### Creating a vault per user
  * **Example:** A vault with the user's first credential
  * ```typescript
- * const vaults = yield* Anthropic.CreateVault();
- * // in fetch:
- * const vault = yield* vaults.create({
- *   display_name: user.name,
- *   metadata: { external_user_id: user.id },
- * });
- * yield* vaults.credentials(vault.id).create({
- *   auth: {
- *     type: "static_bearer",
- *     mcp_server_url: "https://mcp.linear.app/mcp",
- *     token: Redacted.make(accessToken),
- *   },
- * });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const vaults = yield* Anthropic.CreateVault();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const { user, accessToken } = (yield* request.json) as {
+ *           user: { id: string; name: string };
+ *           accessToken: string;
+ *         };
+ *         const vault = yield* vaults.create({
+ *           display_name: user.name,
+ *           metadata: { external_user_id: user.id },
+ *         });
+ *         yield* vaults.credentials(vault.id).create({
+ *           auth: {
+ *             type: "static_bearer",
+ *             mcp_server_url: "https://mcp.linear.app/mcp",
+ *             token: Redacted.make(accessToken),
+ *           },
+ *         });
+ *         return yield* HttpServerResponse.json({ vaultId: vault.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.CreateVaultHttp)),
+ * ) {}
  * ```
  *
  * ### Starting a session with a user's vault

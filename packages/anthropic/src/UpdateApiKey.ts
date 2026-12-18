@@ -32,9 +32,22 @@ export interface UpdateApiKeyOptions {
  * ### Turning a key off
  * **Example:** Deactivate a leaked key
  * ```typescript
- * const updateApiKey = yield* Anthropic.UpdateApiKey();
- * // in fetch:
- * const key = yield* updateApiKey(apiKeyId, { status: "inactive" });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const updateApiKey = yield* Anthropic.UpdateApiKey();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const url = new URL(request.url, "http://worker");
+ *         const apiKeyId = url.searchParams.get("apiKeyId") ?? "";
+ *         const key = yield* updateApiKey(apiKeyId, { status: "inactive" });
+ *         return yield* HttpServerResponse.json({ status: key.status });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.UpdateApiKeyHttp)),
+ * ) {}
  * ```
  *
  * @binding

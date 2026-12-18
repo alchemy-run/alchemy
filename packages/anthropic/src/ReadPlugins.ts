@@ -95,10 +95,20 @@ export interface PluginsClient {
  * ### Reading plugins
  * **Example:** Every plugin and its newest version
  * ```typescript
- * const plugins = yield* Anthropic.ReadPlugins();
- * // in fetch:
- * const all = yield* plugins.list().pipe(Stream.runCollect);
- * const newest = yield* plugins.versions(all[0].id).pipe(Stream.runHead);
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const plugins = yield* Anthropic.ReadPlugins();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const all = yield* plugins.list().pipe(Stream.runCollect);
+ *         const newest = yield* plugins.versions(all[0].id).pipe(Stream.runHead);
+ *         return yield* HttpServerResponse.json({ plugins: all.length, newest: Option.getOrUndefined(newest)?.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadPluginsHttp)),
+ * ) {}
  * ```
  *
  * ### Checking a marketplace

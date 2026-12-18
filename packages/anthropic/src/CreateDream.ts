@@ -53,12 +53,25 @@ export interface DreamsClient {
  * ### Starting a dream
  * **Example:** Tidy a memory store into a new one
  * ```typescript
- * const dreams = yield* Anthropic.CreateDream();
- * // in fetch:
- * const dream = yield* dreams.create({
- *   model: "claude-sonnet-4-5",
- *   inputs: [{ type: "memory_store", memory_store_id: memoryStoreId }],
- * });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const dreams = yield* Anthropic.CreateDream();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const url = new URL(request.url, "http://worker");
+ *         const memoryStoreId = url.searchParams.get("memoryStoreId") ?? "";
+ *         const dream = yield* dreams.create({
+ *           model: "claude-sonnet-4-5",
+ *           inputs: [{ type: "memory_store", memory_store_id: memoryStoreId }],
+ *         });
+ *         return yield* HttpServerResponse.json({ dreamId: dream.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.CreateDreamHttp)),
+ * ) {}
  * ```
  *
  * ### Reading a dream

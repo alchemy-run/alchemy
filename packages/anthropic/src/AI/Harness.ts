@@ -88,6 +88,14 @@ const MAX_FAILURES = 30;
 /** The context window a session's usage is measured against when its model's Layer names none. */
 const CONTEXT_WINDOW = 200_000;
 
+/**
+ * The service behind a tool, MCP server or model tag. A process lists these
+ * as values of many shapes, so the tag's own service type is erased by the
+ * time the harness reads the list; the caller names it, as `AI.Process` does.
+ */
+const serviceOf = <Service>(tag: unknown): Effect.Effect<Service> =>
+  Effect.service(tag as Context.Key<never, Service>);
+
 const messageOf = (cause: unknown): string =>
   typeof cause === "object" && cause !== null && "message" in cause
     ? String((cause as { readonly message: unknown }).message)
@@ -201,7 +209,7 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
       // An MCP server's tools are listed when the instance first needs them.
       if (isMcpServer(tool)) continue;
       if (isToolTag(tool)) {
-        const impl = yield* Effect.service(tool as unknown as Context.Key<never, ToolTagService>);
+        const impl = yield* serviceOf<ToolTagService>(tool);
         if (impl.kind === "tool") {
           tools.set(tool, {
             kind: "custom",
@@ -222,7 +230,7 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
             ? (tool as { readonly handler: ToolHandler<ToolSpec> }).handler
             : yield* (
                 (tool as { readonly impl?: Effect.Effect<ToolHandler<ToolSpec>> }).impl ??
-                Effect.service(tool as unknown as Context.Key<never, ToolHandler<ToolSpec>>)
+                serviceOf<ToolHandler<ToolSpec>>(tool)
               );
         tools.set(tool, { kind: "custom", name: tool.toolName, spec: tool.spec, handler });
       }
@@ -235,9 +243,7 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
     const servers = new Map<string, McpServerService["client"]>();
     for (const tool of options.tools) {
       if (!isMcpServer(tool) || servers.has(tool.serverName)) continue;
-      const service = yield* Effect.service(
-        tool as unknown as Context.Key<never, McpServerService>,
-      );
+      const service = yield* serviceOf<McpServerService>(tool);
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client Layer fails with whatever its transport does; the failure is mapped where the Layer is built
       servers.set(tool.serverName, service.client);
     }
@@ -245,7 +251,7 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
     // Anthropic calls the model itself: a model is its id there.
     const models = new Map<AnyModel, { readonly id: string; readonly size: number }>();
     for (const model of options.models) {
-      const service = yield* Effect.service(model as unknown as Context.Key<never, ModelService>);
+      const service = yield* serviceOf<ModelService>(model);
       if (service.options.id === undefined) {
         return yield* unsupported(
           `The model ${model.modelName} names no Claude model. Back it with AnthropicAI.Model or AIAnthropic.Model.`,
@@ -359,6 +365,8 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
               ...(from === undefined ? {} : { created_at_gte_: from }),
             })
             .pipe(Stream.runCollect),
+          // The SDK types an event as a union of some sixty shapes; the transcript
+          // reads them by `type` through one open record instead.
         ) as unknown as ReadonlyArray<LogEvent>;
         const known =
           from === undefined ? new Set<string>() : new Set(log.events.map((event) => event.id));

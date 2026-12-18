@@ -22,6 +22,8 @@ import type { MemoryStore } from "./MemoryStore.ts";
  */
 const declaration = <R>(resource: R): Effect.Effect<R> =>
   // A declaration resolves in the binding's own context, as its arguments do.
+  // `isEffect` narrows to `Effect<unknown, unknown, unknown>`: what it yields is the
+  // resource's own attributes, which only the caller's `R` names.
   Effect.isEffect(resource) ? (resource as unknown as Effect.Effect<R>) : Effect.succeed(resource);
 
 /** `{ store, access }` rather than a store alone. A store is an Effect too, so `in` cannot tell. */

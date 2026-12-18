@@ -18,13 +18,24 @@ export type { UploadFileOptions, WriteFilesClient } from "./internal/FilesClient
  * ### Uploading a file
  * **Example:** Upload a request body
  * ```typescript
- * const files = yield* Anthropic.WriteFiles();
- * // in fetch:
- * const bytes = new Uint8Array(yield* request.arrayBuffer);
- * const file = yield* files.upload({
- *   file: new File([bytes], "report.pdf", { type: "application/pdf" }),
- *   expiresInSeconds: 3600,
- * });
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const files = yield* Anthropic.WriteFiles();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const bytes = new Uint8Array(yield* request.arrayBuffer);
+ *         const file = yield* files.upload({
+ *           file: new File([bytes], "report.pdf", { type: "application/pdf" }),
+ *           expiresInSeconds: 3600,
+ *         });
+ *         return yield* HttpServerResponse.json({ fileId: file.id });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.WriteFilesHttp)),
+ * ) {}
  * ```
  *
  * ### Deleting a file

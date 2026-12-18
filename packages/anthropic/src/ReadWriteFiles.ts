@@ -12,12 +12,22 @@ export interface ReadWriteFilesClient extends ReadFilesClient, WriteFilesClient 
  * ### Using files
  * **Example:** Upload a file, then read it back
  * ```typescript
- * const files = yield* Anthropic.ReadWriteFiles();
- * // in fetch:
- * const uploaded = yield* files.upload({
- *   file: new File(["id,total\n1,42\n"], "orders.csv", { type: "text/csv" }),
- * });
- * const metadata = yield* files.get(uploaded.id);
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const files = yield* Anthropic.ReadWriteFiles();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const uploaded = yield* files.upload({
+ *           file: new File(["id,total\n1,42\n"], "orders.csv", { type: "text/csv" }),
+ *         });
+ *         const metadata = yield* files.get(uploaded.id);
+ *         return yield* HttpServerResponse.json(metadata);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadWriteFilesHttp)),
+ * ) {}
  * ```
  *
  * @binding

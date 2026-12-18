@@ -88,16 +88,26 @@ export interface UsageClient {
  * ### Reading usage
  * **Example:** Yesterday's tokens per workspace and model
  * ```typescript
- * const usage = yield* Anthropic.ReadUsage();
- * // in fetch:
- * const buckets = yield* usage
- *   .messages({
- *     starting_at: "2026-01-01T00:00:00Z",
- *     ending_at: "2026-01-02T00:00:00Z",
- *     bucket_width: "1d",
- *     group_by__: ["workspace_id", "model"],
- *   })
- *   .pipe(Stream.runCollect);
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const usage = yield* Anthropic.ReadUsage();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const buckets = yield* usage
+ *           .messages({
+ *             starting_at: "2026-01-01T00:00:00Z",
+ *             ending_at: "2026-01-02T00:00:00Z",
+ *             bucket_width: "1d",
+ *             group_by__: ["workspace_id", "model"],
+ *           })
+ *           .pipe(Stream.runCollect);
+ *         return yield* HttpServerResponse.json(buckets);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Anthropic.ReadUsageHttp)),
+ * ) {}
  * ```
  *
  * ### Reading cost

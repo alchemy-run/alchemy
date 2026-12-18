@@ -2,7 +2,10 @@ import * as tunnels from "@distilled.cloud/anthropic/unstable/beta_tunnels";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { base64ToBytes, bytesToBase64 } from "alchemy/Util/Base64";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { asOAuth } from "./Credentials.ts";
 import type { Providers } from "./Providers.ts";
@@ -88,6 +91,38 @@ const observeCertificate = (tunnelId: string, certificateId: string) =>
       asOAuth,
     );
 
+/**
+ * The tunnel's active certificate with the same SHA-256 fingerprint as this
+ * PEM, so an upload whose state write was lost is found instead of repeated.
+ * The fingerprint is compared as hex and as base64, without separators.
+ */
+const findByPem = Effect.fn(function* (tunnelId: string, pem: string) {
+  const der = base64ToBytes(pem.replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, ""));
+  const hex = yield* sha256(der);
+  const bytes = Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+  const base64 = bytesToBase64(bytes).replace(/=+$/, "");
+  const bare = (fingerprint: string) =>
+    fingerprint
+      .replace(/^sha-?256[:=]/i, "")
+      .replace(/[:\s]/g, "")
+      .replace(/=+$/, "");
+  return yield* tunnels.listTunnelCertificates
+    .items({ tunnel_id: tunnelId, anthropicBeta: MCP_TUNNELS_BETA })
+    .pipe(
+      Stream.filter((certificate) => {
+        const fingerprint = bare(certificate.fingerprint);
+        return (
+          certificate.archived_at === null &&
+          (fingerprint.toLowerCase() === hex || fingerprint === base64)
+        );
+      }),
+      Stream.runHead,
+      Effect.map(Option.getOrUndefined),
+      Effect.catchTag("NotFound", () => Effect.undefined),
+      asOAuth,
+    );
+});
+
 export const TunnelCertificateProvider = () =>
   Provider.effect(
     TunnelCertificate,
@@ -109,10 +144,10 @@ export const TunnelCertificateProvider = () =>
           return certificate === undefined ? undefined : toAttributes(certificate);
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
-          // Observe
+          // Observe — the id in state, else the tunnel's certificate with this fingerprint.
           const observed =
             output === undefined
-              ? undefined
+              ? yield* findByPem(news.tunnel, news.caCertificatePem)
               : yield* observeCertificate(output.tunnelId, output.certificateId);
           if (observed !== undefined) return toAttributes(observed);
 
