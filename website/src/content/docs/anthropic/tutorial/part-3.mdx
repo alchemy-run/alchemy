@@ -1,0 +1,126 @@
+---
+title: "Part 3: A Skill and a Memory"
+description: Give the agent instructions it loads on demand, and notes it reads in every session.
+sidebar:
+  order: 3
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+## Write a skill
+
+A skill is a folder with a `SKILL.md`. Its `description` tells the agent when to load it:
+
+```md
+<!-- skills/release-notes/SKILL.md -->
+---
+name: release-notes
+description: Writes release notes from a list of changes. Use when asked to write release notes, a changelog entry, or a summary of what shipped.
+---
+
+# Release notes
+
+Write one line per change, each starting with a verb in the past tense.
+Group the lines under `Added`, `Changed` and `Fixed`, in that order, and
+leave out a group that has no lines. Never mention who made a change.
+```
+
+## Give the agent the skill
+
+The agent refers to the skill by id, so both are declared together:
+
+```diff lang="typescript"
+// src/Agent.ts
+import * as Anthropic from "@alchemy.run/anthropic";
++import * as Effect from "effect/Effect";
+
+-export const Writer = Anthropic.Agent("Writer", {
+-  model: "claude-haiku-4-5",
+-  system: "You write short, plain release notes. Answer with the notes alone.",
+-  tools: [{ type: "agent_toolset_20260401" }],
+-});
++export const Writer = Effect.gen(function* () {
++  const releaseNotes = yield* Anthropic.Skill("ReleaseNotes", { dir: "./skills/release-notes" });
++  return yield* Anthropic.Agent("Writer", {
++    model: "claude-haiku-4-5",
++    system: "You write short, plain release notes. Answer with the notes alone.",
++    tools: [{ type: "agent_toolset_20260401" }],
++    skills: [{ type: "custom", skillId: releaseNotes.skillId }],
++  });
++});
+```
+
+Changing a file in the folder uploads a new version of the skill on the next deploy.
+
+## Declare a memory store
+
+A memory store holds documents that outlive a session:
+
+```diff lang="typescript"
+// src/Agent.ts
++export const Notes = Anthropic.MemoryStore("Notes", {
++  description: "Decisions and preferences the writer should keep to.",
++});
+```
+
+## Mount it into every session
+
+`Writer` is now an Effect, so yield it first. The store is mounted read-only into each session's container:
+
+```diff lang="typescript"
+// src/Api.ts
+-    const sessions = yield* Anthropic.CreateSession(Writer, Sandbox);
++    const writer = yield* Writer;
++    const sessions = yield* Anthropic.CreateSession(writer, Sandbox, {
++      memoryStores: [{ store: Notes, access: "read_only" }],
++    });
+```
+
+Import `Notes` from `./Agent.ts`.
+
+## Write notes from your own code
+
+`Anthropic.ReadWriteMemoryStore` reads and writes the store's documents by path:
+
+```diff lang="typescript"
+// src/Api.ts
++    const notes = yield* Anthropic.ReadWriteMemoryStore(Notes);
+```
+
+```diff lang="typescript"
+// src/Api.ts
+        const [, collection, id = ""] = url.pathname.split("/");
++        if (collection === "notes" && request.method === "PUT") {
++          const body = yield* request.text;
++          const note = yield* notes.put(`/${id}.md`, body);
++          return yield* HttpServerResponse.json({ path: note.path });
++        }
+```
+
+## Provide both layers
+
+```diff lang="typescript"
+// src/Api.ts
+-  }).pipe(Effect.provide(Anthropic.CreateSessionHttp)),
++  }).pipe(
++    Effect.provide(
++      Layer.mergeAll(Anthropic.CreateSessionHttp, Anthropic.ReadWriteMemoryStoreHttp),
++    ),
++  ),
+```
+
+Import `Layer` from `effect/Layer`.
+
+## Deploy and try it
+
+<PackageManagers
+  script={`{run} alchemy deploy
+curl -X PUT "$URL/notes/house-style" -d 'End every set of release notes with the line: -- the crew'
+curl -X POST "$URL/sessions" -d 'Read the notes in your memory, then write release notes for: added dark mode.'`}
+/>
+
+The notes the session writes end with `-- the crew`. The agent read that from the store: nothing in its prompt says it.
+
+## Next
+
+[Part 4](/anthropic/tutorial/part-4) deploys the same Stack to a second stage and from CI.

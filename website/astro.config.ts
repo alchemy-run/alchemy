@@ -1631,6 +1631,10 @@ export default defineConfig({
             { label: "What is the Claude Platform?", link: "/anthropic/what-is-anthropic" },
             { label: "Setup", link: "/anthropic/setup" },
             {
+              label: "Tutorial",
+              items: [{ autogenerate: { directory: "anthropic/tutorial" } }],
+            },
+            {
               label: "Accounts & access",
               items: [{ label: "Keys and access", link: "/anthropic/keys-and-access" }],
             },
