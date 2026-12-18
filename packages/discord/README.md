@@ -14,19 +14,20 @@ import * as Alchemy from "alchemy";
 import * as Discord from "@alchemy.run/discord";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 export default Alchemy.Stack(
   "Community",
   {
-    providers: Discord.providers(),
+    providers: Discord.providers().pipe(
+      Layer.provide(Discord.botToken(Config.Redacted("DISCORD_BOT_TOKEN"))),
+    ),
     state: Alchemy.localState(),
   },
   Effect.gen(function* () {
-    const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
-    const guild = yield* Discord.Guild("Community", { bot, name: "My Server" });
-    const staff = yield* Discord.Role("Staff", { bot, guildId: guild.guildId, name: "Staff" });
+    const guild = yield* Discord.Guild("Community", { name: "My Server" });
+    const staff = yield* Discord.Role("Staff", { guildId: guild.guildId, name: "Staff" });
     const room = yield* Discord.Channel("StaffRoom", {
-      bot,
       guildId: guild.guildId,
       name: "staff-room",
       permissionOverwrites: [
@@ -34,12 +35,12 @@ export default Alchemy.Stack(
         { id: staff.roleId, type: "role", allow: Discord.Permissions.ViewChannel },
       ],
     });
-    const hook = yield* Discord.Webhook("Alerts", { bot, channelId: room.channelId });
+    const hook = yield* Discord.Webhook("Alerts", { channelId: room.channelId });
     return { webhookUrl: hook.url };
   }),
 );
 ```
 
-Set `DISCORD_BOT_TOKEN` to your bot's token first. Bindings (`Discord.SendMessage`, `Discord.ExecuteWebhook`, ...) and `Discord.consumeInteractions` call Discord from a Worker or Lambda.
+The stack deploys as the bot whose token `Discord.botToken` reads. Bindings (`Discord.SendMessage`, `Discord.ExecuteWebhook`, ...) and `Discord.consumeInteractions` call Discord from a Worker or Lambda.
 
 Docs: [alchemy.run/discord](https://alchemy.run/discord) · Reference: [alchemy.run/providers](https://alchemy.run/providers)

@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type EditThreadRequest = discord.UpdateChannelRequest;
 
 /**
  * Rename, archive, lock or retag a thread (or edit any channel by id).
  *
- * Wraps `discord.updateChannel`. Provide `Discord.EditThreadHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.updateChannel`. Provide `Discord.EditThreadHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using EditThread
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const editThread = yield* Discord.EditThread(bot);
+ * const editThread = yield* Discord.EditThread(app);
  * // per request
  * const result = yield* editThread({ channel_id: threadId, body: { archived: true } });
  * ```
@@ -29,7 +29,7 @@ export interface EditThread extends Binding.Service<
   EditThread,
   "Discord.EditThread",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: EditThreadRequest,

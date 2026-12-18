@@ -3,7 +3,7 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type ModerateLobbyMessageRequest =
   discord.UpdateLobbyMessageExternalModerationMetadataRequest;
@@ -11,14 +11,14 @@ export type ModerateLobbyMessageRequest =
 /**
  * Attach external moderation results to a lobby message.
  *
- * Wraps `discord.updateLobbyMessageExternalModerationMetadata`. Provide `Discord.ModerateLobbyMessageHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.updateLobbyMessageExternalModerationMetadata`. Provide `Discord.ModerateLobbyMessageHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ModerateLobbyMessage
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const moderateLobbyMessage = yield* Discord.ModerateLobbyMessage(bot);
+ * const moderateLobbyMessage = yield* Discord.ModerateLobbyMessage(app);
  * // per request
  * const result = yield* moderateLobbyMessage({ lobby_id, message_id, body });
  * ```
@@ -30,7 +30,7 @@ export interface ModerateLobbyMessage extends Binding.Service<
   ModerateLobbyMessage,
   "Discord.ModerateLobbyMessage",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: ModerateLobbyMessageRequest,

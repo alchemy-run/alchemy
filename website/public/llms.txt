@@ -1339,7 +1339,7 @@ Discord guild channels, roles, webhooks, slash commands and AutoMod rules as Sta
 
 - [Discord](https://alchemy.run/discord) — Discord channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, with bot bindings and verified interactions for Workers.
 - [What is Discord?](https://alchemy.run/discord/what-is-discord) — Guilds, channels, roles, permissions, applications, bots, webhooks and interactions.
-- [Setup](https://alchemy.run/discord/setup) — Create a Discord application and bot, invite it to a server, and pass its token to alchemy.
+- [Setup](https://alchemy.run/discord/setup) — Create a Discord application and bot, invite it to a server, and connect its token to alchemy.
 
 ## GitHub
 

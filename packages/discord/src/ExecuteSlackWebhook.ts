@@ -18,7 +18,7 @@ export type ExecuteSlackWebhookRequest = Omit<
  * ### Using ExecuteSlackWebhook
  * **Example:** Call it from a Worker
  * ```typescript
- * const webhook = yield* Discord.Webhook("Hook", { bot, channelId });
+ * const webhook = yield* Discord.Webhook("Hook", { channelId });
  * // construction phase
  * const executeSlackWebhook = yield* Discord.ExecuteSlackWebhook(webhook);
  * // per request

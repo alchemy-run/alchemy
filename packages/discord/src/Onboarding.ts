@@ -3,7 +3,6 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { type BotCredentials, withBots } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 /** An answer to an onboarding prompt. */
@@ -39,8 +38,6 @@ export interface OnboardingPrompt {
 }
 
 export interface OnboardingProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Community guild whose onboarding is managed. */
   guildId: string;
   /** Whether onboarding is on. @default true */
@@ -83,7 +80,6 @@ export interface OnboardingAttributes {
  * **Example:** Ask what members are here for
  * ```typescript
  * yield* Discord.Onboarding("Onboarding", {
- *   bot,
  *   guildId,
  *   defaultChannelIds: [general.channelId, announcements.channelId],
  *   prompts: [
@@ -138,55 +134,52 @@ const promptsBody = (prompts: OnboardingPrompt[]) =>
   }));
 
 export const OnboardingProvider = () =>
-  Provider.succeed(
-    Onboarding,
-    withBots(
-      {
-        stables: ["guildId"],
+  Provider.succeed(Onboarding, {
+    nuke: { singleton: true },
+    stables: ["guildId"],
 
-        diff: Effect.fn(function* ({ news, olds }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (news.guildId !== olds.guildId) return { action: "replace" } as const;
-        }),
+    diff: Effect.fn(function* ({ news, olds }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (news.guildId !== olds.guildId) return { action: "replace" } as const;
+    }),
 
-        read: Effect.fn(function* ({ olds, output }) {
-          const guildId = output?.guildId ?? olds?.guildId;
-          if (guildId === undefined) return undefined;
-          const o = yield* discord
-            .getGuildsOnboarding({ guild_id: guildId })
-            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-          return o
-            ? { guildId, enabled: o.enabled, initial: output?.initial ?? snapshot(o) }
-            : undefined;
-        }),
+    read: Effect.fn(function* ({ olds, output }) {
+      const guildId = output?.guildId ?? olds?.guildId;
+      if (guildId === undefined) return undefined;
+      const o = yield* discord
+        .getGuildsOnboarding({ guild_id: guildId })
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+      return o
+        ? { guildId, enabled: o.enabled, initial: output?.initial ?? snapshot(o) }
+        : undefined;
+    }),
 
-        // Prompts are matched by position, so the flow is replaced whole. PUT is
-        // a full replace on Discord's side too.
-        reconcile: Effect.fn(function* ({ news, output }) {
-          const observed = yield* discord.getGuildsOnboarding({ guild_id: news.guildId });
-          const initial = output?.initial ?? snapshot(observed);
-          const updated = yield* discord.putGuildsOnboarding({
-            guild_id: news.guildId,
-            enabled: news.enabled ?? true,
-            default_channel_ids: news.defaultChannelIds ?? [],
-            prompts: promptsBody(news.prompts ?? []),
-            mode: news.mode === "advanced" ? 1 : 0,
-          });
-          return { guildId: news.guildId, enabled: updated.enabled, initial };
-        }),
+    // Prompts are matched by position, so the flow is replaced whole. PUT is
+    // a full replace on Discord's side too.
+    reconcile: Effect.fn(function* ({ news, output }) {
+      const observed = yield* discord.getGuildsOnboarding({ guild_id: news.guildId });
+      const initial = output?.initial ?? snapshot(observed);
+      const updated = yield* discord.putGuildsOnboarding({
+        guild_id: news.guildId,
+        enabled: news.enabled ?? true,
+        default_channel_ids: news.defaultChannelIds ?? [],
+        prompts: promptsBody(news.prompts ?? []),
+        mode: news.mode === "advanced" ? 1 : 0,
+      });
+      return { guildId: news.guildId, enabled: updated.enabled, initial };
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .putGuildsOnboarding({
-              guild_id: output.guildId,
-              enabled: output.initial.enabled,
-              default_channel_ids: output.initial.default_channel_ids,
-              prompts: output.initial.prompts as discord.PutGuildsOnboardingRequest["prompts"],
-              mode: output.initial.mode as discord.PutGuildsOnboardingRequest["mode"],
-            })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }),
-      },
-      (props: OnboardingProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .putGuildsOnboarding({
+          guild_id: output.guildId,
+          enabled: output.initial.enabled,
+          default_channel_ids: output.initial.default_channel_ids,
+          prompts: output.initial.prompts as discord.PutGuildsOnboardingRequest["prompts"],
+          mode: output.initial.mode as discord.PutGuildsOnboardingRequest["mode"],
+        })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }),
+
+    list: () => Effect.succeed([]),
+  });

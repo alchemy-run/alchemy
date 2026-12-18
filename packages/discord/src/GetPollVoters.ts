@@ -10,12 +10,12 @@ export type GetPollVotersRequest = Omit<discord.GetAnswerVotersRequest, "channel
 /**
  * List users who voted for one answer of a poll in the bound channel.
  *
- * Wraps `discord.getAnswerVoters`, with `channel_id` taken from the bound channel. Provide `Discord.GetPollVotersHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.getAnswerVoters`, with `channel_id` taken from the bound channel. Provide `Discord.GetPollVotersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetPollVoters
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
  * // construction phase
  * const getPollVoters = yield* Discord.GetPollVoters(channel);
  * // per request

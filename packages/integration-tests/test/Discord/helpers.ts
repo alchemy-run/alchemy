@@ -11,30 +11,18 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 
-/**
- * The suites' bot token: `DISCORD_BOT_TOKEN` (a `.env` file next to the
- * suites, or the CI environment). Discord has no ambient credentials; every
- * resource takes the bot this token belongs to.
- */
-export const botToken = Config.Redacted("DISCORD_BOT_TOKEN");
+/** The testing bot's token, from `DISCORD_BOT_TOKEN`. */
+const botToken = Discord.botToken(Config.Redacted("DISCORD_BOT_TOKEN"));
 
-/** The suites' bot, declared in each deployed program. */
-export const TestBot = Discord.Bot("TestBot", { token: botToken });
-
-/** Deploy `f`'s resources with the suites' bot. */
-export const withBot = <A, E, R>(f: (bot: Discord.Bot) => Effect.Effect<A, E, R>) =>
-  Effect.flatMap(TestBot, f);
+/** Discord providers deploying as the testing bot. */
+export const providers = () => Discord.providers().pipe(Layer.provide(botToken));
 
 /**
- * Run distilled Discord calls with the suites' bot token, outside a provider
- * (out-of-band setup and verification).
+ * Run distilled Discord calls with the testing bot's token, outside a
+ * provider (out-of-band setup and verification).
  */
 const credentials = Layer.mergeAll(
-  Layer.unwrap(
-    Effect.gen(function* () {
-      return Discord.fromBotToken(yield* botToken);
-    }),
-  ),
+  botToken,
   FetchHttpClient.layer,
   // Wait out Discord's 429s like the providers do; suites share one bot's buckets.
   Layer.succeed(DiscordRetry, DeployRetry.policy),

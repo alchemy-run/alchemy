@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type LinkLobbyChannelRequest = discord.EditLobbyChannelLinkRequest;
 
 /**
  * Link a lobby to a guild channel, or unlink it.
  *
- * Wraps `discord.editLobbyChannelLink`. Provide `Discord.LinkLobbyChannelHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.editLobbyChannelLink`. Provide `Discord.LinkLobbyChannelHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using LinkLobbyChannel
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const linkLobbyChannel = yield* Discord.LinkLobbyChannel(bot);
+ * const linkLobbyChannel = yield* Discord.LinkLobbyChannel(app);
  * // per request
  * const result = yield* linkLobbyChannel({ lobby_id, channel_id });
  * ```
@@ -29,7 +29,7 @@ export interface LinkLobbyChannel extends Binding.Service<
   LinkLobbyChannel,
   "Discord.LinkLobbyChannel",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: LinkLobbyChannelRequest,

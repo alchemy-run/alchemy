@@ -2,17 +2,10 @@ import * as discord from "@distilled.cloud/discord/discord";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import {
-  type BotCredentials,
-  updateEndpoint,
-  withApplicationWrite,
-  withBots,
-} from "./internal/Discord.ts";
+import { updateEndpoint, withApplicationWrite } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface InteractionsEndpointProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /**
    * HTTPS URL Discord POSTs interactions to (slash commands, buttons,
    * modals, autocomplete). Discord sends a signed PING when it is set and
@@ -52,7 +45,6 @@ export interface InteractionsEndpointAttributes {
  * ```typescript
  * const worker = yield* Cloudflare.Worker("Interactions", { main: "./src/interactions.ts" });
  * yield* Discord.InteractionsEndpoint("Endpoint", {
- *   bot,
  *   url: Output.interpolate`${worker.url}/interactions`,
  * });
  * ```
@@ -81,46 +73,42 @@ const toAttributes = (
 });
 
 export const InteractionsEndpointProvider = () =>
-  Provider.succeed(
-    InteractionsEndpoint,
-    withBots(
-      {
-        stables: ["applicationId", "publicKey"],
+  Provider.succeed(InteractionsEndpoint, {
+    nuke: { singleton: true },
+    stables: ["applicationId", "publicKey"],
 
-        read: Effect.fn(function* ({ output }) {
-          const app = yield* discord.getMyApplication({});
-          if (app.interactions_endpoint_url === null) return undefined;
-          return toAttributes(app, output?.initialUrl ?? app.interactions_endpoint_url);
-        }),
+    read: Effect.fn(function* ({ output }) {
+      const app = yield* discord.getMyApplication({});
+      if (app.interactions_endpoint_url === null) return undefined;
+      return toAttributes(app, output?.initialUrl ?? app.interactions_endpoint_url);
+    }),
 
-        reconcile: Effect.fn(function* ({ news, output }) {
-          const app = yield* discord.getMyApplication({});
-          const initialUrl =
-            output !== undefined ? output.initialUrl : app.interactions_endpoint_url;
-          if (app.interactions_endpoint_url === news.url) return toAttributes(app, initialUrl);
-          const updated = yield* updateEndpoint(
-            news.url,
-            ["InteractionsEndpointUnverified"],
-            discord.updateMyApplication({ interactions_endpoint_url: news.url }),
-          );
-          return toAttributes(updated, initialUrl);
-        }),
+    reconcile: Effect.fn(function* ({ news, output }) {
+      const app = yield* discord.getMyApplication({});
+      const initialUrl = output !== undefined ? output.initialUrl : app.interactions_endpoint_url;
+      if (app.interactions_endpoint_url === news.url) return toAttributes(app, initialUrl);
+      const updated = yield* updateEndpoint(
+        news.url,
+        ["InteractionsEndpointUnverified"],
+        discord.updateMyApplication({ interactions_endpoint_url: news.url }),
+      );
+      return toAttributes(updated, initialUrl);
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          const app = yield* discord.getMyApplication({});
-          // Someone else moved it since; leave theirs alone.
-          if (app.interactions_endpoint_url !== output.url) return;
-          const restore = output.initialUrl === output.url ? null : output.initialUrl;
-          yield* discord.updateMyApplication({ interactions_endpoint_url: restore }).pipe(
-            // Discord re-verifies a restored URL; one that no longer answers its
-            // PING can't be set back, so clear the endpoint instead.
-            Effect.catchTag("InteractionsEndpointUnverified", () =>
-              discord.updateMyApplication({ interactions_endpoint_url: null }),
-            ),
-            withApplicationWrite,
-          );
-        }),
-      },
-      (props: InteractionsEndpointProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      const app = yield* discord.getMyApplication({});
+      // Someone else moved it since; leave theirs alone.
+      if (app.interactions_endpoint_url !== output.url) return;
+      const restore = output.initialUrl === output.url ? null : output.initialUrl;
+      yield* discord.updateMyApplication({ interactions_endpoint_url: restore }).pipe(
+        // Discord re-verifies a restored URL; one that no longer answers its
+        // PING can't be set back, so clear the endpoint instead.
+        Effect.catchTag("InteractionsEndpointUnverified", () =>
+          discord.updateMyApplication({ interactions_endpoint_url: null }),
+        ),
+        withApplicationWrite,
+      );
+    }),
+
+    list: () => Effect.succeed([]),
+  });

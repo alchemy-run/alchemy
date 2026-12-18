@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type GetCommandRequest = Omit<discord.GetApplicationCommandRequest, "application_id">;
 
 /**
  * Read one global command of the bound application.
  *
- * Wraps `discord.getApplicationCommand`, with `application_id` taken from the bound bot. Provide `Discord.GetCommandHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.getApplicationCommand`, with `application_id` taken from the bound application. Provide `Discord.GetCommandHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetCommand
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const getCommand = yield* Discord.GetCommand(bot);
+ * const getCommand = yield* Discord.GetCommand(app);
  * // per request
  * const result = yield* getCommand({ command_id });
  * ```
@@ -29,7 +29,7 @@ export interface GetCommand extends Binding.Service<
   GetCommand,
   "Discord.GetCommand",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: GetCommandRequest,

@@ -13,12 +13,12 @@ export type RemoveAllReactionsRequest = Omit<
 /**
  * Remove every reaction from a message in the bound channel.
  *
- * Wraps `discord.deleteAllMessageReactions`, with `channel_id` taken from the bound channel. Provide `Discord.RemoveAllReactionsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.deleteAllMessageReactions`, with `channel_id` taken from the bound channel. Provide `Discord.RemoveAllReactionsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using RemoveAllReactions
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
  * // construction phase
  * const removeAllReactions = yield* Discord.RemoveAllReactions(channel);
  * // per request

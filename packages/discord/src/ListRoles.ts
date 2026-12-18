@@ -10,12 +10,12 @@ export type ListRolesRequest = Omit<discord.ListGuildRolesRequest, "guild_id">;
 /**
  * List the roles of the bound guild.
  *
- * Wraps `discord.listGuildRoles`, with `guild_id` taken from the bound guild. Provide `Discord.ListRolesHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.listGuildRoles`, with `guild_id` taken from the bound guild. Provide `Discord.ListRolesHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ListRoles
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const listRoles = yield* Discord.ListRoles(guild);
  * // per request

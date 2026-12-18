@@ -10,12 +10,12 @@ export type ListGuildVoiceRegionsRequest = Omit<discord.ListGuildVoiceRegionsReq
 /**
  * List the voice regions available to the bound guild.
  *
- * Wraps `discord.listGuildVoiceRegions`, with `guild_id` taken from the bound guild. Provide `Discord.ListGuildVoiceRegionsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.listGuildVoiceRegions`, with `guild_id` taken from the bound guild. Provide `Discord.ListGuildVoiceRegionsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ListGuildVoiceRegions
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const listGuildVoiceRegions = yield* Discord.ListGuildVoiceRegions(guild);
  * // per request

@@ -10,12 +10,12 @@ export type CreateThreadRequest = Omit<discord.CreateThreadRequest, "channel_id"
 /**
  * Start a thread (or a forum post) in the bound channel.
  *
- * Wraps `discord.createThread`, with `channel_id` taken from the bound channel. Provide `Discord.CreateThreadHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.createThread`, with `channel_id` taken from the bound channel. Provide `Discord.CreateThreadHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using CreateThread
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
  * // construction phase
  * const createThread = yield* Discord.CreateThread(channel);
  * // per request

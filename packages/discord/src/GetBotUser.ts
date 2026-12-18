@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type GetBotUserRequest = discord.GetMyUserRequest;
 
 /**
  * Read the bot's own user.
  *
- * Wraps `discord.getMyUser`. Provide `Discord.GetBotUserHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.getMyUser`. Provide `Discord.GetBotUserHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetBotUser
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const getBotUser = yield* Discord.GetBotUser(bot);
+ * const getBotUser = yield* Discord.GetBotUser(app);
  * // per request
  * const result = yield* getBotUser({});
  * ```
@@ -29,7 +29,7 @@ export interface GetBotUser extends Binding.Service<
   GetBotUser,
   "Discord.GetBotUser",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request?: GetBotUserRequest,

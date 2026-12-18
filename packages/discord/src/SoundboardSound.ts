@@ -3,18 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import {
-  type BotCredentials,
-  botUserId,
-  ownership,
-  physicalName,
-  withBots,
-} from "./internal/Discord.ts";
+import { botUserId, listBotGuilds, ownership, physicalName } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface SoundboardSoundProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Guild the sound belongs to. Changing it replaces the sound. */
   guildId: string;
   /**
@@ -61,7 +53,6 @@ export interface SoundboardSoundAttributes {
  * const fs = yield* FileSystem.FileSystem;
  * const mp3 = yield* fs.readFile("./assets/airhorn.mp3");
  * yield* Discord.SoundboardSound("Airhorn", {
- *   bot,
  *   guildId,
  *   name: "airhorn",
  *   sound: `data:audio/mpeg;base64,${Buffer.from(mp3).toString("base64")}`,
@@ -107,83 +98,90 @@ const listSounds = (guildId: string) =>
   discord.listGuildSoundboardSounds({ guild_id: guildId }).pipe(Effect.map((p) => p.items));
 
 export const SoundboardSoundProvider = () =>
-  Provider.succeed(
-    SoundboardSound,
-    withBots(
-      {
-        stables: ["soundId", "guildId"],
+  Provider.succeed(SoundboardSound, {
+    stables: ["soundId", "guildId"],
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (news.guildId !== (output?.guildId ?? olds.guildId))
-            return { action: "replace" } as const;
-          // Same scope: delete the old one first, or the new generation's lookup by
-          // name finds it (names repeat across a replacement) and adopts it.
-          if (news.sound !== olds.sound) return { action: "replace", deleteFirst: true } as const;
-        }),
+    diff: Effect.fn(function* ({ news, olds, output }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (news.guildId !== (output?.guildId ?? olds.guildId)) return { action: "replace" } as const;
+      // Same scope: delete the old one first, or the new generation's lookup by
+      // name finds it (names repeat across a replacement) and adopts it.
+      if (news.sound !== olds.sound) return { action: "replace", deleteFirst: true } as const;
+    }),
 
-        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-          if (output !== undefined) {
-            const sound = yield* getSound(output.guildId, output.soundId);
-            return sound ? toAttributes(output.guildId, sound) : undefined;
-          }
-          if (olds?.guildId === undefined) return undefined;
-          const name = yield* nameFor(id, instanceId, olds);
-          const match = (yield* listSounds(olds.guildId)).find((s) => s.name === name);
-          if (match === undefined) return undefined;
-          return ownership(
-            toAttributes(olds.guildId, match),
-            match.user?.id === (yield* botUserId()),
-          );
-        }),
+    read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+      if (output !== undefined) {
+        const sound = yield* getSound(output.guildId, output.soundId);
+        return sound ? toAttributes(output.guildId, sound) : undefined;
+      }
+      if (olds?.guildId === undefined) return undefined;
+      const name = yield* nameFor(id, instanceId, olds);
+      const match = (yield* listSounds(olds.guildId)).find((s) => s.name === name);
+      if (match === undefined) return undefined;
+      return ownership(toAttributes(olds.guildId, match), match.user?.id === (yield* botUserId()));
+    }),
 
-        reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
-          const name =
-            news.name === undefined && output?.name !== undefined
-              ? output.name
-              : yield* nameFor(id, instanceId, news);
-          const volume = news.volume ?? 1;
-          const observed = output ? yield* getSound(news.guildId, output.soundId) : undefined;
-          if (observed === undefined) {
-            return toAttributes(
-              news.guildId,
-              yield* discord.createGuildSoundboardSound({
-                guild_id: news.guildId,
-                name,
-                sound: news.sound,
-                volume,
-                emoji_id: news.emojiId,
-                emoji_name: news.emojiName,
-              }),
-            );
-          }
-          if (
-            observed.name === name &&
-            observed.volume === volume &&
-            (observed.emoji_id ?? undefined) === news.emojiId &&
-            (observed.emoji_name ?? undefined) === news.emojiName
-          ) {
-            return toAttributes(news.guildId, observed);
-          }
-          return toAttributes(
-            news.guildId,
-            yield* discord.updateGuildSoundboardSound({
-              guild_id: news.guildId,
-              sound_id: observed.sound_id,
-              name,
-              volume,
-              emoji_id: news.emojiId ?? null,
-              emoji_name: news.emojiName ?? null,
-            }),
-          );
+    reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
+      const name =
+        news.name === undefined && output?.name !== undefined
+          ? output.name
+          : yield* nameFor(id, instanceId, news);
+      const volume = news.volume ?? 1;
+      const observed = output ? yield* getSound(news.guildId, output.soundId) : undefined;
+      if (observed === undefined) {
+        return toAttributes(
+          news.guildId,
+          yield* discord.createGuildSoundboardSound({
+            guild_id: news.guildId,
+            name,
+            sound: news.sound,
+            volume,
+            emoji_id: news.emojiId,
+            emoji_name: news.emojiName,
+          }),
+        );
+      }
+      if (
+        observed.name === name &&
+        observed.volume === volume &&
+        (observed.emoji_id ?? undefined) === news.emojiId &&
+        (observed.emoji_name ?? undefined) === news.emojiName
+      ) {
+        return toAttributes(news.guildId, observed);
+      }
+      return toAttributes(
+        news.guildId,
+        yield* discord.updateGuildSoundboardSound({
+          guild_id: news.guildId,
+          sound_id: observed.sound_id,
+          name,
+          volume,
+          emoji_id: news.emojiId ?? null,
+          emoji_name: news.emojiName ?? null,
         }),
+      );
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .deleteGuildSoundboardSound({ guild_id: output.guildId, sound_id: output.soundId })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }),
-      },
-      (props: SoundboardSoundProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .deleteGuildSoundboardSound({ guild_id: output.guildId, sound_id: output.soundId })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }),
+
+    list: Effect.fn(function* () {
+      const botId = yield* botUserId();
+      const guilds = yield* listBotGuilds();
+      const rows = yield* Effect.forEach(
+        guilds,
+        (guild) =>
+          listSounds(guild.id).pipe(
+            Effect.map((sounds) =>
+              sounds.filter((s) => s.user?.id === botId).map((s) => toAttributes(guild.id, s)),
+            ),
+            Effect.catchTag("NotFound", () => Effect.succeed([])),
+          ),
+        { concurrency: 4 },
+      );
+      return rows.flat();
+    }),
+  });

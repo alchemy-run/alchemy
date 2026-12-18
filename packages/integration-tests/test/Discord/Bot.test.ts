@@ -3,11 +3,10 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { PNG_32, pngDataUri } from "./fixtures.ts";
-import { botToken, dc, tags, testGuildId } from "./helpers.ts";
+import { dc, providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 const me = dc(discord.getMyUser({}));
 
@@ -19,14 +18,8 @@ test.provider(
       yield* stack.destroy();
       const before = yield* me;
 
-      const bot = yield* stack.deploy(
-        Discord.Bot("Avatar", { token: botToken, avatar: pngDataUri(PNG_32) }),
-      );
+      const bot = yield* stack.deploy(Discord.Bot("Avatar", { avatar: pngDataUri(PNG_32) }));
       expect(bot.userId).toBe(before.id);
-      const app = yield* dc(discord.getMyApplication({}));
-      expect(bot.applicationId).toBe(app.id);
-      expect(bot.publicKey).toBe(app.verify_key);
-      expect(bot.installUrl).toBe(`https://discord.com/oauth2/authorize?client_id=${app.id}`);
       const during = yield* me;
       expect(during.avatar).not.toBeNull();
       // No username in the props: the rate-limited username is left alone.
@@ -57,11 +50,7 @@ test.provider(
 
       const deployed = yield* Effect.result(
         stack.deploy(
-          Discord.Bot("Bot", {
-            token: botToken,
-            username: "alchemy-test-bot",
-            avatar: pngDataUri(PNG_32),
-          }),
+          Discord.Bot("Bot", { username: "alchemy-test-bot", avatar: pngDataUri(PNG_32) }),
         ),
       );
       if (rateLimited(deployed)) return;
@@ -76,18 +65,4 @@ test.provider(
       expect((yield* me).username).toBe(before.username);
     }),
   { tags: tags("bot"), timeout: 120_000, exclusive: "discord:application" },
-);
-
-test.provider(
-  "a token Discord doesn't accept fails the deploy",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const error = yield* stack
-        .deploy(Discord.Bot("Wrong", { token: Redacted.make("not-a-real-token") }))
-        .pipe(Effect.flip);
-      expect(JSON.stringify(error)).toContain("Unauthorized");
-      yield* stack.destroy();
-    }),
-  { tags: tags("bot"), timeout: 60_000 },
 );

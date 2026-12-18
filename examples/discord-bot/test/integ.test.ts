@@ -4,27 +4,23 @@ import * as Discord from "@alchemy.run/discord";
 import * as Test from "@alchemy.run/test/Bun";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Alchemy from "alchemy";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import Stack from "../alchemy.run.ts";
+import { BotToken } from "../src/BotToken.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Layer.mergeAll(Cloudflare.providers(), Discord.providers()),
+  providers: Layer.mergeAll(
+    Cloudflare.providers(),
+    Discord.providers().pipe(Layer.provide(BotToken)),
+  ),
   state: Alchemy.localState(),
 });
 
 // Out-of-band calls use the same bot token as the deploy.
-const DiscordHttp = Layer.mergeAll(
-  Layer.unwrap(
-    Effect.gen(function* () {
-      return Discord.fromBotToken(yield* Config.Redacted("DISCORD_BOT_TOKEN"));
-    }),
-  ),
-  FetchHttpClient.layer,
-);
+const DiscordHttp = Layer.mergeAll(BotToken, FetchHttpClient.layer);
 
 const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 180_000 });

@@ -4,18 +4,10 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import {
-  type BotCredentials,
-  botUserId,
-  ownership,
-  physicalName,
-  withBots,
-} from "./internal/Discord.ts";
+import { botUserId, listBotGuilds, ownership, physicalName } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface WebhookProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Channel the webhook posts into. Changing it moves the webhook. */
   channelId: string;
   /**
@@ -59,9 +51,8 @@ export interface WebhookAttributes {
  * ### Creating Webhooks
  * **Example:** Deploy notifications webhook
  * ```typescript
- * const deploys = yield* Discord.Channel("Deploys", { bot, guildId, name: "deploys" });
+ * const deploys = yield* Discord.Channel("Deploys", { guildId, name: "deploys" });
  * const hook = yield* Discord.Webhook("DeployHook", {
- *   bot,
  *   channelId: deploys.channelId,
  *   name: "Deploy Bot",
  * });
@@ -135,67 +126,82 @@ const isBotWebhook = (hook: AnyWebhook, botId: string) =>
   hook.type === 1 && "user" in hook && hook.user?.id === botId;
 
 export const WebhookProvider = () =>
-  Provider.succeed(
-    Webhook,
-    withBots(
-      {
-        stables: ["webhookId", "token", "url"],
+  Provider.succeed(Webhook, {
+    stables: ["webhookId", "token", "url"],
 
-        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-          if (output !== undefined) {
-            const hook = yield* getWebhook(output.webhookId);
-            return hook ? toAttributes(hook) : undefined;
-          }
-          if (olds?.channelId === undefined) return undefined;
-          const name = yield* nameFor(id, instanceId, olds);
-          const hooks = (yield* discord.listChannelWebhooks({ channel_id: olds.channelId })) ?? [];
-          const match = hooks.find((h) => h.name === name && h.type === 1);
-          const attrs = match ? toAttributes(match) : undefined;
-          if (match === undefined || attrs === undefined) return undefined;
-          return ownership(attrs, isBotWebhook(match, yield* botUserId()));
-        }),
+    read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+      if (output !== undefined) {
+        const hook = yield* getWebhook(output.webhookId);
+        return hook ? toAttributes(hook) : undefined;
+      }
+      if (olds?.channelId === undefined) return undefined;
+      const name = yield* nameFor(id, instanceId, olds);
+      const hooks = (yield* discord.listChannelWebhooks({ channel_id: olds.channelId })) ?? [];
+      const match = hooks.find((h) => h.name === name && h.type === 1);
+      const attrs = match ? toAttributes(match) : undefined;
+      if (match === undefined || attrs === undefined) return undefined;
+      return ownership(attrs, isBotWebhook(match, yield* botUserId()));
+    }),
 
-        reconcile: Effect.fn(function* ({ id, instanceId, news, olds, output }) {
-          const name =
-            news.name === undefined && output?.name !== undefined
-              ? output.name
-              : yield* nameFor(id, instanceId, news);
+    reconcile: Effect.fn(function* ({ id, instanceId, news, olds, output }) {
+      const name =
+        news.name === undefined && output?.name !== undefined
+          ? output.name
+          : yield* nameFor(id, instanceId, news);
 
-          // Observe
-          const observed = output ? yield* getWebhook(output.webhookId) : undefined;
+      // Observe
+      const observed = output ? yield* getWebhook(output.webhookId) : undefined;
 
-          // Ensure
-          if (observed === undefined) {
-            const created = yield* discord.createWebhook({
-              channel_id: news.channelId,
-              name,
-              avatar: news.avatar,
-            });
-            const attrs = toAttributes(created);
-            if (attrs === undefined) {
-              return yield* new WebhookTokenMissing({ webhookId: created.id });
-            }
-            return attrs;
-          }
+      // Ensure
+      if (observed === undefined) {
+        const created = yield* discord.createWebhook({
+          channel_id: news.channelId,
+          name,
+          avatar: news.avatar,
+        });
+        const attrs = toAttributes(created);
+        if (attrs === undefined) {
+          return yield* new WebhookTokenMissing({ webhookId: created.id });
+        }
+        return attrs;
+      }
 
-          // Sync
-          const body: Omit<discord.UpdateWebhookRequest, "webhook_id"> = {};
-          if (observed.name !== name) body.name = name;
-          if (observed.channel_id !== news.channelId) body.channel_id = news.channelId;
-          if (news.avatar !== olds?.avatar) body.avatar = news.avatar ?? null;
-          if (Object.keys(body).length > 0) {
-            yield* discord.updateWebhook({ webhook_id: observed.id, ...body });
-          }
-          const hook = (yield* getWebhook(observed.id)) ?? observed;
-          return toAttributes(hook) ?? output!;
-        }),
+      // Sync
+      const body: Omit<discord.UpdateWebhookRequest, "webhook_id"> = {};
+      if (observed.name !== name) body.name = name;
+      if (observed.channel_id !== news.channelId) body.channel_id = news.channelId;
+      if (news.avatar !== olds?.avatar) body.avatar = news.avatar ?? null;
+      if (Object.keys(body).length > 0) {
+        yield* discord.updateWebhook({ webhook_id: observed.id, ...body });
+      }
+      const hook = (yield* getWebhook(observed.id)) ?? observed;
+      return toAttributes(hook) ?? output!;
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .deleteWebhook({ webhook_id: output.webhookId })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }),
-      },
-      (props: WebhookProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .deleteWebhook({ webhook_id: output.webhookId })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }),
+
+    list: Effect.fn(function* () {
+      const botId = yield* botUserId();
+      const guilds = yield* listBotGuilds();
+      const rows = yield* Effect.forEach(
+        guilds,
+        (guild) =>
+          discord.getGuildWebhooks({ guild_id: guild.id }).pipe(
+            Effect.map((hooks) =>
+              (hooks ?? [])
+                .filter((h) => isBotWebhook(h, botId))
+                .map(toAttributes)
+                .filter((a): a is WebhookAttributes => a !== undefined),
+            ),
+            // The bot left the guild while listing.
+            Effect.catchTag("NotFound", () => Effect.succeed([])),
+          ),
+        { concurrency: 4 },
+      );
+      return rows.flat();
+    }),
+  });

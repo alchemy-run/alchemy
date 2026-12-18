@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId, withBot } from "./helpers.ts";
+import { dc, providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 test.provider(
   "set guild settings and restore them on destroy",
@@ -35,16 +35,13 @@ test.provider(
       const afk = before.afk_timeout === 300 ? 900 : 300;
 
       yield* stack.deploy(
-        withBot((bot) =>
-          Discord.GuildSettings("Settings", {
-            bot,
-            guildId,
-            defaultMessageNotifications: target,
-            afkTimeout: afk,
-            verificationLevel: "low",
-            suppressSystemMessages,
-          }),
-        ),
+        Discord.GuildSettings("Settings", {
+          guildId,
+          defaultMessageNotifications: target,
+          afkTimeout: afk,
+          verificationLevel: "low",
+          suppressSystemMessages,
+        }),
       );
       const during = yield* guild;
       expect(during.default_message_notifications).toBe(targetWire);

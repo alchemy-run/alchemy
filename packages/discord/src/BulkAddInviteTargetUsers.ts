@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type BulkAddInviteTargetUsersRequest = discord.BulkAddInviteTargetUsersRequest;
 
 /**
  * Restrict an invite to more users at once.
  *
- * Wraps `discord.bulkAddInviteTargetUsers`. Provide `Discord.BulkAddInviteTargetUsersHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.bulkAddInviteTargetUsers`. Provide `Discord.BulkAddInviteTargetUsersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using BulkAddInviteTargetUsers
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const bulkAddInviteTargetUsers = yield* Discord.BulkAddInviteTargetUsers(bot);
+ * const bulkAddInviteTargetUsers = yield* Discord.BulkAddInviteTargetUsers(app);
  * // per request
  * const result = yield* bulkAddInviteTargetUsers({ code, user_ids });
  * ```
@@ -29,7 +29,7 @@ export interface BulkAddInviteTargetUsers extends Binding.Service<
   BulkAddInviteTargetUsers,
   "Discord.BulkAddInviteTargetUsers",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: BulkAddInviteTargetUsersRequest,

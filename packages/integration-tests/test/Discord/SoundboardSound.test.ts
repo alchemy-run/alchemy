@@ -4,9 +4,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
 import { MP3_BEEP, mp3DataUri } from "./fixtures.ts";
-import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
+import { dc, expectGone, providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 test.provider(
   "upload and update a soundboard sound",
@@ -21,21 +21,16 @@ test.provider(
         );
 
       const v1 = yield* stack.deploy(
-        withBot((bot) =>
-          Discord.SoundboardSound("Beep", { bot, guildId, sound: mp3DataUri(MP3_BEEP) }),
-        ),
+        Discord.SoundboardSound("Beep", { guildId, sound: mp3DataUri(MP3_BEEP) }),
       );
       const v2 = yield* stack.deploy(
-        withBot((bot) =>
-          Discord.SoundboardSound("Beep", {
-            bot,
-            guildId,
-            name: "alchemy-beep",
-            sound: mp3DataUri(MP3_BEEP),
-            volume: 0.5,
-            emojiName: "🔔",
-          }),
-        ),
+        Discord.SoundboardSound("Beep", {
+          guildId,
+          name: "alchemy-beep",
+          sound: mp3DataUri(MP3_BEEP),
+          volume: 0.5,
+          emojiName: "🔔",
+        }),
       );
       expect(v2.soundId).toBe(v1.soundId);
       const observed = yield* dc(

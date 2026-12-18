@@ -3,18 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import {
-  type BotCredentials,
-  botUserId,
-  ownership,
-  physicalName,
-  withBots,
-} from "./internal/Discord.ts";
+import { botUserId, listBotGuilds, ownership, physicalName } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface ScheduledEventProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Guild the event belongs to. Changing it replaces the event. */
   guildId: string;
   /**
@@ -71,7 +63,6 @@ export interface ScheduledEventAttributes {
  * **Example:** External meetup
  * ```typescript
  * yield* Discord.ScheduledEvent("Meetup", {
- *   bot,
  *   guildId,
  *   name: "Community meetup",
  *   type: "external",
@@ -83,9 +74,8 @@ export interface ScheduledEventAttributes {
  *
  * **Example:** Office hours on a stage
  * ```typescript
- * const stage = yield* Discord.Channel("Stage", { bot, guildId, name: "Office Hours", type: "stage" });
+ * const stage = yield* Discord.Channel("Stage", { guildId, name: "Office Hours", type: "stage" });
  * yield* Discord.ScheduledEvent("OfficeHours", {
- *   bot,
  *   guildId,
  *   name: "Office hours",
  *   type: "stage",
@@ -147,85 +137,91 @@ const bodyOf = (name: string, news: ScheduledEventProps) => ({
 });
 
 export const ScheduledEventProvider = () =>
-  Provider.succeed(
-    ScheduledEvent,
-    withBots(
-      {
-        stables: ["eventId", "guildId"],
+  Provider.succeed(ScheduledEvent, {
+    stables: ["eventId", "guildId"],
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (news.guildId !== (output?.guildId ?? olds.guildId))
-            return { action: "replace" } as const;
-        }),
+    diff: Effect.fn(function* ({ news, olds, output }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (news.guildId !== (output?.guildId ?? olds.guildId)) return { action: "replace" } as const;
+    }),
 
-        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-          if (output !== undefined) {
-            const event = yield* getEvent(output.guildId, output.eventId);
-            return event ? toAttributes(event) : undefined;
-          }
-          if (olds?.guildId === undefined) return undefined;
-          const name = yield* nameFor(id, instanceId, olds);
-          const events =
-            (yield* discord.listGuildScheduledEvents({ guild_id: olds.guildId })) ?? [];
-          const match = events.find((e) => e.name === name);
-          if (match === undefined) return undefined;
-          return ownership(toAttributes(match), match.creator_id === (yield* botUserId()));
-        }),
+    read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+      if (output !== undefined) {
+        const event = yield* getEvent(output.guildId, output.eventId);
+        return event ? toAttributes(event) : undefined;
+      }
+      if (olds?.guildId === undefined) return undefined;
+      const name = yield* nameFor(id, instanceId, olds);
+      const events = (yield* discord.listGuildScheduledEvents({ guild_id: olds.guildId })) ?? [];
+      const match = events.find((e) => e.name === name);
+      if (match === undefined) return undefined;
+      return ownership(toAttributes(match), match.creator_id === (yield* botUserId()));
+    }),
 
-        reconcile: Effect.fn(function* ({ id, instanceId, news, olds, output }) {
-          const name =
-            news.name === undefined && output?.name !== undefined
-              ? output.name
-              : yield* nameFor(id, instanceId, news);
-          const body = bodyOf(name, news);
-          const observed = output ? yield* getEvent(news.guildId, output.eventId) : undefined;
-          if (observed === undefined) {
-            return toAttributes(
-              yield* discord.createGuildScheduledEvent({
-                guild_id: news.guildId,
-                body: {
-                  ...body,
-                  image: news.image,
-                } as discord.CreateGuildScheduledEventRequestBody,
-              }),
-            );
-          }
-          const location =
-            "entity_metadata" in observed && observed.entity_metadata
-              ? (observed.entity_metadata as { location?: string }).location
-              : undefined;
-          const unchanged =
-            observed.name === name &&
-            (observed.description ?? null) === body.description &&
-            sameInstant(observed.scheduled_start_time, news.startTime) &&
-            sameInstant(observed.scheduled_end_time, news.endTime) &&
-            Number(observed.entity_type) === body.entity_type &&
-            (observed.channel_id ?? null) === body.channel_id &&
-            (news.type !== "external" || location === news.location) &&
-            news.image === olds?.image;
-          if (unchanged) return toAttributes(observed);
-          return toAttributes(
-            yield* discord.updateGuildScheduledEvent({
-              guild_id: news.guildId,
-              guild_scheduled_event_id: observed.id,
-              body: {
-                ...body,
-                ...(news.image !== olds?.image ? { image: news.image ?? null } : {}),
-              } as discord.UpdateGuildScheduledEventRequestBody,
-            }),
-          );
+    reconcile: Effect.fn(function* ({ id, instanceId, news, olds, output }) {
+      const name =
+        news.name === undefined && output?.name !== undefined
+          ? output.name
+          : yield* nameFor(id, instanceId, news);
+      const body = bodyOf(name, news);
+      const observed = output ? yield* getEvent(news.guildId, output.eventId) : undefined;
+      if (observed === undefined) {
+        return toAttributes(
+          yield* discord.createGuildScheduledEvent({
+            guild_id: news.guildId,
+            body: { ...body, image: news.image } as discord.CreateGuildScheduledEventRequestBody,
+          }),
+        );
+      }
+      const location =
+        "entity_metadata" in observed && observed.entity_metadata
+          ? (observed.entity_metadata as { location?: string }).location
+          : undefined;
+      const unchanged =
+        observed.name === name &&
+        (observed.description ?? null) === body.description &&
+        sameInstant(observed.scheduled_start_time, news.startTime) &&
+        sameInstant(observed.scheduled_end_time, news.endTime) &&
+        Number(observed.entity_type) === body.entity_type &&
+        (observed.channel_id ?? null) === body.channel_id &&
+        (news.type !== "external" || location === news.location) &&
+        news.image === olds?.image;
+      if (unchanged) return toAttributes(observed);
+      return toAttributes(
+        yield* discord.updateGuildScheduledEvent({
+          guild_id: news.guildId,
+          guild_scheduled_event_id: observed.id,
+          body: {
+            ...body,
+            ...(news.image !== olds?.image ? { image: news.image ?? null } : {}),
+          } as discord.UpdateGuildScheduledEventRequestBody,
         }),
+      );
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .deleteGuildScheduledEvent({
-              guild_id: output.guildId,
-              guild_scheduled_event_id: output.eventId,
-            })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }),
-      },
-      (props: ScheduledEventProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .deleteGuildScheduledEvent({
+          guild_id: output.guildId,
+          guild_scheduled_event_id: output.eventId,
+        })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }),
+
+    list: Effect.fn(function* () {
+      const botId = yield* botUserId();
+      const guilds = yield* listBotGuilds();
+      const rows = yield* Effect.forEach(
+        guilds,
+        (guild) =>
+          discord.listGuildScheduledEvents({ guild_id: guild.id }).pipe(
+            Effect.map((events) =>
+              (events ?? []).filter((e) => e.creator_id === botId).map(toAttributes),
+            ),
+            Effect.catchTag("NotFound", () => Effect.succeed([])),
+          ),
+        { concurrency: 4 },
+      );
+      return rows.flat();
+    }),
+  });

@@ -10,12 +10,12 @@ export type ReorderChannelsRequest = Omit<discord.BulkUpdateGuildChannelsRequest
 /**
  * Move channels of the bound guild (positions, parents, permission sync) in one call.
  *
- * Wraps `discord.bulkUpdateGuildChannels`, with `guild_id` taken from the bound guild. Provide `Discord.ReorderChannelsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.bulkUpdateGuildChannels`, with `guild_id` taken from the bound guild. Provide `Discord.ReorderChannelsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ReorderChannels
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const reorderChannels = yield* Discord.ReorderChannels(guild);
  * // per request

@@ -3,18 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import {
-  type BotCredentials,
-  botUserId,
-  ownership,
-  physicalName,
-  withBots,
-} from "./internal/Discord.ts";
+import { botUserId, listBotGuilds, ownership, physicalName } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface StickerProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Guild the sticker belongs to. Changing it replaces the sticker. */
   guildId: string;
   /**
@@ -66,7 +58,6 @@ export interface StickerAttributes {
  * const fs = yield* FileSystem.FileSystem;
  * const png = yield* fs.readFile("./assets/wave.png");
  * yield* Discord.Sticker("Wave", {
- *   bot,
  *   guildId,
  *   name: "wave",
  *   tags: "wave",
@@ -115,80 +106,90 @@ const fileOf = (props: StickerProps) =>
   });
 
 export const StickerProvider = () =>
-  Provider.succeed(
-    Sticker,
-    withBots(
-      {
-        stables: ["stickerId", "guildId"],
+  Provider.succeed(Sticker, {
+    stables: ["stickerId", "guildId"],
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (news.guildId !== (output?.guildId ?? olds.guildId))
-            return { action: "replace" } as const;
-          // Same scope: delete the old one first, or the new generation's lookup by
-          // name finds it (names repeat across a replacement) and adopts it.
-          if (
-            news.file !== olds.file ||
-            (news.contentType ?? "image/png") !== (olds.contentType ?? "image/png")
-          ) {
-            return { action: "replace", deleteFirst: true } as const;
-          }
-        }),
+    diff: Effect.fn(function* ({ news, olds, output }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (news.guildId !== (output?.guildId ?? olds.guildId)) return { action: "replace" } as const;
+      // Same scope: delete the old one first, or the new generation's lookup by
+      // name finds it (names repeat across a replacement) and adopts it.
+      if (
+        news.file !== olds.file ||
+        (news.contentType ?? "image/png") !== (olds.contentType ?? "image/png")
+      ) {
+        return { action: "replace", deleteFirst: true } as const;
+      }
+    }),
 
-        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-          if (output !== undefined) {
-            const sticker = yield* getSticker(output.guildId, output.stickerId);
-            return sticker ? toAttributes(sticker) : undefined;
-          }
-          if (olds?.guildId === undefined) return undefined;
-          const name = yield* nameFor(id, instanceId, olds);
-          const stickers = (yield* discord.listGuildStickers({ guild_id: olds.guildId })) ?? [];
-          const match = stickers.find((s) => s.name === name);
-          if (match === undefined) return undefined;
-          return ownership(toAttributes(match), match.user?.id === (yield* botUserId()));
-        }),
+    read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+      if (output !== undefined) {
+        const sticker = yield* getSticker(output.guildId, output.stickerId);
+        return sticker ? toAttributes(sticker) : undefined;
+      }
+      if (olds?.guildId === undefined) return undefined;
+      const name = yield* nameFor(id, instanceId, olds);
+      const stickers = (yield* discord.listGuildStickers({ guild_id: olds.guildId })) ?? [];
+      const match = stickers.find((s) => s.name === name);
+      if (match === undefined) return undefined;
+      return ownership(toAttributes(match), match.user?.id === (yield* botUserId()));
+    }),
 
-        reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
-          const name =
-            news.name === undefined && output?.name !== undefined
-              ? output.name
-              : yield* nameFor(id, instanceId, news);
-          const observed = output ? yield* getSticker(news.guildId, output.stickerId) : undefined;
-          if (observed === undefined) {
-            return toAttributes(
-              yield* discord.createGuildSticker({
-                guild_id: news.guildId,
-                name,
-                tags: news.tags,
-                description: news.description,
-                file: yield* fileOf(news),
-              }),
-            );
-          }
-          if (
-            observed.name === name &&
-            observed.tags === news.tags &&
-            (observed.description ?? undefined) === news.description
-          ) {
-            return toAttributes(observed);
-          }
-          return toAttributes(
-            yield* discord.updateGuildSticker({
-              guild_id: news.guildId,
-              sticker_id: observed.id,
-              name,
-              tags: news.tags,
-              description: news.description ?? null,
-            }),
-          );
+    reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
+      const name =
+        news.name === undefined && output?.name !== undefined
+          ? output.name
+          : yield* nameFor(id, instanceId, news);
+      const observed = output ? yield* getSticker(news.guildId, output.stickerId) : undefined;
+      if (observed === undefined) {
+        return toAttributes(
+          yield* discord.createGuildSticker({
+            guild_id: news.guildId,
+            name,
+            tags: news.tags,
+            description: news.description,
+            file: yield* fileOf(news),
+          }),
+        );
+      }
+      if (
+        observed.name === name &&
+        observed.tags === news.tags &&
+        (observed.description ?? undefined) === news.description
+      ) {
+        return toAttributes(observed);
+      }
+      return toAttributes(
+        yield* discord.updateGuildSticker({
+          guild_id: news.guildId,
+          sticker_id: observed.id,
+          name,
+          tags: news.tags,
+          description: news.description ?? null,
         }),
+      );
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .deleteGuildSticker({ guild_id: output.guildId, sticker_id: output.stickerId })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }),
-      },
-      (props: StickerProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .deleteGuildSticker({ guild_id: output.guildId, sticker_id: output.stickerId })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }),
+
+    list: Effect.fn(function* () {
+      const botId = yield* botUserId();
+      const guilds = yield* listBotGuilds();
+      const rows = yield* Effect.forEach(
+        guilds,
+        (guild) =>
+          discord.listGuildStickers({ guild_id: guild.id }).pipe(
+            Effect.map((stickers) =>
+              (stickers ?? []).filter((s) => s.user?.id === botId).map(toAttributes),
+            ),
+            Effect.catchTag("NotFound", () => Effect.succeed([])),
+          ),
+        { concurrency: 4 },
+      );
+      return rows.flat();
+    }),
+  });

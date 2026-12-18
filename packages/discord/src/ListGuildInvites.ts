@@ -10,12 +10,12 @@ export type ListGuildInvitesRequest = Omit<discord.ListGuildInvitesRequest, "gui
 /**
  * List every invite of the bound guild.
  *
- * Wraps `discord.listGuildInvites`, with `guild_id` taken from the bound guild. Provide `Discord.ListGuildInvitesHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.listGuildInvites`, with `guild_id` taken from the bound guild. Provide `Discord.ListGuildInvitesHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ListGuildInvites
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const listGuildInvites = yield* Discord.ListGuildInvites(guild);
  * // per request

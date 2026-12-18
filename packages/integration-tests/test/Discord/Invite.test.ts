@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
+import { dc, expectGone, providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 const inviteExists = (code: string) =>
   dc(discord.inviteResolve({ code })).pipe(
@@ -21,20 +21,10 @@ test.provider(
       const guildId = yield* testGuildId;
       const deploy = (maxUses: number) =>
         stack.deploy(
-          withBot((bot) =>
-            Effect.gen(function* () {
-              const channel = yield* Discord.Channel("Welcome", {
-                bot,
-                guildId,
-                name: "alchemy-invite",
-              });
-              return yield* Discord.Invite("Public", {
-                bot,
-                channelId: channel.channelId,
-                maxUses,
-              });
-            }),
-          ),
+          Effect.gen(function* () {
+            const channel = yield* Discord.Channel("Welcome", { guildId, name: "alchemy-invite" });
+            return yield* Discord.Invite("Public", { channelId: channel.channelId, maxUses });
+          }),
         );
 
       const v1 = yield* deploy(5);

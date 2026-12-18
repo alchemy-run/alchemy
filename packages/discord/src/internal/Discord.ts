@@ -2,7 +2,6 @@
  * Helpers shared by every Discord resource provider. Not exported from the
  * package barrel.
  */
-import { Credentials, DEFAULT_API_BASE_URL } from "@distilled.cloud/discord/Credentials";
 import * as discord from "@distilled.cloud/discord/discord";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -10,8 +9,6 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
-import * as Layer from "effect/Layer";
-import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
@@ -95,6 +92,24 @@ export const createdByBot = Effect.fn("Discord.createdByBot")(function* (
     before = log.audit_log_entries[log.audit_log_entries.length - 1]!.id;
   }
   return ids;
+});
+
+/**
+ * For `list`: every guild the bot is in, with the ids of the objects of one
+ * kind it created there. Guilds where the bot can't read the audit log are
+ * skipped (nothing there can be proven ours).
+ */
+export const ownedPerGuild = Effect.fn("Discord.ownedPerGuild")(function* (actionType: number) {
+  const guilds = yield* listBotGuilds();
+  return yield* Effect.forEach(
+    guilds,
+    (guild) =>
+      createdByBot(guild.id, actionType).pipe(
+        Effect.catchTag("MissingPermissions", () => Effect.succeed(new Set<string>())),
+        Effect.map((ids) => ({ guildId: guild.id, ids })),
+      ),
+    { concurrency: 4 },
+  );
 });
 
 /**
@@ -234,81 +249,3 @@ export const updateEndpoint = <A, E extends { readonly _tag: string }, R>(
 
 /** Run an application update under the same one-at-a-time lock. */
 export const withApplicationWrite = applicationWrites.withPermits(1);
-
-/**
- * What a Discord resource needs from its bot to call the API: the bot token
- * and the API base URL. A `Discord.Bot` passed as `bot` satisfies it.
- */
-export interface BotCredentials {
-  /** The bot token, from the Developer Portal (Bot → Reset Token). */
-  readonly token: Redacted.Redacted<string>;
-  /** Discord API base URL. */
-  readonly apiBaseUrl?: string;
-}
-
-class MissingBot extends Data.TaggedError("Discord.MissingBot")<{ readonly message: string }> {}
-
-/**
- * The default `Credentials` every Discord provider is built with. Each
- * lifecycle call provides its own bot's credentials over it (see
- * {@link withBots}), so reaching this is a provider bug.
- */
-export const noAmbientCredentials = Layer.succeed(
-  Credentials,
-  Effect.die(
-    new MissingBot({
-      message:
-        "A Discord call ran without a bot. Discord resources take their token from the `bot` prop.",
-    }),
-  ),
-);
-
-/** Credentials for one bot's calls. */
-export const botCredentials = (bot: BotCredentials) =>
-  Layer.succeed(
-    Credentials,
-    Effect.succeed({
-      token: bot.token,
-      tokenType: "Bot" as const,
-      apiBaseUrl: bot.apiBaseUrl || DEFAULT_API_BASE_URL,
-    }),
-  );
-
-const withBot =
-  (bot: BotCredentials | undefined) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    bot === undefined ? effect : effect.pipe(Effect.provide(botCredentials(bot)));
-
-/**
- * Run every lifecycle call of a provider with the credentials of the bot its
- * props name (`botOf`): `reconcile` from the new props, `read` and `delete`
- * from the old ones, `lookup` from the lookup props. Discord has no ambient
- * credentials, which lets one stack manage several bots; it also means `list`
- * finds nothing, so account-wide teardown doesn't reach Discord.
- */
-export const withBots = <S extends object>(
-  service: S,
-  botOf: (props: any) => BotCredentials | undefined,
-): S => {
-  const s = service as Record<string, any>;
-  const wrap = (op: string, pick: (args: any) => unknown) =>
-    s[op] === undefined
-      ? {}
-      : {
-          [op]: (args: any) => {
-            const props = pick(args);
-            const bot = props ? botOf(props) : undefined;
-            // The provider's own operation with its own args: the wrapper only
-            // provides Credentials, and `S` keeps the declared types.
-            return withBot(bot)(s[op](args) as Effect.Effect<unknown, never, Credentials>);
-          },
-        };
-  return {
-    ...service,
-    ...wrap("reconcile", (args) => args.news),
-    ...wrap("read", (args) => args.olds),
-    ...wrap("delete", (args) => args.olds),
-    ...wrap("lookup", (props) => props),
-    list: () => Effect.succeed([]),
-  } as S;
-};

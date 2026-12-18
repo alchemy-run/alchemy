@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type CreateTestEntitlementRequest = Omit<discord.CreateEntitlementRequest, "application_id">;
 
 /**
  * Grant a free test entitlement to a user or guild.
  *
- * Wraps `discord.createEntitlement`, with `application_id` taken from the bound bot. Provide `Discord.CreateTestEntitlementHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.createEntitlement`, with `application_id` taken from the bound application. Provide `Discord.CreateTestEntitlementHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using CreateTestEntitlement
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const createTestEntitlement = yield* Discord.CreateTestEntitlement(bot);
+ * const createTestEntitlement = yield* Discord.CreateTestEntitlement(app);
  * // per request
  * const result = yield* createTestEntitlement({ sku_id, owner_id: userId, owner_type: 2 });
  * ```
@@ -29,7 +29,7 @@ export interface CreateTestEntitlement extends Binding.Service<
   CreateTestEntitlement,
   "Discord.CreateTestEntitlement",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: CreateTestEntitlementRequest,

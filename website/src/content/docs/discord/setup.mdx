@@ -1,6 +1,6 @@
 ---
 title: Setup
-description: Create a Discord application and bot, invite it to a server, and pass its token to alchemy.
+description: Create a Discord application and bot, invite it to a server, and connect its token to alchemy.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -9,13 +9,21 @@ Install `@alchemy.run/discord`:
 
 <PackageManagers add="@alchemy.run/discord" />
 
-Then register the provider next to your cloud's:
+Then register the provider next to your cloud's. It deploys as one bot, whose token you provide as a Layer:
 
 ```typescript title="alchemy.run.ts"
 import * as Discord from "@alchemy.run/discord";
+import * as Config from "effect/Config";
 
-providers: Layer.mergeAll(Cloudflare.providers(), Discord.providers()),
+providers: Layer.mergeAll(
+  Cloudflare.providers(),
+  Discord.providers().pipe(
+    Layer.provide(Discord.botToken(Config.Redacted("DISCORD_BOT_TOKEN"))),
+  ),
+),
 ```
+
+Leaving out `Discord.botToken(...)` is a type error.
 
 ## Create a bot
 
@@ -27,20 +35,10 @@ providers: Layer.mergeAll(Cloudflare.providers(), Discord.providers()),
 
 ## Pass the token
 
-A `Discord.Bot` holds the token. Every resource and binding takes that bot, so the token never comes from a profile or an ambient credential:
+Put the token where your `Config` reads it: `DISCORD_BOT_TOKEN` in a `.env` file locally, a secret in CI. The first Discord call reads it, so a stack that leaves it unset fails only when it deploys a Discord resource.
 
-```typescript title="alchemy.run.ts"
-const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
-yield* Discord.Role("Moderator", { bot, guildId, name: "Moderator" });
-```
-
-Set `DISCORD_BOT_TOKEN` in a `.env` file or your CI secrets. Stages can read different variables, and one stack can declare several bots:
-
-```typescript
-const support = yield* Discord.Bot("Support", { token: Config.Redacted("SUPPORT_BOT_TOKEN") });
-const alerts = yield* Discord.Bot("Alerts", { token: Config.Redacted("ALERTS_BOT_TOKEN") });
-```
+To deploy each stage as its own bot, give each stage's environment its own `DISCORD_BOT_TOKEN`.
 
 ## How hosts call Discord
 
-Discord issues no workload identity and can't mint a second token for a bot. A Worker or Lambda that uses a bot binding (`Discord.SendMessage`, `Discord.GetMember`, ...) gets the token of the bot that manages the bound resource, as a secret. Webhook bindings (`Discord.ExecuteWebhook`) bind only the webhook's own token; prefer them for hosts that only post messages.
+Discord issues no workload identity and can't mint a second token for a bot. A Worker or Lambda that uses a bot binding (`Discord.SendMessage`, `Discord.GetMember`, ...) gets the deploy's bot token as a secret. Webhook bindings (`Discord.ExecuteWebhook`) bind only the webhook's own token; prefer them for hosts that only post messages.

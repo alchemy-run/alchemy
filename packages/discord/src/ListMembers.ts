@@ -10,12 +10,12 @@ export type ListMembersRequest = Omit<discord.ListGuildMembersRequest, "guild_id
 /**
  * List members of the bound guild (needs the Server Members intent).
  *
- * Wraps `discord.listGuildMembers`, with `guild_id` taken from the bound guild. Provide `Discord.ListMembersHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.listGuildMembers`, with `guild_id` taken from the bound guild. Provide `Discord.ListMembersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ListMembers
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const listMembers = yield* Discord.ListMembers(guild);
  * // per request

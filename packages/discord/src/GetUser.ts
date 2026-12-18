@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type GetUserRequest = discord.GetUserRequest;
 
 /**
  * Read a Discord user by id.
  *
- * Wraps `discord.getUser`. Provide `Discord.GetUserHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.getUser`. Provide `Discord.GetUserHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetUser
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const getUser = yield* Discord.GetUser(bot);
+ * const getUser = yield* Discord.GetUser(app);
  * // per request
  * const result = yield* getUser({ user_id });
  * ```
@@ -29,7 +29,7 @@ export interface GetUser extends Binding.Service<
   GetUser,
   "Discord.GetUser",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: GetUserRequest,

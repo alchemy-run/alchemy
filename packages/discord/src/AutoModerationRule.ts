@@ -3,14 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import {
-  type BotCredentials,
-  botUserId,
-  ownership,
-  physicalName,
-  sameJson,
-  withBots,
-} from "./internal/Discord.ts";
+import { botUserId, listBotGuilds, ownership, physicalName, sameJson } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 /** What the rule looks for. The trigger type can't change after creation. */
@@ -76,8 +69,6 @@ export type AutoModerationAction =
     };
 
 export interface AutoModerationRuleProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Guild the rule belongs to. Changing it replaces the rule. */
   guildId: string;
   /**
@@ -131,7 +122,6 @@ export interface AutoModerationRuleAttributes {
  * **Example:** Block invite links and alert moderators
  * ```typescript
  * yield* Discord.AutoModerationRule("NoInvites", {
- *   bot,
  *   guildId,
  *   name: "No invite links",
  *   trigger: { type: "keyword", regexPatterns: ["discord\\.gg/\\w+"] },
@@ -146,7 +136,6 @@ export interface AutoModerationRuleAttributes {
  * **Example:** Mention spam with a timeout
  * ```typescript
  * yield* Discord.AutoModerationRule("MentionSpam", {
- *   bot,
  *   guildId,
  *   trigger: { type: "mentionSpam", mentionTotalLimit: 10 },
  *   actions: [{ type: "blockMessage" }, { type: "timeout", durationSeconds: 600 }],
@@ -304,90 +293,102 @@ const findRule = Effect.fn(function* (
 });
 
 export const AutoModerationRuleProvider = () =>
-  Provider.succeed(
-    AutoModerationRule,
-    withBots(
-      {
-        stables: ["ruleId", "guildId", "triggerType"],
+  Provider.succeed(AutoModerationRule, {
+    stables: ["ruleId", "guildId", "triggerType"],
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (news.guildId !== (output?.guildId ?? olds.guildId))
-            return { action: "replace" } as const;
-          // Same scope: delete the old one first, or the new generation's lookup by
-          // name finds it (names repeat across a replacement) and adopts it.
-          if (news.trigger.type !== olds.trigger.type) {
-            return { action: "replace", deleteFirst: true } as const;
-          }
-        }),
+    diff: Effect.fn(function* ({ news, olds, output }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (news.guildId !== (output?.guildId ?? olds.guildId)) return { action: "replace" } as const;
+      // Same scope: delete the old one first, or the new generation's lookup by
+      // name finds it (names repeat across a replacement) and adopts it.
+      if (news.trigger.type !== olds.trigger.type) {
+        return { action: "replace", deleteFirst: true } as const;
+      }
+    }),
 
-        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-          if (output !== undefined) {
-            const rule = yield* getRule(output.guildId, output.ruleId);
-            return rule ? toAttributes(rule) : undefined;
-          }
-          if (olds?.guildId === undefined) return undefined;
-          const name = yield* nameFor(id, instanceId, olds);
-          const match = yield* findRule(olds.guildId, name, olds.trigger.type);
-          if (!match) return undefined;
-          return ownership(toAttributes(match), match.creator_id === (yield* botUserId()));
-        }),
+    read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+      if (output !== undefined) {
+        const rule = yield* getRule(output.guildId, output.ruleId);
+        return rule ? toAttributes(rule) : undefined;
+      }
+      if (olds?.guildId === undefined) return undefined;
+      const name = yield* nameFor(id, instanceId, olds);
+      const match = yield* findRule(olds.guildId, name, olds.trigger.type);
+      if (!match) return undefined;
+      return ownership(toAttributes(match), match.creator_id === (yield* botUserId()));
+    }),
 
-        reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
-          const name =
-            news.name === undefined && output?.name !== undefined
-              ? output.name
-              : yield* nameFor(id, instanceId, news);
-          const body = bodyOf(name, news);
-          // Observe: the recorded rule, else (a crash before state was saved, or a
-          // one-per-guild type) the guild's matching rule.
-          const observed =
-            (output ? yield* getRule(news.guildId, output.ruleId) : undefined) ??
-            (yield* findRule(news.guildId, name, news.trigger.type));
-          if (observed === undefined) {
-            const created = yield* discord.createAutoModerationRule({
-              guild_id: news.guildId,
-              body: body as discord.CreateAutoModerationRuleRequestBody,
-            });
-            return toAttributes(created);
-          }
-          const desired = {
-            ...body,
-            exempt_roles: [...body.exempt_roles].sort(),
-            exempt_channels: [...body.exempt_channels].sort(),
-          };
-          if (sameJson(observedBody(observed, body), desired)) return toAttributes(observed);
-          const { trigger_type: _immutable, ...patch } = body;
-          const updated = yield* discord.updateAutoModerationRule({
-            guild_id: news.guildId,
-            rule_id: observed.id,
-            body: patch as discord.UpdateAutoModerationRuleRequestBody,
-          });
-          return toAttributes(updated);
-        }),
+    reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
+      const name =
+        news.name === undefined && output?.name !== undefined
+          ? output.name
+          : yield* nameFor(id, instanceId, news);
+      const body = bodyOf(name, news);
+      // Observe: the recorded rule, else (a crash before state was saved, or a
+      // one-per-guild type) the guild's matching rule.
+      const observed =
+        (output ? yield* getRule(news.guildId, output.ruleId) : undefined) ??
+        (yield* findRule(news.guildId, name, news.trigger.type));
+      if (observed === undefined) {
+        const created = yield* discord.createAutoModerationRule({
+          guild_id: news.guildId,
+          body: body as discord.CreateAutoModerationRuleRequestBody,
+        });
+        return toAttributes(created);
+      }
+      const desired = {
+        ...body,
+        exempt_roles: [...body.exempt_roles].sort(),
+        exempt_channels: [...body.exempt_channels].sort(),
+      };
+      if (sameJson(observedBody(observed, body), desired)) return toAttributes(observed);
+      const { trigger_type: _immutable, ...patch } = body;
+      const updated = yield* discord.updateAutoModerationRule({
+        guild_id: news.guildId,
+        rule_id: observed.id,
+        body: patch as discord.UpdateAutoModerationRuleRequestBody,
+      });
+      return toAttributes(updated);
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .deleteAutoModerationRule({ guild_id: output.guildId, rule_id: output.ruleId })
-            .pipe(
-              Effect.catchTags({
-                NotFound: () => Effect.void,
-                // A Community guild keeps its mention-spam rule: turn it off instead.
-                MentionSpamRuleUndeletable: () =>
-                  discord
-                    .updateAutoModerationRule({
-                      guild_id: output.guildId,
-                      rule_id: output.ruleId,
-                      body: { enabled: false } as discord.UpdateAutoModerationRuleRequestBody,
-                    })
-                    .pipe(
-                      Effect.catchTag("NotFound", () => Effect.void),
-                      Effect.asVoid,
-                    ),
-              }),
-            );
-        }),
-      },
-      (props: AutoModerationRuleProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .deleteAutoModerationRule({ guild_id: output.guildId, rule_id: output.ruleId })
+        .pipe(
+          Effect.catchTags({
+            NotFound: () => Effect.void,
+            // A Community guild keeps its mention-spam rule: turn it off instead.
+            MentionSpamRuleUndeletable: () =>
+              discord
+                .updateAutoModerationRule({
+                  guild_id: output.guildId,
+                  rule_id: output.ruleId,
+                  body: { enabled: false } as discord.UpdateAutoModerationRuleRequestBody,
+                })
+                .pipe(
+                  Effect.catchTag("NotFound", () => Effect.void),
+                  Effect.asVoid,
+                ),
+          }),
+        );
+    }),
+
+    list: Effect.fn(function* () {
+      const botId = yield* botUserId();
+      const guilds = yield* listBotGuilds();
+      const rows = yield* Effect.forEach(
+        guilds,
+        (guild) =>
+          discord.listAutoModerationRules({ guild_id: guild.id }).pipe(
+            Effect.map((rules) =>
+              (rules ?? [])
+                .filter((r): r is NonNullable<typeof r> => r !== null && r.creator_id === botId)
+                .map(toAttributes),
+            ),
+            Effect.catchTag("NotFound", () => Effect.succeed([])),
+          ),
+        { concurrency: 4 },
+      );
+      return rows.flat();
+    }),
+  });

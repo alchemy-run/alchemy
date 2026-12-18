@@ -10,12 +10,12 @@ export type GetRoleMemberCountsRequest = Omit<discord.GuildRoleMemberCountsReque
 /**
  * Count members per role in the bound guild.
  *
- * Wraps `discord.guildRoleMemberCounts`, with `guild_id` taken from the bound guild. Provide `Discord.GetRoleMemberCountsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.guildRoleMemberCounts`, with `guild_id` taken from the bound guild. Provide `Discord.GetRoleMemberCountsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetRoleMemberCounts
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const getRoleMemberCounts = yield* Discord.GetRoleMemberCounts(guild);
  * // per request

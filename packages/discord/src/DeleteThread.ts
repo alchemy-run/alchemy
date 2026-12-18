@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type DeleteThreadRequest = discord.DeleteChannelRequest;
 
 /**
  * Delete a thread (or any channel by id).
  *
- * Wraps `discord.deleteChannel`. Provide `Discord.DeleteThreadHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.deleteChannel`. Provide `Discord.DeleteThreadHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using DeleteThread
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const deleteThread = yield* Discord.DeleteThread(bot);
+ * const deleteThread = yield* Discord.DeleteThread(app);
  * // per request
  * const result = yield* deleteThread({ channel_id: threadId });
  * ```
@@ -29,7 +29,7 @@ export interface DeleteThread extends Binding.Service<
   DeleteThread,
   "Discord.DeleteThread",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: DeleteThreadRequest,

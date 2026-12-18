@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type GetLobbyRequest = discord.GetLobbyRequest;
 
 /**
  * Read a lobby.
  *
- * Wraps `discord.getLobby`. Provide `Discord.GetLobbyHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.getLobby`. Provide `Discord.GetLobbyHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetLobby
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const getLobby = yield* Discord.GetLobby(bot);
+ * const getLobby = yield* Discord.GetLobby(app);
  * // per request
  * const result = yield* getLobby({ lobby_id });
  * ```
@@ -29,7 +29,7 @@ export interface GetLobby extends Binding.Service<
   GetLobby,
   "Discord.GetLobby",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: GetLobbyRequest,

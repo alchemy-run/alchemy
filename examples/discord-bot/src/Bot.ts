@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
-import { Announcements, DeployHook, Deploys, DiscordBot } from "./Guild.ts";
+import { Announcements, Deploys, DeployHook } from "./Guild.ts";
 
 /**
  * Answers `/ping` and `/announce`, and posts to #deploys on `POST /deployed`.
@@ -26,12 +26,10 @@ export default class Bot extends Cloudflare.Worker<Bot>()(
       defaultMemberPermissions: Discord.Permissions.ManageMessages,
       options: [{ type: "string", name: "text", description: "What to say", required: true }],
     });
-    const bot = yield* DiscordBot;
-    yield* Discord.ApplicationCommand("Ping", { bot, ...ping });
-    yield* Discord.ApplicationCommand("Announce", { bot, ...announceCommand });
+    yield* Discord.ApplicationCommand("Ping", ping);
+    yield* Discord.ApplicationCommand("Announce", announceCommand);
 
     yield* Discord.consumeInteractions(
-      { bot },
       Discord.commands([
         Discord.handle(ping, () => Effect.succeed(Discord.reply("pong"))),
         // options.text is a string: the definition marks it required

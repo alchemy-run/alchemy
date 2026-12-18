@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type GetTemplateRequest = discord.GetGuildTemplateRequest;
 
 /**
  * Read a guild template by code.
  *
- * Wraps `discord.getGuildTemplate`. Provide `Discord.GetTemplateHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.getGuildTemplate`. Provide `Discord.GetTemplateHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetTemplate
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const getTemplate = yield* Discord.GetTemplate(bot);
+ * const getTemplate = yield* Discord.GetTemplate(app);
  * // per request
  * const result = yield* getTemplate({ code });
  * ```
@@ -29,7 +29,7 @@ export interface GetTemplate extends Binding.Service<
   GetTemplate,
   "Discord.GetTemplate",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: GetTemplateRequest,

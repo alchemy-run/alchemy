@@ -10,12 +10,12 @@ export type DeleteIntegrationRequest = Omit<discord.DeleteGuildIntegrationReques
 /**
  * Remove an integration from the bound guild.
  *
- * Wraps `discord.deleteGuildIntegration`, with `guild_id` taken from the bound guild. Provide `Discord.DeleteIntegrationHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.deleteGuildIntegration`, with `guild_id` taken from the bound guild. Provide `Discord.DeleteIntegrationHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using DeleteIntegration
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const deleteIntegration = yield* Discord.DeleteIntegration(guild);
  * // per request

@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type AddThreadMemberRequest = discord.AddThreadMemberRequest;
 
 /**
  * Add a member to a thread.
  *
- * Wraps `discord.addThreadMember`. Provide `Discord.AddThreadMemberHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.addThreadMember`. Provide `Discord.AddThreadMemberHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using AddThreadMember
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const addThreadMember = yield* Discord.AddThreadMember(bot);
+ * const addThreadMember = yield* Discord.AddThreadMember(app);
  * // per request
  * const result = yield* addThreadMember({ channel_id: threadId, user_id });
  * ```
@@ -29,7 +29,7 @@ export interface AddThreadMember extends Binding.Service<
   AddThreadMember,
   "Discord.AddThreadMember",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: AddThreadMemberRequest,

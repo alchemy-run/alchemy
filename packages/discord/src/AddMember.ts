@@ -10,12 +10,12 @@ export type AddMemberRequest = Omit<discord.AddGuildMemberRequest, "guild_id">;
 /**
  * Add a user to the bound guild with their OAuth2 access token (`guilds.join` scope).
  *
- * Wraps `discord.addGuildMember`, with `guild_id` taken from the bound guild. Provide `Discord.AddMemberHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.addGuildMember`, with `guild_id` taken from the bound guild. Provide `Discord.AddMemberHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using AddMember
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const addMember = yield* Discord.AddMember(guild);
  * // per request

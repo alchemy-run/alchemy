@@ -10,12 +10,12 @@ export type TriggerTypingRequest = Omit<discord.TriggerTypingIndicatorRequest, "
 /**
  * Show the bot as typing in the bound channel for 10 seconds.
  *
- * Wraps `discord.triggerTypingIndicator`, with `channel_id` taken from the bound channel. Provide `Discord.TriggerTypingHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.triggerTypingIndicator`, with `channel_id` taken from the bound channel. Provide `Discord.TriggerTypingHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using TriggerTyping
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
  * // construction phase
  * const triggerTyping = yield* Discord.TriggerTyping(channel);
  * // per request

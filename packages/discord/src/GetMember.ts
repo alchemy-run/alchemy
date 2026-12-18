@@ -10,12 +10,12 @@ export type GetMemberRequest = Omit<discord.GetGuildMemberRequest, "guild_id">;
 /**
  * Read one member of the bound guild.
  *
- * Wraps `discord.getGuildMember`, with `guild_id` taken from the bound guild. Provide `Discord.GetMemberHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.getGuildMember`, with `guild_id` taken from the bound guild. Provide `Discord.GetMemberHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetMember
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const getMember = yield* Discord.GetMember(guild);
  * // per request

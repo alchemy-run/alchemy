@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, expectGone, tags, testApplicationId, testGuildId, withBot } from "./helpers.ts";
+import { dc, expectGone, providers, tags, testApplicationId, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 // Names derive from the stage so concurrent users don't share a command.
 const suffix = (stage: string) =>
@@ -37,25 +37,20 @@ test.provider(
       const name = `roll-${suffix(stack.stage)}`;
 
       const v1 = yield* stack.deploy(
-        withBot((bot) =>
-          Discord.ApplicationCommand("Roll", { bot, guildId, name, description: "Roll dice" }),
-        ),
+        Discord.ApplicationCommand("Roll", { guildId, name, description: "Roll dice" }),
       );
       expect(v1.guildId).toBe(guildId);
       expect(v1.mention).toBe(`</${name}:${v1.commandId}>`);
 
       const v2 = yield* stack.deploy(
-        withBot((bot) =>
-          Discord.ApplicationCommand("Roll", {
-            bot,
-            guildId,
-            name,
-            description: "Roll some dice",
-            options: [
-              { type: "integer", name: "sides", description: "Sides", minValue: 2, maxValue: 100 },
-            ],
-          }),
-        ),
+        Discord.ApplicationCommand("Roll", {
+          guildId,
+          name,
+          description: "Roll some dice",
+          options: [
+            { type: "integer", name: "sides", description: "Sides", minValue: 2, maxValue: 100 },
+          ],
+        }),
       );
       expect(v2.commandId).toBe(v1.commandId);
       const observed = yield* get(v1.commandId);
@@ -63,14 +58,11 @@ test.provider(
       expect(observed.options?.map((o) => o.name)).toEqual(["sides"]);
 
       const v3 = yield* stack.deploy(
-        withBot((bot) =>
-          Discord.ApplicationCommand("Roll", {
-            bot,
-            guildId,
-            name: `dice-${suffix(stack.stage)}`,
-            description: "Roll some dice",
-          }),
-        ),
+        Discord.ApplicationCommand("Roll", {
+          guildId,
+          name: `dice-${suffix(stack.stage)}`,
+          description: "Roll some dice",
+        }),
       );
       expect(v3.commandId).not.toBe(v1.commandId);
       yield* expectGone(exists(v1.commandId));
@@ -88,13 +80,10 @@ test.provider(
       yield* stack.destroy();
       const applicationId = yield* testApplicationId;
       const command = yield* stack.deploy(
-        withBot((bot) =>
-          Discord.ApplicationCommand("Translate", {
-            bot,
-            name: `Translate ${suffix(stack.stage)}`,
-            type: "message",
-          }),
-        ),
+        Discord.ApplicationCommand("Translate", {
+          name: `Translate ${suffix(stack.stage)}`,
+          type: "message",
+        }),
       );
       expect(command.type).toBe("message");
       expect(command.guildId).toBeUndefined();

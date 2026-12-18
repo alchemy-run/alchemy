@@ -3,12 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { type BotCredentials, sameJson, withBots } from "./internal/Discord.ts";
+import { botUserId, listBotGuilds, sameJson } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface InviteProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Channel the invite opens. */
   channelId: string;
   /**
@@ -48,15 +46,14 @@ export interface InviteAttributes {
  * ### Creating Invites
  * **Example:** Permanent invite to the welcome channel
  * ```typescript
- * const welcome = yield* Discord.Channel("Welcome", { bot, guildId, name: "welcome" });
- * const invite = yield* Discord.Invite("Public", { bot, channelId: welcome.channelId });
+ * const welcome = yield* Discord.Channel("Welcome", { guildId, name: "welcome" });
+ * const invite = yield* Discord.Invite("Public", { channelId: welcome.channelId });
  * // invite.url === "https://discord.gg/abc123"
  * ```
  *
  * **Example:** One-day invite for 10 people
  * ```typescript
  * yield* Discord.Invite("Event", {
- *   bot,
  *   channelId: welcome.channelId,
  *   maxAge: 86400,
  *   maxUses: 10,
@@ -98,56 +95,70 @@ const settings = (props: InviteProps) => ({
 });
 
 export const InviteProvider = () =>
-  Provider.succeed(
-    Invite,
-    withBots(
-      {
-        stables: ["code", "url"],
+  Provider.succeed(Invite, {
+    stables: ["code", "url"],
 
-        // Invites are immutable: any change is a new code.
-        diff: Effect.fn(function* ({ news, olds }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (!sameJson(settings(news), settings(olds))) return { action: "replace" } as const;
-        }),
+    // Invites are immutable: any change is a new code.
+    diff: Effect.fn(function* ({ news, olds }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (!sameJson(settings(news), settings(olds))) return { action: "replace" } as const;
+    }),
 
-        read: Effect.fn(function* ({ output }) {
-          // A cold read can't find an invite: codes are random.
-          if (output === undefined) return undefined;
-          const invite = yield* discord
-            .inviteResolve({ code: output.code })
-            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-          return invite ? { ...toAttributes(invite), channelId: output.channelId } : undefined;
-        }),
+    read: Effect.fn(function* ({ output }) {
+      // A cold read can't find an invite: codes are random.
+      if (output === undefined) return undefined;
+      const invite = yield* discord
+        .inviteResolve({ code: output.code })
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+      return invite ? { ...toAttributes(invite), channelId: output.channelId } : undefined;
+    }),
 
-        reconcile: Effect.fn(function* ({ news, output }) {
-          // Observe — the invite still resolves.
-          if (output !== undefined) {
-            const invite = yield* discord
-              .inviteResolve({ code: output.code })
-              .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-            if (invite !== undefined) return output;
-          }
-          // Ensure — `unique` always mints a new code instead of reusing one.
-          const s = settings(news);
-          const created = yield* discord.createChannelInvite({
-            channel_id: news.channelId,
-            body: {
-              max_age: s.maxAge,
-              max_uses: s.maxUses,
-              temporary: s.temporary,
-              unique: true,
-              role_ids: s.roleIds.length > 0 ? s.roleIds : undefined,
-            },
-          });
-          return { ...toAttributes(created), channelId: news.channelId };
-        }),
+    reconcile: Effect.fn(function* ({ news, output }) {
+      // Observe — the invite still resolves.
+      if (output !== undefined) {
+        const invite = yield* discord
+          .inviteResolve({ code: output.code })
+          .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+        if (invite !== undefined) return output;
+      }
+      // Ensure — `unique` always mints a new code instead of reusing one.
+      const s = settings(news);
+      const created = yield* discord.createChannelInvite({
+        channel_id: news.channelId,
+        body: {
+          max_age: s.maxAge,
+          max_uses: s.maxUses,
+          temporary: s.temporary,
+          unique: true,
+          role_ids: s.roleIds.length > 0 ? s.roleIds : undefined,
+        },
+      });
+      return { ...toAttributes(created), channelId: news.channelId };
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .revokeInvite({ code: output.code })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }),
-      },
-      (props: InviteProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .revokeInvite({ code: output.code })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }),
+
+    list: Effect.fn(function* () {
+      const botId = yield* botUserId();
+      const guilds = yield* listBotGuilds();
+      const rows = yield* Effect.forEach(
+        guilds,
+        (guild) =>
+          discord.listGuildInvites({ guild_id: guild.id }).pipe(
+            Effect.map((invites) =>
+              (invites ?? [])
+                .filter((i): i is NonNullable<typeof i> => i !== null)
+                .filter((i) => "inviter" in i && i.inviter?.id === botId)
+                .map(toAttributes),
+            ),
+            Effect.catchTag("NotFound", () => Effect.succeed([])),
+          ),
+        { concurrency: 4 },
+      );
+      return rows.flat();
+    }),
+  });

@@ -10,12 +10,12 @@ export type ListScheduledEventsRequest = Omit<discord.ListGuildScheduledEventsRe
 /**
  * List the scheduled events of the bound guild.
  *
- * Wraps `discord.listGuildScheduledEvents`, with `guild_id` taken from the bound guild. Provide `Discord.ListScheduledEventsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.listGuildScheduledEvents`, with `guild_id` taken from the bound guild. Provide `Discord.ListScheduledEventsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ListScheduledEvents
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const listScheduledEvents = yield* Discord.ListScheduledEvents(guild);
  * // per request

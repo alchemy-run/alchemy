@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type ListEntitlementsRequest = Omit<discord.GetEntitlementsRequest, "application_id">;
 
 /**
  * List the bound application's entitlements (purchases, subscriptions).
  *
- * Wraps `discord.getEntitlements`, with `application_id` taken from the bound bot. Provide `Discord.ListEntitlementsHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.getEntitlements`, with `application_id` taken from the bound application. Provide `Discord.ListEntitlementsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ListEntitlements
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const listEntitlements = yield* Discord.ListEntitlements(bot);
+ * const listEntitlements = yield* Discord.ListEntitlements(app);
  * // per request
  * const result = yield* listEntitlements({ user_id, exclude_ended: true });
  * ```
@@ -29,7 +29,7 @@ export interface ListEntitlements extends Binding.Service<
   ListEntitlements,
   "Discord.ListEntitlements",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request?: ListEntitlementsRequest,

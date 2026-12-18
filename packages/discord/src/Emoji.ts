@@ -3,19 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import {
-  type BotCredentials,
-  botUserId,
-  emojiName,
-  ownership,
-  sameJson,
-  withBots,
-} from "./internal/Discord.ts";
+import { botUserId, emojiName, listBotGuilds, ownership, sameJson } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface EmojiProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Guild the emoji belongs to. Changing it replaces the emoji. */
   guildId: string;
   /**
@@ -62,7 +53,6 @@ export interface EmojiAttributes {
  * const fs = yield* FileSystem.FileSystem;
  * const png = yield* fs.readFile("./assets/party.png");
  * yield* Discord.Emoji("Party", {
- *   bot,
  *   guildId,
  *   name: "party",
  *   image: `data:image/png;base64,${Buffer.from(png).toString("base64")}`,
@@ -72,7 +62,6 @@ export interface EmojiAttributes {
  * **Example:** Emoji only moderators can use
  * ```typescript
  * yield* Discord.Emoji("ModStamp", {
- *   bot,
  *   guildId,
  *   name: "mod_stamp",
  *   image,
@@ -108,72 +97,81 @@ const getEmoji = (guildId: string, emojiId: string) =>
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 export const EmojiProvider = () =>
-  Provider.succeed(
-    Emoji,
-    withBots(
-      {
-        stables: ["emojiId", "guildId", "animated"],
+  Provider.succeed(Emoji, {
+    stables: ["emojiId", "guildId", "animated"],
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (news.guildId !== (output?.guildId ?? olds.guildId))
-            return { action: "replace" } as const;
-          // Same scope: delete the old one first, or the new generation's lookup by
-          // name finds it (names repeat across a replacement) and adopts it.
-          if (news.image !== olds.image) return { action: "replace", deleteFirst: true } as const;
-        }),
+    diff: Effect.fn(function* ({ news, olds, output }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (news.guildId !== (output?.guildId ?? olds.guildId)) return { action: "replace" } as const;
+      // Same scope: delete the old one first, or the new generation's lookup by
+      // name finds it (names repeat across a replacement) and adopts it.
+      if (news.image !== olds.image) return { action: "replace", deleteFirst: true } as const;
+    }),
 
-        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-          if (output !== undefined) {
-            const emoji = yield* getEmoji(output.guildId, output.emojiId);
-            return emoji ? toAttributes(output.guildId, emoji) : undefined;
-          }
-          if (olds?.guildId === undefined) return undefined;
-          const name = yield* emojiName(id, instanceId, olds);
-          const emojis = (yield* discord.listGuildEmojis({ guild_id: olds.guildId })) ?? [];
-          const match = emojis.find((e) => e.name === name);
-          if (match === undefined) return undefined;
-          return ownership(
-            toAttributes(olds.guildId, match),
-            match.user?.id === (yield* botUserId()),
-          );
-        }),
+    read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+      if (output !== undefined) {
+        const emoji = yield* getEmoji(output.guildId, output.emojiId);
+        return emoji ? toAttributes(output.guildId, emoji) : undefined;
+      }
+      if (olds?.guildId === undefined) return undefined;
+      const name = yield* emojiName(id, instanceId, olds);
+      const emojis = (yield* discord.listGuildEmojis({ guild_id: olds.guildId })) ?? [];
+      const match = emojis.find((e) => e.name === name);
+      if (match === undefined) return undefined;
+      return ownership(toAttributes(olds.guildId, match), match.user?.id === (yield* botUserId()));
+    }),
 
-        reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
-          const name =
-            news.name === undefined && output?.name !== undefined
-              ? output.name
-              : yield* emojiName(id, instanceId, news);
-          const roles = news.roles ?? [];
-          const observed = output ? yield* getEmoji(news.guildId, output.emojiId) : undefined;
-          if (observed === undefined) {
-            const created = yield* discord.createGuildEmoji({
-              guild_id: news.guildId,
-              name,
-              image: news.image,
-              roles,
-            });
-            return toAttributes(news.guildId, created);
-          }
-          const current = toAttributes(news.guildId, observed);
-          if (current.name === name && sameJson([...current.roles].sort(), [...roles].sort())) {
-            return current;
-          }
-          const updated = yield* discord.updateGuildEmoji({
-            guild_id: news.guildId,
-            emoji_id: observed.id,
-            name,
-            roles,
-          });
-          return toAttributes(news.guildId, updated);
-        }),
+    reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
+      const name =
+        news.name === undefined && output?.name !== undefined
+          ? output.name
+          : yield* emojiName(id, instanceId, news);
+      const roles = news.roles ?? [];
+      const observed = output ? yield* getEmoji(news.guildId, output.emojiId) : undefined;
+      if (observed === undefined) {
+        const created = yield* discord.createGuildEmoji({
+          guild_id: news.guildId,
+          name,
+          image: news.image,
+          roles,
+        });
+        return toAttributes(news.guildId, created);
+      }
+      const current = toAttributes(news.guildId, observed);
+      if (current.name === name && sameJson([...current.roles].sort(), [...roles].sort())) {
+        return current;
+      }
+      const updated = yield* discord.updateGuildEmoji({
+        guild_id: news.guildId,
+        emoji_id: observed.id,
+        name,
+        roles,
+      });
+      return toAttributes(news.guildId, updated);
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .deleteGuildEmoji({ guild_id: output.guildId, emoji_id: output.emojiId })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }),
-      },
-      (props: EmojiProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .deleteGuildEmoji({ guild_id: output.guildId, emoji_id: output.emojiId })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }),
+
+    list: Effect.fn(function* () {
+      const botId = yield* botUserId();
+      const guilds = yield* listBotGuilds();
+      const rows = yield* Effect.forEach(
+        guilds,
+        (guild) =>
+          discord.listGuildEmojis({ guild_id: guild.id }).pipe(
+            Effect.map((emojis) =>
+              (emojis ?? [])
+                .filter((e) => e.user?.id === botId)
+                .map((e) => toAttributes(guild.id, e)),
+            ),
+            Effect.catchTag("NotFound", () => Effect.succeed([])),
+          ),
+        { concurrency: 4 },
+      );
+      return rows.flat();
+    }),
+  });

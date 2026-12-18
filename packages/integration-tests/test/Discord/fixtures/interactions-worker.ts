@@ -1,6 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Discord from "@alchemy.run/discord";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
@@ -12,17 +11,14 @@ export default class DiscordInteractionsWorker extends Cloudflare.Worker<Discord
   "DiscordInteractionsWorker",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const bot = yield* Discord.Bot("InteractionsBot", {
-      token: Config.Redacted("DISCORD_BOT_TOKEN"),
-    });
-    yield* Discord.consumeInteractions({ bot }, (interaction) =>
+    yield* Discord.consumeInteractions((interaction) =>
       Effect.succeed(
         interaction.data?.name?.startsWith("ping")
           ? Discord.reply("pong")
           : Discord.reply("unknown", { ephemeral: true }),
       ),
     );
-    yield* Discord.consumeWebhookEvents({ bot, types: ["APPLICATION_AUTHORIZED"] }, (event) =>
+    yield* Discord.consumeWebhookEvents({ types: ["APPLICATION_AUTHORIZED"] }, (event) =>
       Effect.log(`discord event ${event.type}`),
     );
     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };

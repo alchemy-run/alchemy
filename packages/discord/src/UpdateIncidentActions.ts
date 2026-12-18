@@ -13,12 +13,12 @@ export type UpdateIncidentActionsRequest = Omit<
 /**
  * Pause invites or DMs in the bound guild for up to 24 hours (raid response).
  *
- * Wraps `discord.updateGuildIncidentActions`, with `guild_id` taken from the bound guild. Provide `Discord.UpdateIncidentActionsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.updateGuildIncidentActions`, with `guild_id` taken from the bound guild. Provide `Discord.UpdateIncidentActionsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using UpdateIncidentActions
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const updateIncidentActions = yield* Discord.UpdateIncidentActions(guild);
  * // per request

@@ -10,12 +10,12 @@ export type KickMemberRequest = Omit<discord.DeleteGuildMemberRequest, "guild_id
 /**
  * Remove a member from the bound guild.
  *
- * Wraps `discord.deleteGuildMember`, with `guild_id` taken from the bound guild. Provide `Discord.KickMemberHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.deleteGuildMember`, with `guild_id` taken from the bound guild. Provide `Discord.KickMemberHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using KickMember
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const kickMember = yield* Discord.KickMember(guild);
  * // per request

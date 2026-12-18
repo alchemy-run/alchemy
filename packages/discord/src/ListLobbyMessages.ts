@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type ListLobbyMessagesRequest = discord.GetLobbyMessagesRequest;
 
 /**
  * List recent messages in a lobby.
  *
- * Wraps `discord.getLobbyMessages`. Provide `Discord.ListLobbyMessagesHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.getLobbyMessages`. Provide `Discord.ListLobbyMessagesHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ListLobbyMessages
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const listLobbyMessages = yield* Discord.ListLobbyMessages(bot);
+ * const listLobbyMessages = yield* Discord.ListLobbyMessages(app);
  * // per request
  * const result = yield* listLobbyMessages({ lobby_id, limit: 50 });
  * ```
@@ -29,7 +29,7 @@ export interface ListLobbyMessages extends Binding.Service<
   ListLobbyMessages,
   "Discord.ListLobbyMessages",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: ListLobbyMessagesRequest,

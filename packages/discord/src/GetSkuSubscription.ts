@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type GetSkuSubscriptionRequest = discord.GetSkuSubscriptionRequest;
 
 /**
  * Read one subscription to a SKU.
  *
- * Wraps `discord.getSkuSubscription`. Provide `Discord.GetSkuSubscriptionHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.getSkuSubscription`. Provide `Discord.GetSkuSubscriptionHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetSkuSubscription
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const getSkuSubscription = yield* Discord.GetSkuSubscription(bot);
+ * const getSkuSubscription = yield* Discord.GetSkuSubscription(app);
  * // per request
  * const result = yield* getSkuSubscription({ sku_id, subscription_id });
  * ```
@@ -29,7 +29,7 @@ export interface GetSkuSubscription extends Binding.Service<
   GetSkuSubscription,
   "Discord.GetSkuSubscription",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: GetSkuSubscriptionRequest,

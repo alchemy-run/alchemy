@@ -18,7 +18,7 @@ export type ExecuteWebhookRequest = Omit<
  * ### Using ExecuteWebhook
  * **Example:** Call it from a Worker
  * ```typescript
- * const webhook = yield* Discord.Webhook("Hook", { bot, channelId });
+ * const webhook = yield* Discord.Webhook("Hook", { channelId });
  * // construction phase
  * const executeWebhook = yield* Discord.ExecuteWebhook(webhook);
  * // per request

@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
+import { dc, expectGone, providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 // Stage channels need a Community guild (see ChannelFollower.test.ts).
 test.provider(
@@ -16,22 +16,18 @@ test.provider(
       const guildId = yield* testGuildId;
       const deploy = (topic: string) =>
         stack.deploy(
-          withBot((bot) =>
-            Effect.gen(function* () {
-              const stage = yield* Discord.Channel("Stage", {
-                bot,
-                guildId,
-                name: "alchemy-stage",
-                type: "stage",
-              });
-              const live = yield* Discord.StageInstance("Live", {
-                bot,
-                channelId: stage.channelId,
-                topic,
-              });
-              return { stage, live };
-            }),
-          ),
+          Effect.gen(function* () {
+            const stage = yield* Discord.Channel("Stage", {
+              guildId,
+              name: "alchemy-stage",
+              type: "stage",
+            });
+            const live = yield* Discord.StageInstance("Live", {
+              channelId: stage.channelId,
+              topic,
+            });
+            return { stage, live };
+          }),
         );
       const stageExists = (channelId: string) =>
         dc(discord.getStageInstance({ channel_id: channelId })).pipe(

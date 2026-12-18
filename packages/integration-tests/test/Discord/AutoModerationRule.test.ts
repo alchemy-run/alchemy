@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
+import { dc, expectGone, providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 test.provider(
   "create, update and replace an AutoMod rule",
@@ -21,10 +21,8 @@ test.provider(
           Effect.catchTag("NotFound", () => Effect.succeed(false)),
         );
 
-      const deploy = (rule: Omit<Discord.AutoModerationRuleProps, "guildId" | "bot">) =>
-        stack.deploy(
-          withBot((bot) => Discord.AutoModerationRule("NoInvites", { bot, guildId, ...rule })),
-        );
+      const deploy = (rule: Omit<Discord.AutoModerationRuleProps, "guildId">) =>
+        stack.deploy(Discord.AutoModerationRule("NoInvites", { guildId, ...rule }));
 
       const v1 = yield* deploy({
         name: "alchemy no invites",

@@ -10,12 +10,12 @@ export type SendMessageRequest = Omit<discord.CreateMessageRequest, "channel_id"
 /**
  * Post a message in the bound channel.
  *
- * Wraps `discord.createMessage`, with `channel_id` taken from the bound channel. Provide `Discord.SendMessageHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.createMessage`, with `channel_id` taken from the bound channel. Provide `Discord.SendMessageHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using SendMessage
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
  * // construction phase
  * const sendMessage = yield* Discord.SendMessage(channel);
  * // per request

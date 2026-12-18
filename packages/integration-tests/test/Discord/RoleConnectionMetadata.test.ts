@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testApplicationId, withBot } from "./helpers.ts";
+import { dc, providers, tags, testApplicationId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 test.provider(
   "set, update and clear linked-roles metadata",
@@ -18,42 +18,36 @@ test.provider(
       ).pipe(Effect.map((r) => r ?? []));
 
       yield* stack.deploy(
-        withBot((bot) =>
-          Discord.RoleConnectionMetadata("LinkedRoles", {
-            bot,
-            records: [
-              {
-                key: "level",
-                name: "Level",
-                description: "Minimum level",
-                type: "integerGreaterThanOrEqual",
-              },
-            ],
-          }),
-        ),
+        Discord.RoleConnectionMetadata("LinkedRoles", {
+          records: [
+            {
+              key: "level",
+              name: "Level",
+              description: "Minimum level",
+              type: "integerGreaterThanOrEqual",
+            },
+          ],
+        }),
       );
       expect((yield* records).map((r) => r.key)).toEqual(["level"]);
 
       yield* stack.deploy(
-        withBot((bot) =>
-          Discord.RoleConnectionMetadata("LinkedRoles", {
-            bot,
-            records: [
-              {
-                key: "level",
-                name: "Level",
-                description: "Minimum level",
-                type: "integerGreaterThanOrEqual",
-              },
-              {
-                key: "verified",
-                name: "Verified",
-                description: "Verified account",
-                type: "booleanEqual",
-              },
-            ],
-          }),
-        ),
+        Discord.RoleConnectionMetadata("LinkedRoles", {
+          records: [
+            {
+              key: "level",
+              name: "Level",
+              description: "Minimum level",
+              type: "integerGreaterThanOrEqual",
+            },
+            {
+              key: "verified",
+              name: "Verified",
+              description: "Verified account",
+              type: "booleanEqual",
+            },
+          ],
+        }),
       );
       expect((yield* records).map((r) => r.key)).toEqual(["level", "verified"]);
 

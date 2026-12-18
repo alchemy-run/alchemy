@@ -2,7 +2,6 @@ import * as discord from "@distilled.cloud/discord/discord";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import type { Bot } from "./Bot.ts";
 import { WebhookAccess } from "./DiscordBindings.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -94,8 +93,6 @@ export const deferReply = (options?: { readonly ephemeral?: boolean }): Interact
   ({ type: 5, data: { flags: options?.ephemeral ? 64 : undefined } }) as InteractionResponse;
 
 export interface InteractionsProps {
-  /** The bot whose application receives the interactions: a `Discord.Bot`. */
-  bot: Bot;
   /**
    * Path on the host Discord delivers to.
    * @default "/__alchemy/discord/interactions"
@@ -108,7 +105,7 @@ export interface InteractionsProps {
  *
  * Call it in the construction phase of a host (a Cloudflare Worker) with a
  * handler that answers each interaction. Deploying it registers the host's
- * URL as the interactions endpoint of the `bot`'s application; Discord verifies the URL
+ * URL as the application's interactions endpoint; Discord verifies the URL
  * with a signed PING, which the event source answers. Every request is
  * verified against the application's public key and refused with 401 when
  * the signature doesn't match. Provide `Discord.InteractionsLive`.
@@ -123,9 +120,8 @@ export interface InteractionsProps {
  *   "Bot",
  *   { main: import.meta.url },
  *   Effect.gen(function* () {
- *     const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
- *     yield* Discord.ApplicationCommand("Ping", { bot, name: "ping", description: "Pong!" });
- *     yield* Discord.consumeInteractions({ bot }, (interaction) =>
+ *     yield* Discord.ApplicationCommand("Ping", { name: "ping", description: "Pong!" });
+ *     yield* Discord.consumeInteractions((interaction) =>
  *       Effect.succeed(
  *         interaction.data?.name === "ping"
  *           ? Discord.reply("pong")
@@ -145,9 +141,8 @@ export interface InteractionsProps {
  *   description: "Post an announcement",
  *   options: [{ type: "string", name: "text", description: "What to say", required: true }],
  * });
- * yield* Discord.ApplicationCommand("Announce", { bot, ...announce });
+ * yield* Discord.ApplicationCommand("Announce", announce);
  * yield* Discord.consumeInteractions(
- *   { bot },
  *   Discord.commands([
  *     Discord.handle(announce, ({ options }) =>
  *       // options.text: string
@@ -160,7 +155,7 @@ export interface InteractionsProps {
  * ### Answering Later
  * **Example:** Defer, then edit the reply
  * ```typescript
- * yield* Discord.consumeInteractions({ bot }, (interaction) =>
+ * yield* Discord.consumeInteractions((interaction) =>
  *   Effect.gen(function* () {
  *     yield* Effect.forkDetach(
  *       Discord.editOriginalResponse(interaction, { content: yield* slowAnswer }),
@@ -173,10 +168,27 @@ export interface InteractionsProps {
  * @binding
  * @product Interaction
  */
-export const consumeInteractions = <Req = never>(
+export function consumeInteractions<Req = never>(
+  handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req | Providers>,
+): Effect.Effect<void, never, Interactions>;
+export function consumeInteractions<Req = never>(
   props: InteractionsProps,
   handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req | Providers>,
-): Effect.Effect<void, never, Interactions> => Interactions.use((source) => source(props, handler));
+): Effect.Effect<void, never, Interactions>;
+export function consumeInteractions<Req = never>(
+  propsOrHandler:
+    | InteractionsProps
+    | ((interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req | Providers>),
+  maybeHandler?: (
+    interaction: Interaction,
+  ) => Effect.Effect<InteractionResponse, never, Req | Providers>,
+) {
+  const [props, handler] =
+    typeof propsOrHandler === "function"
+      ? [{} as InteractionsProps, propsOrHandler]
+      : [propsOrHandler, maybeHandler!];
+  return Interactions.use((source) => source(props, handler));
+}
 
 export type InteractionsService = <Req = never>(
   props: InteractionsProps,
@@ -187,7 +199,7 @@ export class Interactions extends Context.Service<Interactions, InteractionsServ
   "Discord.Interactions",
 ) {}
 
-export const interactionsPath = (props: { readonly path?: string }) =>
+export const interactionsPath = (props: InteractionsProps) =>
   props.path ?? "/__alchemy/discord/interactions";
 
 const ids = (interaction: Interaction) => ({

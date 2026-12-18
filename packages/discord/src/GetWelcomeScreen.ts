@@ -10,12 +10,12 @@ export type GetWelcomeScreenRequest = Omit<discord.GetGuildWelcomeScreenRequest,
 /**
  * Read the welcome screen of the bound guild.
  *
- * Wraps `discord.getGuildWelcomeScreen`, with `guild_id` taken from the bound guild. Provide `Discord.GetWelcomeScreenHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.getGuildWelcomeScreen`, with `guild_id` taken from the bound guild. Provide `Discord.GetWelcomeScreenHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetWelcomeScreen
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const getWelcomeScreen = yield* Discord.GetWelcomeScreen(guild);
  * // per request

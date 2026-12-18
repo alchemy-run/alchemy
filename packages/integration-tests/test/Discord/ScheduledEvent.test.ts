@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
+import { dc, expectGone, providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 // Fixed far-future times keep the props deterministic across runs.
 const start = "2030-01-01T18:00:00.000Z";
@@ -28,32 +28,26 @@ test.provider(
         );
 
       const v1 = yield* stack.deploy(
-        withBot((bot) =>
-          Discord.ScheduledEvent("Meetup", {
-            bot,
-            guildId,
-            type: "external",
-            location: "Berlin",
-            startTime: start,
-            endTime: end,
-          }),
-        ),
+        Discord.ScheduledEvent("Meetup", {
+          guildId,
+          type: "external",
+          location: "Berlin",
+          startTime: start,
+          endTime: end,
+        }),
       );
       expect(v1.status).toBe(1);
 
       const v2 = yield* stack.deploy(
-        withBot((bot) =>
-          Discord.ScheduledEvent("Meetup", {
-            bot,
-            guildId,
-            name: "alchemy meetup",
-            description: "updated",
-            type: "external",
-            location: "Lisbon",
-            startTime: start,
-            endTime: end,
-          }),
-        ),
+        Discord.ScheduledEvent("Meetup", {
+          guildId,
+          name: "alchemy meetup",
+          description: "updated",
+          type: "external",
+          location: "Lisbon",
+          startTime: start,
+          endTime: end,
+        }),
       );
       expect(v2.eventId).toBe(v1.eventId);
       const observed = yield* get(v1.eventId);

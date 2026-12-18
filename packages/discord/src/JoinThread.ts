@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type JoinThreadRequest = discord.JoinThreadRequest;
 
 /**
  * Add the bot to a thread.
  *
- * Wraps `discord.joinThread`. Provide `Discord.JoinThreadHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.joinThread`. Provide `Discord.JoinThreadHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using JoinThread
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const joinThread = yield* Discord.JoinThread(bot);
+ * const joinThread = yield* Discord.JoinThread(app);
  * // per request
  * const result = yield* joinThread({ channel_id: threadId });
  * ```
@@ -29,7 +29,7 @@ export interface JoinThread extends Binding.Service<
   JoinThread,
   "Discord.JoinThread",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: JoinThreadRequest,

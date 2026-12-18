@@ -16,7 +16,8 @@ import { Guild, GuildProvider } from "./Guild.ts";
 import { GuildSettings, GuildSettingsProvider } from "./GuildSettings.ts";
 import { GuildTemplate, GuildTemplateProvider } from "./GuildTemplate.ts";
 import { InteractionsEndpoint, InteractionsEndpointProvider } from "./InteractionsEndpoint.ts";
-import { noAmbientCredentials } from "./internal/Discord.ts";
+import { DeployerToken, DeployerTokenProvider } from "./internal/DeployerToken.ts";
+import { PublicKey, PublicKeyProvider } from "./internal/PublicKey.ts";
 import { Invite, InviteProvider } from "./Invite.ts";
 import { MemberRole, MemberRoleProvider } from "./MemberRole.ts";
 import { Onboarding, OnboardingProvider } from "./Onboarding.ts";
@@ -77,6 +78,8 @@ const make = () =>
       WelcomeScreen,
       Widget,
       Guild,
+      DeployerToken,
+      PublicKey,
     ]),
   ).pipe(
     Layer.provide(
@@ -108,18 +111,23 @@ const make = () =>
         WelcomeScreenProvider(),
         WidgetProvider(),
         GuildProvider(),
+        DeployerTokenProvider(),
+        PublicKeyProvider(),
       ),
     ),
     Layer.provideMerge(Layer.succeed(DiscordRetry, DeployRetry.policy)),
-    // No ambient credentials: each call runs with the credentials of the bot
-    // its resource names (`bot`).
-    Layer.provideMerge(noAmbientCredentials),
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.orDie,
   );
 
 /**
- * Discord providers. There are no Discord credentials to configure: every
- * resource takes a `bot` (`Discord.Bot`), and calls Discord with its token.
+ * Discord providers. They need the bot token to deploy with: provide
+ * `Discord.botToken(...)`, and leaving it out is a type error.
+ *
+ * ```typescript
+ * providers: Discord.providers().pipe(
+ *   Layer.provide(Discord.botToken(Config.Redacted("DISCORD_BOT_TOKEN"))),
+ * ),
+ * ```
  */
 export const providers = () => (cached ??= make());

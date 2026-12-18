@@ -3,12 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { type BotCredentials, withBots } from "./internal/Discord.ts";
+import { AuditLogAction, ownedPerGuild } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface StageInstanceProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /** Stage channel to go live in. Changing it replaces the instance. */
   channelId: string;
   /** Topic shown on the stage, 1-120 characters. */
@@ -42,13 +40,11 @@ export interface StageInstanceAttributes {
  * **Example:** Office hours
  * ```typescript
  * const stage = yield* Discord.Channel("Stage", {
- *   bot,
  *   guildId,
  *   name: "Office Hours",
  *   type: "stage",
  * });
  * yield* Discord.StageInstance("Live", {
- *   bot,
  *   channelId: stage.channelId,
  *   topic: "Ask us anything",
  * });
@@ -80,49 +76,66 @@ const getStage = (channelId: string) =>
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 export const StageInstanceProvider = () =>
-  Provider.succeed(
-    StageInstance,
-    withBots(
-      {
-        stables: ["channelId", "guildId"],
+  Provider.succeed(StageInstance, {
+    stables: ["channelId", "guildId"],
 
-        diff: Effect.fn(function* ({ news, olds }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (news.channelId !== olds.channelId) return { action: "replace" } as const;
-        }),
+    diff: Effect.fn(function* ({ news, olds }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (news.channelId !== olds.channelId) return { action: "replace" } as const;
+    }),
 
-        read: Effect.fn(function* ({ olds, output }) {
-          const channelId = output?.channelId ?? olds?.channelId;
-          if (channelId === undefined) return undefined;
-          const stage = yield* getStage(channelId);
-          return stage ? toAttributes(stage) : undefined;
-        }),
+    read: Effect.fn(function* ({ olds, output }) {
+      const channelId = output?.channelId ?? olds?.channelId;
+      if (channelId === undefined) return undefined;
+      const stage = yield* getStage(channelId);
+      return stage ? toAttributes(stage) : undefined;
+    }),
 
-        reconcile: Effect.fn(function* ({ news }) {
-          const observed = yield* getStage(news.channelId);
-          if (observed === undefined) {
-            return toAttributes(
-              yield* discord.createStageInstance({
-                channel_id: news.channelId,
-                topic: news.topic,
-                privacy_level: 2,
-                guild_scheduled_event_id: news.scheduledEventId,
-                send_start_notification: news.sendStartNotification,
-              }),
-            );
-          }
-          if (observed.topic === news.topic) return toAttributes(observed);
-          return toAttributes(
-            yield* discord.updateStageInstance({ channel_id: news.channelId, topic: news.topic }),
-          );
-        }),
+    reconcile: Effect.fn(function* ({ news }) {
+      const observed = yield* getStage(news.channelId);
+      if (observed === undefined) {
+        return toAttributes(
+          yield* discord.createStageInstance({
+            channel_id: news.channelId,
+            topic: news.topic,
+            privacy_level: 2,
+            guild_scheduled_event_id: news.scheduledEventId,
+            send_start_notification: news.sendStartNotification,
+          }),
+        );
+      }
+      if (observed.topic === news.topic) return toAttributes(observed);
+      return toAttributes(
+        yield* discord.updateStageInstance({ channel_id: news.channelId, topic: news.topic }),
+      );
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* discord
-            .deleteStageInstance({ channel_id: output.channelId })
-            .pipe(Effect.catchTag("NotFound", () => Effect.void));
-        }),
-      },
-      (props: StageInstanceProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* discord
+        .deleteStageInstance({ channel_id: output.channelId })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }),
+
+    list: Effect.fn(function* () {
+      const owned = yield* ownedPerGuild(AuditLogAction.StageInstanceCreate);
+      const rows = yield* Effect.forEach(
+        owned.filter(({ ids }) => ids.size > 0),
+        ({ guildId }) =>
+          discord.listGuildChannels({ guild_id: guildId }).pipe(
+            Effect.flatMap((channels) =>
+              Effect.forEach(
+                (channels ?? []).filter((c) => Number(c.type) === 13),
+                (c) => getStage(c.id),
+              ),
+            ),
+            Effect.map((stages) =>
+              stages
+                .filter((s): s is discord.StageInstanceResponse => s !== undefined)
+                .map(toAttributes),
+            ),
+          ),
+        { concurrency: 4 },
+      );
+      return rows.flat().filter((s) => owned.some(({ ids }) => ids.has(s.stageInstanceId)));
+    }),
+  });

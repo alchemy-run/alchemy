@@ -10,12 +10,12 @@ export type BanMemberRequest = Omit<discord.BanUserFromGuildRequest, "guild_id">
 /**
  * Ban a user from the bound guild.
  *
- * Wraps `discord.banUserFromGuild`, with `guild_id` taken from the bound guild. Provide `Discord.BanMemberHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.banUserFromGuild`, with `guild_id` taken from the bound guild. Provide `Discord.BanMemberHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using BanMember
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const banMember = yield* Discord.BanMember(guild);
  * // per request

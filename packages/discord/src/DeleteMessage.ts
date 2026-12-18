@@ -10,12 +10,12 @@ export type DeleteMessageRequest = Omit<discord.DeleteMessageRequest, "channel_i
 /**
  * Delete a message in the bound channel (`MANAGE_MESSAGES` for others' messages).
  *
- * Wraps `discord.deleteMessage`, with `channel_id` taken from the bound channel. Provide `Discord.DeleteMessageHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.deleteMessage`, with `channel_id` taken from the bound channel. Provide `Discord.DeleteMessageHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using DeleteMessage
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
  * // construction phase
  * const deleteMessage = yield* Discord.DeleteMessage(channel);
  * // per request

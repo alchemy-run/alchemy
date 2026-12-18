@@ -10,12 +10,12 @@ export type SearchThreadsRequest = Omit<discord.SearchThreadRequest, "channel_id
 /**
  * Search the threads (forum posts) of the bound channel.
  *
- * Wraps `discord.searchThread`, with `channel_id` taken from the bound channel. Provide `Discord.SearchThreadsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.searchThread`, with `channel_id` taken from the bound channel. Provide `Discord.SearchThreadsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using SearchThreads
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
  * // construction phase
  * const searchThreads = yield* Discord.SearchThreads(channel);
  * // per request

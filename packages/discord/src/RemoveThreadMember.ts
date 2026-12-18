@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type RemoveThreadMemberRequest = discord.DeleteThreadMemberRequest;
 
 /**
  * Remove a member from a thread.
  *
- * Wraps `discord.deleteThreadMember`. Provide `Discord.RemoveThreadMemberHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.deleteThreadMember`. Provide `Discord.RemoveThreadMemberHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using RemoveThreadMember
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const removeThreadMember = yield* Discord.RemoveThreadMember(bot);
+ * const removeThreadMember = yield* Discord.RemoveThreadMember(app);
  * // per request
  * const result = yield* removeThreadMember({ channel_id: threadId, user_id });
  * ```
@@ -29,7 +29,7 @@ export interface RemoveThreadMember extends Binding.Service<
   RemoveThreadMember,
   "Discord.RemoveThreadMember",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: RemoveThreadMemberRequest,

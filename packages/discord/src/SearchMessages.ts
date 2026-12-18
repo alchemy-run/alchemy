@@ -10,12 +10,12 @@ export type SearchMessagesRequest = Omit<discord.SearchGuildRequest, "guild_id">
 /**
  * Search messages across the bound guild.
  *
- * Wraps `discord.searchGuild`, with `guild_id` taken from the bound guild. Provide `Discord.SearchMessagesHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.searchGuild`, with `guild_id` taken from the bound guild. Provide `Discord.SearchMessagesHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using SearchMessages
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const searchMessages = yield* Discord.SearchMessages(guild);
  * // per request

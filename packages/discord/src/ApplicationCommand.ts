@@ -4,7 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type { ChannelType } from "./Channel.ts";
-import { applicationId, type BotCredentials, withBots } from "./internal/Discord.ts";
+import { applicationId, listBotGuilds } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Kinds of command option. */
@@ -54,8 +54,6 @@ export interface CommandOption {
 }
 
 export interface ApplicationCommandProps {
-  /** The bot that manages it: a `Discord.Bot`. */
-  bot: BotCredentials;
   /**
    * Command name: 1-32 lowercase characters for slash commands, any case
    * for user and message commands. A command is upserted by name, so
@@ -125,7 +123,6 @@ export interface ApplicationCommandAttributes {
  * **Example:** Slash command with options
  * ```typescript
  * yield* Discord.ApplicationCommand("Roll", {
- *   bot,
  *   name: "roll",
  *   description: "Roll some dice",
  *   options: [
@@ -138,7 +135,6 @@ export interface ApplicationCommandAttributes {
  * **Example:** Guild command while developing
  * ```typescript
  * yield* Discord.ApplicationCommand("Ping", {
- *   bot,
  *   guildId,
  *   name: "ping",
  *   description: "Replies with pong",
@@ -148,7 +144,6 @@ export interface ApplicationCommandAttributes {
  * **Example:** Subcommands
  * ```typescript
  * yield* Discord.ApplicationCommand("Config", {
- *   bot,
  *   name: "config",
  *   description: "Bot settings",
  *   defaultMemberPermissions: Discord.Permissions.ManageGuild,
@@ -170,7 +165,7 @@ export interface ApplicationCommandAttributes {
  *
  * **Example:** Message context-menu command
  * ```typescript
- * yield* Discord.ApplicationCommand("Translate", { bot, name: "Translate", type: "message" });
+ * yield* Discord.ApplicationCommand("Translate", { name: "Translate", type: "message" });
  * ```
  *
  * @resource
@@ -283,64 +278,66 @@ const listCommands = (appId: string, guildId: string | undefined) =>
   ).pipe(Effect.map((commands) => commands ?? []));
 
 export const ApplicationCommandProvider = () =>
-  Provider.succeed(
-    ApplicationCommand,
-    withBots(
-      {
-        stables: ["applicationId", "guildId", "type"],
+  Provider.succeed(ApplicationCommand, {
+    stables: ["applicationId", "guildId", "type"],
 
-        diff: Effect.fn(function* ({ news, olds }) {
-          if (!isResolved(news) || olds === undefined) return;
-          if (
-            news.guildId !== olds.guildId ||
-            (news.type ?? "chatInput") !== (olds.type ?? "chatInput")
-          ) {
-            return { action: "replace" } as const;
-          }
-        }),
+    diff: Effect.fn(function* ({ news, olds }) {
+      if (!isResolved(news) || olds === undefined) return;
+      if (
+        news.guildId !== olds.guildId ||
+        (news.type ?? "chatInput") !== (olds.type ?? "chatInput")
+      ) {
+        return { action: "replace" } as const;
+      }
+    }),
 
-        read: Effect.fn(function* ({ olds, output }) {
-          if (output !== undefined) {
-            const command = yield* getCommand(
-              output.applicationId,
-              output.guildId,
-              output.commandId,
-            );
-            return command ? toAttributes(command) : undefined;
-          }
-          if (olds === undefined) return undefined;
-          // Commands belong to the application, so one with this name and type is ours.
-          const appId = yield* applicationId();
-          const match = (yield* listCommands(appId, olds.guildId)).find(
-            (c) =>
-              c.name === olds.name && Number(c.type) === COMMAND_TYPES[olds.type ?? "chatInput"],
-          );
-          return match ? toAttributes(match) : undefined;
-        }),
+    read: Effect.fn(function* ({ olds, output }) {
+      if (output !== undefined) {
+        const command = yield* getCommand(output.applicationId, output.guildId, output.commandId);
+        return command ? toAttributes(command) : undefined;
+      }
+      if (olds === undefined) return undefined;
+      // Commands belong to the application, so one with this name and type is ours.
+      const appId = yield* applicationId();
+      const match = (yield* listCommands(appId, olds.guildId)).find(
+        (c) => c.name === olds.name && Number(c.type) === COMMAND_TYPES[olds.type ?? "chatInput"],
+      );
+      return match ? toAttributes(match) : undefined;
+    }),
 
-        reconcile: Effect.fn(function* ({ news, output }) {
-          const appId = output?.applicationId ?? (yield* applicationId());
-          const body = commandBody(news);
-          // Ensure + sync in one call: Discord upserts a command by name and type.
-          const command =
-            news.guildId === undefined
-              ? yield* discord.createApplicationCommand({ application_id: appId, ...body })
-              : yield* discord.createGuildApplicationCommand({
-                  application_id: appId,
-                  guild_id: news.guildId,
-                  ...body,
-                });
-          // A rename upserted a new command; drop the old one.
-          if (output !== undefined && output.commandId !== command.id) {
-            yield* deleteCommand(appId, output.guildId, output.commandId);
-          }
-          return toAttributes(command);
-        }),
+    reconcile: Effect.fn(function* ({ news, output }) {
+      const appId = output?.applicationId ?? (yield* applicationId());
+      const body = commandBody(news);
+      // Ensure + sync in one call: Discord upserts a command by name and type.
+      const command =
+        news.guildId === undefined
+          ? yield* discord.createApplicationCommand({ application_id: appId, ...body })
+          : yield* discord.createGuildApplicationCommand({
+              application_id: appId,
+              guild_id: news.guildId,
+              ...body,
+            });
+      // A rename upserted a new command; drop the old one.
+      if (output !== undefined && output.commandId !== command.id) {
+        yield* deleteCommand(appId, output.guildId, output.commandId);
+      }
+      return toAttributes(command);
+    }),
 
-        delete: Effect.fn(function* ({ output }) {
-          yield* deleteCommand(output.applicationId, output.guildId, output.commandId);
-        }),
-      },
-      (props: ApplicationCommandProps) => props.bot,
-    ),
-  );
+    delete: Effect.fn(function* ({ output }) {
+      yield* deleteCommand(output.applicationId, output.guildId, output.commandId);
+    }),
+
+    list: Effect.fn(function* () {
+      const appId = yield* applicationId();
+      const global = yield* listCommands(appId, undefined);
+      const guilds = yield* listBotGuilds();
+      const perGuild = yield* Effect.forEach(
+        guilds,
+        (guild) =>
+          listCommands(appId, guild.id).pipe(Effect.catchTag("NotFound", () => Effect.succeed([]))),
+        { concurrency: 4 },
+      );
+      return [...global, ...perGuild.flat()].map(toAttributes);
+    }),
+  });

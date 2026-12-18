@@ -10,12 +10,12 @@ export type ListEmojisRequest = Omit<discord.ListGuildEmojisRequest, "guild_id">
 /**
  * List the custom emoji of the bound guild.
  *
- * Wraps `discord.listGuildEmojis`, with `guild_id` taken from the bound guild. Provide `Discord.ListEmojisHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.listGuildEmojis`, with `guild_id` taken from the bound guild. Provide `Discord.ListEmojisHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using ListEmojis
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { bot, guildId });
+ * const guild = yield* Discord.Guild("Community", { guildId });
  * // construction phase
  * const listEmojis = yield* Discord.ListEmojis(guild);
  * // per request

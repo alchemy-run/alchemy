@@ -3,9 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId, withBot } from "./helpers.ts";
+import { dc, providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 test.provider(
   "reference a guild by id and by name; destroy leaves it",
@@ -13,15 +13,11 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const guildId = yield* testGuildId;
-      const byId = yield* stack.deploy(
-        withBot((bot) => Discord.Guild("Community", { bot, guildId })),
-      );
+      const byId = yield* stack.deploy(Discord.Guild("Community", { guildId }));
       expect(byId.guildId).toBe(guildId);
       expect(byId.everyoneRoleId).toBe(guildId);
 
-      const byName = yield* stack.deploy(
-        withBot((bot) => Discord.Guild("Community", { bot, name: byId.name })),
-      );
+      const byName = yield* stack.deploy(Discord.Guild("Community", { name: byId.name }));
       expect(byName.guildId).toBe(guildId);
 
       yield* stack.destroy();
@@ -36,7 +32,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const error = yield* stack
-        .deploy(withBot((bot) => Discord.Guild("Missing", { bot, name: "alchemy-no-such-guild" })))
+        .deploy(Discord.Guild("Missing", { name: "alchemy-no-such-guild" }))
         .pipe(Effect.flip);
       expect(JSON.stringify(error)).toContain("Discord.GuildNotFound");
       yield* stack.destroy();

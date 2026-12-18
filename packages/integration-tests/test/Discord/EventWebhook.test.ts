@@ -2,9 +2,9 @@ import * as Discord from "@alchemy.run/discord";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
-import { tags, testGuildId, withBot } from "./helpers.ts";
+import { providers, tags, testGuildId } from "./helpers.ts";
 
-const { test } = Test.make({ providers: Discord.providers() });
+const { test } = Test.make({ providers: providers() });
 
 /**
  * The success path is exercised by Interactions.test.ts (consumeWebhookEvents
@@ -18,13 +18,10 @@ test.provider(
       yield* stack.destroy();
       const error = yield* stack
         .deploy(
-          withBot((bot) =>
-            Discord.EventWebhook("Events", {
-              bot,
-              url: "https://example.com/alchemy-discord-events",
-              types: ["APPLICATION_AUTHORIZED"],
-            }),
-          ),
+          Discord.EventWebhook("Events", {
+            url: "https://example.com/alchemy-discord-events",
+            types: ["APPLICATION_AUTHORIZED"],
+          }),
         )
         .pipe(Effect.flip);
       expect(JSON.stringify(error)).toContain("EventWebhooksUnverified");

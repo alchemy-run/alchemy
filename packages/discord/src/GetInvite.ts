@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Bot } from "./Bot.ts";
+import type { Application } from "./Application.ts";
 
 export type GetInviteRequest = discord.InviteResolveRequest;
 
 /**
  * Resolve an invite code.
  *
- * Wraps `discord.inviteResolve`. Provide `Discord.GetInviteHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
+ * Wraps `discord.inviteResolve`. Provide `Discord.GetInviteHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using GetInvite
  * **Example:** Call it from a Worker
  * ```typescript
- * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+ * const app = yield* Discord.Application("App", {});
  * // construction phase
- * const getInvite = yield* Discord.GetInvite(bot);
+ * const getInvite = yield* Discord.GetInvite(app);
  * // per request
  * const result = yield* getInvite({ code, with_counts: true });
  * ```
@@ -29,7 +29,7 @@ export interface GetInvite extends Binding.Service<
   GetInvite,
   "Discord.GetInvite",
   (
-    bot: Bot,
+    app: Application,
   ) => Effect.Effect<
     (
       request: GetInviteRequest,

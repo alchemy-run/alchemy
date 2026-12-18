@@ -10,12 +10,12 @@ export type CreateInviteRequest = Omit<discord.CreateChannelInviteRequest, "chan
 /**
  * Create an invite to the bound channel at runtime (e.g. one-use invites).
  *
- * Wraps `discord.createChannelInvite`, with `channel_id` taken from the bound channel. Provide `Discord.CreateInviteHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
+ * Wraps `discord.createChannelInvite`, with `channel_id` taken from the bound channel. Provide `Discord.CreateInviteHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
  *
  * ### Using CreateInvite
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
  * // construction phase
  * const createInvite = yield* Discord.CreateInvite(channel);
  * // per request

@@ -5,7 +5,7 @@ A Discord bot on a Cloudflare Worker: a category with an announcements and a dep
 ## Setup
 
 1. Create an application and bot ([Setup](https://alchemy.run/discord/setup)), and invite the bot to a server named `alchemy-test` (or change the name in `src/Guild.ts`).
-2. Set `DISCORD_BOT_TOKEN` to the bot token (a `.env` file works).
+2. Put the bot token in `DISCORD_BOT_TOKEN` (a `.env` file works). `src/BotToken.ts` hands it to the Discord providers as a Layer.
 
 ## Run
 
