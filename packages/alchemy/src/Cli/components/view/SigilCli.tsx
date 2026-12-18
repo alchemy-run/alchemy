@@ -12,7 +12,7 @@ import { type PlanStatusSession, Cli } from "../../../Report.ts";
 import { ResourceLogViewer } from "../../../Util/ConsoleSink.ts";
 import { formatElapsed } from "../../Format.ts";
 import { approvePlanScreen } from "./ApprovePlan.tsx";
-import { DevLogHistory, DevPlan } from "./DevLogs.tsx";
+import { DevLogHistory } from "./DevLogs.tsx";
 import { Plan as PlanComponent, PlanTree } from "./PlanView.tsx";
 
 /**
@@ -32,7 +32,7 @@ export const sigilCli = () =>
       return Layer.merge(
         Layer.succeed(
           ResourceLogViewer,
-          (fqn, line) => preferences.history?.append(fqn, line) ?? false,
+          (fqn, level, line) => preferences.history?.append(fqn, level, line) ?? false,
         ),
         Layer.succeed(
           Cli,
@@ -128,7 +128,7 @@ const startApplySession = Effect.fn(function* <P extends Plan>(
 ) {
   // Detailed applies render their YAML diffs inline in the progress tree.
   // One-shot operations persist the final render; dev keeps its live block
-  // mounted so logs remain static above the collapsible plan and keybar.
+  // mounted with a scrollable log history above the collapsible plan.
   const labels = plan.destroy
     ? {
         active: "Destroying stack",
@@ -167,7 +167,11 @@ const startApplySession = Effect.fn(function* <P extends Plan>(
   // generation never leaves its widget behind.
   const scope = yield* Scope.make();
   const view = options?.dev ? (
-    <DevPlan tree={progress} history={(preferences.history ??= new DevLogHistory())} />
+    <PlanComponent
+      collapsible
+      tree={progress}
+      history={(preferences.history ??= new DevLogHistory())}
+    />
   ) : (
     <PlanComponent tree={progress} />
   );
