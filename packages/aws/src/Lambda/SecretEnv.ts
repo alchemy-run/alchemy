@@ -13,6 +13,8 @@ import * as Endpoint from "@distilled.cloud/aws/Endpoint";
 import * as Region from "@distilled.cloud/aws/Region";
 import * as ssm from "@distilled.cloud/aws/ssm";
 import { envString } from "alchemy/RuntimeContext";
+import { optionalEnv } from "alchemy/Util/Env";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -73,11 +75,7 @@ export const syncSecretEnv = Effect.fn(function* (
     Effect.map((result) => result.Parameter),
     Effect.catchTag("ParameterNotFound", () => Effect.undefined),
   );
-  const observedValue =
-    observed?.Value === undefined || !Redacted.isRedacted(observed.Value)
-      ? observed?.Value
-      : Redacted.value(observed.Value);
-  if (observedValue === value && observed?.Version !== undefined) {
+  if (sameValue(observed?.Value, Redacted.make(value)) && observed?.Version !== undefined) {
     return `${name}:${observed.Version}`;
   }
   const { Version } = yield* ssm.putParameter({
@@ -112,9 +110,8 @@ export const secretEnvStatement = (arn: string) => ({
  * `process.env`.
  */
 export const loadSecretEnv = Effect.gen(function* () {
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the function's own env, written by its provider, read before Config exists
-  const ref = process.env[SECRET_ENV];
-  if (ref === undefined || ref === "") return;
+  const ref = yield* optionalEnv(SECRET_ENV);
+  if (ref === undefined) return;
   // An ARN names the parameter's Region, which may not be the function's.
   const marker = ref.indexOf(":parameter/");
   const { Parameter } = yield* ref.startsWith("arn:") && marker !== -1
@@ -125,9 +122,12 @@ export const loadSecretEnv = Effect.gen(function* () {
       })
     : ssm.getParameter({ Name: ref, WithDecryption: true });
   const text = Parameter?.Value;
-  const values = JSON.parse(
-    text === undefined ? "{}" : Redacted.isRedacted(text) ? Redacted.value(text) : text,
-  ) as Record<string, string>;
+  // The parameter holds the secrets as JSON, read into process.env.
+  const values = JSON.parse(text === undefined ? "{}" : Redacted.value(text)) as Record<
+    string,
+    string
+  >;
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: fills the environment the runtime's ConfigProvider then reads
   yield* Effect.sync(() => Object.assign(process.env, values));
 });
 

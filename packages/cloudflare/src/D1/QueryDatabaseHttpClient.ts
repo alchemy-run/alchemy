@@ -14,7 +14,7 @@ import { type QueryDatabaseClient, PreparedStatement } from "./QueryDatabase.ts"
 // PreparedStatement (shared with QueryDatabaseBinding) drives a
 // `runtime.D1Database` whose executors return Promises. The shim below
 // implements the slice PreparedStatement uses (prepare/exec/batch + stmt
-// bind/all/first/run/raw) by running `d1.queryDatabase` over HTTP.
+// bind/all/first/run/raw) by running `d1.queryD1` over HTTP.
 
 /**
  * Injectable auth shared by the Local (current-credentials) impl and a future
@@ -65,10 +65,10 @@ const runQuery = (
   auth: D1Auth,
   databaseId: string,
   body: { sql: string; params?: unknown[] } | { batch: { sql: string; params?: unknown[] }[] },
-): Promise<d1.QueryDatabaseResponse> =>
+): Promise<d1.QueryD1Response> =>
   auth
     .authorize(
-      d1.queryDatabase({
+      d1.queryD1({
         accountId: auth.accountId,
         databaseId,
         ...(body as any),

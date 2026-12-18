@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 
 const execFileAsync = promisify(execFile);
 
+// oxlint-disable-next-line node/no-process-env -- test helper constant, read at import
 export const DOCKER_BIN = process.env.DOCKER_BIN ?? "docker";
 
 /**

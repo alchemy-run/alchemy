@@ -10,7 +10,7 @@ export class InvalidMachineContainers extends Data.TaggedError("Fly.InvalidMachi
 
 /** Validate resolved inputs before any Machine or Volume is changed. */
 export const validateMachineContainers = (
-  props: Pick<MachineProps, "image" | "containers" | "init">,
+  props: Pick<MachineProps, "image" | "containers" | "init" | "files">,
 ) => {
   const image = "image" in props ? props.image : undefined;
   const containers = "containers" in props ? props.containers : undefined;
@@ -34,6 +34,13 @@ export const validateMachineContainers = (
     return Effect.fail(
       new InvalidMachineContainers({
         message: "init is only supported with image.",
+      }),
+    );
+  if (props.files !== undefined)
+    return Effect.fail(
+      new InvalidMachineContainers({
+        message:
+          "files is only supported with image: Fly doesn't write them into named containers.",
       }),
     );
   const names = new Set<string>();

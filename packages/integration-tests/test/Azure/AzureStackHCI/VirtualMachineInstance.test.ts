@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as hci from "@distilled.cloud/azure/azurestackhci";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
 import {
   customLocationId,
@@ -40,7 +41,10 @@ const program = (props: { memoryMB: number; computerName: string }) =>
       osProfile: {
         computerName: props.computerName,
         adminUsername: "azureuser",
-        adminPassword: process.env.AZURE_TEST_HCI_VM_PASSWORD,
+        adminPassword:
+          process.env.AZURE_TEST_HCI_VM_PASSWORD === undefined
+            ? undefined
+            : Redacted.make(process.env.AZURE_TEST_HCI_VM_PASSWORD),
       },
     });
     return { vm };

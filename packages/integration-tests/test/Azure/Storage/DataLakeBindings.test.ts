@@ -11,9 +11,9 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { reveal } from "../secret.ts";
 import DataLakeFunction, {
   FileSystems,
   Lake,
@@ -106,7 +106,7 @@ const accountSas = Effect.gen(function* () {
     signedProtocol: "https",
     signedExpiry: new Date(Date.now() + 3_600_000).toISOString(),
   });
-  return reveal(accountSasToken);
+  return accountSasToken?.pipe(Redacted.value);
 });
 
 /** Out-of-band access to one filesystem with the account SAS. */

@@ -79,13 +79,13 @@ export const summarize = (samples: ReadonlyArray<number>): Summary => {
   };
 };
 
-const bench = (
-  failed: { count: number },
-  base: string,
-  id: string,
-  query: Record<string, string | number>,
-) =>
-  Effect.gen(function* () {
+const bench = Effect.fn(
+  function* (
+    failed: { count: number },
+    base: string,
+    id: string,
+    query: Record<string, string | number>,
+  ) {
     const client = yield* HttpClient.HttpClient;
     const search = Object.entries(query)
       .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
@@ -97,11 +97,14 @@ const bench = (
       );
     }
     return yield* Schema.decodeUnknownEffect(Timings)(yield* response.json);
-  }).pipe(
-    // A failed request (a `ConsistencyTimeout`, a platform error) is counted, then sent again.
-    Effect.tapError(() => Effect.sync(() => (failed.count += 1))),
-    Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }),
-  );
+  },
+  (effect, failed, base, id, query) =>
+    effect.pipe(
+      // A failed request (a `ConsistencyTimeout`, a platform error) is counted, then sent again.
+      Effect.tapError(() => Effect.sync(() => (failed.count += 1))),
+    ),
+  Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }),
+);
 
 export const latency = ({ test, kind, label, url }: LatencyOptions) =>
   test(
@@ -118,84 +121,82 @@ export const latency = ({ test, kind, label, url }: LatencyOptions) =>
           console.log(`BENCH ${JSON.stringify(row)}`);
         });
       /** `SAMPLES` commands of one cell, over `LANES` requests at a time. */
-      const cell = (
+      const cell = Effect.fn(function* (
         shape: string,
         consistency: "strong" | "eventual",
         fresh: boolean,
         lag = false,
-      ) =>
-        Effect.gen(function* () {
-          const name = `${shape} ${consistency} ${fresh ? "new" : "warm"}${lag ? " lag" : ""}`;
-          const lane = (index: number) =>
-            `${run}-${shape}-${consistency[0]}${fresh ? "n" : "w"}${lag ? "l" : ""}-${index}`;
-          const query = { shape, consistency, fresh: fresh ? 1 : 0, lag: lag ? 1 : 0 };
-          // A warm instance has taken a command already: its objects exist and are loaded.
-          if (!fresh) {
-            yield* Effect.forEach(
+      ) {
+        const name = `${shape} ${consistency} ${fresh ? "new" : "warm"}${lag ? " lag" : ""}`;
+        const lane = (index: number) =>
+          `${run}-${shape}-${consistency[0]}${fresh ? "n" : "w"}${lag ? "l" : ""}-${index}`;
+        const query = { shape, consistency, fresh: fresh ? 1 : 0, lag: lag ? 1 : 0 };
+        // A warm instance has taken a command already: its objects exist and are loaded.
+        if (!fresh) {
+          yield* Effect.forEach(
+            Array.from({ length: LANES }, (_, index) => index),
+            (index) => bench(failed, base, lane(index), { ...query, n: 2 }),
+            { concurrency: LANES },
+          );
+        }
+        const rounds = Math.ceil(SAMPLES / (LANES * PER_REQUEST));
+        const timings: Array<Timings> = [];
+        for (let round = 0; round < rounds; round++) {
+          timings.push(
+            ...(yield* Effect.forEach(
               Array.from({ length: LANES }, (_, index) => index),
-              (index) => bench(failed, base, lane(index), { ...query, n: 2 }),
+              (index) =>
+                bench(failed, base, fresh ? `${lane(index)}-${round}` : lane(index), {
+                  ...query,
+                  n: PER_REQUEST,
+                }),
               { concurrency: LANES },
-            );
-          }
-          const rounds = Math.ceil(SAMPLES / (LANES * PER_REQUEST));
-          const timings: Array<Timings> = [];
-          for (let round = 0; round < rounds; round++) {
-            timings.push(
-              ...(yield* Effect.forEach(
-                Array.from({ length: LANES }, (_, index) => index),
-                (index) =>
-                  bench(failed, base, fresh ? `${lane(index)}-${round}` : lane(index), {
-                    ...query,
-                    n: PER_REQUEST,
-                  }),
-                { concurrency: LANES },
-              )),
-            );
-          }
+            )),
+          );
+        }
+        yield* report(
+          name,
+          "command",
+          timings.flatMap((timing) => timing.ms),
+        );
+        if (lag) {
           yield* report(
             name,
-            "command",
-            timings.flatMap((timing) => timing.ms),
+            "view has it after",
+            timings.flatMap((timing) => timing.behind),
           );
-          if (lag) {
-            yield* report(
-              name,
-              "view has it after",
-              timings.flatMap((timing) => timing.behind),
-            );
-            yield* report(
-              name,
-              "reads until it has",
-              timings.flatMap((timing) => timing.reads),
-            );
-          }
-        });
+          yield* report(
+            name,
+            "reads until it has",
+            timings.flatMap((timing) => timing.reads),
+          );
+        }
+      });
       /** One command to each of `IDLE_KEYS` instances that have been left alone. */
-      const idle = (shape: string) =>
-        Effect.gen(function* () {
-          const keys = (consistency: string) =>
-            Array.from(
-              { length: IDLE_KEYS },
-              (_, index) => `${run}-${shape}-idle-${consistency[0]}-${index}`,
-            );
-          const each = (consistency: "strong" | "eventual", n: number) =>
-            Effect.forEach(
-              keys(consistency),
-              (key) => bench(failed, base, key, { shape, consistency, fresh: 0, lag: 0, n }),
-              { concurrency: LANES },
-            );
-          const samples = { eventual: [] as Array<number>, strong: [] as Array<number> };
-          yield* Effect.all([each("eventual", 2), each("strong", 2)], { concurrency: 2 });
-          for (let round = 0; round < IDLE_ROUNDS; round++) {
-            yield* Effect.sleep(`${IDLE_SECONDS} seconds`);
-            for (const consistency of ["eventual", "strong"] as const) {
-              for (const timing of yield* each(consistency, 1))
-                samples[consistency].push(...timing.ms);
-            }
+      const idle = Effect.fn(function* (shape: string) {
+        const keys = (consistency: string) =>
+          Array.from(
+            { length: IDLE_KEYS },
+            (_, index) => `${run}-${shape}-idle-${consistency[0]}-${index}`,
+          );
+        const each = (consistency: "strong" | "eventual", n: number) =>
+          Effect.forEach(
+            keys(consistency),
+            (key) => bench(failed, base, key, { shape, consistency, fresh: 0, lag: 0, n }),
+            { concurrency: LANES },
+          );
+        const samples = { eventual: [] as Array<number>, strong: [] as Array<number> };
+        yield* Effect.all([each("eventual", 2), each("strong", 2)], { concurrency: 2 });
+        for (let round = 0; round < IDLE_ROUNDS; round++) {
+          yield* Effect.sleep(`${IDLE_SECONDS} seconds`);
+          for (const consistency of ["eventual", "strong"] as const) {
+            for (const timing of yield* each(consistency, 1))
+              samples[consistency].push(...timing.ms);
           }
-          yield* report(`${shape} eventual idle ${IDLE_SECONDS}s`, "command", samples.eventual);
-          yield* report(`${shape} strong idle ${IDLE_SECONDS}s`, "command", samples.strong);
-        });
+        }
+        yield* report(`${shape} eventual idle ${IDLE_SECONDS}s`, "command", samples.eventual);
+        yield* report(`${shape} strong idle ${IDLE_SECONDS}s`, "command", samples.strong);
+      });
       if (CELLS.includes("idle")) {
         for (const shape of SHAPES) yield* idle(shape);
       }

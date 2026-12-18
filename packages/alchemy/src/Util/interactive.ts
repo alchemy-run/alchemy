@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { envFlag, optionalEnv } from "./Env.ts";
 
 /**
  * Returns true when the current process looks like it's being driven by a
@@ -28,51 +29,57 @@ const hasNoInputFlag = (): boolean => {
 // (TERM_PROGRAM=kiro gated on no-TTY) is deliberately omitted: both call
 // sites only reach this function when stdin/stdout ARE a TTY, where that
 // check would never match.
-const isAgentEnv = (env: NodeJS.ProcessEnv): boolean =>
-  !!(
-    // explicit override supported by std-env
-    env.AI_AGENT ||
-    // claude
-    env.CLAUDECODE ||
-    env.CLAUDE_CODE ||
-    env.CLAUDE_CODE_ENTRYPOINT ||
-    // replit
-    env.REPL_ID ||
-    // gemini
-    env.GEMINI_CLI ||
-    // codex
-    env.CODEX_SANDBOX ||
-    env.CODEX_THREAD_ID ||
-    env.CODEX_CLI ||
-    // opencode
-    env.OPENCODE ||
-    // auggie
-    env.AUGMENT_AGENT ||
-    // goose
-    env.GOOSE_PROVIDER ||
-    // junie
-    env.JUNIE_DATA ||
-    env.JUNIE_SHIM_PATH ||
-    // aider
-    env.AIDER_MODEL ||
-    // pi
-    /\.pi[\\/]agent/.test(env.PATH ?? "") ||
-    // devin
-    /devin/.test(env.EDITOR ?? "") ||
-    // cursor
-    env.CURSOR_AGENT
-  );
+const AGENT_ENV = [
+  // explicit override supported by std-env
+  "AI_AGENT",
+  // claude
+  "CLAUDECODE",
+  "CLAUDE_CODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  // replit
+  "REPL_ID",
+  // gemini
+  "GEMINI_CLI",
+  // codex
+  "CODEX_SANDBOX",
+  "CODEX_THREAD_ID",
+  "CODEX_CLI",
+  // opencode
+  "OPENCODE",
+  // auggie
+  "AUGMENT_AGENT",
+  // goose
+  "GOOSE_PROVIDER",
+  // junie
+  "JUNIE_DATA",
+  "JUNIE_SHIM_PATH",
+  // aider
+  "AIDER_MODEL",
+  // cursor
+  "CURSOR_AGENT",
+] as const;
 
-export const isNonInteractive = (): boolean => {
-  const env = process.env;
-  if (hasNoInputFlag()) return true;
-  if (env.ALCHEMY_PLAIN === "1" || env.ALCHEMY_NO_TUI === "1") return true;
-  if (env.ALCHEMY_TUI === "1") return false;
-  if (!process.stdin.isTTY || !process.stdout.isTTY) return true;
-  if (env.CI) return true;
-  if (isAgentEnv(env)) return true;
-  return false;
-};
+const isAgentEnv: Effect.Effect<boolean> = Effect.gen(function* () {
+  for (const key of AGENT_ENV) {
+    if (yield* envFlag(key)) return true;
+  }
+  // pi
+  if (/\.pi[\\/]agent/.test((yield* optionalEnv("PATH")) ?? "")) return true;
+  // devin
+  return /devin/.test((yield* optionalEnv("EDITOR")) ?? "");
+});
+
+const isTty = Effect.sync(() => process.stdin.isTTY === true && process.stdout.isTTY === true);
+
+export const isNonInteractive: Effect.Effect<boolean> = Effect.gen(function* () {
+  if (yield* Effect.sync(hasNoInputFlag)) return true;
+  if ((yield* optionalEnv("ALCHEMY_PLAIN")) === "1") return true;
+  if ((yield* optionalEnv("ALCHEMY_NO_TUI")) === "1") return true;
+  if ((yield* optionalEnv("ALCHEMY_TUI")) === "1") return false;
+  if (!(yield* isTty)) return true;
+  if (yield* envFlag("CI")) return true;
+  return yield* isAgentEnv;
+});
 
 /**
  * Whether a plain line-based prompt can still read an answer from stdin.
@@ -82,22 +89,21 @@ export const isNonInteractive = (): boolean => {
  * terminal can still answer a `[y/n]` question. Agents and CI pipe stdin
  * (or set their env markers) and land `false`.
  */
-export const canPromptOnStdin = (): boolean => {
-  const env = process.env;
-  if (hasNoInputFlag()) return false;
-  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
-  if (env.CI) return false;
-  if (isAgentEnv(env)) return false;
-  return true;
-};
+export const canPromptOnStdin: Effect.Effect<boolean> = Effect.gen(function* () {
+  if (yield* Effect.sync(hasNoInputFlag)) return false;
+  if (!(yield* isTty)) return false;
+  if (yield* envFlag("CI")) return false;
+  return !(yield* isAgentEnv);
+});
 
 export interface InteractionCapabilities {
   readonly input: boolean;
 }
 
 /** Process capabilities as an Effect so callers can replace them in tests. */
-export const processInteractionCapabilities: Effect.Effect<InteractionCapabilities> = Effect.sync(
-  () => ({ input: !isNonInteractive() }),
+export const processInteractionCapabilities: Effect.Effect<InteractionCapabilities> = Effect.map(
+  isNonInteractive,
+  (nonInteractive) => ({ input: !nonInteractive }),
 );
 
 /** Select user-facing copy from an injected capability Effect. */

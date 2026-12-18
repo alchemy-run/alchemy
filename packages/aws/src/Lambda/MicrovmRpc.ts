@@ -1,4 +1,5 @@
 import { makeFetchRpcStub } from "alchemy/Rpc";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -33,7 +34,7 @@ export const microvmAuthHeaders = (
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(authToken)) {
     if (value === undefined) continue;
-    headers[key] = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+    headers[key] = reveal(value);
   }
   return headers;
 };

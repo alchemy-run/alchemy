@@ -63,7 +63,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the gateway alone.
       yield* stack.destroy();
-      const survivor = yield* aiGateway.getAiGateway({ accountId, id });
+      const survivor = yield* aiGateway.getGateway({ accountId, id });
       expect(survivor.id).toBe(id);
     }),
   { tags, timeout: 240_000 },

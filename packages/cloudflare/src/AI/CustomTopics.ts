@@ -194,7 +194,7 @@ export const CustomTopicsProvider = () =>
       if (topicsEqual(observedTopics, desired)) {
         return { zoneId, topics: observedTopics, initialTopics };
       }
-      const updated = yield* aiSecurity.putCustomTopic({
+      const updated = yield* aiSecurity.updateCustomTopic({
         zoneId,
         topics: desired,
       });
@@ -221,7 +221,7 @@ export const CustomTopicsProvider = () =>
       // matches (idempotent re-delete after a crashed run).
       if (topicsEqual(normalizeTopics(observed.topics), initialTopics)) return;
       yield* aiSecurity
-        .putCustomTopic({ zoneId, topics: initialTopics })
+        .updateCustomTopic({ zoneId, topics: initialTopics })
         .pipe(Effect.catchTag("ZoneNotAuthorized", () => Effect.void));
     }),
   });

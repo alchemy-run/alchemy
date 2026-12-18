@@ -530,6 +530,12 @@
       "worker": "./src/core/internal/constants.ts",
       "import": "./dist/core/node/internal/constants.mjs"
     },
+    "./core/internal/Env": {
+      "types": "./dist/core/node/internal/Env.d.mts",
+      "bun": "./src/core/internal/Env.ts",
+      "worker": "./src/core/internal/Env.ts",
+      "import": "./dist/core/node/internal/Env.mjs"
+    },
     "./core/internal/internal-worker": {
       "types": "./dist/core/node/internal/internal-worker.d.mts",
       "bun": "./src/core/internal/internal-worker.ts",

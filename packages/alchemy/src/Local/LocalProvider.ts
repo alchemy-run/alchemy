@@ -260,10 +260,13 @@ export const make = <
   Config = DefaultLocalConfig<R>,
   StartR = never,
   Req = never,
+  PrepareReq = never,
 >(
   cls: ResourceClassLike<R> | Platform<R, any, any, any, any>,
   providersUrl: string,
   spec: Effect.Effect<LocalProviderSpec<R, Config, StartR>, never, Req>,
+  /** See {@link RpcProvider.RpcProviderOptions}. */
+  options?: RpcProvider.RpcProviderOptions<R, PrepareReq>,
 ) =>
   RpcProvider.effect(
     cls,
@@ -519,6 +522,7 @@ export const make = <
       // context and provides it to every lifecycle call, so services the
       // layer demanded at build are available to `start` at runtime.
     }) as Effect.Effect<ProviderService<R>, never, Req | Exclude<StartR, Scope.Scope>>,
+    options,
   );
 
 const defaultResolveConfig = <R extends ResourceLike, Config>(

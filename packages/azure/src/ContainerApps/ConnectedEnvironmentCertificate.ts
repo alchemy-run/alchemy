@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -19,13 +20,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import {
-  createContainerAppsName,
-  getConnectedEnvironment,
-  lower,
-  reveal,
-  sameLocation,
-} from "./common.ts";
+import { createContainerAppsName, getConnectedEnvironment, lower, sameLocation } from "./common.ts";
 
 export interface ConnectedEnvironmentCertificateProps {
   /**
@@ -54,9 +49,9 @@ export interface ConnectedEnvironmentCertificateProps {
    * Base64-encoded PFX (PKCS#12) file to upload. Changing it replaces the
    * certificate.
    */
-  value?: string | Redacted.Redacted<string>;
+  value?: Redacted.Redacted<string>;
   /** Password of the PFX in `value`. Changing it replaces the certificate. */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * Key Vault secret URL of the certificate (instead of `value`). Changing
    * it replaces the certificate.
@@ -205,8 +200,8 @@ export const ConnectedEnvironmentCertificateProvider = () =>
         (news.name !== undefined && news.name !== output.certificateName) ||
         (news.location !== undefined && !sameLocation(news.location, output.location)) ||
         (olds !== undefined &&
-          (reveal(news.value) !== reveal(olds.value) ||
-            reveal(news.password) !== reveal(olds.password) ||
+          (!sameValue(news.value, olds.value) ||
+            !sameValue(news.password, olds.password) ||
             lower(news.keyVaultUrl) !== lower(olds.keyVaultUrl) ||
             lower(news.keyVaultIdentity) !== lower(olds.keyVaultIdentity)))
       ) {
@@ -264,8 +259,8 @@ export const ConnectedEnvironmentCertificateProvider = () =>
           location,
           tags,
           properties: {
-            value: reveal(news.value),
-            password: reveal(news.password),
+            value: news.value,
+            password: news.password,
             certificateKeyVaultProperties:
               news.keyVaultUrl === undefined
                 ? undefined
