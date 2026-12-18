@@ -30,6 +30,7 @@ import {
 } from "../Arm.ts";
 import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { runsLocal, stackResourceGroup, stackResourceGroupName } from "../StackResourceGroup.ts";
 import { BlobContainer } from "../Storage/BlobContainer.ts";
@@ -704,7 +705,8 @@ export const FunctionProvider = () =>
         nuke: { dependsOn: ["Azure.Resources.ResourceGroup", "Azure.Web.AppServicePlan"] },
 
         diff: Effect.fn(function* ({ news, output }) {
-          if (!isResolved(news) || output === undefined) return undefined;
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as FunctionProps;
           const managed = props.app === undefined;
           if (
