@@ -221,14 +221,12 @@ export default class BraintrustWorker extends Cloudflare.Worker<BraintrustWorker
               }),
             );
           case "/ProxyCompletions":
-            return yield* respond(
-              reached(complete({ model: "gpt-3.5-turbo-instruct", prompt: "hi" })),
-            );
+            return yield* respond(reached(complete({ model: "gpt-4.1-mini", prompt: "hi" })));
           case "/ProxyEmbeddings":
             return yield* respond(reached(embed({ model: "text-embedding-3-small", input: "hi" })));
           case "/ProxyAuto":
             return yield* respond(
-              reached(auto({ model: "gpt-4.1-nano", messages: [{ role: "user", content: "hi" }] })),
+              reached(auto({ model: "gpt-4.1-mini", messages: [{ role: "user", content: "hi" }] })),
             );
           case "/ProxyRequest":
             return yield* respond(
