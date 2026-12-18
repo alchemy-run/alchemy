@@ -12,10 +12,6 @@ import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
-// Distilled returns the TSIG secret as `Redacted`.
-const reveal = (secret: string | Redacted.Redacted<string> | undefined) =>
-  Redacted.isRedacted(secret) ? Redacted.value(secret) : secret;
-
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 // Deterministic key material (this is test-only, not a real secret).
@@ -73,7 +69,7 @@ test.provider(
       // Out-of-band verify via the SDK.
       const live = yield* getTsig(accountId, created.tsigId);
       expect(live.name).toEqual(`${testName("alchemy-dnszt-tsig-test")}.`);
-      expect(reveal(live.secret)).toEqual(SECRET_A);
+      expect(Redacted.value(live.secret)).toEqual(SECRET_A);
 
       // Rotate the secret in place — same physical TSIG.
       const rotated = yield* stack.deploy(
@@ -86,7 +82,7 @@ test.provider(
       expect(rotated.tsigId).toEqual(created.tsigId);
 
       const liveRotated = yield* getTsig(accountId, created.tsigId);
-      expect(reveal(liveRotated.secret)).toEqual(SECRET_B);
+      expect(Redacted.value(liveRotated.secret)).toEqual(SECRET_B);
 
       yield* stack.destroy();
       yield* expectGone(accountId, created.tsigId);

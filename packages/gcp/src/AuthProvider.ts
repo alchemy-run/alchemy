@@ -257,8 +257,10 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
 
     const runGcloud = Effect.fn(function* (args: ReadonlyArray<string>) {
       const env = yield* gcloudEnv;
+      const platform = yield* Effect.sync(() => process.platform);
+      const [command, commandArgs] = gcloudCommand(args, platform);
       return yield* exec(
-        ChildProcess.make("gcloud", [...args], {
+        ChildProcess.make(command, commandArgs, {
           env: { ...env, CLOUDSDK_CORE_DISABLE_PROMPTS: "1" },
           extendEnv: true,
         }),
@@ -891,6 +893,20 @@ const ConfigHelperOutput = Schema.Struct({
   }),
 });
 
+/**
+ * Build the executable and argument list for invoking `gcloud`.
+ *
+ * On Windows, Google Cloud CLI installs a POSIX `gcloud` shell script beside
+ * `gcloud.cmd`, so spawning `"gcloud"` directly with `shell: false` fails with
+ * `ENOENT`. Invoking `cmd.exe /d /s /c gcloud ...` resolves `gcloud.cmd`
+ * without enabling Node's `shell: true` (avoiding `DEP0190`).
+ */
+export const gcloudCommand = (
+  args: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+): readonly [command: string, args: Array<string>] =>
+  platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", "gcloud", ...args]] : ["gcloud", [...args]];
+
 /** The authorization URL in gcloud's login prompt. */
 export const parseGcloudLoginOutput = (output: string): string | undefined =>
   output.match(/https:\/\/accounts\.google\.com\/[^\s]+/)?.[0];
@@ -905,7 +921,9 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
   const interaction = yield* Interaction.Interaction;
   const authorizationUrl = yield* Deferred.make<string>();
   const stderr = yield* Ref.make("");
-  const handle = yield* ChildProcess.make("gcloud", [...args], {
+  const platform = yield* Effect.sync(() => process.platform);
+  const [command, commandArgs] = gcloudCommand(args, platform);
+  const handle = yield* ChildProcess.make(command, commandArgs, {
     shell: false,
     stdin: "ignore",
     stdout: "pipe",
@@ -925,7 +943,7 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
       }),
     ),
   );
-  const process = Effect.gen(function* () {
+  const login = Effect.gen(function* () {
     const [exitCode] = yield* Effect.all(
       [handle.exitCode, Stream.runDrain(handle.stdout), collectStderr],
       { concurrency: 3 },
@@ -937,10 +955,10 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
       });
     }
   });
-  const processFiber = yield* Effect.forkScoped(process);
+  const loginFiber = yield* Effect.forkScoped(login);
   const url = yield* Deferred.await(authorizationUrl).pipe(
     Effect.raceFirst(
-      Fiber.join(processFiber).pipe(
+      Fiber.join(loginFiber).pipe(
         Effect.flatMap(() =>
           Effect.fail(
             AuthError.make({
@@ -955,7 +973,7 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
     provider: "GCP",
     waitingLabel: "waiting for browser authorization…",
     url,
-    waitFor: Fiber.join(processFiber),
+    waitFor: Fiber.join(loginFiber),
   });
   yield* interaction.output.success("GCP: gcloud login complete");
 }, Effect.scoped);

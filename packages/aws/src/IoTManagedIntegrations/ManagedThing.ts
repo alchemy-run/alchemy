@@ -5,12 +5,13 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { syncManagedIntegrationsTags, toTagRecord, unwrapSensitive } from "./internal.ts";
+import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
 
 export class ManagedThingUnexpectedResponse extends Data.TaggedError(
   "ManagedThingUnexpectedResponse",
@@ -51,23 +52,23 @@ export interface ManagedThingProps {
   /**
    * Owner of the managed thing.
    */
-  owner?: string;
+  owner?: Redacted.Redacted<string>;
   /**
    * Serial number of the device.
    */
-  serialNumber?: string;
+  serialNumber?: Redacted.Redacted<string>;
   /**
    * Brand of the device.
    */
-  brand?: string;
+  brand?: Redacted.Redacted<string>;
   /**
    * Model of the device.
    */
-  model?: string;
+  model?: Redacted.Redacted<string>;
   /**
    * Classification of the managed thing.
    */
-  classification?: string;
+  classification?: Redacted.Redacted<string>;
   /**
    * Capability report of the device.
    */
@@ -131,7 +132,7 @@ export interface ManagedThing extends Resource<
  *   authenticationMaterial: Redacted.make(zigbeeQrCodePayload),
  *   authenticationMaterialType: "ZIGBEE_QR_BAR_CODE",
  *   credentialLockerId: locker.credentialLockerId,
- *   serialNumber: "SN-0001",
+ *   serialNumber: Redacted.make("SN-0001"),
  * });
  * ```
  *
@@ -193,8 +194,7 @@ export const ManagedThingProvider = () =>
           // Role and authentication material are create-only.
           if (
             olds.role !== news.role ||
-            Redacted.value(olds.authenticationMaterial) !==
-              Redacted.value(news.authenticationMaterial) ||
+            !sameValue(olds.authenticationMaterial, news.authenticationMaterial) ||
             olds.authenticationMaterialType !== news.authenticationMaterialType
           ) {
             return { action: "replace" } as const;
@@ -253,11 +253,11 @@ export const ManagedThingProvider = () =>
             const observed = {
               name: thing.Name,
               credentialLockerId: thing.CredentialLockerId,
-              owner: unwrapSensitive(thing.Owner),
-              serialNumber: unwrapSensitive(thing.SerialNumber),
-              brand: unwrapSensitive(thing.Brand),
-              model: unwrapSensitive(thing.Model),
-              classification: unwrapSensitive(thing.Classification),
+              owner: thing.Owner,
+              serialNumber: thing.SerialNumber,
+              brand: thing.Brand,
+              model: thing.Model,
+              classification: thing.Classification,
             };
             const desired = {
               name,
@@ -269,7 +269,7 @@ export const ManagedThingProvider = () =>
               classification: news.classification,
             };
             const changed = (Object.keys(desired) as (keyof typeof desired)[]).filter(
-              (key) => desired[key] !== undefined && desired[key] !== observed[key],
+              (key) => desired[key] !== undefined && !sameValue(desired[key], observed[key]),
             );
             if (changed.length > 0) {
               yield* mi.updateManagedThing({

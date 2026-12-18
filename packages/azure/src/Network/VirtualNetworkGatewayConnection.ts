@@ -1,11 +1,12 @@
 import * as network from "@distilled.cloud/azure/network";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
-import type * as Redacted from "effect/Redacted";
+import { reveal } from "alchemy/Util/Redaction";
+import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, userTags } from "../Arm.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { reveal, sameId, secretChanged } from "./common.ts";
+import { sameId, secretChanged } from "./common.ts";
 import { networkProvider, subsetDiffers } from "./generic.ts";
 
 export interface VirtualNetworkGatewayConnectionProps {
@@ -46,12 +47,12 @@ export interface VirtualNetworkGatewayConnectionProps {
    */
   expressRouteCircuitId?: string;
   /** Authorization key of a circuit in another subscription. */
-  authorizationKey?: string | Redacted.Redacted<string>;
+  authorizationKey?: Redacted.Redacted<string>;
   /**
    * IPsec pre-shared key. Azure never returns it, so a change is detected
    * against the previous deploy's value.
    */
-  sharedKey?: string | Redacted.Redacted<string>;
+  sharedKey?: Redacted.Redacted<string>;
   /**
    * IKE protocol version.
    * @default "IKEv2"
@@ -165,8 +166,9 @@ export const VirtualNetworkGatewayConnectionProvider = () =>
             news.expressRouteCircuitId === undefined
               ? undefined
               : { id: news.expressRouteCircuitId },
+          // The API takes the authorization key as a plain string.
           authorizationKey: reveal(news.authorizationKey),
-          sharedKey: reveal(news.sharedKey),
+          sharedKey: news.sharedKey,
           connectionProtocol:
             news.connectionType === "ExpressRoute"
               ? undefined

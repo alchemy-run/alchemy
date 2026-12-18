@@ -52,6 +52,15 @@ The same prop exists on `Neon.Project`, `Neon.Branch`,
 - Applied history only moves forward; see
   [Change migration history safely](#change-migration-history-safely).
 
+For a database that already exists, deployed or being adopted,
+`alchemy plan` reads the directory the way a deploy will: a layout
+Alchemy can't read, such as drizzle-kit's pre-v1 `meta/_journal.json`,
+fails the plan with `DrizzleV0LayoutError` before anything deploys. A
+new database's directory is read when the deploy creates it. What the
+database itself records (the rules below, and history another tool left
+behind) is checked when the deploy applies the files, before any of
+them runs.
+
 ## The tracking table
 
 Applied migrations are recorded in one Alchemy-owned table,

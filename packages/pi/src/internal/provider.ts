@@ -23,10 +23,14 @@ import type {
 } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { LanguageModel, Tool as AiTool, type Prompt, type Response, type Toolkit } from "effect/ai";
+import { LanguageModel, Tool as AiTool, type Prompt, Response, type Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { messageOf } from "./promise.ts";
 
@@ -76,11 +80,10 @@ const stopOf = (
 ): Extract<StopReason, "stop" | "length" | "toolUse"> =>
   reason === "tool-calls" ? "toolUse" : reason === "length" ? "length" : "stop";
 
-/** Pi's system messages replayed: the prompt text and the tools in effect. */
+/** Pi's system prompt with the latest version of each named section. */
 const systemOf = (messages: ReadonlyArray<Message>) => {
   const text: string[] = [];
   const sections = new Map<string, string>();
-  const tools = new Map<string, PiTool>();
   for (const message of messages) {
     if (message.role !== "system") continue;
     const content =
@@ -92,14 +95,47 @@ const systemOf = (messages: ReadonlyArray<Message>) => {
       if (section === null) sections.delete(name);
       else sections.set(name, section);
     }
-    for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
-    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
   }
-  return { prompt: [...text, ...sections.values()].join("\n\n"), tools: [...tools.values()] };
+  return [...text, ...sections.values()].join("\n\n");
 };
 
-const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
-  const { prompt } = systemOf(messages);
+/**
+ * Keyed by this provider's API name, so a signature written by another pi-ai
+ * provider, or before metadata was kept, decodes to nothing.
+ */
+const signatureOf = (metadata: Response.ProviderMetadata): string =>
+  JSON.stringify({ [API]: metadata });
+
+const decodeSignature = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ [API]: Response.ProviderMetadata })),
+);
+
+const mergeMetadata = (
+  current: Response.ProviderMetadata | undefined,
+  next: Response.ProviderMetadata,
+): Response.ProviderMetadata => {
+  const merged = { ...current };
+  for (const [provider, value] of Object.entries(next)) {
+    const previous = merged[provider];
+    merged[provider] =
+      Predicate.isObject(previous) &&
+      !Array.isArray(previous) &&
+      Predicate.isObject(value) &&
+      !Array.isArray(value)
+        ? Object.assign({}, previous, value)
+        : value;
+  }
+  return merged;
+};
+
+const optionsOf = (signature: string | undefined): { readonly options?: Prompt.ProviderOptions } =>
+  Option.match(signature === undefined ? Option.none() : decodeSignature(signature), {
+    onNone: () => ({}),
+    onSome: (kept) => ({ options: kept[API] }),
+  });
+
+export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Prompt.RawInput => {
+  const prompt = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
   if (prompt.length > 0) out.push({ role: "system", content: prompt });
   for (const message of messages) {
@@ -119,23 +155,31 @@ const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
                 ),
         });
         break;
-      case "assistant":
+      case "assistant": {
+        const replay =
+          message.api === API && message.provider === provider ? optionsOf : () => ({});
         out.push({
           role: "assistant",
           content: message.content.map((part) =>
             part.type === "text"
-              ? { type: "text" as const, text: part.text }
+              ? { type: "text" as const, text: part.text, ...replay(part.textSignature) }
               : part.type === "thinking"
-                ? { type: "reasoning" as const, text: part.thinking }
+                ? {
+                    type: "reasoning" as const,
+                    text: part.thinking,
+                    ...replay(part.thinkingSignature),
+                  }
                 : {
                     type: "tool-call" as const,
                     id: part.id,
                     name: part.name,
                     params: part.arguments,
+                    ...replay(part.thoughtSignature),
                   },
           ),
         });
         break;
+      }
       case "toolResult":
         out.push({
           role: "tool",
@@ -157,6 +201,26 @@ const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
   return out;
 };
 
+const contentKeyOf = (part: Response.StreamPartEncoded): string | undefined => {
+  switch (part.type) {
+    case "text-start":
+    case "text-delta":
+    case "text-end":
+      return `text:${part.id}`;
+    case "reasoning-start":
+    case "reasoning-delta":
+    case "reasoning-end":
+      return `thinking:${part.id}`;
+    case "tool-params-start":
+    case "tool-params-delta":
+    case "tool-params-end":
+    case "tool-call":
+      return `tool:${part.id}`;
+    default:
+      return undefined;
+  }
+};
+
 /** The tools Pi offers, as an Effect toolkit that is declared but never run. */
 const toolkitOf = (
   tools: ReadonlyArray<PiTool>,
@@ -173,6 +237,152 @@ const toolkitOf = (
   handle: (() => Effect.die(new Error("Pi runs tool calls itself"))) as never,
 });
 
+export const makeAssistant = (
+  model: Pick<Model<string>, "id" | "api" | "provider">,
+  push: (event: AssistantMessageEvent) => void,
+) => {
+  const partial: AssistantMessage = {
+    role: "assistant",
+    content: [],
+    api: model.api,
+    provider: model.provider,
+    model: model.id,
+    usage: emptyUsage(),
+    stopReason: "pending",
+    timestamp: Date.now(),
+  };
+  const indexOf = new Map<string, number>();
+  const argumentText = new Map<string, string>();
+
+  // Merged across a block's parts: Anthropic signs thinking on a delta,
+  // OpenAI names its item on start and end.
+  const metadataOf = new Map<number, Response.ProviderMetadata>();
+  const keepMetadata = (part: Response.StreamPartEncoded) => {
+    if (part.metadata === undefined || Object.keys(part.metadata).length === 0) return;
+    const key = contentKeyOf(part);
+    const index = key === undefined ? undefined : indexOf.get(key);
+    if (index === undefined) return;
+    const metadata = mergeMetadata(metadataOf.get(index), part.metadata);
+    metadataOf.set(index, metadata);
+    const signature = signatureOf(metadata);
+    const content = partial.content[index]!;
+    if (content.type === "text") content.textSignature = signature;
+    else if (content.type === "thinking") content.thinkingSignature = signature;
+    else if (content.type === "toolCall") content.thoughtSignature = signature;
+  };
+
+  const append = (part: Response.StreamPartEncoded) => {
+    switch (part.type) {
+      case "text-start": {
+        indexOf.set(`text:${part.id}`, partial.content.push({ type: "text", text: "" }) - 1);
+        push({ type: "text_start", contentIndex: indexOf.get(`text:${part.id}`)!, partial });
+        return;
+      }
+      case "text-delta": {
+        const index = indexOf.get(`text:${part.id}`);
+        if (index === undefined) return;
+        (partial.content[index] as TextContent).text += part.delta;
+        push({ type: "text_delta", contentIndex: index, delta: part.delta, partial });
+        return;
+      }
+      case "text-end": {
+        const index = indexOf.get(`text:${part.id}`);
+        if (index === undefined) return;
+        const content = (partial.content[index] as TextContent).text;
+        push({ type: "text_end", contentIndex: index, content, partial });
+        return;
+      }
+      case "reasoning-start": {
+        indexOf.set(
+          `thinking:${part.id}`,
+          partial.content.push({ type: "thinking", thinking: "" }) - 1,
+        );
+        push({
+          type: "thinking_start",
+          contentIndex: indexOf.get(`thinking:${part.id}`)!,
+          partial,
+        });
+        return;
+      }
+      case "reasoning-delta": {
+        const index = indexOf.get(`thinking:${part.id}`);
+        if (index === undefined) return;
+        (partial.content[index] as ThinkingContent).thinking += part.delta;
+        push({ type: "thinking_delta", contentIndex: index, delta: part.delta, partial });
+        return;
+      }
+      case "reasoning-end": {
+        const index = indexOf.get(`thinking:${part.id}`);
+        if (index === undefined) return;
+        const content = (partial.content[index] as ThinkingContent).thinking;
+        push({ type: "thinking_end", contentIndex: index, content, partial });
+        return;
+      }
+      case "tool-params-start": {
+        const index =
+          partial.content.push({
+            type: "toolCall",
+            id: part.id,
+            name: part.name,
+            arguments: {},
+          }) - 1;
+        indexOf.set(`tool:${part.id}`, index);
+        push({ type: "toolcall_start", contentIndex: index, partial });
+        return;
+      }
+      case "tool-params-delta": {
+        const index = indexOf.get(`tool:${part.id}`);
+        if (index === undefined) return;
+        argumentText.set(part.id, (argumentText.get(part.id) ?? "") + part.delta);
+        push({ type: "toolcall_delta", contentIndex: index, delta: part.delta, partial });
+        return;
+      }
+      case "tool-call": {
+        let index = indexOf.get(`tool:${part.id}`);
+        const args =
+          part.params !== null && typeof part.params === "object" && !Array.isArray(part.params)
+            ? (part.params as PiToolCall["arguments"])
+            : {};
+        if (index === undefined) {
+          index =
+            partial.content.push({
+              type: "toolCall",
+              id: part.id,
+              name: part.name,
+              arguments: args,
+            }) - 1;
+          indexOf.set(`tool:${part.id}`, index);
+          push({ type: "toolcall_start", contentIndex: index, partial });
+        }
+        const call = partial.content[index] as PiToolCall;
+        call.arguments = args;
+        push({ type: "toolcall_end", contentIndex: index, toolCall: call, partial });
+        return;
+      }
+      case "finish": {
+        partial.usage = usageOf(part.usage as Response.Usage);
+        partial.stopReason = stopOf(part.reason);
+        // Pi has no stop reason for a model that would not answer: kept as the model said it.
+        if (part.reason === "content-filter") partial.rawStopReason = part.reason;
+        return;
+      }
+      case "error": {
+        throw part.error;
+      }
+      default:
+        return;
+    }
+  };
+
+  return {
+    partial,
+    onPart: (part: Response.StreamPartEncoded) => {
+      append(part);
+      keepMetadata(part);
+    },
+  };
+};
+
 /**
  * Stream one answer from an Effect `LanguageModel` as Pi's events.
  */
@@ -184,135 +394,22 @@ const streamWith =
     options?: { readonly signal?: AbortSignal; readonly sessionId?: string },
   ) => {
     const events = createAssistantMessageEventStream();
-    const partial: AssistantMessage = {
-      role: "assistant",
-      content: [],
-      api: model.api,
-      provider: model.provider,
-      model: model.id,
-      usage: emptyUsage(),
-      stopReason: "pending",
-      timestamp: Date.now(),
-    };
-    const indexOf = new Map<string, number>();
-    const argumentText = new Map<string, string>();
     const push = (event: AssistantMessageEvent) => events.push(event);
+    const { partial, onPart } = makeAssistant(model, push);
 
-    const onPart = (part: Response.StreamPartEncoded) =>
-      Effect.sync(() => {
-        switch (part.type) {
-          case "text-start": {
-            indexOf.set(`text:${part.id}`, partial.content.push({ type: "text", text: "" }) - 1);
-            push({ type: "text_start", contentIndex: indexOf.get(`text:${part.id}`)!, partial });
-            return;
-          }
-          case "text-delta": {
-            const index = indexOf.get(`text:${part.id}`);
-            if (index === undefined) return;
-            (partial.content[index] as TextContent).text += part.delta;
-            push({ type: "text_delta", contentIndex: index, delta: part.delta, partial });
-            return;
-          }
-          case "text-end": {
-            const index = indexOf.get(`text:${part.id}`);
-            if (index === undefined) return;
-            const content = (partial.content[index] as TextContent).text;
-            push({ type: "text_end", contentIndex: index, content, partial });
-            return;
-          }
-          case "reasoning-start": {
-            indexOf.set(
-              `thinking:${part.id}`,
-              partial.content.push({ type: "thinking", thinking: "" }) - 1,
-            );
-            push({
-              type: "thinking_start",
-              contentIndex: indexOf.get(`thinking:${part.id}`)!,
-              partial,
-            });
-            return;
-          }
-          case "reasoning-delta": {
-            const index = indexOf.get(`thinking:${part.id}`);
-            if (index === undefined) return;
-            (partial.content[index] as ThinkingContent).thinking += part.delta;
-            push({ type: "thinking_delta", contentIndex: index, delta: part.delta, partial });
-            return;
-          }
-          case "reasoning-end": {
-            const index = indexOf.get(`thinking:${part.id}`);
-            if (index === undefined) return;
-            const content = (partial.content[index] as ThinkingContent).thinking;
-            push({ type: "thinking_end", contentIndex: index, content, partial });
-            return;
-          }
-          case "tool-params-start": {
-            const index =
-              partial.content.push({
-                type: "toolCall",
-                id: part.id,
-                name: part.name,
-                arguments: {},
-              }) - 1;
-            indexOf.set(`tool:${part.id}`, index);
-            push({ type: "toolcall_start", contentIndex: index, partial });
-            return;
-          }
-          case "tool-params-delta": {
-            const index = indexOf.get(`tool:${part.id}`);
-            if (index === undefined) return;
-            argumentText.set(part.id, (argumentText.get(part.id) ?? "") + part.delta);
-            push({ type: "toolcall_delta", contentIndex: index, delta: part.delta, partial });
-            return;
-          }
-          case "tool-call": {
-            let index = indexOf.get(`tool:${part.id}`);
-            const args =
-              part.params !== null && typeof part.params === "object" && !Array.isArray(part.params)
-                ? (part.params as PiToolCall["arguments"])
-                : {};
-            if (index === undefined) {
-              index =
-                partial.content.push({
-                  type: "toolCall",
-                  id: part.id,
-                  name: part.name,
-                  arguments: args,
-                }) - 1;
-              indexOf.set(`tool:${part.id}`, index);
-              push({ type: "toolcall_start", contentIndex: index, partial });
-            }
-            const call = partial.content[index] as PiToolCall;
-            call.arguments = args;
-            push({ type: "toolcall_end", contentIndex: index, toolCall: call, partial });
-            return;
-          }
-          case "finish": {
-            partial.usage = usageOf(part.usage as Response.Usage);
-            partial.stopReason = stopOf(part.reason);
-            // Pi has no stop reason for a model that would not answer: kept as the model said it.
-            if (part.reason === "content-filter") partial.rawStopReason = part.reason;
-            return;
-          }
-          case "error": {
-            throw part.error;
-          }
-          default:
-            return;
-        }
-      });
-
-    const { tools } = systemOf(context.messages);
+    const tools = getCurrentTools(context.messages);
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
     const streamed = languageModel
       .streamText({
-        prompt: promptOf(context.messages),
+        prompt: promptOf(context.messages, model.provider),
         toolkit: toolkitOf(tools),
         disableToolCallResolution: true,
         toolCallValidation: "deferred",
       })
       .pipe(
-        Stream.runForEach((part) => onPart(part as unknown as Response.StreamPartEncoded)),
+        Stream.runForEach((part) =>
+          Effect.sync(() => onPart(part as unknown as Response.StreamPartEncoded)),
+        ),
       ) as Effect.Effect<void, unknown>;
     const request = round === undefined ? streamed : round(options?.sessionId)(streamed);
 

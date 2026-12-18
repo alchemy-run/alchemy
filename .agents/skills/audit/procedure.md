@@ -94,7 +94,8 @@ Read the full diff against `origin/main` and apply AGENTS.md. The standards:
 
 **Design review — answer these in the report before the user has to ask:**
 does a change replace a resource, and can that lose data (a database bound to
-a worker)? Are names spelled out rather than abbreviated
+a worker)? Does an in-place update delete anything inside the resource, and
+does its `diff` return `deletes` so the plan names it? Are names spelled out rather than abbreviated
 (`CertificateTransparencyAlerting`, not `CtAlerting`)? What are the defaults?
 Does it slow the happy path? Are values assumed resolved that could be
 `Output`s? Does it put things in the right namespace? Does it follow the

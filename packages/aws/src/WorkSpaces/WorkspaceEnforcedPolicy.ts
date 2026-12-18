@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createTagsList } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
@@ -236,7 +237,7 @@ export const WorkspaceEnforcedPolicyProvider = () =>
                   : yield* workspaces
                       .createWorkspaceEnforcedPolicy({
                         Name: name,
-                        PolicyBody: policyText(news.policy),
+                        PolicyBody: Redacted.make(policyText(news.policy)),
                         Tags: createTagsList(desiredTags),
                       })
                       .pipe(

@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as ddos from "@distilled.cloud/cloudflare/ddos-protection";
+import * as magicTransitSdk from "@distilled.cloud/cloudflare/magic-transit";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -43,7 +43,7 @@ test.provider.skipIf(!magicTransit)(
       expect(filter.mode).toEqual("monitoring");
 
       // Out-of-band verification via the distilled API.
-      const live = yield* ddos.getAdvancedTcpProtectionTcpFlowProtectionFilterItem({
+      const live = yield* magicTransitSdk.getAdvancedTcpProtectionConfigTcpFlowProtectionFilter({
         accountId: acct,
         filterId: filter.filterId,
       });
@@ -66,8 +66,8 @@ test.provider.skipIf(!magicTransit)(
 
       // Gone — the typed TcpFlowProtectionFilterNotFound error proves
       // deletion.
-      const error = yield* ddos
-        .getAdvancedTcpProtectionTcpFlowProtectionFilterItem({
+      const error = yield* magicTransitSdk
+        .getAdvancedTcpProtectionConfigTcpFlowProtectionFilter({
           accountId: acct,
           filterId: filter.filterId,
         })

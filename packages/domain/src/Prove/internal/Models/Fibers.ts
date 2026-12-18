@@ -23,6 +23,7 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Resource from "effect/Resource";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as ScopedCache from "effect/ScopedCache";
 import * as ScopedRef from "effect/ScopedRef";
@@ -2524,19 +2525,18 @@ export const make = (
       return Effect.succeed(
         timed(
           "Cache.make",
-          (timeline) =>
-            Effect.gen(function* () {
-              const size = yield* count("Cache.make", fields.capacity, site);
-              const timeToLive = fields.timeToLive
-                ? yield* written("Cache.make", fields.timeToLive, site)
-                : undefined;
-              const held = yield* Cache.make<Key, V, Held>({
-                capacity: size,
-                timeToLive,
-                lookup: (key) => called(timeline, lookup, site)(keyed(key)),
-              });
-              return wrap("Cache", held);
-            }),
+          Effect.fn(function* (timeline) {
+            const size = yield* count("Cache.make", fields.capacity, site);
+            const timeToLive = fields.timeToLive
+              ? yield* written("Cache.make", fields.timeToLive, site)
+              : undefined;
+            const held = yield* Cache.make<Key, V, Held>({
+              capacity: size,
+              timeToLive,
+              lookup: (key) => called(timeline, lookup, site)(keyed(key)),
+            });
+            return wrap("Cache", held);
+          }),
           site,
         ),
       );
@@ -2826,22 +2826,21 @@ export const make = (
       return Effect.succeed(
         timed(
           "Cache.makeWith",
-          (timeline) =>
-            Effect.gen(function* () {
-              const size = yield* count("Cache.makeWith", fields.capacity, site);
-              const ttl = fields.timeToLive;
-              const held = yield* Cache.makeWith<Key, V, Held>(
-                (key) => called(timeline, lookup, site)(keyed(key)),
-                {
-                  capacity: size,
-                  timeToLive:
-                    ttl && ttl._tag !== "Undef"
-                      ? keptFor(timeline, ttl, "Cache.makeWith", site)
-                      : undefined,
-                },
-              );
-              return wrap("Cache", held);
-            }),
+          Effect.fn(function* (timeline) {
+            const size = yield* count("Cache.makeWith", fields.capacity, site);
+            const ttl = fields.timeToLive;
+            const held = yield* Cache.makeWith<Key, V, Held>(
+              (key) => called(timeline, lookup, site)(keyed(key)),
+              {
+                capacity: size,
+                timeToLive:
+                  ttl && ttl._tag !== "Undef"
+                    ? keptFor(timeline, ttl, "Cache.makeWith", site)
+                    : undefined,
+              },
+            );
+            return wrap("Cache", held);
+          }),
           site,
         ),
       );
@@ -4045,17 +4044,16 @@ export const make = (
         ? Effect.succeed(
             timed(
               "TxHashMap.forEach",
-              (timeline) =>
-                Effect.gen(function* () {
-                  const held = yield* Timeline.back(timeline, TxRef.get(store.ref), same);
-                  const all = yield* lib("effect/HashMap:toEntries", [held], site);
-                  for (const entry of itemsOf_(all)) {
-                    // An entry of a map is a key and a value.
-                    const [key, value] = itemsOf_(entry);
-                    yield* ran(f, [value!, key!], site);
-                  }
-                  return Value.undef;
-                }),
+              Effect.fn(function* (timeline) {
+                const held = yield* Timeline.back(timeline, TxRef.get(store.ref), same);
+                const all = yield* lib("effect/HashMap:toEntries", [held], site);
+                for (const entry of itemsOf_(all)) {
+                  // An entry of a map is a key and a value.
+                  const [key, value] = itemsOf_(entry);
+                  yield* ran(f, [value!, key!], site);
+                }
+                return Value.undef;
+              }),
               site,
             ),
           )
@@ -4068,21 +4066,20 @@ export const make = (
         ? Effect.succeed(
             timed(
               "TxHashMap.flatMap",
-              (timeline) =>
-                Effect.gen(function* () {
-                  const held = yield* Timeline.back(timeline, TxRef.get(store.ref), same);
-                  const all = yield* lib("effect/HashMap:toEntries", [held], site);
-                  let made_ = yield* lib("effect/HashMap:empty", [], site);
-                  for (const entry of itemsOf_(all)) {
-                    const [key, value] = itemsOf_(entry);
-                    const other = heldOf<Store>("TxHashMap", yield* ran(f, [value!, key!], site));
-                    if (!other) return yield* wrongArguments(site, "TxHashMap.flatMap");
-                    const more = yield* Timeline.back(timeline, TxRef.get(other.ref), same);
-                    made_ = yield* lib("effect/HashMap:union", [made_, more], site);
-                  }
-                  const ref = yield* Timeline.back(timeline, TxRef.make(made_), (r) => r);
-                  return wrap("TxHashMap", { ref });
-                }),
+              Effect.fn(function* (timeline) {
+                const held = yield* Timeline.back(timeline, TxRef.get(store.ref), same);
+                const all = yield* lib("effect/HashMap:toEntries", [held], site);
+                let made_ = yield* lib("effect/HashMap:empty", [], site);
+                for (const entry of itemsOf_(all)) {
+                  const [key, value] = itemsOf_(entry);
+                  const other = heldOf<Store>("TxHashMap", yield* ran(f, [value!, key!], site));
+                  if (!other) return yield* wrongArguments(site, "TxHashMap.flatMap");
+                  const more = yield* Timeline.back(timeline, TxRef.get(other.ref), same);
+                  made_ = yield* lib("effect/HashMap:union", [made_, more], site);
+                }
+                const ref = yield* Timeline.back(timeline, TxRef.make(made_), (r) => r);
+                return wrap("TxHashMap", { ref });
+              }),
               site,
             ),
           )
@@ -5249,8 +5246,8 @@ export const make = (
       ];
       if (!test || !body || !step) return wrongArguments(site, "Effect.whileLoop");
       return Effect.succeed(
-        lazy(() =>
-          Effect.gen(function* () {
+        lazy(
+          Effect.fn(function* () {
             let turns = 0;
             while (yield* kit.holds(test, [], site)) {
               if (++turns > MAX_TURNS)
@@ -5363,10 +5360,20 @@ export const make = (
     "effect/Effect:serviceOption": ([tag], site) =>
       tag?._tag === "Host"
         ? Effect.succeed(
-            lazy(() =>
-              Effect.sync(() => {
+            lazy(
+              Effect.fn(function* () {
                 const given = host.provided.get(tag.value);
-                return given ? Value.some(given) : Value.none;
+                if (given) return Value.some(given);
+                const context = tag.value as { readonly key?: unknown; readonly schema?: unknown };
+                if (typeof context.key !== "string" || !Schema.isSchema(context.schema))
+                  return Value.none;
+                // A request context is an input, as it is when yielded. The prover does
+                // not read middleware, so whether the command has it is an input too.
+                const run = host.current.run;
+                const there = run.constant(`${run.label}${context.key} is there`, "Bool");
+                return (yield* host.branch(there.text))
+                  ? Value.some(yield* host.settle(tag, site))
+                  : Value.none;
               }),
             ),
           )
@@ -6030,8 +6037,8 @@ export const make = (
           return wrongArguments(site, "Effect.validate");
         const discard = fields.discard?._tag === "Bool" && fields.discard.value;
         return Effect.succeed(
-          lazy(() =>
-            Effect.gen(function* () {
+          lazy(
+            Effect.fn(function* () {
               const all = yield* items("Effect.validate", given_, site);
               const [errors, values]: [Array<V>, Array<V>] = [[], []];
               for (const [index, item] of all.entries()) {
@@ -6347,8 +6354,8 @@ export const make = (
       if (!atomic || !strategy || !callable(atomic) || !callable(strategy))
         return wrongArguments(site, "PubSub.make");
       return Effect.succeed(
-        lazy(() =>
-          Effect.gen(function* () {
+        lazy(
+          Effect.fn(function* () {
             const held = partOf("Atomic", yield* host.call(atomic, [], site));
             const handles = partOf("Strategy", yield* host.call(strategy, [], site));
             if (!held || !handles) return yield* wrongArguments(site, "PubSub.make");
@@ -6909,8 +6916,8 @@ export const make = (
       ([given_, filter, options_], site) =>
         unset(options_)
           ? Effect.succeed(
-              lazy(() =>
-                Effect.gen(function* () {
+              lazy(
+                Effect.fn(function* () {
                   const kept: Array<V> = [];
                   const all = yield* items(name, given_, site);
                   for (const [at, item] of all.entries()) {

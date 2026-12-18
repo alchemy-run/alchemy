@@ -279,7 +279,7 @@ const refs = (items: ReadonlyArray<{ id?: string }> | undefined) =>
   items?.flatMap((item) => (item.id === undefined ? [] : [{ id: item.id }]));
 
 /** Re-encode an observed security rule as PUT input. */
-const ruleInput = (rule: network.SecurityRule_6): network.SecurityRuleInput => {
+const ruleInput = (rule: network.SecurityRule): network.SecurityRuleInput => {
   const p = rule.properties;
   return {
     id: rule.id,

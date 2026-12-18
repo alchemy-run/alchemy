@@ -1,4 +1,5 @@
 import type * as Bundle from "alchemy/Bundle/Bundle";
+import { inputSourcemapPlugin } from "alchemy/Bundle/InputSourcemapPlugin";
 
 type BundlePlugins = NonNullable<NonNullable<Bundle.BundleConfig["input"]>["plugins"]>;
 
@@ -54,3 +55,26 @@ export const serverDirectoryBuild = (entry: string): Bundle.BundleConfig => {
   ];
   return { input: { plugins } };
 };
+
+/**
+ * Rolldown options that write the Function bundle's source maps, chained
+ * through the maps the framework build links from its server entry.
+ * `undefined` when `sourcemap` is off.
+ */
+export const sourcemapBuild = (
+  sourcemap: boolean | "hidden" | undefined,
+): Bundle.BundleConfig | undefined =>
+  sourcemap ? { input: { plugins: [inputSourcemapPlugin()] }, output: { sourcemap } } : undefined;
+
+/** Add {@link sourcemapBuild}'s options to `build`. */
+export const withSourcemap = (
+  build: Bundle.BundleConfig,
+  sourcemap: boolean | "hidden" | undefined,
+): Bundle.BundleConfig =>
+  sourcemap
+    ? {
+        ...build,
+        input: { ...build.input, plugins: [build.input?.plugins, inputSourcemapPlugin()] },
+        output: { ...build.output, sourcemap },
+      }
+    : build;

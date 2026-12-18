@@ -5,9 +5,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
-import { reveal, revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   databaseIdOf,
@@ -62,7 +62,7 @@ export type DatabasesUserCred = Resource<
      * Plaintext server-generated password. Only populated on create and
      * password reset; later reads preserve the last known value.
      */
-    securePassword: string | undefined;
+    securePassword: Redacted.Redacted<string> | undefined;
     /** Resource Identity principal, if any. */
     principal: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -127,7 +127,7 @@ const resourceName = (databaseName: string, userCredsId: string) =>
 const toAttrs = (
   creds: firestore.GoogleFirestoreAdminV1UserCreds,
   project: string,
-  securePassword?: string,
+  securePassword?: Redacted.Redacted<string>,
 ): DatabasesUserCred["Attributes"] => {
   const name = creds.name ?? "";
   const parsed = parseDatabaseName(name);
@@ -140,7 +140,7 @@ const toAttrs = (
     project: parsed.project || project,
     disabled: state === "DISABLED",
     state,
-    securePassword: revealOptional(creds.securePassword) ?? securePassword,
+    securePassword: creds.securePassword ?? securePassword,
     principal: creds.resourceIdentity?.principal,
     createTime: creds.createTime,
     updateTime: creds.updateTime,
@@ -252,7 +252,7 @@ export const DatabasesUserCredProvider = () =>
           );
         current = created ?? undefined;
         if (current?.securePassword !== undefined) {
-          createdPassword = reveal(current.securePassword);
+          createdPassword = current.securePassword;
         }
       }
 

@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthProvidersLive, getAuthProvider } from "alchemy/Auth/AuthProvider";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import * as Interaction from "alchemy/Interaction";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,24 +24,23 @@ const expired: CloudflareAuthConfig = {
   expires: 0,
 };
 
+/** Run `effect` with `ALCHEMY_HOME` at a scoped temp directory, over the ambient config. */
+const withTempAlchemyHome = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const ambient = yield* ConfigProvider.ConfigProvider;
+    return yield* effect.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.orElse(ConfigProvider.fromUnknown({ ALCHEMY_HOME: home }), ambient),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
 it.live(
   "an interrupt during an OAuth refresh still saves the rotated refresh token",
   () =>
     Effect.gen(function* () {
-      // Profile locks live under ALCHEMY_HOME: keep them out of the real one.
-      const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const previous = process.env.ALCHEMY_HOME;
-          process.env.ALCHEMY_HOME = home;
-          return previous;
-        }),
-        (previous) =>
-          Effect.sync(() => {
-            if (previous === undefined) delete process.env.ALCHEMY_HOME;
-            else process.env.ALCHEMY_HOME = previous;
-          }),
-      );
       yield* Layer.build(CloudflareAuth);
       const provider = yield* getAuthProvider<CloudflareAuthConfig, unknown>("Cloudflare");
 
@@ -77,6 +77,9 @@ it.live(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto)),
         ),
       ),
+      // Profile locks and credentials live under ALCHEMY_HOME: keep them out
+      // of the real one.
+      withTempAlchemyHome,
       Effect.provide(Interaction.layerNonInteractive()),
     ),
   { tags: ["unit", "local", "provider:cloudflare", "provider:cloudflare:auth"], exclusive: true },

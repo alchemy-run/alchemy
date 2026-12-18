@@ -1,5 +1,5 @@
 import type * as cf from "@cloudflare/workers-types";
-import * as flagship from "@distilled.cloud/cloudflare/flagship";
+import * as flagship from "@distilled.cloud/cloudflare/unstable/flagship";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";

@@ -436,12 +436,16 @@ export interface ApiServer {
 /**
  * The class type returned by {@link make}. The class is itself an Effect:
  * `yield* MyApi` serves it, requiring the hosted Domain and the Layers of every
- * middleware what it serves declares.
+ * middleware what it serves declares. The host scope owns the RPC dispatcher.
  */
 export interface ApiClass<
   Name extends string,
   Serves extends ReadonlyArray<Servable>,
-> extends Effect.Effect<ApiServer, never, Model.Internals | MiddlewareServices<Serves>> {
+> extends Effect.Effect<
+  ApiServer,
+  never,
+  Scope.Scope | Model.Internals | MiddlewareServices<Serves>
+> {
   new (_: never): {};
   readonly kind: "Api";
   readonly annotations: Annotations;
@@ -826,249 +830,248 @@ const notInModel = (
 ): DefinitionError | undefined =>
   unresolved.length === 0 ? undefined : new DefinitionError({ reason: unresolved[0]! });
 
-const handlersOf = (
+const handlersOf = Effect.fn(function* (
   apiModel: Model.Any,
   entries: ReadonlyArray<Servable>,
   unresolved: ReadonlyArray<Unservable>,
-): Effect.Effect<Record<string, Handler>, never, Model.Internals> =>
-  Effect.gen(function* () {
-    const problem = notInModel(apiModel, unresolved);
-    if (problem) return yield* Effect.die(problem);
-    const internals = yield* Model.internalsOf(apiModel);
-    const receiptKey = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptKey));
-    const handlers: Record<string, Handler> = {};
-    for (const entry of entries) {
-      if (entry.kind === "Command") {
-        const aggregate = internals.commands.get(entry.tag);
-        if (!aggregate) {
-          return yield* Effect.die(
-            new DefinitionError({ reason: new UnroutedCommand({ command: entry.tag }) }),
-          );
-        }
-        const declared = declaredOnly(entry.rpc);
-        // Runs inside the command's middleware, so the context it provides
-        // (the session's actor) travels with the command to its aggregate.
-        handlers[entry.tag] = ({ commandId, input, consistency }: CommandPayload) =>
-          declared.effect(
-            // oxlint-disable-next-line effecttsgo/new-schema-class -- `make` on a generic command class loses its instance type
-            aggregate.send(new entry(input), { commandId }).pipe(
-              // The events are committed. When asked to, answer once the views
-              // have them, so a read after the answer includes the command.
-              Effect.tap((receipt) =>
-                consistency === "strong" ? internals.applied(receipt) : Effect.void,
-              ),
-              Effect.flatMap((receipt) =>
-                Effect.map(signCommits(receiptKey, receipt.commits), (commits) => ({
-                  reply: receipt.reply,
-                  stream: receipt.stream,
-                  version: receipt.version,
-                  // `stream` and `version` are the first commit's.
-                  ...(commits[0]?.sig === undefined ? {} : { sig: commits[0].sig }),
-                  commits,
-                })),
+): Effect.fn.Return<Record<string, Handler>, never, Model.Internals> {
+  const problem = notInModel(apiModel, unresolved);
+  if (problem) return yield* Effect.die(problem);
+  const internals = yield* Model.internalsOf(apiModel);
+  const receiptKey = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptKey));
+  const handlers: Record<string, Handler> = {};
+  for (const entry of entries) {
+    if (entry.kind === "Command") {
+      const aggregate = internals.commands.get(entry.tag);
+      if (!aggregate) {
+        return yield* Effect.die(
+          new DefinitionError({ reason: new UnroutedCommand({ command: entry.tag }) }),
+        );
+      }
+      const declared = declaredOnly(entry.rpc);
+      // Runs inside the command's middleware, so the context it provides
+      // (the session's actor) travels with the command to its aggregate.
+      handlers[entry.tag] = ({ commandId, input, consistency }: CommandPayload) =>
+        declared.effect(
+          // oxlint-disable-next-line effecttsgo/new-schema-class -- `make` on a generic command class loses its instance type
+          aggregate.send(new entry(input), { commandId }).pipe(
+            // The events are committed. When asked to, answer once the views
+            // have them, so a read after the answer includes the command.
+            Effect.tap((receipt) =>
+              consistency === "strong" ? internals.applied(receipt) : Effect.void,
+            ),
+            Effect.flatMap((receipt) =>
+              Effect.map(signCommits(receiptKey, receipt.commits), (commits) => ({
+                reply: receipt.reply,
+                stream: receipt.stream,
+                version: receipt.version,
+                // `stream` and `version` are the first commit's.
+                ...(commits[0]?.sig === undefined ? {} : { sig: commits[0].sig }),
+                commits,
+              })),
+            ),
+          ),
+        );
+      continue;
+    }
+    if (entry.kind === "Query") {
+      const query = internals.queries.get(entry.queryName);
+      if (!query) {
+        return yield* Effect.die(
+          new DefinitionError({
+            reason: new NotInModel({ entity: entry.queryName, model: apiModel.modelName }),
+          }),
+        );
+      }
+      const declared = declaredOnly(entry.rpc);
+      // Runs inside the query's middleware, so the handler reads the context it provides.
+      handlers[entry.queryName] = ({ input, after, take, atLeast }: QueryPayload) =>
+        declared.effect(query.run(input, { after, take, atLeast }));
+      continue;
+    }
+    const name = nameOf(entry);
+    const rpcs = readRpcs(entry);
+    const validate = internals.validators.get(name);
+    const caughtUp = internals.caughtUp.get(name);
+    const check = (mode: Read.Mode, key: unknown) => (state: unknown) =>
+      validate ? validate({ mode, key }, state) : Effect.void;
+    const effect =
+      (rpc: Rpc.Any, handle: (payload: ReadPayload) => Effect.Effect<unknown, unknown>) =>
+      (payload: ReadPayload) =>
+        declaredOnly(rpc).effect(handle(payload));
+    const stream =
+      (rpc: Rpc.Any, handle: (payload: ReadPayload) => Stream.Stream<unknown, unknown>) =>
+      (payload: ReadPayload) =>
+        declaredOnly(rpc).stream(handle(payload));
+
+    if (entry.kind === "Stream") {
+      const host = internals.streamHosts.get(name)!;
+      const key = entry.definition.key;
+      const refOf = (id: string) => Key.refOf(key, id);
+      const latest = (id: string) =>
+        host.peek(refOf(id)).pipe(Effect.orDie, Effect.map(Option.getOrNull));
+      handlers[`${name}.peek`] = effect(rpcs.get, ({ key: id, atLeast }) =>
+        judgedRead(
+          host.peek(refOf(id)).pipe(Effect.map(Option.getOrNull)),
+          check("get", refOf(id)),
+          (entry) => entry?.envelope.seq ?? 0,
+          waitFor(caughtUp, atLeast, receiptKey),
+        ),
+      );
+      handlers[`${name}.watch`] = stream(rpcs.watch, ({ key: id }) =>
+        host.watch(refOf(id)).pipe(
+          Stream.mapEffect((found) => {
+            const entry = Option.getOrNull(found);
+            return check(
+              "watch",
+              refOf(id),
+            )(entry).pipe(Effect.as({ state: entry, cursor: entry?.envelope.seq ?? 0 }));
+          }),
+        ),
+      );
+      handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
+        const start = startOf(after);
+        return Stream.unwrap(
+          latest(id).pipe(
+            Effect.map((last) =>
+              withCaughtUp(
+                start,
+                last?.envelope.seq ?? 0,
+                last,
+                host.events(refOf(id), { after: start }),
+                (entry) => entry.envelope.seq,
+                {
+                  judge: check("events", refOf(id)),
+                  // Each entry is judged as the key's latest entry at that point.
+                  stateOf: (entry) => entry,
+                  keeps: (entry) => matches(where as Filter<unknown> | undefined, entry.event),
+                },
               ),
             ),
-          );
-        continue;
-      }
-      if (entry.kind === "Query") {
-        const query = internals.queries.get(entry.queryName);
-        if (!query) {
-          return yield* Effect.die(
-            new DefinitionError({
-              reason: new NotInModel({ entity: entry.queryName, model: apiModel.modelName }),
-            }),
-          );
-        }
-        const declared = declaredOnly(entry.rpc);
-        // Runs inside the query's middleware, so the handler reads the context it provides.
-        handlers[entry.queryName] = ({ input, after, take, atLeast }: QueryPayload) =>
-          declared.effect(query.run(input, { after, take, atLeast }));
-        continue;
-      }
-      const name = nameOf(entry);
-      const rpcs = readRpcs(entry);
-      const validate = internals.validators.get(name);
-      const caughtUp = internals.caughtUp.get(name);
-      const check = (mode: Read.Mode, key: unknown) => (state: unknown) =>
-        validate ? validate({ mode, key }, state) : Effect.void;
-      const effect =
-        (rpc: Rpc.Any, handle: (payload: ReadPayload) => Effect.Effect<unknown, unknown>) =>
-        (payload: ReadPayload) =>
-          declaredOnly(rpc).effect(handle(payload));
-      const stream =
-        (rpc: Rpc.Any, handle: (payload: ReadPayload) => Stream.Stream<unknown, unknown>) =>
-        (payload: ReadPayload) =>
-          declaredOnly(rpc).stream(handle(payload));
-
-      if (entry.kind === "Stream") {
-        const host = internals.streamHosts.get(name)!;
-        const key = entry.definition.key;
-        const refOf = (id: string) => Key.refOf(key, id);
-        const latest = (id: string) =>
-          host.peek(refOf(id)).pipe(Effect.orDie, Effect.map(Option.getOrNull));
-        handlers[`${name}.peek`] = effect(rpcs.get, ({ key: id, atLeast }) =>
+          ),
+        );
+      });
+      handlers[`${name}.list`] = effect(
+        rpcs.list!,
+        ({ key: id, atLeast, where, order, take, after }) =>
           judgedRead(
-            host.peek(refOf(id)).pipe(Effect.map(Option.getOrNull)),
-            check("get", refOf(id)),
+            latest(id),
+            check("list", refOf(id)),
             (entry) => entry?.envelope.seq ?? 0,
             waitFor(caughtUp, atLeast, receiptKey),
-          ),
-        );
-        handlers[`${name}.watch`] = stream(rpcs.watch, ({ key: id }) =>
-          host.watch(refOf(id)).pipe(
-            Stream.mapEffect((found) => {
-              const entry = Option.getOrNull(found);
-              return check(
-                "watch",
-                refOf(id),
-              )(entry).pipe(Effect.as({ state: entry, cursor: entry?.envelope.seq ?? 0 }));
-            }),
-          ),
-        );
-        handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
-          const start = startOf(after);
-          return Stream.unwrap(
-            latest(id).pipe(
-              Effect.map((last) =>
-                withCaughtUp(
-                  start,
-                  last?.envelope.seq ?? 0,
-                  last,
-                  host.events(refOf(id), { after: start }),
-                  (entry) => entry.envelope.seq,
-                  {
-                    judge: check("events", refOf(id)),
-                    // Each entry is judged as the key's latest entry at that point.
-                    stateOf: (entry) => entry,
-                    keeps: (entry) => matches(where as Filter<unknown> | undefined, entry.event),
-                  },
-                ),
-              ),
+          ).pipe(
+            Effect.andThen(
+              host.list(refOf(id), {
+                where: where as Filter<unknown> | undefined,
+                order,
+                take,
+                after,
+              }),
             ),
-          );
-        });
-        handlers[`${name}.list`] = effect(
-          rpcs.list!,
-          ({ key: id, atLeast, where, order, take, after }) =>
-            judgedRead(
-              latest(id),
-              check("list", refOf(id)),
-              (entry) => entry?.envelope.seq ?? 0,
-              waitFor(caughtUp, atLeast, receiptKey),
-            ).pipe(
-              Effect.andThen(
-                host.list(refOf(id), {
-                  where: where as Filter<unknown> | undefined,
-                  order,
-                  take,
-                  after,
-                }),
-              ),
-            ),
-        );
-        continue;
-      }
+          ),
+      );
+      continue;
+    }
 
-      if (entry.kind === "View") {
-        const host = internals.viewHosts.get(name)!;
-        const key = entry.definition.key;
-        const refOf = (id: string) => Key.refOf(key, id);
-        const visible = (state: unknown, where: unknown) =>
-          state !== null && matches(where as Filter<unknown> | undefined, state) ? state : null;
-        // The key's state with its cursor, judged before and after the read waits for `atLeast`.
-        const judgedSnapshot = (
-          id: string,
-          mode: Read.Mode,
-          atLeast: Query.AtLeastInput | undefined,
-        ) =>
-          judgedRead(
-            host.snapshot(refOf(id)),
-            (snapshot) => check(mode, refOf(id))(snapshot.state),
-            (snapshot) => snapshot.cursor,
-            waitFor(caughtUp, atLeast, receiptKey, id),
-          );
-        handlers[`${name}.get`] = effect(rpcs.get, ({ key: id, atLeast, where }) =>
-          (Query.receiptsOf(atLeast).length === 0
-            ? host.get(refOf(id)).pipe(
-                Effect.map(Option.getOrNull),
-                Effect.tap((state) => check("get", refOf(id))(state)),
-              )
-            : Effect.map(judgedSnapshot(id, "get", atLeast), (snapshot) => snapshot.state)
-          ).pipe(Effect.map((state) => visible(state, where))),
+    if (entry.kind === "View") {
+      const host = internals.viewHosts.get(name)!;
+      const key = entry.definition.key;
+      const refOf = (id: string) => Key.refOf(key, id);
+      const visible = (state: unknown, where: unknown) =>
+        state !== null && matches(where as Filter<unknown> | undefined, state) ? state : null;
+      // The key's state with its cursor, judged before and after the read waits for `atLeast`.
+      const judgedSnapshot = (
+        id: string,
+        mode: Read.Mode,
+        atLeast: Query.AtLeastInput | undefined,
+      ) =>
+        judgedRead(
+          host.snapshot(refOf(id)),
+          (snapshot) => check(mode, refOf(id))(snapshot.state),
+          (snapshot) => snapshot.cursor,
+          waitFor(caughtUp, atLeast, receiptKey, id),
         );
-        const viewStore = internals.views.get(name)!;
-        // From the stored snapshots, so each state comes with the seq it is valid at.
-        handlers[`${name}.watch`] = stream(rpcs.watch, ({ key: id, where }) =>
-          viewStore.changes(id).pipe(
-            Stream.mapEffect((snapshot) => {
-              const state =
+      handlers[`${name}.get`] = effect(rpcs.get, ({ key: id, atLeast, where }) =>
+        (Query.receiptsOf(atLeast).length === 0
+          ? host.get(refOf(id)).pipe(
+              Effect.map(Option.getOrNull),
+              Effect.tap((state) => check("get", refOf(id))(state)),
+            )
+          : Effect.map(judgedSnapshot(id, "get", atLeast), (snapshot) => snapshot.state)
+        ).pipe(Effect.map((state) => visible(state, where))),
+      );
+      const viewStore = internals.views.get(name)!;
+      // From the stored snapshots, so each state comes with the seq it is valid at.
+      handlers[`${name}.watch`] = stream(rpcs.watch, ({ key: id, where }) =>
+        viewStore.changes(id).pipe(
+          Stream.mapEffect((snapshot) => {
+            const state =
+              snapshot.state === null
+                ? null
+                : internals.kernel.decodeViewState(entry, snapshot.state);
+            return check(
+              "watch",
+              refOf(id),
+            )(state).pipe(
+              Effect.map(() => ({
+                state: visible(state, where),
+                cursor: snapshot.seq,
+                position: snapshot.last ?? null,
+              })),
+            );
+          }),
+        ),
+      );
+      handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
+        const start = startOf(after);
+        return Stream.unwrap(
+          viewStore.read(id).pipe(
+            Effect.map((snapshot) =>
+              withCaughtUp(
+                start,
+                snapshot.seq,
                 snapshot.state === null
                   ? null
-                  : internals.kernel.decodeViewState(entry, snapshot.state);
-              return check(
-                "watch",
-                refOf(id),
-              )(state).pipe(
-                Effect.map(() => ({
-                  state: visible(state, where),
-                  cursor: snapshot.seq,
-                  position: snapshot.last ?? null,
-                })),
-              );
-            }),
-          ),
-        );
-        handlers[`${name}.events`] = stream(rpcs.events, ({ key: id, after, where }) => {
-          const start = startOf(after);
-          return Stream.unwrap(
-            viewStore.read(id).pipe(
-              Effect.map((snapshot) =>
-                withCaughtUp(
-                  start,
-                  snapshot.seq,
-                  snapshot.state === null
-                    ? null
-                    : internals.kernel.decodeViewState(entry, snapshot.state),
-                  host.events(refOf(id), { after: start }),
-                  (event) => event.envelope.seq,
-                  {
-                    judge: check("events", refOf(id)),
-                    stateOf: (event) => event.state,
-                    keeps: (event) => matches(where as Filter<unknown> | undefined, event.event),
-                  },
-                ),
+                  : internals.kernel.decodeViewState(entry, snapshot.state),
+                host.events(refOf(id), { after: start }),
+                (event) => event.envelope.seq,
+                {
+                  judge: check("events", refOf(id)),
+                  stateOf: (event) => event.state,
+                  keeps: (event) => matches(where as Filter<unknown> | undefined, event.event),
+                },
               ),
             ),
-          );
-        });
-        handlers[`${name}.snapshot`] = effect(rpcs.snapshot!, ({ key: id, atLeast, where }) =>
-          judgedSnapshot(id, "get", atLeast).pipe(
-            Effect.map(({ state, cursor, position }) => ({
-              state: visible(state, where),
-              cursor,
-              position,
-            })),
           ),
         );
-        handlers[`${name}.list`] = effect(
-          rpcs.list!,
-          ({ key: id, atLeast, where, order, take, after }) =>
-            judgedSnapshot(id, "list", atLeast).pipe(
-              Effect.andThen(
-                host.list(refOf(id), {
-                  where: where as Filter<unknown> | undefined,
-                  order,
-                  take,
-                  after,
-                }),
-              ),
+      });
+      handlers[`${name}.snapshot`] = effect(rpcs.snapshot!, ({ key: id, atLeast, where }) =>
+        judgedSnapshot(id, "get", atLeast).pipe(
+          Effect.map(({ state, cursor, position }) => ({
+            state: visible(state, where),
+            cursor,
+            position,
+          })),
+        ),
+      );
+      handlers[`${name}.list`] = effect(
+        rpcs.list!,
+        ({ key: id, atLeast, where, order, take, after }) =>
+          judgedSnapshot(id, "list", atLeast).pipe(
+            Effect.andThen(
+              host.list(refOf(id), {
+                where: where as Filter<unknown> | undefined,
+                order,
+                take,
+                after,
+              }),
             ),
-        );
-      }
+          ),
+      );
     }
-    return handlers;
-  });
+  }
+  return handlers;
+});
 
 // ---------------------------------------------------------------- live reads
 
@@ -1407,8 +1410,9 @@ const build = (
       RpcSerialization.layerNdjson,
       Layer.succeedContext(middleware),
     );
-    // One server per request: Workers forbid sharing I/O objects across requests.
-    const rpc = RpcServer.toHttpEffect(group).pipe(Effect.flatten, Effect.provide(layer));
+    // Start the dispatcher in the host scope. The returned handler allocates
+    // the parser, response queue and disconnect finalizer in each request.
+    const rpc = yield* RpcServer.toHttpEffect(group).pipe(Effect.provide(layer));
     const live = liveReads(entries, yield* Model.internalsOf(model), middleware);
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
@@ -1675,7 +1679,7 @@ const decodeLiveFrame = Schema.decodeUnknownEffect(Schema.fromJsonString(LiveFra
 /** The RPCs served as live reads. */
 const isLiveRead = (tag: string) => tag.endsWith(".watch") || tag.endsWith(".events");
 
-/** Attempts in a row a live read may fail to (re)connect before it fails. */
+/** Consecutive reconnect attempts allowed after a live read receives a frame. */
 const RECONNECTS = 8;
 
 /**
@@ -1684,8 +1688,9 @@ const RECONNECTS = 8;
  * `events`) opens its own WebSocket, which the Api hands to the instance that
  * owns the key (a Durable Object on Cloudflare, an actor on Rivet, an entity
  * on Effect Cluster). Each commit is pushed down the socket, so nothing
- * polls; on Cloudflare the object hibernates in between. A dropped socket
- * reconnects and resumes after the last value it delivered.
+ * polls; on Cloudflare the object hibernates in between. A connection failure
+ * before the first frame fails the read immediately. After the first frame,
+ * a dropped socket reconnects with backoff and resumes from the last cursor.
  *
  * A browser cannot set headers on a WebSocket, and a URL ends up in logs,
  * so headers client middleware attaches apply to calls only. A live read
@@ -1724,68 +1729,69 @@ export const protocolWebSocket = (
       >();
       const stops = new Map<string, Deferred.Deferred<void>>();
 
-      const liveRead = (clientId: number, request: RpcMessage.RequestEncoded) =>
-        Effect.gen(function* () {
-          let cursor: number | undefined;
-          let ended = false;
-          let failures = 0;
-          const connect = Effect.gen(function* () {
-            const live: LiveRequest = {
-              id: request.id,
-              tag: request.tag,
-              payload: request.payload,
-              cursor,
-              ...(request.traceId && request.spanId
-                ? { traceId: request.traceId, spanId: request.spanId, sampled: request.sampled }
-                : {}),
-            };
-            const socket = yield* Socket.makeWebSocket(
-              `${socketUrl}?${LIVE_PARAM}=${encodeURIComponent(JSON.stringify(live))}`,
-            );
-            const pull = yield* Socket.readerString(socket);
-            while (!ended) {
-              for (const text of yield* pull) {
-                const { cursor: next, ...message } = yield* decodeLiveFrame(text);
-                failures = 0;
-                if (next !== undefined) cursor = next;
-                if (message._tag === "Exit") ended = true;
-                yield* Effect.suspend(
-                  () =>
-                    writers.get(clientId)?.(message as RpcMessage.FromServerEncoded) ?? Effect.void,
-                );
-              }
-            }
-          }).pipe(Effect.scoped, Effect.provideService(Socket.WebSocketConstructor, constructor));
-
+      const liveRead = Effect.fn(function* (clientId: number, request: RpcMessage.RequestEncoded) {
+        let cursor: number | undefined;
+        let ended = false;
+        let receivedFrame = false;
+        let failures = 0;
+        const connect = Effect.gen(function* () {
+          const live: LiveRequest = {
+            id: request.id,
+            tag: request.tag,
+            payload: request.payload,
+            cursor,
+            ...(request.traceId && request.spanId
+              ? { traceId: request.traceId, spanId: request.spanId, sampled: request.sampled }
+              : {}),
+          };
+          const socket = yield* Socket.makeWebSocket(
+            `${socketUrl}?${LIVE_PARAM}=${encodeURIComponent(JSON.stringify(live))}`,
+          );
+          const pull = yield* Socket.readerString(socket);
           while (!ended) {
-            const exit = yield* Effect.exit(connect);
-            if (ended) return;
-            // The server wants the read's middleware to run again: reconnect now.
-            if (
-              Exit.isFailure(exit) &&
-              Option.exists(
-                Cause.findErrorOption(exit.cause),
-                (error) =>
-                  Socket.isSocketError(error) &&
-                  error.reason._tag === "SocketCloseError" &&
-                  error.reason.code === REAUTHORIZE_CLOSE_CODE,
-              )
-            ) {
+            for (const text of yield* pull) {
+              const { cursor: next, ...message } = yield* decodeLiveFrame(text);
+              receivedFrame = true;
               failures = 0;
-              continue;
+              if (next !== undefined) cursor = next;
+              if (message._tag === "Exit") ended = true;
+              yield* Effect.suspend(
+                () =>
+                  writers.get(clientId)?.(message as RpcMessage.FromServerEncoded) ?? Effect.void,
+              );
             }
-            // A close without an `Exit` (a deploy, an evicted object) reconnects and resumes.
-            if (++failures > RECONNECTS) {
-              return yield* RpcClientError.RpcClientError.make({
-                reason: RpcClientError.RpcClientDefect.make({
-                  message: `Live read ${request.tag} lost its connection`,
-                  cause: Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
-                }),
-              });
-            }
-            yield* Effect.sleep(Duration.millis(Math.min(5_000, 100 * 2 ** failures)));
           }
-        });
+        }).pipe(Effect.scoped, Effect.provideService(Socket.WebSocketConstructor, constructor));
+
+        while (!ended) {
+          const exit = yield* Effect.exit(connect);
+          if (ended) return;
+          // The server wants the read's middleware to run again: reconnect now.
+          if (
+            Exit.isFailure(exit) &&
+            Option.exists(
+              Cause.findErrorOption(exit.cause),
+              (error) =>
+                Socket.isSocketError(error) &&
+                error.reason._tag === "SocketCloseError" &&
+                error.reason.code === REAUTHORIZE_CLOSE_CODE,
+            )
+          ) {
+            failures = 0;
+            continue;
+          }
+          // A close without an `Exit` (a deploy, an evicted object) reconnects and resumes.
+          if (!receivedFrame || ++failures > RECONNECTS) {
+            return yield* RpcClientError.RpcClientError.make({
+              reason: RpcClientError.RpcClientDefect.make({
+                message: `Live read ${request.tag} lost its connection`,
+                cause: Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
+              }),
+            });
+          }
+          yield* Effect.sleep(Duration.millis(Math.min(5_000, 100 * 2 ** failures)));
+        }
+      });
 
       return RpcClient.Protocol.of({
         run: (clientId, write) =>

@@ -94,6 +94,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/1password/src",
   },
   {
+    srcRoot: "packages/proton-pass/src",
+    providerPrefix: "ProtonPass",
+    sourceDisplayPrefix: "packages/proton-pass/src",
+  },
+  {
     srcRoot: "packages/turso/src",
     providerPrefix: "Turso",
     sourceDisplayPrefix: "packages/turso/src",
@@ -153,6 +158,11 @@ const sourceRoots: SourceRoot[] = [
     srcRoot: "packages/stripe/src",
     providerPrefix: "Stripe",
     sourceDisplayPrefix: "packages/stripe/src",
+  },
+  {
+    srcRoot: "packages/polar/src",
+    providerPrefix: "Polar",
+    sourceDisplayPrefix: "packages/polar/src",
   },
   {
     srcRoot: "packages/cloudflare/src",

@@ -4,7 +4,7 @@ import type * as web from "@distilled.cloud/azure/web";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -782,7 +782,8 @@ export const WebAppProvider = () =>
           return sites.map((site): WebAppAttributes => ({ ...site, codeHash: undefined }));
         }),
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
+        diff: Effect.fn(function* ({ news: desired, olds, output }) {
+          const news = stripExportEffects(desired);
           const replace = yield* lifecycle.diff({
             news: news as Input<SiteProps>,
             olds: asSiteProps(olds),

@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as mcp from "@distilled.cloud/cloudflare/unstable/mcp";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -26,8 +26,8 @@ const LIST_HOSTNAME = `${testName("alchemy-test-mcp-list")}.alchemy-test-2.us`;
 
 // Read a portal out-of-band, mapping "gone" to undefined.
 const getLivePortal = (accountId: string, id: string) =>
-  zeroTrust
-    .readAccessAiControlMcpPortal({ accountId, id })
+  mcp
+    .readPortal({ accountId, id })
     .pipe(Effect.catchTag("McpPortalNotFound", () => Effect.succeed(undefined)));
 
 // Delete every portal currently occupying `hostname`, regardless of its portal
@@ -37,7 +37,7 @@ const getLivePortal = (accountId: string, id: string) =>
 // fails with `McpPortalHostnameInUse`. Sweeping by hostname makes the suite
 // self-healing and leaves no dangling resources behind.
 const cleanupPortalsByHostname = (accountId: string, hostname: string) =>
-  zeroTrust.listAccessAiControlMcpPortals.pages({ accountId }).pipe(
+  mcp.listPortals.pages({ accountId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk).flatMap((page) =>
@@ -46,8 +46,8 @@ const cleanupPortalsByHostname = (accountId: string, hostname: string) =>
     ),
     Effect.flatMap((portals) =>
       Effect.forEach(portals, (p) =>
-        zeroTrust
-          .deleteAccessAiControlMcpPortal({ accountId, id: p.id })
+        mcp
+          .deletePortal({ accountId, id: p.id })
           .pipe(Effect.catchTag("McpPortalNotFound", () => Effect.void)),
       ),
     ),
