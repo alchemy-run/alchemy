@@ -6,9 +6,8 @@
 import * as S3Files from "@alchemy.run/aws/S3Files";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { Workspaces } from "../Workspaces.ts";
-import { DEFAULT_WORKSPACES_PATH, mountedWorkspaces } from "./internal.ts";
-import type { WorkspacesOptions } from "./WorkspacesOptions.ts";
+import { MountedWorkspaces, type Workspaces } from "../Workspaces.ts";
+import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOptions.ts";
 
 /**
  * Keep each session's files on Amazon S3 Files: a POSIX file system whose
@@ -44,7 +43,7 @@ export const S3FilesWorkspaces = <E, R>(
   accessPoint: Effect.Effect<S3Files.AccessPoint, E, R>,
   options: WorkspacesOptions = {},
 ): Layer.Layer<Workspaces, E, R> =>
-  mountedWorkspaces(
+  MountedWorkspaces(
     Effect.flatMap(accessPoint, (target) =>
       S3Files.Mount(target, { path: options.path ?? DEFAULT_WORKSPACES_PATH }),
     ),

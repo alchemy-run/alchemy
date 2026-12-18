@@ -6,9 +6,8 @@
 import * as EFS from "@alchemy.run/aws/EFS";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { Workspaces } from "../Workspaces.ts";
-import { DEFAULT_WORKSPACES_PATH, mountedWorkspaces } from "./internal.ts";
-import type { WorkspacesOptions } from "./WorkspacesOptions.ts";
+import { MountedWorkspaces, type Workspaces } from "../Workspaces.ts";
+import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOptions.ts";
 
 /**
  * Keep each session's files on Amazon EFS: a POSIX file system that lasts
@@ -63,7 +62,7 @@ export const EfsWorkspaces = <E, R>(
   accessPoint: Effect.Effect<EFS.AccessPoint, E, R>,
   options: WorkspacesOptions = {},
 ): Layer.Layer<Workspaces, E, R> =>
-  mountedWorkspaces(
+  MountedWorkspaces(
     Effect.flatMap(accessPoint, (target) =>
       EFS.Mount(target, { path: options.path ?? DEFAULT_WORKSPACES_PATH }),
     ),

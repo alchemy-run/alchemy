@@ -4,6 +4,7 @@
  * @module
  */
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 /**
@@ -41,3 +42,15 @@ export const DirectoryWorkspaces = (root: string): Layer.Layer<Workspaces> =>
   Layer.succeed(Workspaces, {
     directory: (key) => `${root.replace(/\/+$/, "")}/${key}`,
   });
+
+/**
+ * Workspaces under a file system a mount binding (`AWS.EFS.Mount`,
+ * `AWS.S3Files.Mount`, …) mounts on the host, one directory per sandbox key.
+ *
+ * @layer
+ * @provides AI.Workspaces
+ */
+export const MountedWorkspaces = <E, R>(
+  mount: Effect.Effect<{ readonly path: string }, E, R>,
+): Layer.Layer<Workspaces, E, R> =>
+  Layer.unwrap(Effect.map(mount, ({ path }) => DirectoryWorkspaces(path)));

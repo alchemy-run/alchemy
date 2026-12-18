@@ -5,10 +5,13 @@
  */
 import { CurrentCaller } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { sha256 } from "alchemy/Util/sha256";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -138,12 +141,6 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
 });
 `;
 
-const base64 = (text: string) => {
-  let binary = "";
-  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
-
 let turns = 0;
 
 /** Where the host's tools are exchanged, beside Claude Code's own files. */
@@ -151,17 +148,7 @@ const HOST_DIR = `"$CLAUDE_CONFIG_DIR/host"`;
 
 /** Write `text` to `file` in the sandbox, whole or not at all. */
 const writing = (file: string, text: string) =>
-  `printf %s '${base64(text)}' | base64 -d > ${file}.tmp && mv ${file}.tmp ${file}`;
-
-const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
-
-const sha256 = (text: string) =>
-  Effect.promise(async () => {
-    const hash = new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
-    );
-    return [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  });
+  `printf %s '${Base64.encode(text)}' | base64 -d > ${file}.tmp && mv ${file}.tmp ${file}`;
 
 /** A session id Claude Code accepts, the same for a name every time: a UUID. */
 const uuidOf = (hex: string) =>
@@ -536,11 +523,11 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           ...(allowed.length === 0 ? [] : ["--allowedTools", allowed.join(",")]),
         ];
         const line = [
-          args.map(quote).join(" "),
+          args.map(shellQuote).join(" "),
           // The host's tools are the only MCP server Claude Code is given.
           ...(hosted ? [`--mcp-config ${HOST_DIR}/mcp.json --strict-mcp-config`] : []),
           // A tool list takes every word after it: the prompt is set apart.
-          `-- ${quote(text)} </dev/null`,
+          `-- ${shellQuote(text)} </dev/null`,
         ].join(" ");
         const asking = `${(yield* Clock.currentTimeMillis).toString(36)}${turns++}`;
         const working = run(hosted ? `${offered(asking)}\n${line}` : line, 30 * 60_000);
@@ -637,7 +624,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           if (!state.working) return;
           const { id } = yield* yield* identity;
           // Its own process, named by the session it was started for.
-          yield* run(`pkill -f ${quote(id)} || true`);
+          yield* run(`pkill -f ${shellQuote(id)} || true`);
         }),
         events: (options) => {
           let emitted = options?.after ?? 0;

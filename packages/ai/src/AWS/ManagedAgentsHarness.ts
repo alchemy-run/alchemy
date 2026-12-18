@@ -43,7 +43,7 @@ import {
 import type { SessionEntry, SessionItem, SessionStatus } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
-import { containerOf } from "./internal.ts";
+import { runtimeSessionSandbox } from "./Sandboxes.ts";
 import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */
@@ -723,7 +723,7 @@ export const ManagedAgentsHarness = <E, R>({
       Effect.gen(function* () {
         const command = yield* AgentCore.InvokeAgentRuntimeCommand(yield* runtime);
         return {
-          open: (key) => Effect.succeed(containerOf(command, key)),
+          open: (key) => Effect.succeed(runtimeSessionSandbox(command, key)),
           suspend: () => Effect.void,
           remove: () => Effect.void,
         };

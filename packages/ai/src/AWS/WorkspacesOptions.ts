@@ -13,3 +13,6 @@ export interface WorkspacesOptions {
    */
   readonly path?: string;
 }
+
+/** Where the AWS workspaces Layers mount their file system by default. */
+export const DEFAULT_WORKSPACES_PATH = "/mnt/workspaces";

@@ -6,6 +6,7 @@
 import * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
 import { CurrentCaller } from "alchemy/CapabilityGraph";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -36,7 +37,7 @@ import { granting, Sandbox, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
-import { containerOf, type RunCommand } from "./internal.ts";
+import { type RuntimeCommand, runtimeSessionSandbox } from "./Sandboxes.ts";
 import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */
@@ -68,14 +69,6 @@ type Message = AgentCore.InvokeHarnessRequest["messages"][number];
 
 const plain = (text: unknown): string =>
   Redacted.isRedacted(text) ? String(Redacted.value(text)) : typeof text === "string" ? text : "";
-
-const sha256 = (text: string) =>
-  Effect.promise(async () => {
-    const hash = new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
-    );
-    return [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  });
 
 /** One block of a message, as the stream builds it. */
 interface Block {
@@ -138,7 +131,7 @@ interface Pending {
   readonly done: Deferred.Deferred<string, HarnessError>;
 }
 
-const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
+const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions) =>
   Effect.gen(function* () {
     const captured = yield* Effect.context<never>();
     // Where each session's messages are worked through, and where MCP
@@ -195,7 +188,7 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
      */
     const services = (name: string, conversationId: string, callId: string) => {
       const box = granting(
-        sandboxOf(containerOf(command, conversationId, HOME)),
+        sandboxOf(runtimeSessionSandbox(command, conversationId, HOME)),
         grantsOf(options.grants, name),
       );
       const own = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -676,7 +669,7 @@ export const AgentCoreHarness = <E, R>({
       Effect.gen(function* () {
         const command = yield* AgentCore.InvokeAgentRuntimeCommand(yield* harness);
         return {
-          open: (key) => Effect.succeed(containerOf(command, key, HOME)),
+          open: (key) => Effect.succeed(runtimeSessionSandbox(command, key, HOME)),
           suspend: () => Effect.void,
           remove: () => Effect.void,
         };
