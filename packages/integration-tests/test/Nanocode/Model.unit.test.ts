@@ -1,11 +1,15 @@
+import { copyFileSync } from "node:fs";
 import * as AI from "@alchemy.run/ai";
-import { HarnessLive } from "@alchemy.run/nanocode";
+import { HarnessLive, Storage } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
+import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { type Prompt, Response } from "effect/ai";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { localArt } from "./fixtures/LocalArt.ts";
@@ -25,6 +29,7 @@ const layer = (
   called: (key: string) => void,
   code = false,
   connected?: () => void,
+  storage = SqliteStorage(":memory:"),
 ) => {
   const http = localArt(called, connected);
   const viewer = code ? CodeViewerLive : ViewerLive;
@@ -32,7 +37,7 @@ const layer = (
     Layer.provideMerge(
       Layer.mergeAll(HarnessLive, AI.DefaultModel(Vision), RuntimeContext.phantom, artClient(http)),
     ),
-    Layer.provideMerge(Layer.mergeAll(vision(streamText), SqliteStorage(":memory:"))),
+    Layer.provideMerge(Layer.mergeAll(vision(streamText), storage)),
   );
 };
 
@@ -98,6 +103,68 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
         for (const key of keys) expect(key).toMatch(/^[a-f0-9-]{36}\/toolu_draw\/code-[12]$/);
       }).pipe(Effect.provide(live));
     },
+    { timeout: 10000 },
+  );
+  test.live(
+    "interrupt survives eviction before a paused turn starts draining",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const path = dir + "/session.db";
+        const snapshot = dir + "/evicted.db";
+        const storage = yield* Layer.build(SqliteStorage(path)).pipe(
+          Effect.map(Context.get(Storage)),
+        );
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        let fault: "write" | "reopen" | undefined = "write";
+        let work = Promise.resolve();
+        let interrupting = false;
+        const live = Layer.succeed(Storage, {
+          module() {
+            if (fault === "reopen") {
+              fault = undefined;
+              throw new Error("reopen failed");
+            }
+            return storage.module();
+          },
+          sql: {
+            ...host,
+            transaction(kind, op, ...args) {
+              if (fault === "write" && op === "mws_gate") {
+                fault = "reopen";
+                throw new Error("gate unavailable");
+              }
+              return host.transaction(kind, op, ...args);
+            },
+          },
+          waitUntil(pending) {
+            work = pending;
+            if (interrupting) copyFileSync(path, snapshot);
+          },
+        });
+        const calls: string[] = [];
+        const viewer = (db: ReturnType<typeof SqliteStorage>) =>
+          layer(draw, (key) => calls.push(key), false, undefined, db);
+        yield* Effect.gen(function* () {
+          const session = (yield* Viewer).get("paused");
+          const failure = yield* Effect.flip(session.prompt("Which color?"));
+          expect(failure.message).toContain("reopen failed");
+          yield* Effect.promise(() => work);
+          interrupting = true;
+          yield* session.interrupt;
+          yield* Effect.promise(() => work);
+        }).pipe(Effect.provide(viewer(live)));
+        yield* Effect.gen(function* () {
+          const session = (yield* Viewer).get("paused");
+          expect((yield* session.status).status).toBe("working");
+          const ended = yield* session.events().pipe(
+            Stream.filter((event) => event.type === "status" && event.status === "idle"),
+            Stream.runHead,
+          );
+          expect(ended).toMatchObject({ value: { stopReason: "cancelled" } });
+          expect(calls).toHaveLength(1);
+        }).pipe(Effect.provide(viewer(SqliteStorage(snapshot))));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 10000 },
   );
   test.effect(
