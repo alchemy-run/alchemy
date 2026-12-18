@@ -1,0 +1,328 @@
+import type { EngineValues } from "@alchemy.run/ai/Harness";
+import type { SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
+import { threadStateKey } from "@alchemy.run/ai/ThreadState";
+import * as Effect from "effect/Effect";
+import type { Contracts } from "nanocode-ts";
+import { storageError as failure } from "../Errors.ts";
+
+// GateLog 1.0 uses these identifiers in both SQL and sqlite_master lookups.
+// Reject new DDL before it can create shared state in a multi-session database.
+const gateTables = new Set([
+  "nanocode_formats",
+  "mws_root",
+  "mws_gate",
+  "mws_spill",
+  "mws_template",
+]);
+function scopedStatement(
+  prefix: string,
+  [query, ...params]: Contracts.Statement,
+): Contracts.Statement {
+  if (/^\s*(CREATE|DROP|ALTER)\b/i.test(query)) {
+    const table = /^\s*(?:CREATE|ALTER|DROP) TABLE (?:IF (?:NOT )?EXISTS )?(\w+)\b/i.exec(
+      query,
+    )?.[1];
+    if (!table || !gateTables.has(table)) throw new Error("Unsupported Nanocode schema change");
+  }
+  return [
+    query.replace(/\b\w+\b/g, (word) => (gateTables.has(word) ? prefix + word : word)),
+    ...params,
+  ];
+}
+
+export function store(sql: Contracts.SqlHost, entity = "") {
+  const postgres = sql.dialect === "postgres";
+  const run = async (...statements: Contracts.Statement[]) => {
+    if (!sql.sole_writer)
+      throw new Error("Nanocode.HarnessLive requires exclusive database ownership");
+    if (postgres)
+      return sql.transaction(
+        "store",
+        "alchemy",
+        statements,
+        statements.length === 1 && statements[0]![0].startsWith("SELECT ") ? "read" : undefined,
+      );
+    return sql.transaction("store", "alchemy", [
+      ["CREATE TABLE IF NOT EXISTS alchemy_nanocode (key TEXT PRIMARY KEY, value TEXT NOT NULL)"],
+      ...statements,
+    ]);
+  };
+  const write = (statement: Contracts.Statement) =>
+    Effect.asVoid(Effect.tryPromise({ try: () => run(statement), catch: failure }));
+  const values: EngineValues = {
+    get: (key) =>
+      Effect.tryPromise({
+        try: async () => {
+          const rows = (
+            await run(["SELECT value FROM alchemy_nanocode WHERE key = ?", entity + key])
+          ).at(-1);
+          const value = rows?.[0]?.[0];
+          return typeof value === "string" ? value : undefined;
+        },
+        catch: failure,
+      }),
+    put: (key, value) =>
+      write([
+        "INSERT INTO alchemy_nanocode VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        entity + key,
+        value,
+      ]),
+    delete: (key) => write(["DELETE FROM alchemy_nanocode WHERE key = ?", entity + key]),
+  };
+  // Nanocode 1.0 has no delete-session operation.
+  const tables = (id: string) => {
+    const hex = id.replaceAll("-", "");
+    if (!/^[a-f0-9]{32}$/.test(hex)) throw new Error("Invalid Nanocode session id");
+    const prefix = "nc_" + hex + "_";
+    const session = entity + id;
+    function rows(suffix: string, schema: string) {
+      const table = postgres ? "alchemy_nc_" + suffix : prefix + suffix;
+      const init: Contracts.Statement[] = postgres
+        ? []
+        : [["CREATE TABLE IF NOT EXISTS " + table + " (" + schema + ")"]];
+      const where = (
+        query: string,
+        condition = "",
+        ...args: Contracts.SqlValue[]
+      ): Contracts.Statement => {
+        const clauses = [...(postgres ? ["session=?"] : []), ...(condition ? [condition] : [])];
+        return [
+          query + table + (clauses.length ? " WHERE " + clauses.join(" AND ") : ""),
+          ...(postgres ? [session] : []),
+          ...args,
+        ];
+      };
+      return {
+        init,
+        select: (
+          columns: string,
+          condition = "",
+          tail = "",
+          ...args: Contracts.SqlValue[]
+        ): Contracts.Statement => {
+          const statement = where("SELECT " + columns + " FROM ", condition, ...args);
+          statement[0] += tail;
+          return statement;
+        },
+        remove: (condition = "", ...args: Contracts.SqlValue[]) =>
+          where("DELETE FROM ", condition, ...args),
+        update: (column: string, value: string | null, id: string): Contracts.Statement => [
+          "UPDATE " +
+            table +
+            " SET " +
+            column +
+            "=? WHERE id=?" +
+            (postgres ? " AND session=?" : ""),
+          value,
+          id,
+          ...(postgres ? [session] : []),
+        ],
+        insert: (
+          columns: string,
+          conflict: string,
+          ...args: Contracts.SqlValue[]
+        ): Contracts.Statement => {
+          const params = postgres ? [session, ...args] : args;
+          return [
+            "INSERT INTO " +
+              table +
+              " (" +
+              (postgres ? "session," : "") +
+              columns +
+              ") VALUES (" +
+              params.map(() => "?").join(",") +
+              ")" +
+              conflict,
+            ...params,
+          ];
+        },
+        execute: async (operation: string, statement: Contracts.Statement) =>
+          (
+            await sql.transaction(
+              "store",
+              operation,
+              [...init, statement],
+              postgres && statement[0].startsWith("SELECT ") ? "read" : undefined,
+            )
+          ).at(-1)!,
+      };
+    }
+    const historyRows = rows("history", "seq INTEGER PRIMARY KEY, item TEXT NOT NULL");
+    const messages = rows("inbox", "id TEXT UNIQUE, prompt TEXT, model TEXT, images TEXT");
+    const receipts = rows(
+      "calls",
+      "id TEXT PRIMARY KEY, turn TEXT, name TEXT, context TEXT, receipt TEXT",
+    );
+    const host: Contracts.SqlHost = {
+      ...sql,
+      transaction: (kind, op, statements, access, reach) =>
+        sql.transaction(
+          kind,
+          op,
+          statements.map((statement) => scopedStatement(prefix, statement)),
+          access,
+          reach,
+        ),
+    };
+    return {
+      host: postgres ? sql : host,
+      history: history(),
+      inbox: inbox(),
+      calls: calls(),
+      remove: async (key: string) => {
+        const drops: Contracts.Statement[] = [];
+        if (postgres) {
+          drops.push(
+            historyRows.remove(),
+            messages.remove(),
+            receipts.remove(),
+            ["DELETE FROM alchemy_nc_gate WHERE id=?", session],
+            ["DELETE FROM alchemy_nc_head WHERE id=?", session],
+          );
+        } else {
+          const [, names] = await run([
+            "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB ?",
+            prefix + "*",
+          ]);
+          for (const [name] of names!) {
+            if (typeof name !== "string" || !/^\w+$/.test(name) || !name.startsWith(prefix))
+              throw new Error("Invalid GateLog table");
+            drops.push(["DROP TABLE IF EXISTS " + name]);
+          }
+        }
+        const name = key.slice("session:".length);
+        await run(...drops, [
+          "DELETE FROM alchemy_nanocode WHERE key IN (?,?,?)",
+          entity + key,
+          entity + "as:" + name,
+          entity + threadStateKey(name),
+        ]);
+      },
+    };
+    function history() {
+      return {
+        // A turn and its checkpoint commit together. GateLog offsets can change after reopening.
+        commit: async (
+          entries: SessionEntry[],
+          key: string,
+          checkpoint: string,
+          turn?: string,
+          recover = false,
+        ) => {
+          const statements: Contracts.Statement[] = [
+            ...historyRows.init,
+            ...(entries[0]?.seq === 1 || turn === undefined ? [historyRows.remove()] : []),
+            ...entries.map(({ seq, item }) =>
+              historyRows.insert("seq,item", "", seq, JSON.stringify(item)),
+            ),
+            ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, entity + key],
+          ];
+          if (turn !== undefined) statements.push(messages.remove("id=?", turn));
+          if (recover && turn !== undefined)
+            statements.push(receipts.remove("turn=? AND receipt IS NULL", turn));
+          await sql.transaction("store", "checkpoint", statements);
+        },
+        page: async (
+          after: number | undefined,
+          limit: number,
+          desc: boolean,
+        ): Promise<SessionEntry[]> => {
+          const [rows] = await sql.transaction(
+            "store",
+            "history",
+            [
+              historyRows.select(
+                "seq,item",
+                desc ? "seq < ?" : "seq > ?",
+                desc ? " ORDER BY seq DESC LIMIT ?" : " ORDER BY seq ASC LIMIT ?",
+                after ?? (desc ? Number.MAX_SAFE_INTEGER : 0),
+                limit,
+              ),
+            ],
+            "read",
+          );
+          return rows!.map(([seq, item]) => ({
+            seq: Number(seq),
+            item: JSON.parse(item as string) as SessionItem,
+          }));
+        },
+      };
+    }
+    function calls() {
+      const execute = (statement: Contracts.Statement) => receipts.execute("calls", statement);
+      return {
+        begin: async (turn: string, name: string, context: Contracts.ToolCallContext) => {
+          const inserted = await execute(
+            receipts.insert(
+              "id,turn,name,context",
+              " ON CONFLICT DO NOTHING RETURNING id",
+              context.call_id,
+              turn,
+              name,
+              JSON.stringify(context),
+            ),
+          );
+          if (inserted.length) return true;
+          const matching = await execute(
+            receipts.select(
+              "context",
+              "id=? AND turn=? AND name=?",
+              "",
+              context.call_id,
+              turn,
+              name,
+            ),
+          );
+          if (!matching.length) throw new Error("Nanocode reused a tool call ID");
+          if (matching[0]![0] === null) throw new Error("Tool already failed");
+          return false;
+        },
+        // Keep the ID reserved until the turn commits, but never reconcile a returned error.
+        failed: (id: string) => execute(receipts.update("context", null, id)),
+        receipt: (id: string, result: string) => execute(receipts.update("receipt", result, id)),
+        list: async () =>
+          (await execute(receipts.select("name, context, receipt", "context IS NOT NULL"))).map(
+            ([name, context, receipt]) => ({
+              name: name as string,
+              context: JSON.parse(context as string) as Contracts.ToolCallContext,
+              receipt: typeof receipt === "string" ? receipt : undefined,
+            }),
+          ),
+      };
+    }
+    function inbox() {
+      const execute = (statement: Contracts.Statement) => messages.execute("inbox", statement);
+      return {
+        pending: async () => (await execute(messages.select("1", "", " LIMIT 1"))).length > 0,
+        add: (request: string, text: string, model?: string, images?: string[]) =>
+          execute(
+            messages.insert(
+              "id,prompt,model,images",
+              " ON CONFLICT DO NOTHING",
+              request,
+              text,
+              model ?? null,
+              images ? JSON.stringify(images) : null,
+            ),
+          ),
+        clear: (request: string) => execute(messages.remove("id=?", request)),
+        list: async () => {
+          if (!postgres) {
+            const columns = await execute(["PRAGMA table_info(" + prefix + "inbox)"]);
+            if (!columns.some((column) => column[1] === "images"))
+              await execute(["ALTER TABLE " + prefix + "inbox ADD COLUMN images TEXT"]);
+          }
+          return (
+            await execute(messages.select("id,prompt,model,images", "", " ORDER BY rowid"))
+          ).map(([id, text, model, images]) => ({
+            images: typeof images === "string" ? (JSON.parse(images) as string[]) : undefined,
+            id: id as string,
+            text: text as string,
+            model: typeof model === "string" ? model : undefined,
+          }));
+        },
+      };
+    }
+  };
+  return { values, tables };
+}

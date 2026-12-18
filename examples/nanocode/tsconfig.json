@@ -1,0 +1,35 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": ["**/*.ts"],
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "target": "ESNext",
+    "types": ["bun", "@cloudflare/workers-types"]
+  },
+  "references": [
+    {
+      "path": "../../packages/ai/tsconfig.json"
+    },
+    {
+      "path": "../../packages/cloudflare/tsconfig.json"
+    },
+    {
+      "path": "../../packages/docker/tsconfig.json"
+    },
+    {
+      "path": "../../packages/e2b/tsconfig.json"
+    },
+    {
+      "path": "../../packages/effect-cluster/tsconfig.json"
+    },
+    {
+      "path": "../../packages/nanocode/tsconfig.json"
+    },
+    {
+      "path": "../../packages/alchemy/tsconfig.json"
+    }
+  ]
+}

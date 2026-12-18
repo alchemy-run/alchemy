@@ -1,0 +1,29 @@
+{
+  "name": "nanocode-examples",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "examples/nanocode"
+  },
+  "type": "module",
+  "scripts": {
+    "saas": "cd saas && alchemy deploy",
+    "coding": "cd coding && alchemy deploy",
+    "cluster": "cd cluster && alchemy deploy"
+  },
+  "dependencies": {
+    "@alchemy.run/ai": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/docker": "workspace:*",
+    "@alchemy.run/e2b": "workspace:*",
+    "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/nanocode": "workspace:*",
+    "@cloudflare/workers-types": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "postgres": "^4.1.1"
+  }
+}

@@ -62,6 +62,7 @@ export {
   type Mentionable,
   type ProcessClient,
   type ProcessTag,
+  type ProcessLayer,
   type Session,
   type StartOptions,
   type Stored,

@@ -70,6 +70,7 @@ const examples = [
   "./examples/cloudflare-flue",
   "./examples/cloudflare-pi",
   "./examples/cloudflare-ai-issues",
+  "./examples/cloudflare-nanocode",
   "./examples/e2b-agent-sandbox",
   "./examples/e2b-program",
   "./examples/e2b-program-async",

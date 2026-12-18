@@ -1,0 +1,251 @@
+import * as SessionClient from "@alchemy.run/ai/SessionClient";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Split } from "@alchemy.run/nanocode/Cloudflare";
+import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
+import { cuttable } from "../AI/fixtures/cuttable.ts";
+import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
+import declared from "./fixtures/Declared.ts";
+import SplitProcess, { token, assistant } from "./fixtures/SplitProcess.ts";
+
+const providers = Cloudflare.providers();
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
+const stack = Alchemy.Stack(
+  "NanocodeSplit",
+  { providers, state: Cloudflare.state() },
+  Effect.gen(function* () {
+    const { runner } = yield* Split("Agent", {
+      main: new URL("./fixtures/SplitRunner.ts", import.meta.url).href,
+      env: { TOKEN: token },
+      workersDev: true,
+    });
+    yield* Cloudflare.Worker("Model", {
+      main: new URL("./fixtures/ModelWorker.ts", import.meta.url).href,
+      workersDev: false,
+    });
+    yield* assistant;
+    yield* declared.agent;
+    const client = yield* SplitProcess;
+    return { url: runner.url.as<string>(), client: client.url.as<string>() };
+  }),
+);
+const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
+afterAll(destroy(stack));
+
+const turn = (session: string) =>
+  Effect.gen(function* () {
+    const socket = yield* Socket.makeWebSocket(`${session.replace(/^http/, "ws")}/socket`, {
+      protocols: ["bearer", Redacted.value(token)],
+    });
+    const read = yield* Socket.readerString(socket);
+    const writer = yield* socket.writer;
+    yield* writer.write(
+      JSON.stringify({
+        type: "turn",
+        request_id: "first",
+        prompt: "Hello",
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        claude_orchestration: "direct",
+      }),
+    );
+    for (;;) {
+      for (const text of yield* read) {
+        const frame = JSON.parse(text);
+        if (frame.type === "turn") return frame;
+      }
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.retry({
+      while: (error) => error.reason._tag === "SocketOpenError",
+      schedule: Schedule.spaced("1 second"),
+      times: 6,
+    }),
+    Effect.timeout("20 seconds"),
+    Effect.provide(Socket.layerWebSocketConstructorGlobal),
+  );
+
+test(
+  "a session socket calls the runner over RPC and persists its turn for HTTP reads",
+  Effect.gen(function* () {
+    const { url } = yield* deployed;
+    const session = new URL("/sessions/split", url).href;
+    const report = HttpClientRequest.get(`${session}/turns/first`);
+    expect((yield* requestWorker(report)).status).toBe(401);
+    const authorized = HttpClientRequest.bearerToken(report, token);
+    yield* waitUntilStable(
+      "Nanocode cross-script session namespace",
+      requestWorker(authorized).pipe(Effect.map((response) => response.status === 404)),
+      { timeout: "20 seconds", consecutive: 2 },
+    );
+    const before = yield* requestWorker(authorized);
+    expect({ status: before.status, body: yield* before.text }).toEqual({
+      status: 404,
+      body: JSON.stringify({ error: "request not found" }),
+    });
+    expect(yield* turn(session)).toMatchObject({ status: 200 });
+    const result = yield* requestWorker(authorized);
+    expect(result.status).toBe(200);
+    expect(yield* result.json).toMatchObject({
+      request_id: "first",
+      status: "completed",
+      ok: { message: "split-ok" },
+    });
+  }),
+  { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "AI.Process uses the native split runner for durable prompt replay and history",
+  Effect.gen(function* () {
+    const { client, url } = yield* deployed;
+    const read = requestWorker(HttpClientRequest.get(client)).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.retry({ times: 4, schedule: Schedule.spaced("1 second") }),
+    );
+    const first = yield* read;
+    expect(first).toMatchObject({
+      text: "split-ok",
+      items: [
+        { seq: 1, item: { type: "user", text: "Hello" } },
+        { seq: 2, item: { type: "assistant", text: "split-ok" } },
+        { seq: 3, item: { type: "user", text: "Again" } },
+        { seq: 4, item: { type: "assistant", text: "split-ok" } },
+      ],
+    });
+    expect(yield* read).toEqual(first);
+    const report = HttpClientRequest.get(
+      url + "/sessions/SplitNotes%2Fprocess/turns/process-first",
+    );
+    const result = yield* requestWorker(HttpClientRequest.bearerToken(report, token));
+    expect(yield* result.json).toMatchObject({ status: "completed", request_id: "process-first" });
+  }),
+  { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "a service-bound stream sees a new user item and interrupts its active turn",
+  Effect.gen(function* () {
+    const { client, url } = yield* deployed;
+    const control = yield* requestWorker(HttpClientRequest.get(new URL("/control", client).href));
+    const observed = (yield* control.json) as { reason?: string };
+    expect(observed).toMatchObject({
+      state: { status: "working", queued: [] },
+      outcome: "Failure",
+      item: { type: "item", seq: 1, item: { text: "hold-for-interrupt" } },
+    });
+    expect(observed.reason).toContain("cancel");
+    const report = HttpClientRequest.bearerToken(
+      HttpClientRequest.get(url + "/sessions/SplitNotes%2Fcontrol/turns/stop-me"),
+      token,
+    );
+    const result = yield* requestWorker(report).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.repeat({
+        until: (body) => (body as { status: string }).status === "cancelled",
+        schedule: Schedule.spaced("1 second"),
+        times: 8,
+      }),
+    );
+    expect(result).toMatchObject({ status: "cancelled" });
+  }),
+  { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "AI.SessionClient can send, follow and resume a split session with read-only permissions",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const rejected = yield* Effect.flip(
+      Effect.gen(function* () {
+        const denied = yield* SessionClient.connect(new URL("/unauthorized", client).href);
+        yield* Stream.runDrain(denied.events);
+      }),
+    );
+    expect(rejected).toMatchObject({
+      _tag: "SessionSocketClosed",
+      code: 1008,
+      reason: "Session access denied",
+    });
+    const chat = yield* SessionClient.connect(new URL("/socket", client).href);
+    yield* chat.send("Socket", { requestId: "socket-first" });
+    const finished = yield* chat.events.pipe(
+      Stream.filter((e) => e.type === "status" && e.stopReason === "end_turn"),
+      Stream.runHead,
+    );
+    expect(finished).toMatchObject({ value: { status: "idle", usage: { size: 1000000 } } });
+    const proxy = yield* cuttable(new URL(client).origin);
+    const closes: number[] = [];
+    const reader = yield* SessionClient.connect(proxy.url + "/watch", {
+      tail: 1,
+      reconnect: ({ code }) => {
+        closes.push(code);
+        return code === 1012 && closes.length === 1 ? "100 millis" : undefined;
+      },
+    });
+    const latest = yield* reader.events.pipe(
+      Stream.filter((e) => e.type === "item"),
+      Stream.runHead,
+    );
+    expect(latest).toMatchObject({ value: { seq: 2, item: { text: "split-ok" } } });
+    proxy.cut();
+    yield* chat.send("Continue", { requestId: "socket-second" });
+    const resumed = yield* reader.events.pipe(
+      Stream.filter((e) => e.type === "item"),
+      Stream.take(2),
+      Stream.runCollect,
+    );
+    expect(closes).toEqual([1012]);
+    expect(Array.from(resumed, (event) => event.seq)).toEqual([3, 4]);
+    expect(yield* Effect.flip(reader.send("refused"))).toMatchObject({
+      _tag: "SessionRequestFailed",
+    });
+  }).pipe(
+    Effect.scoped,
+    Effect.catchTag("SessionSocketClosed", ({ code, reason }) =>
+      Effect.fail(new Error(`Split session socket closed (${code}): ${reason}`)),
+    ),
+  ),
+  { timeout: 30000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "Agent sessions resolve request identity, persist model selection and atomically update state",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const result = yield* requestWorker(HttpClientRequest.get(client + "/state"));
+    expect(yield* result.json).toEqual({
+      full: ["hello", "split-ok", "again", "split-ok"],
+      pages: [[1], [2, 3], [4]],
+      count: 2,
+      size: 200000,
+      tags: ["AuthorizationError", "AuthorizationError", "ModelUnavailable"],
+    });
+  }),
+  { timeout: 30000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "a declared process pins its owner and guards native model rounds and tools",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const response = yield* requestWorker(HttpClientRequest.get(client + "/declared"));
+    expect(yield* response.json).toEqual({
+      missing: "NotStarted",
+      conflict: "HarnessError",
+      reply: "verified",
+      denied: "Failure",
+      switched: "Failure",
+      cleared: true,
+    });
+  }),
+  { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);

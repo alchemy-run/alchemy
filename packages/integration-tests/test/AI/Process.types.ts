@@ -57,7 +57,14 @@ type _ATagRequiresItself = Assert<Equals<Effect.Services<typeof Engineer>, Engin
 // Its Layer requires what its prose mentions, and provides the tag.
 const EngineerLive = Engineer.toLayer({ description: "Do it." })`Do the task with ${Add}.`;
 type _ALayerRequiresItsMentions = Assert<
-  Equals<typeof EngineerLive, Layer.Layer<Engineer, never, AI.Harness | AI.DefaultModel | Add>>
+  Equals<
+    [
+      Layer.Success<typeof EngineerLive>,
+      Layer.Error<typeof EngineerLive>,
+      Layer.Services<typeof EngineerLive>,
+    ],
+    [Engineer, never, AI.Harness | AI.DefaultModel | Add]
+  >
 >;
 
 // Mentioning a tag requires the tag, and none of what its prose mentions.

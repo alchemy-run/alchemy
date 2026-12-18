@@ -1,0 +1,221 @@
+import type { Stored } from "@alchemy.run/ai/Middleware";
+import type { ModelService } from "@alchemy.run/ai/Model";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
+import { SecureRandom } from "effect/crypto";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+type Block =
+  | { type: "text"; text: string }
+  | { type: "thinking"; thinking: string }
+  | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
+  | { type: "tool_use"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; tool_use_id: string; content: string | Block[]; is_error?: boolean };
+interface RequestBody {
+  model: string;
+  system?: string | Block[];
+  tools?: { name: string; description?: string; input_schema: Record<string, unknown> }[];
+  messages: Array<{ role: "user" | "system" | "assistant"; content: string | Block[] }>;
+}
+
+const text = (content: string | Block[]) =>
+  typeof content === "string"
+    ? content
+    : content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+
+function promptOf(request: RequestBody, images: boolean) {
+  const messages: Prompt.MessageEncoded[] = [];
+  const names = new Map<string, string>();
+  if (request.system) messages.push({ role: "system", content: text(request.system) });
+  for (const { role, content } of request.messages) {
+    if (role === "system") {
+      messages.push({ role, content: text(content) });
+      continue;
+    }
+    if (typeof content === "string") {
+      messages.push({ role, content });
+      continue;
+    }
+    if (role === "assistant") {
+      const parts: Prompt.AssistantMessagePartEncoded[] = [];
+      for (const block of content) {
+        if (block.type === "text") parts.push(block);
+        if (block.type === "thinking") parts.push({ type: "reasoning", text: block.thinking });
+        if (block.type === "tool_use") {
+          names.set(block.id, block.name);
+          parts.push({ type: "tool-call", id: block.id, name: block.name, params: block.input });
+        }
+      }
+      if (parts.length) messages.push({ role, content: parts });
+      continue;
+    }
+    const parts: Prompt.UserMessagePartEncoded[] = [];
+    const attach = (block: Block) => {
+      if (block.type !== "image") return;
+      const { media_type, data } = block.source;
+      parts.push(
+        images
+          ? { type: "file", mediaType: media_type, data }
+          : { type: "text", text: "[Image omitted. This model does not accept images.]" },
+      );
+    };
+    for (const block of content) {
+      if (block.type === "text") parts.push(block);
+      if (block.type === "image") attach(block);
+      if (block.type === "tool_result") {
+        if (Array.isArray(block.content)) block.content.forEach(attach);
+        messages.push({
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              id: block.tool_use_id,
+              name: names.get(block.tool_use_id) ?? "tool",
+              result: text(block.content),
+              isFailure: block.is_error ?? false,
+            },
+          ],
+        });
+      }
+    }
+    if (parts.length) messages.push({ role, content: parts });
+  }
+  return messages;
+}
+
+export const messagesStream = (
+  model: ModelService,
+  acting: Stored | undefined,
+  request: RequestBody,
+  signal: AbortSignal,
+) =>
+  Effect.gen(function* () {
+    if (signal.aborted) return yield* Effect.interrupt;
+    const context = yield* Effect.context<RuntimeContext>();
+    const frames = Stream.callback<Uint8Array, unknown, RuntimeContext>(
+      (queue) =>
+        Effect.gen(function* () {
+          const encoder = new TextEncoder();
+          const emit = (type: string, data: object = {}) =>
+            Queue.offer(
+              queue,
+              encoder.encode(
+                "event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n",
+              ),
+            );
+          const finish = yield* writeMessages(emit, request, model.options.images === true).pipe(
+            Effect.provide(model.languageModel),
+            model.round(acting),
+          );
+          yield* emit("message_delta", finish);
+          yield* emit("message_stop");
+          yield* Queue.end(queue);
+        }),
+      { bufferSize: 1 },
+    );
+    return new Response(Stream.toReadableStreamWith(frames, context, { signal }), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+
+const writeMessages = (
+  emit: (type: string, data: object) => Effect.Effect<boolean>,
+  request: RequestBody,
+  images: boolean,
+) =>
+  Effect.gen(function* () {
+    const lm = yield* LanguageModel.LanguageModel;
+    const toolkit: Toolkit.WithHandler<Record<string, ReturnType<typeof Tool.dynamic>>> = {
+      tools: Object.fromEntries(
+        (request.tools ?? []).map((t) => [
+          t.name,
+          Tool.dynamic(t.name, { description: t.description, parameters: t.input_schema }),
+        ]),
+      ),
+      handle: () => Effect.die("Nanocode executes tools"),
+    };
+    yield* emit("message_start", {
+      message: {
+        id: "msg_" + SecureRandom.uuidV4Unsafe(),
+        type: "message",
+        role: "assistant",
+        model: request.model,
+        content: [],
+        usage: { input_tokens: 0, output_tokens: 0 },
+      },
+    });
+    let index = 0,
+      writing: "text" | "thinking" | undefined,
+      reason = "end_turn",
+      input_tokens = 0,
+      output_tokens = 0;
+    const stop = Effect.gen(function* () {
+      if (writing) {
+        yield* emit("content_block_stop", { index: index++ });
+        writing = undefined;
+      }
+    });
+    yield* lm
+      .streamText({
+        prompt: promptOf(request, images),
+        toolkit,
+        disableToolCallResolution: true,
+        toolCallValidation: "deferred",
+      })
+      .pipe(
+        Stream.runForEach((part) =>
+          Effect.gen(function* () {
+            switch (part.type) {
+              case "reasoning-delta":
+              case "text-delta": {
+                const kind = part.type === "text-delta" ? "text" : "thinking";
+                if (writing !== kind) {
+                  yield* stop;
+                  yield* emit("content_block_start", {
+                    index,
+                    content_block: { type: kind, [kind]: "" },
+                  });
+                  writing = kind;
+                }
+                yield* emit("content_block_delta", {
+                  index,
+                  delta: { type: kind + "_delta", [kind]: part.delta },
+                });
+                break;
+              }
+              case "text-end":
+              case "reasoning-end":
+                yield* stop;
+                break;
+              case "tool-call":
+                yield* stop;
+                yield* emit("content_block_start", {
+                  index,
+                  content_block: { type: "tool_use", id: part.id, name: part.name, input: {} },
+                });
+                yield* emit("content_block_delta", {
+                  index,
+                  delta: { type: "input_json_delta", partial_json: JSON.stringify(part.params) },
+                });
+                yield* emit("content_block_stop", { index: index++ });
+                reason = "tool_use";
+                break;
+              case "finish":
+                input_tokens = part.usage.inputTokens.total ?? 0;
+                output_tokens = part.usage.outputTokens.total ?? 0;
+                if (part.reason === "length") reason = "max_tokens";
+                break;
+              case "error":
+                return yield* Effect.fail(part.error);
+            }
+          }),
+        ),
+      );
+    yield* stop;
+    return {
+      delta: { stop_reason: reason },
+      usage: { input_tokens, output_tokens },
+    };
+  });

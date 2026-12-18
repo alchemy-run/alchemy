@@ -789,6 +789,7 @@ const SECTIONS: Section[] = [
         "ai/harnesses",
         "ai/pi",
         "ai/opencode",
+        "ai/nanocode",
         "ai/sandboxes",
         "ai/hosting",
         "ai/cloudflare",

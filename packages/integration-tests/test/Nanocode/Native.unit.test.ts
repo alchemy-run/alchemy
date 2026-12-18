@@ -1,0 +1,551 @@
+import * as AI from "@alchemy.run/ai";
+import {
+  CodingTools,
+  Contracts,
+  controls,
+  open,
+  HarnessLive,
+  harness,
+  configuredModel,
+  nativeModel,
+  type SessionMetric,
+} from "@alchemy.run/nanocode";
+import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
+import { test, expect, describe } from "@alchemy.run/test";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+
+class Direct extends AI.Model<Direct>()("direct") {}
+class Agent extends (AI.Process<Agent>()("Native", {
+  description: "Test native dispatch.",
+})`Answer simply.`) {}
+
+const messages = (tool?: string, input = {}) => [
+  {
+    type: "message_start",
+    message: {
+      id: "msg_1",
+      model: "claude-haiku-5-5",
+      type: "message",
+      role: "assistant",
+      content: [],
+      usage: { input_tokens: 1, output_tokens: 0 },
+    },
+  },
+  {
+    type: "content_block_start",
+    index: 0,
+    content_block: tool
+      ? { type: "tool_use", id: "toolu_lookup", name: tool, input: {} }
+      : { type: "text", text: "" },
+  },
+  {
+    type: "content_block_delta",
+    index: 0,
+    delta: tool
+      ? { type: "input_json_delta", partial_json: JSON.stringify(input) }
+      : { type: "text_delta", text: "Hello" },
+  },
+  { type: "content_block_stop", index: 0 },
+  {
+    type: "message_delta",
+    delta: { stop_reason: tool ? "tool_use" : "end_turn" },
+    usage: { output_tokens: 1 },
+  },
+  { type: "message_stop" },
+];
+const claude = messages();
+const stream = (frames: readonly object[]) =>
+  new Response(
+    frames
+      .map(
+        (frame) =>
+          ("type" in frame ? "event: " + frame.type + "\n" : "") +
+          "data: " +
+          JSON.stringify(frame) +
+          "\n\n",
+      )
+      .join(""),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+const item = {
+  id: "msg_1",
+  role: "assistant",
+  type: "message",
+  content: [{ type: "output_text", text: "Hello" }],
+  status: "completed",
+};
+const codex = [
+  { type: "response.created", response: { id: "resp_1", status: "in_progress" } },
+  {
+    type: "response.output_item.added",
+    output_index: 0,
+    item: { ...item, content: [], status: "in_progress" },
+  },
+  {
+    type: "response.output_text.delta",
+    content_index: 0,
+    delta: "Hello",
+    item_id: item.id,
+    output_index: 0,
+  },
+  { type: "response.output_item.done", output_index: 0, item },
+  {
+    type: "response.completed",
+    response: {
+      id: "resp_1",
+      status: "completed",
+      output: [item],
+      usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+    },
+  },
+];
+const gemini = [
+  {
+    candidates: [{ content: { parts: [{ text: "Hello" }], role: "model" }, finishReason: "STOP" }],
+    usageMetadata: { candidatesTokenCount: 1, promptTokenCount: 1, totalTokenCount: 2 },
+  },
+];
+
+describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("gate storage refuses queued edits and exports branch lineage without turns", () =>
+    Effect.gen(function* () {
+      const scope = "scope";
+      const source = Contracts.sessionUuid();
+      let submitted = "";
+      const runtime = yield* open(
+        {
+          scope,
+          session_id: source,
+          provider: "claude",
+          model: "claude-haiku-5-5",
+          endpoint: "https://api.anthropic.com",
+          subscription: false,
+          claude_orchestration: "direct",
+        },
+        {
+          dispatch: async (req) => {
+            submitted =
+              req.body instanceof Uint8Array
+                ? new TextDecoder().decode(req.body)
+                : await new Response(req.body).text();
+            return stream(claude);
+          },
+        },
+      );
+      const session = controls(runtime);
+      const input = { request_id: "queued", prompt: "queued-original-marker", metadata: {} };
+      yield* session.submit(scope, input);
+      const refusal = yield* Effect.flip(
+        session.replaceQueued(scope, input.request_id, "edit", "queued-replacement-marker"),
+      );
+      expect(refusal.message).toContain("a minimum write set session keeps no queued edits");
+      expect((yield* session.drive(input.request_id)).finished?.report.status).toBe("completed");
+      expect(submitted).toContain("queued-original-marker");
+      expect(submitted).not.toContain("queued-replacement-marker");
+      expect(yield* session.snapshot()).toEqual({ snapshot: true });
+      const exported = yield* session.exportBranch(source, "latest");
+      expect(exported.turns).toBe(0);
+      expect(exported.boundary.source_session_id).toBe(source);
+      const target = Contracts.sessionUuid();
+      let cursor = yield* session.importBranch(target, exported);
+      while (cursor) {
+        const page = yield* session.exportPage(source, exported, cursor, 65536);
+        cursor = yield* session.importPage(target, exported, page);
+      }
+      const branch = yield* session.publishBranch(target, exported);
+      expect(branch.record.session_id).toBe(target);
+      expect(branch.record.branch?.source_session_id).toBe(source);
+    }).pipe(Effect.scoped, Effect.provide(SqliteStorage(":memory:"))),
+  );
+
+  test.effect("a workspace root cannot widen a process's read-only tool selection", () => {
+    class Reader extends (AI.Process<Reader>()("Reader", {
+      description: "Search the repository.",
+    })`Use ${AI.Grep} and ${AI.Read}.`) {}
+    const sandboxes = Layer.succeed(AI.Sandboxes, {
+      open: () =>
+        Effect.succeed({
+          exec: () => Effect.die("Unexpected shell command"),
+          start: () => Effect.die("Unexpected background command"),
+          files: {
+            read: (path) => Effect.succeed(new TextEncoder().encode("Contents of " + path)),
+            write: () => Effect.die("Unexpected write"),
+          },
+        }),
+      suspend: () => Effect.void,
+      remove: () => Effect.void,
+    });
+    let result = "";
+    let calls = 0;
+    const model = nativeModel(Direct, {
+      provider: "claude",
+      model: "claude-haiku-5-5",
+      workspace: "/workspace",
+      code_mode: false,
+      claude_orchestration: "direct",
+      web_search: false,
+      apiKey: Redacted.make("test-key"),
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          tools: { name: string }[];
+          messages: unknown;
+        };
+        expect(body.tools.map((tool) => tool.name).sort()).toEqual(["grep", "read"]);
+        if (++calls === 1) return stream(messages("read", { path: "README.md" }));
+        result = JSON.stringify(body.messages);
+        return stream(claude);
+      },
+    });
+    return Effect.gen(function* () {
+      yield* (yield* Reader).get("reader").prompt("Read README.md");
+      expect(result).toContain("Contents of README.md");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          HarnessLive,
+          CodingTools,
+          AI.DefaultModel(Direct),
+          RuntimeContext.phantom,
+        ).pipe(Layer.provideMerge(Layer.mergeAll(model, sandboxes, SqliteStorage(":memory:")))),
+      ),
+    );
+  });
+  test.effect("Bedrock uses the regional Messages endpoint and only its configured key", () => {
+    const requests: Request[] = [];
+    const model = "us.anthropic.claude-sonnet-5-5";
+    const live = configuredModel(Direct, {
+      provider: "claude",
+      model,
+      bedrockRegion: "us-east-1",
+      fetch: async (request) => {
+        requests.push(request);
+        return stream(claude);
+      },
+    });
+    return Effect.gen(function* () {
+      const session = (yield* Agent).get("bedrock");
+      expect((yield* session.prompt("hello")).text).toBe("Hello");
+      expect(requests).toHaveLength(1);
+      const request = requests[0]!;
+      expect(request.url).toBe(
+        "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic/v1/messages",
+      );
+      expect(request.headers.get("x-api-key")).toBe("bedrock-key");
+      expect(request.headers.has("authorization")).toBe(false);
+      expect(request.headers.get("anthropic-version")).toBe("2023-06-01");
+      expect(request.redirect).toBe("manual");
+      expect(yield* Effect.promise(() => request.json())).toMatchObject({ model, stream: true });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom).pipe(
+          Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:"))),
+        ),
+      ),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({
+            AWS_BEARER_TOKEN_BEDROCK: "bedrock-key",
+            ANTHROPIC_API_KEY: "unrelated",
+          }),
+        ),
+      ),
+    );
+  });
+  for (const [provider, model, origin, header, frames] of [
+    ["claude", "claude-sonnet-4-6", "https://api.anthropic.com", "x-api-key", claude],
+    ["pi", "claude-haiku-5-5", "https://api.anthropic.com", "x-api-key", claude],
+    ["codex", "gpt-6.1-sol", "https://api.openai.com", "authorization", codex],
+    [
+      "antigravity",
+      "gemini-4-neon",
+      "https://generativelanguage.googleapis.com",
+      "x-goog-api-key",
+      gemini,
+    ],
+  ] as const) {
+    test.effect(
+      provider + " uses its native request format and authenticates at dispatch",
+      () => {
+        const requests: Request[] = [];
+        let body = "";
+        const live = nativeModel(Direct, {
+          provider,
+          model,
+          apiKey: Redacted.make("test-key"),
+          fetch: async (request) => {
+            requests.push(request);
+            body = await request.text();
+            return stream(frames);
+          },
+        });
+        return Effect.gen(function* () {
+          const session = (yield* Agent).get("one");
+          const ask = session.prompt("hi", { requestId: "initial" });
+          expect((yield* ask).text).toBe("Hello");
+          expect(requests).toHaveLength(1);
+          const [request] = requests;
+          const url = new URL(request!.url);
+          expect(url.origin).toBe(origin);
+          const payload = JSON.parse(body);
+          if (provider === "antigravity") {
+            expect(url.pathname).toBe("/v1beta/models/" + model + ":streamGenerateContent");
+            expect(payload.contents.at(-1).role).toBe("user");
+          } else {
+            expect(url.pathname).toBe(provider === "codex" ? "/v1/responses" : "/v1/messages");
+            expect(payload.model).toBe(model);
+            if (provider === "claude") {
+              expect(payload.messages.map((m: { role: string }) => m.role)).toEqual(["user"]);
+              expect(JSON.stringify(payload.system)).toContain("# Environment");
+              expect(request!.headers.get("anthropic-beta")).not.toContain(
+                "mid-conversation-system",
+              );
+            }
+            const messages = provider === "codex" ? payload.input : payload.messages;
+            expect(messages.some((message: { role: string }) => message.role === "user")).toBe(
+              true,
+            );
+          }
+          expect(request!.headers.get(header)).toBe(
+            header === "authorization" ? "Bearer test-key" : "test-key",
+          );
+          expect(request!.redirect).toBe("manual");
+          expect(body).not.toContain("test-key");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:"))),
+            ),
+          ),
+        );
+      },
+      { timeout: 10000 },
+    );
+  }
+  test.effect(
+    "native MCP discovery and execution keep the server and model credentials separate",
+    () => {
+      const url = "https://catalog.example/mcp";
+      const catalogs = new Map<string, string>();
+      let identity: string | undefined;
+      const methods: string[] = [];
+      const metrics: SessionMetric[] = [];
+      const tool = Promise.withResolvers<void>();
+      const end = Promise.withResolvers<void>();
+      const live = nativeModel(Direct, {
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        code_mode: false,
+        claude_orchestration: "direct",
+        services: (session) => {
+          identity = session.name;
+          return {
+            mcp: {
+              store: {
+                get: async (key) => catalogs.get(key),
+                put: async (key, value) => {
+                  catalogs.set(key, value);
+                },
+              },
+            },
+          };
+        },
+        mcp_servers: [{ name: "catalog", url, bearer_token: "catalog-key" }],
+        apiKey: Redacted.make("model-key"),
+        fetch: async (request) => {
+          if (request.url === url) {
+            const body = (await request.json()) as {
+              id?: number | string;
+              method: string;
+              params: { protocolVersion: string };
+            };
+            expect(request.headers.get("authorization")).toBe("Bearer catalog-key");
+            expect(request.headers.has("x-api-key")).toBe(false);
+            expect(request.redirect).toBe("manual");
+            methods.push(body.method);
+            if (body.method === "tools/call") await tool.promise;
+            const result =
+              body.method === "initialize"
+                ? {
+                    protocolVersion: body.params.protocolVersion,
+                    serverInfo: { name: "catalog", version: "1" },
+                    capabilities: { tools: {} },
+                  }
+                : body.method === "tools/list"
+                  ? {
+                      tools: [
+                        {
+                          name: "lookup",
+                          description: "Look up a record.",
+                          inputSchema: { type: "object", properties: {} },
+                        },
+                      ],
+                    }
+                  : { content: [{ type: "text", text: "found-record" }] };
+            return Response.json({ jsonrpc: "2.0", id: body.id, result });
+          }
+          expect(request.headers.get("x-api-key")).toBe("model-key");
+          expect(request.headers.has("authorization")).toBe(false);
+          const body = (await request.json()) as { tools: unknown; messages: unknown };
+          const done = methods.includes("tools/call");
+          if (done) expect(JSON.stringify(body.messages)).toContain("found-record");
+          else
+            expect(body.tools).toContainEqual(
+              expect.objectContaining({ name: "mcp__catalog__lookup" }),
+            );
+          if (!done) return stream(messages("mcp__catalog__lookup"));
+          return new Response(
+            new ReadableStream({
+              async start(controller) {
+                controller.enqueue(await stream(claude.slice(0, 3)).bytes());
+                await end.promise;
+                controller.enqueue(await stream(claude.slice(3)).bytes());
+                controller.close();
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        },
+      });
+      return Effect.gen(function* () {
+        const session = (yield* Agent).get("catalog");
+        yield* session.send("Look up the record.", { requestId: "lookup" });
+        const started = yield* session.events().pipe(
+          Stream.filter(
+            (e) => e.type === "live" && e.tools.some((t) => t.status === "in_progress"),
+          ),
+          Stream.runHead,
+        );
+        expect(started).toMatchObject({ value: { tools: [{ name: "mcp__catalog__lookup" }] } });
+        tool.resolve();
+        const item = yield* session.events().pipe(
+          Stream.filter((e) => e.type === "item" && e.item.type === "tool"),
+          Stream.runHead,
+        );
+        expect(item).toMatchObject({
+          value: {
+            seq: 3,
+            item: { isError: false, output: expect.stringContaining("found-record") },
+          },
+        });
+        const partial = yield* session.events().pipe(
+          Stream.filter((e) => e.type === "live" && e.text === "Hello"),
+          Stream.runHead,
+        );
+        expect(partial._tag).toBe("Some");
+        end.resolve();
+        const next = yield* session.events({ after: 3 }).pipe(
+          Stream.filter((e) => e.type === "item"),
+          Stream.runHead,
+        );
+        expect(next).toMatchObject({
+          value: { seq: 4, item: { type: "assistant", text: "Hello" } },
+        });
+        expect((yield* session.prompt("Look up the record.", { requestId: "lookup" })).text).toBe(
+          "Hello",
+        );
+        expect(metrics.find((e) => e.type === "turn")?.firstTextMs).toBeDefined();
+        expect(methods).toEqual(["initialize", "tools/list", "tools/call"]);
+        expect(identity).toContain("catalog");
+        expect([...catalogs.values()].some((value) => value.includes("lookup"))).toBe(true);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            tool.resolve();
+            end.resolve();
+          }),
+        ),
+        Effect.provide(
+          Layer.mergeAll(
+            harness({ onMetric: (event) => metrics.push(event) }),
+            AI.DefaultModel(Direct),
+            RuntimeContext.phantom,
+          ).pipe(Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:")))),
+        ),
+      );
+    },
+    { timeout: 10000 },
+  );
+  test.effect(
+    "a terminal model error never dispatches again on read or on request replay",
+    () => {
+      let calls = 0;
+      const model = nativeModel(Direct, {
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        dispatch: async () =>
+          ++calls === 1
+            ? Response.json(
+                {
+                  type: "error",
+                  error: { type: "invalid_request_error", message: "Invalid input" },
+                },
+                { status: 400 },
+              )
+            : stream(claude),
+      });
+      const live = Layer.mergeAll(
+        HarnessLive,
+        AI.DefaultModel(Direct),
+        RuntimeContext.phantom,
+      ).pipe(Layer.provideMerge(Layer.mergeAll(model, SqliteStorage(":memory:"))));
+      return Effect.gen(function* () {
+        const session = (yield* Agent).get("terminal");
+        const rejected = session.prompt("bad", { requestId: "rejected" });
+        yield* Effect.flip(rejected);
+        expect(yield* session.status).toMatchObject({ status: "idle", stopReason: "error" });
+        yield* session.history();
+        yield* session.events().pipe(Stream.runHead);
+        yield* Effect.flip(rejected);
+        expect(calls).toBe(1);
+        expect((yield* session.prompt("good")).text).toBe("Hello");
+        expect(calls).toBe(2);
+      }).pipe(Effect.provide(live));
+    },
+    { timeout: 15000 },
+  );
+  test.effect(
+    "a rejected backend switch leaves the original queue and transcript usable",
+    () => {
+      class Other extends AI.Model<Other>()("other") {}
+      class Multi extends (AI.Process<Multi>()("Multi", {
+        description: "Test model choice.",
+      })`You may use ${Other}.`) {}
+      const original = nativeModel(Direct, {
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        dispatch: async (request) => {
+          await new Response(
+            request.body instanceof Uint8Array ? request.body.slice() : request.body,
+          ).text();
+          return stream(claude);
+        },
+      });
+      const other = nativeModel(Other, {
+        provider: "codex",
+        model: "gpt-6.1-sol",
+        dispatch: async () => {
+          throw new Error("Unexpected dispatch");
+        },
+      });
+      const live = Layer.mergeAll(
+        HarnessLive,
+        AI.DefaultModel(Direct),
+        RuntimeContext.phantom,
+      ).pipe(Layer.provideMerge(Layer.mergeAll(original, other, SqliteStorage(":memory:"))));
+      return Effect.gen(function* () {
+        const session = (yield* Multi).get("one");
+        yield* session.prompt("first");
+        const error = yield* Effect.flip(session.send("switch", { model: Other }));
+        expect(error.message).toContain("new session key");
+        expect((yield* session.prompt("next")).text).toBe("Hello");
+        expect((yield* session.history()).items).toHaveLength(4);
+      }).pipe(Effect.provide(live));
+    },
+    { timeout: 10000 },
+  );
+});

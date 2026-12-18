@@ -1,0 +1,260 @@
+---
+title: Nanocode
+description: Run AI.Process sessions on Nanocode 1.0 in a Durable Object, Bun, or Node.
+---
+
+[Nanocode](https://nanocode.xyz/) runs its agent loop as WebAssembly inside your application. Install `@alchemy.run/nanocode` alongside `@alchemy.run/ai`, `alchemy` and `effect`.
+
+## Run a process in a Durable Object
+
+Provide `Nanocode.HarnessLive` where you provide the process's [model](/ai/harnesses#set-the-default-model) and tools. Each Durable Object keeps its own SQLite database.
+
+```typescript
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Nanocode from "@alchemy.run/nanocode";
+import { DurableObjectStorage } from "@alchemy.run/nanocode/Cloudflare";
+import * as Layer from "effect/Layer";
+import { ClerkLive, LookupLive, Fast, FastLive } from "./Clerk.ts";
+
+export const Sessions = AICloudflare.DurableObjectSessions(
+  ClerkLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Nanocode.HarnessLive.pipe(Layer.provide(DurableObjectStorage())),
+        AI.DefaultModel(Fast).pipe(Layer.provideMerge(FastLive)),
+        LookupLive,
+      ),
+    ),
+  ),
+);
+```
+
+Provide `Sessions` to your Worker. By default the harness uses Nanocode's Claude orchestration with the language model you supply. The model layer owns credentials and sends requests. For example, the [shipping clerk](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-nanocode) calls a lookup tool through Workers AI without an Anthropic key.
+
+## Use native tools and Code Mode
+
+Nanocode chooses the model-facing tools and runs them. Alchemy supplies Effect handlers, MCP connections and sandbox bindings. With an Effect language model, tools are direct by default. Wrap a tool or server in `AI.CodeMode` to enable Nanocode Code Mode for the session.
+
+```typescript
+const ViewerLive = Viewer.toLayer({ description: "Inspect drawings." })`Use ${AI.CodeMode(Drawings)}.`;
+```
+
+Nanocode exposes `exec` and `wait` to the model. Code Mode applies to the whole session. Put all tools in Code Mode or use direct tools throughout. The harness rejects mixed declarations to keep each tool's permissions explicit. The harness supplies `AI.CodeModeConvention`. Nanocode runs the cells in WebAssembly, assigns nested call IDs and records progress for recovery. A cell can read fields directly on the result of an Effect tool, for example `(await tools.lookup({})).id`.
+
+The harness denies HTTP requests from a cell's `fetch` by default. To allow requests, pass the SDK's `fetch` hook to `Nanocode.harness`. Restrict the destinations and methods your application needs and handle redirects explicitly. The hook receives the request URL, request options with a cancellation signal, and the subagent. Model dispatch, MCP connections and sandbox networking have separate policies.
+
+For workspace access, provide `Nanocode.CodingTools` and an `AI.Sandboxes` layer. Each session gets its own sandbox. Use a Linux image with Bash, standard shell utilities and a writable `/tmp` for staged input.
+
+Mention `AI.CodingTools` to enable Nanocode's native workspace. The backend chooses its tools. For example, Claude supplies `Bash`, `Write`, `Read` and `Edit`. To restrict a process to narrower access, mention individual tags such as `AI.Grep` and `AI.Read`. The harness uses the shared Alchemy sandbox handlers for just those operations and disables the native workspace even when a workspace root is configured.
+
+## Keep a session across requests
+
+Use a stable session key and a distinct `requestId` for each message. A retry with the same ID returns the stored answer. Use `prompt` to wait for the answer, or `send` to queue work. On Cloudflare the harness schedules a Durable Object alarm before submitting work. After eviction the alarm reopens the process and resumes pending work, even if the client disconnected. On Bun and Node, the first message, status check, history read or event subscription after restarting the host resumes the queue.
+
+Completed failures stay in the log. If Nanocode repeatedly reports contention or a retryable failure, the harness backs off and pauses after eight retries. Reading status or history leaves a paused queue alone. Retry the request with its original ID to resume, or interrupt the active turn. Sending a new message also resumes the queue.
+
+```typescript
+const session = clerk.get("shipping");
+const reply = yield* session.prompt("Track order 42.", { requestId: "order-42" });
+const page = yield* session.history({ take: 20 });
+```
+
+Use `session.interrupt` to stop the active turn and `session.withdraw(id)` to remove a queued message. Calling `clerk.delete("shipping")` removes the transcript, pending work and sandbox.
+
+## Choose a native model
+
+`nativeModel` provides an `AI.Model` Layer. Nanocode builds the provider request and consumes its stream. The harness still runs your model middleware and process tools. Choose `claude`, `codex`, `pi` or `antigravity` and supply a model ID your account can use.
+
+```typescript
+import * as AI from "@alchemy.run/ai";
+import { nativeModel } from "@alchemy.run/nanocode";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+class Direct extends AI.Model<Direct>()("direct") {}
+const DirectLive = Layer.unwrap(Effect.gen(function* () {
+  return nativeModel(Direct, {
+    provider: "codex",
+    model: yield* Config.string("OPENAI_MODEL"),
+    apiKey: yield* Config.Redacted("OPENAI_API_KEY"),
+  });
+}));
+```
+
+Use `AI.DefaultModel(Direct).pipe(Layer.provideMerge(DirectLive))` in the process layer. API keys are attached at dispatch to the matching provider origin. For a gateway, supply your own `dispatch` and `endpoint` in place of `apiKey`. Your dispatcher controls authentication and where credentials may be sent.
+
+A native session keeps the Alchemy model tag, backend and model ID it started with. Choose a new session key to change any of them, including switching to an alias for the same model. Keep the existing model registration available until its queue drains. Sessions backed by Effect language models can switch models between messages.
+
+Native models use the SDK's orchestration settings. For direct Claude tools, set `code_mode: false` and `claude_orchestration: "direct"`. For direct Codex tools, use `codex_orchestration: "direct"` with `code_mode: false`. Use `mcp_servers` for MCP connections managed by Nanocode. Use `AI.McpServer` when you need Effect services such as a Worker binding or a per-session credential.
+
+Bun, Node and `DurableObjectStorage()` use the full module with all four backends and local Code Mode. On Cloudflare, check the compressed Worker size against your plan. For a smaller direct-only deployment, import both `DurableObjectStorage` and the selected module from `@alchemy.run/nanocode/Cloudflare/Storage`. Call `DurableObjectStorage(claude)` or `DurableObjectStorage(codex)` to bundle only that module. Use the full module for Code Mode with `AI.Process`. The smaller builds support Code Mode only when you supply a separate cell host through the SDK’s `RuntimeOptions.cells`, for example with `Nanocode.open`.
+
+Use the native model's `services(session)` option to supply a model WebSocket host (`socket`) or an MCP discovery cache (`mcp.store`). Partition the cache by the session's identity and credential scope. Model middleware runs before opening a socket and before each send. When you configure external tool receipt recovery, the harness uses HTTP so it can reconcile the receipts before sending the model request.
+
+## Give each session its own MCP credentials
+
+Build the MCP client inside `Layer.unwrap`. `Nanocode.currentSession` supplies the process-qualified name, the durable session ID and the identity the session acts as. Use the authenticated identity to authorize access and obtain a short-lived credential for each connection. A caller-chosen session name alone is insufficient.
+
+```typescript
+const DrawingsLive = Drawings.layer(
+  Layer.unwrap(Effect.gen(function* () {
+    const { id, acting } = yield* Nanocode.currentSession;
+    const token = yield* issueToken(acting, id);
+    return Nanocode.mcpHttp({
+      name: "drawings",
+      version: "1.0.0",
+      protocol: McpProtocol.v2026_07_28,
+      url: "https://drawings.example.com/mcp",
+      headers: { authorization: `Bearer ${token}` },
+    }).pipe(Layer.provide(FetchHttpClient.layer));
+  })),
+);
+```
+
+Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. The harness opens the MCP client when it connects the runtime, reuses it for discovery and tool calls, then closes it with the runtime. Direct MCP tools preserve image blocks. Set `{ images: true }` on an Effect model that accepts files. Other Effect models receive an omission notice. In a Nanocode cell, use the tool name in the SDK’s `exec` description. Select an MCP image with the built-in `image` function and send text with `text`.
+
+```typescript
+const drawing = await tools.drawings_crop({ page: 2 });
+const crop = drawing.content.find(block => block.type === "image");
+if (crop) image(crop);
+if (drawing.structuredContent) text(drawing.structuredContent);
+```
+
+`Nanocode.mcpHttp` adds `params._meta["alchemy.run/idempotencyKey"]` to each MCP `tools/call` request. The key is the durable session ID, a slash and the call ID. Nanocode supplies the call ID, including the ID of each nested call. Treat it as opaque. The server must authorize the caller, deduplicate writes and store a receipt under that key. An ordinary `McpClient.layerHttp` still works for servers that do not use this metadata.
+
+## Reconcile a tool after a crash
+
+Nanocode owns recovery of turns and Code Mode cells. An interrupted nested call can return an unknown outcome. Never assume that the write failed. The harness registers Effect MCP calls and tools as external effects unless the tool declares `replay: "safe"`. Only opt into replay for operations that can safely repeat.
+
+For tools with a durable receipt, use `Nanocode.harness({ recover })` in place of `HarnessLive`. In your tool, record the operation using `Nanocode.currentSession`'s ID and `AI.ToolCall`'s call ID. The recovery handler should only look up a result.
+
+```typescript
+const Harness = Nanocode.harness({
+  recover: async (name, signal, call) => {
+    if (name !== "charge") return undefined;
+    return receipts.lookup(call.session_id, call.call_id, signal);
+  },
+});
+```
+
+Return the confirmed tool output or `undefined` when the outcome is still unknown. The harness passes the lookup to Nanocode’s `tools.recover` hook. For direct external calls, the pinned GateLog can mark an interruption as unknown without calling that hook. In that case the harness looks up the matching ID and supplies a confirmed receipt to the model on replay. For Gemini requests without call IDs, the harness requires the full sequence of names and arguments to match GateLog before using the logged IDs. For interrupted nested calls, the harness adds a confirmed receipt to the cell result sent to the model. The log and the cell script still see Nanocode’s original outcome. Avoid putting secrets in tool results.
+
+## Observe sessions
+
+Use `Nanocode.harness({ onMetric, pricing })` to collect model usage, tool latency, retries, recovery outcomes and turn timing. Each event identifies the session, request and model tag. Keep the callback synchronous and fast. A model event with a price includes an estimated cost in the currency of that price. Supply prices per million tokens and use your own rates.
+
+```typescript
+const Harness = Nanocode.harness({
+  pricing: { fast: { input: 1, cached: 0.1, output: 4 } },
+  onMetric: event => metrics.record(event),
+});
+```
+
+The optional `firstTextMs` on a turn measures the interval from starting the drive to Nanocode’s first live text delta for both native and Effect models. Session subscribers receive progress as Nanocode publishes it. Native model events include timing and token counts when the SDK reports them. Treat metrics as diagnostic data. A crash can prevent delivery. On Cloudflare, use `DurableObjectStorage(undefined, observe)` with the full module or `DurableObjectStorage(claude, observe)` with the compact factory to collect SQLite statement counts, rows read and written, and query duration.
+
+Completed turns are indexed by sequence number in the session database. An idle history page can be read without opening WebAssembly or listing MCP tools. A local harness can keep one idle runtime for a tool-free session without an acting identity or recovery callback. Closing the layer releases it.
+
+## Use SQLite locally
+
+Replace `DurableObjectStorage()` with `SqliteStorage("./agents.sqlite")` from `@alchemy.run/nanocode/Bun` or `@alchemy.run/nanocode/Node`. Node needs 22.13 or later, or Node 22.5 through 22.12 with `--experimental-sqlite`. Give the file a single writer. Use `:memory:` for a temporary database. Keep the storage layer alive until queued work finishes.
+
+## Call a private process Worker
+
+Declare your process tag in a shared module. Provide `AICloudflare.DurableObjectSessions` on the private Worker with its models, tools and Nanocode storage. On the API Worker, bind the same tag to the host's logical ID.
+
+```typescript
+const Sessions = AICloudflare.RemoteDurableObjectSessions(
+  Support,
+  Cloudflare.Worker.ref("SupportHost"),
+);
+```
+
+Declare both Workers in your stack. The API Worker can authorize requests and use `get(key)` and `serve(request)` without loading the model credentials or WebAssembly. Session RPCs and socket upgrades reach the original process objects. Keep the same host, process name and jurisdiction to preserve session identity.
+
+## Deploy the native HTTP and WebSocket API
+
+[Split deployment guide](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md) shows how to use `Split` for Nanocode clients. The runner Worker owns the model stream and WebAssembly. A private Worker hosts the SQLite Durable Objects and calls the runner over RPC. Use `SplitSessions` from `@alchemy.run/nanocode/Cloudflare/SplitSessions` to share native sessions with an `AI.Process` client. The adapter supports prompts, sends, history, live events, status, steering and interruption. Use `Agent` from `@alchemy.run/nanocode/Cloudflare` to deploy a single-account runner with an optional private sandbox. Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSockets. To deploy a process with Effect tools and `AI.ThreadState`, use `AgentSessions` from `@alchemy.run/nanocode/Cloudflare/AgentSessions`. It compiles the process in a private Worker and restores the session identity for tool calls. Choose `provider: "effect"` to run your own `AI.Model` layers there. Pass an external `sandboxes` layer for bindings that grant command credentials.
+
+For a declared process, bind a private MCP Worker under each declared server name in `AgentSessions`. Missing or extra bindings fail at setup.
+
+### Read the runner from Effect
+
+`Nanocode.Api` re-exports `@distilled.cloud/nanocode`. Provide `FetchHttpClient.layer` and a caller-specific `Api.Credentials.fromConfig({ baseUrl, token })` with a redacted token. The [remote example](https://github.com/alchemy-run/alchemy/blob/main/examples/nanocode/remote.ts) reads the status of an existing turn. Keep the same request ID when retrying a submission.
+
+Use `listEvents` for history and `streamEvents` to follow a session. Resume from the last persisted sequence. Live deltas have no replay cursor. The browser socket client retries only up to the configured limit without cursor progress and stops when the server revokes access.
+
+Use `Nanocode.Api.askSideQuestion({ session, question })` to ask about an existing conversation. For a runner with subagents enabled, call `listSubagents({ session, limit: 10 })`. Pass `next_after_agent_id` as `after` until it returns `null`. Address a child with `{ session, agentId: agent.agent_id }`. Use `getSubagent` for its status and `listSubagentEvents` for its history. Event pages use `next_cursor` instead of the directory cursor.
+
+To enable Python in a private shell, import `Python` from `@alchemy.run/nanocode/Cloudflare`, create a Worker with `const python = yield* Python("Python")`, and pass `workspace: { python }` to `Agent`. The Worker serves the SDK's matching data file through its private assets binding.
+
+## Use the native runtime
+
+For native Pi, Codex, Claude or Antigravity sessions, `Nanocode.open` takes the SDK's configuration, runtime options and optional host options. Save the generated session ID and reuse it with the same scope and database to resume. Supply your own authenticated model dispatch function. Effect closes the runtime when the scope ends.
+
+```typescript
+import * as Nanocode from "@alchemy.run/nanocode";
+import { SqliteStorage } from "@alchemy.run/nanocode/Node";
+import * as Effect from "effect/Effect";
+
+export const ask = (sessionId: string, options: Nanocode.Contracts.RuntimeOptions) =>
+  Effect.gen(function* () {
+    const session = yield* Nanocode.open({
+      scope: "support",
+      session_id: sessionId,
+      provider: "claude",
+      endpoint: "https://api.anthropic.com",
+      subscription: false,
+    }, options);
+    const native = Nanocode.controls(session);
+    yield* native.submit("support", {
+      prompt: "Summarize this ticket.",
+      request_id: "ticket-123",
+      metadata: {},
+    });
+    return yield* native.drive("ticket-123");
+  }).pipe(Effect.scoped, Effect.provide(SqliteStorage("./support.sqlite")));
+```
+
+Generate a session ID with `Nanocode.Contracts.sessionUuid()`. `open` returns the [SDK’s AgentRuntime](https://github.com/nanocodexyz/nanocode-ts). The example runs one drive step. A standalone caller must handle waiting, retries and reopening. Use the SDK’s `Session.open` for its managed loop or `AI.Process` for Alchemy session APIs.
+
+Use `submit` with `images` for attachments and `hand` for a connected tool host. `attach` and `detach` manage hand connections. Use `settings` to change runtime settings, `preconnect` to warm the model and `snapshot()` to request a checkpoint. `pending` and `replaceQueued` delegate to the runtime. Minimum write set sessions reject queue edits with a typed `HarnessError`. The pinned gate log also rejects host event appends, explicit retry records and imports of legacy turns or events. Normal recovery and event replay still work.
+
+With the pinned Nanocode 1.0 runtime, SQLite, Durable Objects and PostgreSQL all use the same gate log. A branch export can contain **zero turns** even after a completed turn and a successful snapshot. Publishing that branch preserves lineage without copying the conversation. Check `exported.turns` before importing. Managed sessions omit branching and queued edits.
+
+For low-level branch transfer, call `exportBranch(sourceId, "latest")`, then `importBranch(targetId, exported)` with a fresh target ID. While the import returns a cursor, pass it to `exportPage` and feed the page to `importPage`. Call `publishBranch` after the last page. Keep all these operations inside the scope that opened the runtime.
+
+
+## Managed sessions without an AI.Process
+
+Provide `Nanocode.HarnessLive`, storage and a vision model layer. Register the harness at initialization. Authorize the session name before opening it. The session reuses its saved identity when you omit `as`.
+
+```ts
+const harness = yield* Nanocode.Harness({ models: [Vision] });
+const session = harness.session("ticket-123");
+const reply = yield* session.prompt("Describe this screenshot.", {
+  requestId: "upload-1",
+  attachments: [{ mediaType: "image/png", data: screenshotBytes }],
+});
+const result = yield* session.snapshot;
+```
+
+Both `prompt` and `send` accept PNG, JPEG, GIF and WebP bytes as a `Uint8Array`. You can also pass an SDK file reference with `name`, `path`, `type` and `size` for files already in the workspace. The model needs a permitted tool to read the file. A snapshot writes to the session’s storage and returns `{ snapshot: false }` when no new checkpoint is due. If the result is `{ busy: true }`, try again after the turn finishes.
+
+
+For a native model, set thinking effort or service tier before you submit the first turn. The session stores these settings when it reopens. The pinned runtime can acknowledge a later settings change while continuing to send the old value, so the managed session rejects late changes with `HarnessError`.
+
+```ts
+const session = harness.session("review");
+yield* session.open();
+yield* session.settings({ thinking: "low" });
+yield* session.preconnect;
+yield* session.prompt("Review the patch.");
+const answer = yield* session.sideQuestion("Which file needs attention?");
+const compacted = yield* session.compact;
+```
+
+Open a new session before using these controls. Preconnection requires a reusable runtime. Sessions with tools, a workspace, an acting identity, recovery or a Worker `waitUntil` handler release their runtime after each operation and reject preconnection.
+
+A side question leaves the conversation history unchanged. While a turn is active, compaction returns `{ busy: true }`. Wait for the turn to finish before asking a side question, changing settings or warming the model.

@@ -428,13 +428,15 @@ describe("AI.Process", { tags: ["unit"] }, () => {
       }) {}
       class Pads extends Domain.Model("Pads", { aggregates: [Pad] }) {}
       class Scribe extends (AI.Process<Scribe>()("Scribe", { description: "Take notes." })`
-        Write each thing you are told with ${Pads.Note}.
+        Write each thing you are told with ${() => Pads.Note}.
+        Use ${() => Pads.Note} again for the next note.
       `) {}
       const harness = recording();
       return Effect.gen(function* () {
         const scribe = yield* Scribe;
         // Nothing it mentions asks who is calling, so it acts as nobody.
         yield* scribe.get("a").send("Remember the milk.");
+        expect(harness.opened[0]!.tools).toEqual(["Pads_Note_send"]);
         expect(harness.sessions.get("Scribe/a")!.messages).toEqual([
           { text: "Remember the milk.", model: "smart" },
         ]);

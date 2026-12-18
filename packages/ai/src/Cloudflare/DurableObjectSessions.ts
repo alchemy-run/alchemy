@@ -3,13 +3,20 @@
  *
  * @module
  */
+import { hostNamespaceOf } from "@alchemy.run/cloudflare/Workers/DurableObject";
 import {
   layerObjectHost,
+  connectObject,
   type ObjectHostOptions,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
-import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import * as RequestContext from "alchemy/RequestContext";
+import { ObjectHost, unwrapDefects } from "alchemy/Workers/ObjectHost";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { ObjectSessions } from "../Host.ts";
+import { ObjectSessions, processBinding } from "../Host.ts";
+import { HostedTypeId, type ProcessTag, type ProcessService } from "../Process.ts";
 
 /**
  * Host a process on Cloudflare Durable Objects: each session in an object
@@ -126,3 +133,55 @@ export const DurableObjectSessions: {
   const [props, layer] = args.length === 1 ? [undefined, args[0]] : args;
   return ObjectSessions(layer).pipe(Layer.provide(layerObjectHost(props)));
 };
+
+/**
+ * Bind a process hosted by DurableObjectSessions on another Worker. Share
+ * the process tag between Workers and provide the model, tools and harness
+ * only on the host. Session calls and socket upgrades go to the same objects.
+ *
+ * @example
+ * ```ts
+ * const Sessions = RemoteDurableObjectSessions(Engineer, Worker.ref("Agents"));
+ * ```
+ * @layer
+ */
+export const RemoteDurableObjectSessions = <Service, Name extends string, As, R>(
+  process: ProcessTag<Service, Name, As>,
+  host: Effect.Effect<Worker, never, R>,
+  options?: ObjectHostOptions,
+) =>
+  Layer.effect(
+    process,
+    Effect.gen(function* () {
+      const name = processBinding(process.processName);
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        const worker = yield* Worker;
+        const scriptName = (yield* host).workerName;
+        yield* worker.bind`${name}`({
+          bindings: [
+            {
+              type: "durable_object_namespace",
+              name,
+              className: name,
+              scriptName,
+              hostNamespace: hostNamespaceOf(scriptName, name),
+            },
+          ],
+        });
+      }
+      const namespace = (yield* ObjectHost).lookup?.(name);
+      if (globalThis.__ALCHEMY_RUNTIME__ && !namespace)
+        return yield* Effect.die(new Error(`Missing Durable Object binding ${name}`));
+      return process[HostedTypeId].client(
+        {
+          call: (key, method, ...args) =>
+            unwrapDefects(namespace!.getByName(key).call!(key, method, args)),
+          connect: (key, attachment) => connectObject(namespace!, key, attachment),
+        },
+        () => ({
+          "~stored": (as: Context.Context<never>) =>
+            RequestContext.capture.pipe(Effect.provideContext(as)),
+        }),
+      ) as ProcessService<As>;
+    }),
+  ).pipe(Layer.provide(layerObjectHost(options)));
