@@ -25,6 +25,7 @@ import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import { LanguageModel, Tool as AiTool, type Prompt, Response, type Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -32,7 +33,6 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { messageOf } from "./promise.ts";
 
 export const API = "alchemy-effect-ai";
 

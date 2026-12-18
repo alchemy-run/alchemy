@@ -17,7 +17,11 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { GcpAuth } from "../AuthProvider.ts";
 import * as GcpCredentials from "../Credentials.ts";
-import { fromCredentials, GcpEnvironment } from "../Environment.ts";
+import { GcpEnvironment } from "../Environment.ts";
+import {
+  providedCredentialsOr,
+  providedEnvironmentOrFromCredentials,
+} from "../internal/ProvidedCredentials.ts";
 import { makeObjectMedia } from "../Storage/ObjectMedia.ts";
 import { StateKmsKey } from "./Key.ts";
 
@@ -143,6 +147,27 @@ export const stateBucketExists = (bucket: string) =>
  * **Example:** Secrets encrypted with Cloud KMS
  * ```typescript
  * const stateStore = GCP.state().pipe(Layer.provide(GCP.stateEncryption()));
+ * ```
+ *
+ * ### Keyless credentials
+ * Like `GCP.providers()`, the store uses GCP `Credentials` provided to it
+ * instead of the profile, e.g. Workload Identity on a GKE CI runner. Provide
+ * the same layer to both.
+ *
+ * **Example:** Deploy from GKE with the metadata server
+ * ```typescript
+ * const credentials = GCP.fromMetadataServer();
+ *
+ * export default Alchemy.Stack(
+ *   "MyApp",
+ *   {
+ *     providers: GCP.providers().pipe(Layer.provide(credentials)),
+ *     state: GCP.state().pipe(Layer.provide(credentials)),
+ *   },
+ *   Effect.gen(function* () {
+ *     return {};
+ *   }),
+ * );
  * ```
  *
  * ### Provisioning in CI
@@ -497,8 +522,10 @@ const ensureStateBucket = (
 export const stateEnvironment = () =>
   // Fresh per call, so an environment provided to this layer is not
   // shadowed by one memoized for another stack in the same run.
-  Layer.fresh(fromCredentials()).pipe(
-    Layer.provideMerge(Layer.fresh(GcpCredentials.fromAuthProvider())),
+  Layer.fresh(providedEnvironmentOrFromCredentials()).pipe(
+    // GCP `Credentials` provided to the store (the metadata server, a minted
+    // token) win over the profile.
+    Layer.provideMerge(GcpCredentials.fromAuthProvider().pipe(providedCredentialsOr, Layer.fresh)),
     Layer.provideMerge(GcpAuth),
     Layer.provideMerge(CredentialsStoreLive),
   );
