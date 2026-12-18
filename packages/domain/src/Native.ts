@@ -300,6 +300,8 @@ export interface Report {
    * looked at again by a short search of its own: one it breaks stands
    * `broken`, with the commands that break it, and is named here. A proof
    * that is right is never here, so anything here is a fault of the engine.
+   * So is a question the solver could not read, which is named here too:
+   * the engine wrote it, and nothing is proved by it.
    */
   readonly refuted?: ReadonlyArray<string>;
   /**

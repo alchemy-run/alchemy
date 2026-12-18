@@ -633,6 +633,7 @@ impl<'m> Run<'m> {
     fn quietly(&mut self, expr: &Expr, scope: &Scope) -> Option<S> {
         let (was_quiet, was_forked) = (self.quiet, self.forked);
         let (declared, path) = (self.declared.len(), self.path.len());
+        let generic = self.generic.len();
         self.quiet = true;
         self.forked = false;
         let made = self.expr(expr, scope);
@@ -644,6 +645,9 @@ impl<'m> Run<'m> {
             _ => {
                 self.declared.truncate(declared);
                 self.path.truncate(path);
+                // Any other instance met on the way is forgotten with what was said of
+                // it: kept, it would be read again by names nothing declares any more.
+                self.generic.truncate(generic);
                 None
             }
         }
@@ -1692,6 +1696,7 @@ impl<'m> Run<'m> {
         let (declared, unknown) = (self.declared.len(), self.unknown.len());
         let (typed, mapped, began) = (self.typed.len(), self.mapped.len(), self.fresh);
         let noted = self.noted.as_ref().map(Vec::len);
+        let generic = self.generic.len();
         let mut inner: Vec<(u32, u32)> = Vec::new();
         let mut ways: Vec<(Vec<String>, S)> = Vec::new();
         let mut plain = true;
@@ -1737,6 +1742,8 @@ impl<'m> Run<'m> {
             self.unknown.truncate(unknown);
             self.typed.truncate(typed);
             self.mapped.truncate(mapped);
+            // And any other instance they met, which is named by what is taken back.
+            self.generic.truncate(generic);
             self.fresh = began;
             if let (Some(noted), Some(had)) = (self.noted.as_mut(), noted) {
                 noted.truncate(had);
@@ -9486,6 +9493,31 @@ fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool)>> {
 /// unless the request names a program. Otherwise it is that program, started once for the
 /// script and given it to read.
 fn solved(solver: &str, script: String) -> Option<String> {
+    let said = read_by(solver, script)?;
+    for line in said.lines() {
+        // No model of a question that cannot hold is asked for as a matter of course.
+        if line.starts_with("(error ") && !line.contains("model is not available") {
+            let mut unread = UNREAD.lock().unwrap_or_else(|held| held.into_inner());
+            let line = line.to_string();
+            if unread.len() < 8 && !unread.contains(&line) {
+                unread.push(line);
+            }
+        }
+    }
+    Some(said)
+}
+
+/// What the solver said it could not read of what it was asked, each once and the first
+/// few. A question is written by the engine, so each is a fault of the engine: what was
+/// asked is then not answered, nothing is proved by it, and the report says so.
+static UNREAD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// What the solver could not read so far, taken: the next asked starts with none.
+pub fn unread_by_the_solver() -> Vec<String> {
+    std::mem::take(&mut *UNREAD.lock().unwrap_or_else(|held| held.into_inner()))
+}
+
+fn read_by(solver: &str, script: String) -> Option<String> {
     #[cfg(feature = "linked")]
     if solver == LINKED {
         return crate::linked::eval(&script);

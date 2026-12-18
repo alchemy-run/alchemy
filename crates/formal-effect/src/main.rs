@@ -361,6 +361,11 @@ fn main() {
         }
     }
     report.tried = tried;
+    for said in prove::unread_by_the_solver() {
+        refuted.push(format!(
+            "the solver could not read a question it was asked, and nothing is proved by it: {said}: that is a fault of the engine to report"
+        ));
+    }
     report.refuted = refuted;
     report.assumed = assumed;
     if request.proofs {
