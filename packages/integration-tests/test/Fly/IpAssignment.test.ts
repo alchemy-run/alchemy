@@ -854,6 +854,21 @@ describe.concurrent("IpAssignment", () => {
         );
         expect(planWithUnresolvedOrgOnly.resources.Regional?.action).toEqual("update");
 
+        // An in-place App update keeps appName stable; the address must not be replaced.
+        const planWithAppUpdate = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpRegionClearApp", { enableSubdomains: true });
+            const ip = yield* Fly.IpAssignment("Regional", {
+              app,
+              type: "v6",
+              region: "iad",
+            });
+            return { app, ip };
+          }),
+        );
+        expect(planWithAppUpdate.resources.IpRegionClearApp?.action).toEqual("update");
+        expect(planWithAppUpdate.resources.Regional?.action).not.toEqual("replace");
+
         // An unresolved immutable app reference must plan a replace.
         const planWithUnresolvedApp = yield* stack.plan(
           Effect.gen(function* () {

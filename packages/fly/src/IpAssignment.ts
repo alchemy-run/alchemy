@@ -275,6 +275,23 @@ const IpAssignmentResource = Resource<IpAssignment>("Fly.IpAssignment");
  * });
  * ```
  *
+ * ### Taking over an existing address
+ * Fly addresses carry no ownership tags, so an address already on the App
+ * that matches `type`, `region`, `serviceName` and `network` is refused with
+ * `OwnedBySomeoneElse`. Pipe through `adopt(true)` (or deploy with `--adopt`)
+ * to manage it. Egress addresses (`egress_v4`, `egress_v6`) are never
+ * matched, adopted or released.
+ *
+ * **Example:** Adopt an existing Flycast address
+ * ```typescript
+ * import { adopt } from "alchemy/AdoptPolicy";
+ *
+ * export const Flycast = Fly.IpAssignment("Flycast", {
+ *   app: Site,
+ *   type: "private_v6",
+ * }).pipe(adopt(true));
+ * ```
+ *
  * @resource
  * @product App
  */
