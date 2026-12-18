@@ -63,7 +63,9 @@ jobs:
           sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin
           sudo mkdir -p /etc/docker
           sudo test -f /etc/docker/daemon.json || echo '{}' | sudo tee /etc/docker/daemon.json > /dev/null
-          sudo jq '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.next > /dev/null
+          cat /etc/docker/daemon.json
+          # The suites push to registries on `localhost:<port>` over HTTP.
+          sudo jq '.features["containerd-snapshotter"] = true | .["insecure-registries"] = ((.["insecure-registries"] // []) + ["127.0.0.0/8", "::1/128"] | unique)' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.next > /dev/null
           sudo mv /etc/docker/daemon.json.next /etc/docker/daemon.json
           sudo systemctl restart docker
           # The suites that pin a Buildx release, or none, hide the plugin by
@@ -77,6 +79,20 @@ jobs:
           docker version
           docker buildx version
           docker info --format 'image store: {{.DriverStatus}}'
+          cat /etc/docker/daemon.json
+          grep localhost /etc/hosts
+          docker info --format 'insecure registries: {{.RegistryConfig.InsecureRegistryCIDRs}} mirrors: {{.RegistryConfig.Mirrors}}'
+
+      # Fails in seconds, with the engine's own error, when the engine cannot
+      # push to a local registry, instead of once per test much later.
+      - name: Check the engine reaches a local registry
+        run: |
+          docker run -d --name registry-probe -p 127.0.0.1:0:5000 registry:2
+          port=$(docker port registry-probe 5000/tcp | sed 's/.*://')
+          docker pull -q busybox:latest
+          docker tag busybox:latest "localhost:$port/probe:1"
+          docker push "localhost:$port/probe:1"
+          docker rm -f registry-probe
 
       # `live` suites deploy to a cloud account; everything else runs on the
       # local engine.
