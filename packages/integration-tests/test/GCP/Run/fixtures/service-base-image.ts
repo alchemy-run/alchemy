@@ -13,7 +13,7 @@ export default class BaseImageService extends GCP.Function<BaseImageService>()(
     main: import.meta.url,
     location: "us-central1",
     invokerIamDisabled: true,
-    baseImage: "node:24-slim",
+    image: "node:24-slim",
   },
   Effect.gen(function* () {
     return {

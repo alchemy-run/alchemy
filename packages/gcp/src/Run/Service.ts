@@ -361,14 +361,17 @@ export type ServiceProps = PlatformProps & {
    */
   runtime?: ContainerRuntime;
   /**
-   * Base image the bundled `main` program is layered on, in place of the
-   * {@link runtime}'s own (`node:26-slim`, `oven/bun:1`). Use it for system
-   * packages or native modules the bundle can't carry (ffmpeg, sharp). It
-   * needs the runtime's binary (`node` or `bun`) on its `PATH`. Only used
-   * with `main`.
-   * @default the runtime's base image
+   * Container image. Beside `main`, the base the bundled program is built
+   * on, in place of the {@link runtime}'s own (`node:26-slim`, `oven/bun:1`):
+   * use it for system packages or native modules the bundle can't carry
+   * (ffmpeg, sharp); it needs the runtime's binary (`node` or `bun`) on its
+   * `PATH`. Without `main`, the image the main container
+   * (`template.containers[0]`) runs as is — shorthand for setting it on the
+   * container. A tag is resolved when the revision is created, so pin a
+   * digest to keep revisions reproducible.
+   * @default the runtime's base image with `main`; else the container's `image`
    */
-  baseImage?: string;
+  image?: string;
   /**
    * HTTP port the Effect-native program listens on (Cloud Run injects
    * `PORT`). Only used with `main`.
@@ -631,6 +634,17 @@ export type ServiceShape = Main<ServiceServices>;
  * `worker.name` is an Output that resolves to the container's name in the
  * revision, so the proxy starts after it.
  *
+ * ### Choosing the image
+ * **Example:** Run a prebuilt image
+ * ```typescript
+ * const hello = yield* GCP.Run.Service("hello", {
+ *   image: "us-docker.pkg.dev/cloudrun/container/hello@sha256:…",
+ *   invokerIamDisabled: true,
+ * });
+ * ```
+ * `image` is shorthand for the main container's image
+ * (`template.containers[0].image`).
+ *
  * **Example:** Run `main` on a base image with system packages
  * ```typescript
  * export class Transcoder extends GCP.Run.Service<Transcoder>()(
@@ -639,15 +653,16 @@ export type ServiceShape = Main<ServiceServices>;
  *     main: import.meta.url,
  *     runtime: "bun",
  *     // an image with ffmpeg and bun installed
- *     baseImage: "us-docker.pkg.dev/my-project/images/bun-ffmpeg:1",
+ *     image: "us-docker.pkg.dev/my-project/images/bun-ffmpeg:1",
  *   },
  *   Effect.gen(function* () {
  *     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
  *   }),
  * ) {}
  * ```
- * Alchemy layers the bundle onto `baseImage` in place of the runtime's
- * default image; changing it rolls a new revision.
+ * Beside `main`, `image` is the base the bundle is built on, in place of
+ * the runtime's own; changing it builds a new image and rolls a new
+ * revision.
  *
  * ### Effect-native Function with bindings
  * **Example:** Publish tweets to Pub/Sub, cache in Memorystore
@@ -893,6 +908,9 @@ const desiredTemplate = (news: ServiceProps): cloudrun.GoogleCloudRunV2RevisionT
     containers: [
       {
         ...main,
+        // Beside `main`, `image` is the bundle's base, and the built image
+        // replaces this one.
+        image: news.image ?? main.image,
         startupProbe: news.startupProbe ?? main.startupProbe,
         livenessProbe: news.livenessProbe ?? main.livenessProbe,
       },
@@ -1218,7 +1236,7 @@ const toAttrs = (
 const sourceOf = (news: ServiceProps, main: string) => ({
   main,
   runtime: news.runtime,
-  image: news.baseImage,
+  image: news.image,
   handler: news.handler ?? "default",
   build: news.build,
   extraFiles: news.extraFiles,

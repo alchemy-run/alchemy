@@ -51,7 +51,8 @@ test.provider(
           return yield* GCP.Run.Job("Migrate", {
             location: "us-central1",
             labels: { env: "test" },
-            containers: [{ image: IMAGE }],
+            // Shorthand for `containers: [{ image: IMAGE }]`.
+            image: IMAGE,
           });
         }),
       );

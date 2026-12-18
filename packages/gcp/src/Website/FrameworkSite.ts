@@ -313,7 +313,7 @@ export const websiteServiceProps = (
     template: mergeTemplate(props),
     startupProbe: props.startupProbe,
     livenessProbe: props.livenessProbe,
-    baseImage: props.baseImage,
+    image: props.image,
   } satisfies Complete<ForwardedServiceProps>;
 
   return {

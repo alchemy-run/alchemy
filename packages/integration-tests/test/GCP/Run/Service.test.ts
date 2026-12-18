@@ -98,14 +98,11 @@ test.provider(
             description: "prod run service",
             labels: { env: "prod", role: "api" },
             ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            // `image` is shorthand for the main container's image.
+            image: HELLO_IMAGE,
             template: {
               timeout: "60s",
-              containers: [
-                {
-                  image: HELLO_IMAGE,
-                  env: [{ name: "ENV", value: "prod" }],
-                },
-              ],
+              containers: [{ env: [{ name: "ENV", value: "prod" }] }],
             },
           });
         }),
@@ -125,6 +122,7 @@ test.provider(
       expect(refetched.labels?.role).toEqual("api");
       expect(refetched.ingress).toEqual("INGRESS_TRAFFIC_INTERNAL_ONLY");
       expect(refetched.template?.timeout).toEqual("60s");
+      expect(refetched.template?.containers?.[0]?.image).toEqual(HELLO_IMAGE);
       expect(
         refetched.template?.containers?.[0]?.env?.some(
           (env) => env.name === "ENV" && env.value === "prod",
@@ -857,7 +855,7 @@ test.provider(
 );
 
 test.provider(
-  "effect-native Function runs on its baseImage",
+  "effect-native Function builds on its image",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();

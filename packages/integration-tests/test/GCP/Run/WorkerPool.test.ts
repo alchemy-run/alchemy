@@ -38,9 +38,8 @@ test.provider(
             description: "test run worker pool",
             labels: { env: "test" },
             scaling: { manualInstanceCount: 0 },
-            template: {
-              containers: [{ image: WORKER_IMAGE }],
-            },
+            // Shorthand for the main container's image.
+            image: WORKER_IMAGE,
           });
         }),
       );
