@@ -334,12 +334,6 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
   return { codeHash: hash, dockerfilePath, archive };
 });
 
-/**
- * Railway's builder rejects a BuildKit cache mount whose `id` does not start
- * with `s/<service id>-`. Give every cache mount that prefix, so a Dockerfile
- * that builds anywhere else builds on Railway too. A mount without an `id`
- * is keyed by its target, as BuildKit keys it.
- */
 // A flag value, which may quote all or part of itself.
 const flagValue = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s\\"'])+`;
 // A RUN instruction and its leading flags, which may span line continuations
@@ -351,6 +345,12 @@ const runFlags = new RegExp(
 );
 const mountFlag = new RegExp(String.raw`--mount=(${flagValue})`, "g");
 
+/**
+ * Railway's builder rejects a BuildKit cache mount whose `id` does not start
+ * with `s/<service id>-`. Give every cache mount that prefix, so a Dockerfile
+ * that builds anywhere else builds on Railway too. A mount without an `id`
+ * is keyed by its target, as BuildKit keys it.
+ */
 const prefixCacheMounts = (dockerfile: string, serviceId: string) => {
   const prefix = `s/${serviceId}-`;
   const prefixMount = (flag: string, raw: string) => {
