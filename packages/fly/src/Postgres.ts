@@ -628,6 +628,11 @@ export const PostgresProvider = () =>
       if (yield* diffMigrations({ news, output })) {
         return { action: "update" as const };
       }
+      // State written before the connection URIs became `Redacted` holds
+      // them as plain strings; reconcile once to store them redacted.
+      if (!Redacted.isRedacted(output.connectionUri)) {
+        return { action: "update" as const };
+      }
       if (news.importFiles?.length) {
         const newHashes = yield* hashImports(news.importFiles, yield* rootDir);
         if (!recordsEqual(newHashes, output.importHashes ?? {})) {

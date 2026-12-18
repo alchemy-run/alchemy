@@ -1,6 +1,7 @@
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -157,7 +158,8 @@ export const MigrateProvider = () =>
               "migrate",
               "--show",
               "--db",
-              Redacted.value(olds.url),
+              // State written before `url` became `Redacted` holds a plain string.
+              reveal(olds.url),
               "--config",
               resolveConfig(olds),
             ],

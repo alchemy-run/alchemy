@@ -551,6 +551,22 @@ echo ${queue.queueUrl}
 
         const unchanged = yield* stack.plan(program("one"));
         expect(unchanged.resources.RedactedUserDataInstance?.action).toBe("noop");
+
+        // State written before `userData` became `Redacted` holds the same
+        // script as a plain string; it must not replace the instance.
+        const state = yield* yield* State;
+        const key = { stack: stack.name, stage: stack.stage, fqn: "RedactedUserDataInstance" };
+        const row = yield* state.get(key);
+        if (row?.status !== "created" && row?.status !== "updated") {
+          return yield* Effect.die(new Error("Expected a deployed instance"));
+        }
+        yield* state.set({
+          ...key,
+          value: { ...row, props: { ...row.props, userData: "#!/bin/bash\necho TOKEN=one\n" } },
+        });
+        const upgraded = yield* stack.plan(program("one"));
+        expect(upgraded.resources.RedactedUserDataInstance?.action).not.toBe("replace");
+
         const changed = yield* stack.plan(program("two"));
         expect(changed.resources.RedactedUserDataInstance?.action).toBe("replace");
 
