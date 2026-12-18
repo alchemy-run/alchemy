@@ -5,6 +5,7 @@ import * as Core from "@alchemy.run/test/Core";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
 import * as kvs from "@distilled.cloud/aws/cloudfront-keyvaluestore";
 import { Region as AwsRegion } from "@distilled.cloud/aws/Region";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -33,9 +34,7 @@ const findFixtureDistributionId = Effect.gen(function* () {
   const response = yield* cloudfront.listDistributions({});
   const match = (response.DistributionList?.Items ?? []).find(
     // Comment is a sensitive field — distilled decodes it as Redacted.
-    (item) =>
-      (typeof item.Comment === "string" ? item.Comment : Redacted.value(item.Comment)) ===
-      "alchemy-cf-bindings-fixture",
+    (item) => reveal(item.Comment) === "alchemy-cf-bindings-fixture",
   );
   if (!match) {
     return yield* Effect.fail(new Error("fixture distribution not found by comment"));
@@ -268,9 +267,7 @@ describe(
             const observed = yield* kvs
               .getKey({ KvsARN: storeArn, Key: "routes:/about" })
               .pipe(Effect.provideService(AwsRegion, Effect.succeed("us-east-1")));
-            expect(
-              typeof observed.Value === "string" ? observed.Value : Redacted.value(observed.Value),
-            ).toBe("/about.html");
+            expect(reveal(observed.Value)).toBe("/about.html");
           }),
         { timeout: 60_000 },
       );

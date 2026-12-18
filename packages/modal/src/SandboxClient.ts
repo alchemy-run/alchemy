@@ -690,7 +690,7 @@ export type SandboxOps = Effect.Success<typeof SandboxOps>;
 const routerOps = {
   execStart: withRouter(router.taskExecStart),
   execStdinWrite: withRouter(router.taskExecStdinWrite),
-  execStdioRead: withRouter(router.taskExecStdioRead),
+  execStdioRead: streamRouter(router.taskExecStdioRead),
   execWait: withRouter(router.taskExecWait),
   // A running command's output, each chunk as the router sends it; the
   // stream ends when the command closes the descriptor.
@@ -827,8 +827,8 @@ export const sandboxHandle = (
       });
     }
     const read = (fileDescriptor: router.TaskExecStdioFileDescriptor) =>
-      stdioRead({ taskId: id, execId, offset: "0", fileDescriptor }).pipe(
-        Effect.map(({ items }) => streamText(items)),
+      Stream.runCollect(stdioRead({ taskId: id, execId, offset: "0", fileDescriptor })).pipe(
+        Effect.map(streamText),
       );
     const [stdout, stderr, exit] = yield* Effect.all(
       [

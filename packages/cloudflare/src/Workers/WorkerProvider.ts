@@ -22,6 +22,7 @@ import { type ResourceBinding } from "alchemy/Resource";
 import { isRedactedMarker } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { cachedFunction } from "alchemy/Util/cached-function";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
@@ -82,7 +83,7 @@ import {
   type WireWorkerBinding,
   type WorkerBinding,
   type WorkerSettingsBinding,
-  withoutDevOnlyBindings,
+  toUploadBindings,
 } from "./WorkerBinding.ts";
 import { createWorkerName } from "./WorkerName.ts";
 class MissingDurableObjects extends Data.TaggedError("MissingDurableObjects")<{
@@ -876,8 +877,26 @@ const bindingTargetNotFoundRetrySchedule = () =>
 const isScriptPutTransportError = (e: { _tag?: string }): boolean =>
   isHttpClientError(e) && e.reason._tag === "TransportError";
 
-const retryableScriptPut = (e: Parameters<typeof isBindingTargetNotFound>[0]): boolean =>
-  isBindingTargetNotFound(e) || isScriptPutTransportError(e);
+type ScriptUploadError =
+  | workers.UpdateLegacyScriptError
+  | wfp.UpdateDispatchNamespaceScriptError
+  | workers.CreateLegacyScriptVersionError;
+
+/** Cloudflare's startup CPU reading varies between uploads of one bundle, so a Worker near the limit passes on another upload. */
+const isScriptStartupCpuLimit = (e: ScriptUploadError): boolean =>
+  e._tag === "ScriptStartupCpuLimitExceeded";
+
+const retryableScriptPut = (e: ScriptUploadError): boolean =>
+  isBindingTargetNotFound(e) || isScriptPutTransportError(e) || isScriptStartupCpuLimit(e);
+
+/** A version upload runs the same startup check as a script upload, so it retries the same startup CPU reading. */
+const retryableScriptVersion = (e: workers.CreateLegacyScriptVersionError): boolean =>
+  isBindingTargetNotFound(e) || isScriptStartupCpuLimit(e);
+
+const warnScriptStartupCpuLimit = (scriptName: string) => (e: ScriptUploadError) =>
+  isScriptStartupCpuLimit(e)
+    ? Effect.logWarning(`Cloudflare Worker put: ${scriptName} exceeded the startup CPU limit`)
+    : Effect.void;
 
 /**
  * Upsert a Worker script, routing to the dispatch-namespace endpoint when
@@ -992,6 +1011,7 @@ export const putWorkerScript = (params: {
           files: params.files,
         })
         .pipe(
+          Effect.tapError(warnScriptStartupCpuLimit(params.scriptName)),
           Effect.retry({
             while: retryableScriptPut,
             schedule: bindingTargetNotFoundRetrySchedule(),
@@ -1006,6 +1026,7 @@ export const putWorkerScript = (params: {
         files: params.files,
       })
       .pipe(
+        Effect.tapError(warnScriptStartupCpuLimit(params.scriptName)),
         Effect.retry({ while: retryableScriptPut, schedule: bindingTargetNotFoundRetrySchedule() }),
       );
   });
@@ -1205,7 +1226,7 @@ const resolveMetadataHashValue = (value: unknown): Effect.Effect<MetadataHashVal
     if (Effect.isEffect(value)) {
       return undefined;
     }
-    const resolved = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+    const resolved = reveal(value);
 
     if (
       resolved === null ||
@@ -2962,7 +2983,7 @@ export const LiveWorkerProvider = () =>
         // service binding on the parent script (versions have no name of
         // their own).
         const metadataBindings = bindings.flatMap((b) =>
-          withoutDevOnlyBindings(b.data.bindings ?? []).map((item) =>
+          toUploadBindings(b.data.bindings ?? []).map((item) =>
             item.type === "self_url"
               ? { type: "plain_text" as const, name: item.name, text: selfUrl! }
               : item.type === "self_service"
@@ -3026,8 +3047,9 @@ export const LiveWorkerProvider = () =>
             files: bundle.files,
           })
           .pipe(
+            Effect.tapError(warnScriptStartupCpuLimit(parentName)),
             Effect.retry({
-              while: isBindingTargetNotFound,
+              while: retryableScriptVersion,
               schedule: bindingTargetNotFoundRetrySchedule(),
             }),
             Effect.catchTag("WorkerNotFound", () =>
@@ -3359,7 +3381,7 @@ export const LiveWorkerProvider = () =>
         } satisfies Worker["Attributes"]["hash"];
 
         const metadataBindings = bindings.flatMap((b) =>
-          withoutDevOnlyBindings(b.data.bindings ?? []).map((item) =>
+          toUploadBindings(b.data.bindings ?? []).map((item) =>
             item.type === "self_url"
               ? { type: "plain_text" as const, name: item.name, text: selfUrl! }
               : item.type === "self_service"
@@ -3609,7 +3631,7 @@ export const LiveWorkerProvider = () =>
         // `transferred_classes` and `renamed_classes` migrations below and
         // must be stripped from the wire-shape binding before upload.
         const metadataBindings = bindings.flatMap((b) =>
-          withoutDevOnlyBindings(b.data.bindings ?? []).map((item): WireWorkerBinding => {
+          toUploadBindings(b.data.bindings ?? []).map((item): WireWorkerBinding => {
             // Lower the `Worker.URL` sentinel into the resolved URL —
             // Cloudflare has no native binding for it.
             if (item.type === "self_url") {
@@ -4213,8 +4235,9 @@ export const LiveWorkerProvider = () =>
               files: bundle.files,
             })
             .pipe(
+              Effect.tapError(warnScriptStartupCpuLimit(name)),
               Effect.retry({
-                while: isBindingTargetNotFound,
+                while: retryableScriptVersion,
                 schedule: bindingTargetNotFoundRetrySchedule(),
               }),
             );

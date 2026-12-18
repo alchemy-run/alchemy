@@ -1,5 +1,6 @@
 import * as Azure from "@alchemy.run/azure";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -189,9 +190,7 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
             return yield* respond(
               Effect.map(backupSecret(), (backup) => ({
                 // The backup blob is secret: unwrap it to hand it to the test.
-                blob: Redacted.isRedacted(backup.value)
-                  ? Redacted.value(backup.value)
-                  : backup.value,
+                blob: reveal(backup.value),
               })),
             );
           case "/delete":

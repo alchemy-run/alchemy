@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -81,9 +82,6 @@ const toAttrs = (server: ApiMcpServer): McpServerAttributes => ({
 const observe = (serverRef: string) =>
   noneIfNotFound(DO.getMcpServer({ server_ref: serverRef }).pipe(Effect.map((r) => r.mcpServer)));
 
-const secretText = (value: McpServerProps["apiKey"]) =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 export const McpServerProvider = () =>
   Provider.succeed(McpServer, {
     stables: ["serverRef"],
@@ -98,7 +96,7 @@ export const McpServerProvider = () =>
       if (
         news.serverRef !== olds.serverRef ||
         news.endpoint !== olds.endpoint ||
-        secretText(news.apiKey) !== secretText(olds.apiKey)
+        reveal(news.apiKey) !== reveal(olds.apiKey)
       ) {
         return { action: "replace", deleteFirst: true } as const;
       }

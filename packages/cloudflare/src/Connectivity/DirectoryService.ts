@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { observedServiceHost } from "../internal/ServiceHost.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Connectivity.DirectoryService" as const;
@@ -524,7 +525,8 @@ const sameHost = (
   return canon(flat(observed)) === canon(flat(desired));
 };
 
-const toHostAttributes = (host: ObservedService["host"]): DirectoryService.HostAttributes => {
+const toHostAttributes = (observed: ObservedService["host"]): DirectoryService.HostAttributes => {
+  const host = observedServiceHost(observed);
   if ("hostname" in host) {
     return {
       hostname: host.hostname,

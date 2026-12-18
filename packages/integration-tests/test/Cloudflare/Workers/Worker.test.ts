@@ -15,7 +15,9 @@ import type { Plan } from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
 import { State } from "alchemy/State";
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { isResourceState } from "alchemy/State/State";
+import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import { initialCwd } from "alchemy/Util/Node";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -365,6 +367,85 @@ describe.concurrent(
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 120_000 },
+    );
+
+    // Cloudflare measures a Worker's startup CPU on every upload, and the
+    // reading varies between uploads of the same bundle. Each of these
+    // Workers spins forever at startup on half of its uploads, so without a
+    // retry each step deploys all of them only 1 time in 32 or 1024. The
+    // second step uploads versions, the endpoint a gradual rollout uses.
+    test.provider(
+      "retries an upload that exceeds the startup CPU limit",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const namespaceName = scriptName(stack, "cpu-ns");
+          const script = (marker: string) =>
+            [
+              "if (Math.random() < 0.5) for (;;) {}",
+              `export default { fetch() { return new Response(${JSON.stringify(marker)}); } };`,
+            ].join("\n");
+          const ids = ["A", "B", "C", "D", "E"] as const;
+          const program = (marker: string, traffic?: number) =>
+            Effect.gen(function* () {
+              const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace(
+                "StartupCpuNamespace",
+                { name: namespaceName },
+              );
+              return yield* Effect.all({
+                account: Effect.all(
+                  ids.map((id) =>
+                    Cloudflare.Worker(`StartupCpuWorker${id}`, {
+                      script: script(marker),
+                      workersDev: false,
+                      version: traffic === undefined ? undefined : { traffic },
+                    }),
+                  ),
+                ),
+                dispatched: Effect.all(
+                  ids.map((id) =>
+                    Cloudflare.Worker(`StartupCpuTenant${id}`, {
+                      script: script("tenant"),
+                      namespace,
+                    }),
+                  ),
+                ),
+              });
+            });
+
+          const { account, dispatched } = yield* stack.deploy(program("stable"));
+          for (const worker of account) {
+            yield* expectWorkerExists(worker.workerName, accountId);
+          }
+          for (const worker of dispatched) {
+            const { script: uploaded } = yield* wfp.getDispatchNamespaceScript({
+              accountId,
+              dispatchNamespace: namespaceName,
+              scriptName: worker.workerName,
+            });
+            expect(uploaded?.id).toEqual(worker.workerName);
+          }
+
+          const versions = (yield* stack.deploy(program("candidate", 0))).account;
+          for (const worker of versions) {
+            expect(worker.versionId).toBeDefined();
+            const uploaded = yield* workers.getLegacyScriptVersion({
+              accountId,
+              scriptName: worker.workerName,
+              versionId: worker.versionId!,
+            });
+            expect(uploaded.id).toEqual(worker.versionId);
+          }
+
+          yield* stack.destroy();
+          for (const worker of account) {
+            yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+          }
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 180_000 },
     );
 
     // #1827: drift repair rebuilds the bundle from the `main` stored in
@@ -2159,6 +2240,68 @@ export default { fetch() { return new Response("${version}"); } };
 
           yield* stack.destroy();
           yield* waitForWorkerToBeDeleted(v1.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 240_000 },
+    );
+
+    // #4442: a `Redacted` env value became a `secret_text` binding holding the
+    // plain string, and binding data is persisted in the Worker's state
+    // record, so a `StateEncryption` (which seals only `Redacted` values)
+    // wrote the secret to state in plain text.
+    test.provider(
+      "a Redacted env value is sealed in state and still reaches the Worker",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const secret = "worker-sealed-secret-4442";
+          const program = Cloudflare.Worker("SealedSecretWorker", {
+            script: `export default { fetch(_request, env) { return Response.json({ API_KEY: env.API_KEY, CONFIG: env.CONFIG }); } };`,
+            workersDev: true,
+            env: {
+              API_KEY: Redacted.make(secret),
+              CONFIG: Redacted.make({ token: `${secret}-json` }),
+            },
+          });
+          const worker = yield* stack.deploy(program);
+
+          // The record a `StateEncryption` writes holds neither secret.
+          const address = { stack: stack.name, stage: stack.stage, fqn: "SealedSecretWorker" };
+          const sealed = yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            const row = yield* state.get(address);
+            expect(isResourceState(row)).toBe(true);
+            return yield* makeSealingCodec(yield* StateEncryption).encode(address, row!);
+          }).pipe(
+            Effect.provide(
+              Layer.merge(stack.state, passphraseEncryption({ passphrase: Redacted.make("test") })),
+            ),
+          );
+          expect(sealed.includes(worker.workerName)).toBe(true);
+          expect(sealed.includes(secret)).toBe(false);
+
+          // The upload still sends the values: the Worker reads both.
+          const body = yield* requestWorker(HttpClientRequest.get(worker.url!)).pipe(
+            Effect.flatMap((response) => response.json),
+            Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 10 }),
+          );
+          expect(body).toEqual({
+            API_KEY: secret,
+            CONFIG: JSON.stringify({ token: `${secret}-json` }),
+          });
+
+          // Sealing changes nothing a plan compares: a redeploy is a noop.
+          const plan = yield* stack.plan(program);
+          expect(
+            Object.values(plan.resources).find(
+              (node) => node.resource.LogicalId === "SealedSecretWorker",
+            )?.action,
+          ).toBe("noop");
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 240_000 },
     );

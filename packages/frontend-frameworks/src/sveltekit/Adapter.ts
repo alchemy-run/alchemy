@@ -122,6 +122,7 @@ const generateFallbackInProcess = async (builder: Builder, dest: string): Promis
     (vite) => vite.loadEnv("production", kit.env.dir, ""),
     () =>
       Object.fromEntries(
+        // oxlint-disable-next-line node/no-process-env -- the build gets this process's whole environment, which Config can't list
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => typeof entry[1] === "string",
         ),
