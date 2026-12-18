@@ -357,7 +357,7 @@ export const predict = (
   );
   // A decide that sleeps or runs fibers is run on time that passes at once.
   const settled = Effect.isEffect(decided)
-    ? settle(instantly(decidedAt(decided, options.now).pipe(Effect.provideContext(context))))
+    ? decidedAt(decided, options.now).pipe(Effect.provideContext(context), instantly, settle)
     : ({ _tag: "Decided", decision: decided } as const);
   if (settled._tag === "Failed") return unpredictable(settled.cause);
   const outcome = settled.decision;
@@ -365,7 +365,7 @@ export const predict = (
     // A rejection, against the command's declaration.
     const judged = judge(name, cls, outcome);
     return judged._tag === "Undeclared"
-      ? unpredictable(Cause.die(judged.error))
+      ? judged.error.pipe(Cause.die, unpredictable)
       : (judged as Extract<typeof judged, { readonly _tag: "Rejected" }>);
   }
   // Each event in the order recorded, as the server checks them: recorded on
@@ -457,7 +457,7 @@ const unpredictable = (cause: Cause.Cause<unknown>): Prediction => ({
 
 /** The server dies on a decision that breaks its declarations. */
 const broken = (reason: DefinitionError["reason"]): Prediction =>
-  unpredictable(Cause.die(new DefinitionError({ reason })));
+  new DefinitionError({ reason }).pipe(Cause.die, unpredictable);
 
 /** Run an Effect on time that passes at once: one that never settles dies. */
 const instantly = <A, E>(effect: Effect.Effect<A, E>): Exit.Exit<A, E> =>
