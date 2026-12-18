@@ -4,9 +4,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
-import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
-import type { Pipeable } from "effect/Pipeable";
+import * as Pipeable from "effect/Pipeable";
 import type * as Redacted from "effect/Redacted";
 import { SingleShotGen } from "effect/Utils";
 import { ArtifactStore } from "./Artifacts.ts";
@@ -66,7 +65,7 @@ export const fromEffect = <A, Req = never>(
 export const isOutput = (value: any): value is Output<any> =>
   value && (typeof value === "object" || typeof value === "function") && ExprSymbol in value;
 
-export interface Output<A = any, Req = any> extends Pipeable {
+export interface Output<A = any, Req = any> extends Pipeable.Pipeable {
   /** @internal phantom */
   readonly kind: string;
   /** @internal phantom */
@@ -121,13 +120,18 @@ export type Expr<A = any, Req = any> =
   | RefExpr<A>
   | StackRefExpr<A>;
 
-export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
+export abstract class BaseExpr<A = any, Req = any>
+  extends Pipeable.Class
+  implements Output<A, Req>
+{
   declare readonly kind: any;
   declare readonly A: A;
   declare readonly src: ResourceLike;
   declare readonly req: Req;
   // we use a kind tag instead of instanceof to protect ourselves from duplicate alchemy module imports
-  constructor() {}
+  constructor() {
+    super();
+  }
   as<T>(): Output<T, Req> {
     return this as any;
   }
@@ -149,10 +153,6 @@ export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
     );
   }
 
-  public pipe(...fns: any[]): any {
-    // @ts-expect-error
-    return pipe(this, ...fns);
-  }
   public abstract [inspect](): string;
   public toString(): string {
     return this[inspect]();

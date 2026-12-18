@@ -35,7 +35,7 @@ export const Network = (subnetwork: {
   network: (Output.isOutput(subnetwork.network)
     ? subnetwork.network
     : Output.literal(subnetwork.network)
-  ).pipe(Output.map((url) => String(url).split("/").pop() ?? "")),
+  ).pipe(Output.map((url: unknown) => String(url).split("/").pop() ?? "")),
   subnetwork: subnetwork.subnetworkName,
   region: subnetwork.region,
 });
