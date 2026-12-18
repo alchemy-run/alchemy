@@ -6,6 +6,7 @@ import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -169,7 +170,8 @@ export const SqlPoolDataMaskingPolicyProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (sqlPoolChildMoved(news, output)) {
         return { action: "replace" } as const;
       }

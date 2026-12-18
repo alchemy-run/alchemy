@@ -43,6 +43,7 @@ import {
   type ImageUpdates,
   type ObservedImageUpdates,
 } from "./ServiceImageUpdates.ts";
+import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
 import { waitOutVolumeCreateThrottle, withEnvironmentConfigLock } from "./transient.ts";
 
 /**
@@ -579,6 +580,7 @@ const desiredVariables = (input: {
 
 const toAttrs = (input: {
   service: CloudService;
+  region: string | undefined;
   instance: AttributeInstance | undefined;
   volume: CloudInstance | undefined;
   proxy: CloudProxy | undefined;
@@ -599,7 +601,7 @@ const toAttrs = (input: {
     environmentId: input.environmentId,
     image: input.instance?.source?.image ?? undefined,
     imageUpdates: input.imageUpdates,
-    region: input.instance?.region ?? undefined,
+    region: input.region,
     volumeId: input.volume?.volumeId || input.volume?.volume.id || "",
     volumeInstanceId: input.volume?.id ?? "",
     tcpProxyId: input.proxy?.id,
@@ -979,9 +981,16 @@ const readPostgresAttributes = Effect.fn(function* ({
     projectId: resolvedProjectId,
     serviceId: found.id,
   });
+  const region = yield* readServiceRegion({
+    environmentId: resolvedEnvId,
+    projectId: resolvedProjectId,
+    serviceId: found.id,
+    legacy: instance?.region,
+  });
   const attrs = toAttrs({
     service: found,
     instance,
+    region,
     volume,
     proxy,
     projectId: resolvedProjectId,
@@ -1007,7 +1016,10 @@ export const PostgresProvider = () =>
       const projectChanged = nextProject !== undefined && nextProject !== output.projectId;
       const nextEnv = environmentIdOf(news.environment);
       const environmentChanged = nextEnv !== undefined && nextEnv !== output.environmentId;
-      const regionChanged = news.region !== undefined && news.region !== output.region;
+      // Railway reports no region for some instances; an unobserved region
+      // is not a change, or every deploy would replace the database.
+      const regionChanged =
+        news.region !== undefined && output.region !== undefined && news.region !== output.region;
       if (projectChanged || environmentChanged || regionChanged) {
         return { action: "replace" as const };
       }
@@ -1078,6 +1090,7 @@ export const PostgresProvider = () =>
                       toAttrs({
                         service,
                         instance,
+                        region: instance.region ?? undefined,
                         projectId: project.projectId,
                         environmentId,
                         volume: volumes.find((row) => row.serviceId === service.id),
@@ -1180,21 +1193,28 @@ export const PostgresProvider = () =>
           ? DEFAULT_POSTGRES_IMAGE
           : undefined);
       const imageChanged = desiredImage !== undefined && !sameImage(observedImage, desiredImage);
-      const observedRegion = instance?.region ?? undefined;
-      const regionChanged = props.region !== undefined && props.region !== observedRegion;
       const sleepOn = instance?.sleepApplication !== false;
-      if (imageChanged || regionChanged || sleepOn) {
+      if (imageChanged || sleepOn) {
         yield* withEnvironmentConfigLock(
           environmentId,
           serviceInstanceUpdate(environmentId, current.id, {
             ...(imageChanged ? { source: { image: desiredImage } } : {}),
-            ...(regionChanged ? { region: props.region } : {}),
             ...(sleepOn ? { sleepApplication: false } : {}),
           }),
         );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
+
+      // Placement lives in `deploy.multiRegionConfig`; `ServiceInstance.region`
+      // is often null, so it can't be written or compared directly.
+      const region = yield* syncServiceRegion({
+        environmentId,
+        projectId,
+        serviceId: current.id,
+        region: props.region,
+        legacy: instance?.region,
+      });
 
       const envChanged = yield* syncEnv({
         projectId,
@@ -1334,6 +1354,7 @@ export const PostgresProvider = () =>
       return toAttrs({
         service: current,
         instance,
+        region,
         volume,
         proxy,
         projectId,

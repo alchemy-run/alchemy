@@ -45,6 +45,7 @@ import { managedIdentityHostBundle, type HostRoleAssignment } from "../AzureBind
 import { Registry } from "../ContainerRegistry/Registry.ts";
 import { Token } from "../ContainerRegistry/Token.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import {
@@ -1249,7 +1250,8 @@ export const ContainerAppProvider = () =>
 
         diff: Effect.fn(function* ({ news: desired, olds, output }) {
           const news = stripExportEffects(desired);
-          if (!isResolved(news) || output === undefined) return undefined;
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as ContainerAppProps;
           if (
             (props.resourceGroup !== undefined &&
