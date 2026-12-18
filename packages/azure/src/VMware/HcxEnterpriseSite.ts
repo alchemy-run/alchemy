@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -21,7 +21,6 @@ import {
   createAvsName,
   isPrivateCloudOwnedByStack,
   parentChanged,
-  redact,
 } from "./common.ts";
 
 export interface HcxEnterpriseSiteProps {
@@ -128,7 +127,11 @@ const toAttrs = (
   hcxEnterpriseSiteResourceId: observed.id ?? "",
   resourceGroup,
   privateCloud,
-  activationKey: redact(observed.properties?.activationKey),
+  // The API returns this secret as a plain string.
+  activationKey:
+    observed.properties?.activationKey === undefined
+      ? undefined
+      : Redacted.make(observed.properties?.activationKey),
   status: observed.properties?.status,
   provisioningState: observed.properties?.provisioningState,
 });

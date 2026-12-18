@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * An ontology in Unity Catalog: the lake's table is registered there, and
  * what the ontology's words mean is kept with it.
@@ -118,10 +119,7 @@ export const publish = Effect.fn(function* (
   const base = `${options.url.replace(/\/+$/, "")}/api/2.1/unity-catalog`;
   const schema = options.schema ?? name.toLowerCase().replaceAll(/[^a-z0-9_]/g, "_");
   const table = options.table ?? "facts";
-  const token =
-    options.token !== undefined && Redacted.isRedacted(options.token)
-      ? Redacted.value(options.token)
-      : options.token;
+  const token = reveal(options.token);
 
   const call = Effect.fn(function* (
     what: string,

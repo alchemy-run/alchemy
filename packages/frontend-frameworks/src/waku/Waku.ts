@@ -395,6 +395,7 @@ export const makeWakuConfigInput = (inputs: WakuConfigInputs): WakuConfig => {
  * operation's value into the second. Capturing the initial value preserves an
  * explicit user override while keeping the two operations independent.
  */
+// oxlint-disable-next-line node/no-process-env -- the framework reads NODE_ENV from the environment itself
 const INITIAL_NODE_ENV = process.env.NODE_ENV;
 
 const PREVIEW_SERVER_GLOBAL = "__WAKU_START_PREVIEW_SERVER__";
@@ -671,7 +672,7 @@ export const make = (
         // waku's CLI sets this before loading anything; waku's
         // environmentsPlugin bakes `process.env.NODE_ENV` into `define`.
         yield* Effect.sync(() => {
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
+          // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
           process.env.NODE_ENV = INITIAL_NODE_ENV ?? "production";
         });
         const wakuConfig = yield* makeConfig(project, root, hooks);
@@ -759,7 +760,7 @@ export const make = (
           phase: "dev",
         });
         yield* Effect.sync(() => {
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
+          // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
           process.env.NODE_ENV = INITIAL_NODE_ENV ?? "development";
         });
         const wakuConfig = yield* makeConfig(project, root, hooks);

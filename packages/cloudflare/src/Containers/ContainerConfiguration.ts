@@ -455,9 +455,9 @@ export const durableObjectContainerBinding = (
 export const durableObjectSettingsPatch = (
   desired: DurableObjectApplicationSettings,
   previous: DurableObjectApplicationSettings | undefined,
-  observed: Pick<Containers.GetContainerApplicationResponse, "configuration" | "observability">,
-): Pick<Containers.UpdateContainerApplicationRequest, "configuration" | "observability"> => {
-  const configuration: Containers.DurableObjectContainerConfiguration = {
+  observed: Pick<Containers.GetApplicationResponse, "configuration" | "observability">,
+): Pick<Containers.EditApplicationRequest, "configuration" | "observability"> => {
+  const configuration: Containers.DurableObjectApplicationConfiguration = {
     // Cloudflare names the SSH setting after the CLI that connects to it.
     ...(desired.ssh !== undefined
       ? { wranglerSsh: desired.ssh }

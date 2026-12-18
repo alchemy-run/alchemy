@@ -136,7 +136,11 @@ const command = Command.make(
 
     yield* Console.log(`Installing ${Object.values(packages).join(" and ")} in ${project}`);
     yield* run("npm", ["install", "--no-audit", "--no-fund", "--legacy-peer-deps"], project);
-    yield* run("npx", ["vitest", "run"], project);
+    // Node 24's V8 can abort (`jit_page_->allocations_.erase(addr) == 1`) when
+    // Wasm code is collected after the threads that shared it end, which is
+    // what z3-solver's pthreads do each time the prover's solver is torn down
+    // (nodejs/node#66366). The test workers keep their Wasm code instead.
+    yield* run("npx", ["vitest", "run", "--execArgv=--no-wasm-code-gc"], project);
   }, Effect.scoped),
 );
 

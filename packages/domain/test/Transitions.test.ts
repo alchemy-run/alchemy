@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Counter } from "./fixtures/Counter.aggregate.ts";
+import { Seats } from "./fixtures/Seats.aggregate.ts";
 
 const source = { source: new URL("./fixtures/Counter.aggregate.ts", import.meta.url) };
 
@@ -29,7 +30,7 @@ it.effect(
       });
       expect(verdict("CountsWhatItWasAsked", "Count")).toEqual({ _tag: "Proved" });
       expect(verdict("CountsWhatItWasAsked", "Clear")).toEqual({ _tag: "Proved" });
-      // The transition reads who sent the command, and Clear never asks.
+      // Clear records who sent it, and never asks whether they may.
       expect(verdict("OnlyAnAdminClears", "Clear")).toMatchObject({
         _tag: "Violated",
         counterexample: { context: [{ name: "Operator", value: { admin: false } }] },
@@ -55,6 +56,37 @@ it.effect(
         rule("NeverGoesDown")?.broken?.map((move) => (move.command as { _tag: string })._tag),
       ).toEqual(["Count", "Clear"]);
       expect(failed.message).toContain("✗ NeverGoesDown breaks");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+const seats = { source: new URL("./fixtures/Seats.aggregate.ts", import.meta.url) };
+
+it.effect(
+  "an aggregate whose keyOf reads its command's context is proved and explored",
+  () =>
+    Effect.gen(function* () {
+      const failed = yield* Prove.invariants(Seats, seats).pipe(Effect.flip);
+      expect(failed._tag).toBe("InvariantsNotProved");
+      if (failed._tag !== "InvariantsNotProved") return;
+      expect(
+        failed.report.invariants.map((i) => i.commands.map((c) => [c.command, c.verdict._tag])),
+      ).toEqual([
+        [
+          ["AddSeats", "Proved"],
+          ["RemoveSeats", "Violated"],
+          ["GrantSeats", "Proved"],
+        ],
+      ]);
+
+      const broken = yield* Explore.check(Seats, seats).pipe(Effect.flip);
+      expect(broken._tag).toBe("InvariantBroken");
+      if (broken._tag !== "InvariantBroken" || "model" in broken.report) return;
+      expect(
+        broken.report.invariants
+          .find((invariant) => invariant.name === "NotNegative")
+          ?.broken?.map((move) => (move.command as { _tag: string })._tag),
+      ).toEqual(["RemoveSeats"]);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

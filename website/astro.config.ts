@@ -461,6 +461,7 @@ export default defineConfig({
                 { label: "Doppler", link: "/environments/doppler" },
                 { label: "Infisical", link: "/environments/infisical" },
                 { label: "1Password", link: "/environments/1password" },
+                { label: "Proton Pass", link: "/environments/proton-pass" },
                 {
                   label: "Local development",
                   link: "/environments/local-development",
@@ -612,6 +613,7 @@ export default defineConfig({
                 { label: "Python Workers", link: "/cloudflare/compute/python-workers" },
                 { label: "Workers Cache", link: "/cloudflare/compute/cache" },
                 { label: "TCP connections", link: "/cloudflare/compute/tcp" },
+                { label: "UDP packets", link: "/cloudflare/compute/udp" },
                 { label: "Rate limiting", link: "/cloudflare/compute/rate-limiting" },
                 { label: "Browser rendering", link: "/cloudflare/compute/browser-rendering" },
                 { label: "Worker Loader", link: "/cloudflare/compute/worker-loader" },
@@ -2521,6 +2523,7 @@ export default defineConfig({
               items: [
                 { label: "Cloning & pushing", link: "/git/clone-and-push" },
                 { label: "Repositories", link: "/git/repositories" },
+                { label: "Garbage collection", link: "/git/garbage-collection" },
                 { label: "Pull requests", link: "/git/pull-requests" },
                 {
                   label: "GitHub API compatibility",
@@ -2914,6 +2917,7 @@ export default defineConfig({
                 { label: "Tool", link: "/ai/tools" },
                 { label: "Delegation", link: "/ai/delegation" },
                 { label: "Coding tools", link: "/ai/coding-tools" },
+                { label: "Thread state", link: "/ai/thread-state" },
                 { label: "MCP server", link: "/ai/mcp-servers" },
                 { label: "Code mode", link: "/ai/code-mode" },
                 { label: "Harness", link: "/ai/harnesses" },

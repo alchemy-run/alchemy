@@ -89,13 +89,12 @@ const failAt = (method: string, id: string, times: number, landed = false) => {
 };
 
 /** Send a transfer nobody waits for: what drives it may stop midway. */
-const detached = (commandId: string) =>
-  Effect.gen(function* () {
-    const transfer = yield* Transfer;
-    yield* transfer
-      .send(new TransferMoney({ from: a, to: b, amount: 30 }), { commandId })
-      .pipe(Effect.ignoreCause, Effect.forkDetach);
-  });
+const detached = Effect.fn(function* (commandId: string) {
+  const transfer = yield* Transfer;
+  yield* transfer
+    .send(new TransferMoney({ from: a, to: b, amount: 30 }), { commandId })
+    .pipe(Effect.ignoreCause, Effect.forkDetach);
+});
 
 const both = [
   { stream: "Account/a", version: 2 },

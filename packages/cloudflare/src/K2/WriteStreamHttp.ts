@@ -1,4 +1,4 @@
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { toProduceRecords } from "./K2Codec.ts";
@@ -55,7 +55,7 @@ export const makeWriteStreamHttpClient = (
   makeWriteStreamClient(schema, (records: ReadonlyArray<EncodedRecord>) =>
     streamId.pipe(
       Effect.flatMap((id) =>
-        auth.authorize(k2.produce({ streamId: id, records: toProduceRecords(records) })),
+        auth.authorize(k2.produceDataRecords({ streamId: id, records: toProduceRecords(records) })),
       ),
       Effect.asVoid,
     ),

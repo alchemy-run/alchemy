@@ -4,7 +4,7 @@ import * as iam from "@distilled.cloud/aws/iam";
 import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import type { Region } from "@distilled.cloud/aws/Region";
 import { Unowned, Unresolved, UnresolvedIdentity } from "alchemy/AdoptPolicy";
-import { deepEqual, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
+import { deepEqual, havePropsChanged, isResolved, stripExportEffects } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -36,12 +36,8 @@ import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
-import {
-  LambdaLiveTailError,
-  type FunctionBuildOptions,
-  type FunctionZipProps,
-} from "./Function.ts";
-import { makeFunctionBundler, type FunctionBundleOptions } from "./FunctionBundle.ts";
+import { LambdaLiveTailError, type FunctionBuildOptions } from "./Function.ts";
+import { makeFunctionBundler } from "./FunctionBundle.ts";
 import type { NetworkConnectorProps } from "./NetworkConnector.ts";
 import { createConnector, getConnector, syncConnector } from "./NetworkConnectorLifecycle.ts";
 import {
@@ -53,6 +49,7 @@ import {
   syncSecretEnv,
   webSecretEnvParameterName,
 } from "./SecretEnv.ts";
+import { toWebFunctionZipProps, webFunctionBundleOptions } from "./WebFunctionBundle.ts";
 import {
   connectorOfRevision,
   deleteConnectorAndRole,
@@ -341,7 +338,7 @@ export interface WebFunction extends Resource<
      * and the log-group guard), as observed. Lets `alchemy drift` detect
      * out-of-band edits.
      */
-    executionRolePolicies?: Record<string, unknown>;
+    executionRolePolicies?: Record<string, PolicyDocument>;
   },
   {
     env?: Record<string, any>;
@@ -681,23 +678,8 @@ export const WebFunction: Platform<
   },
 });
 
-/** Generated entry for Effect web functions. */
-const effectEntry = (importPath: string) => `
-import { bootstrap } from "@alchemy.run/aws/Bootstrap/LambdaWeb";
-import entrypoint from ${JSON.stringify(importPath)};
-
-bootstrap(entrypoint);
-`;
-
 const mainBasename = (main: string) =>
   main.slice(Math.max(main.lastIndexOf("/"), main.lastIndexOf("\\")) + 1);
-
-/** Only the Effect form gets a generated entry; async servers ship as-is. */
-const bundleOptions: FunctionBundleOptions = { entry: effectEntry };
-
-/** The bundler reads the Event Function zip props; Web Functions run on Arm64. */
-const toZipProps = (props: WebFunctionProps): FunctionZipProps =>
-  ({ ...props, architecture: "arm64" }) as FunctionZipProps;
 
 const toTimeoutSeconds = (timeout: Duration.Duration | undefined): number => {
   if (timeout === undefined) return DEFAULT_TIMEOUT_SECONDS;
@@ -729,7 +711,7 @@ export const WebFunctionProvider = () =>
       };
 
       const bundle = (id: string, props: WebFunctionProps) =>
-        bundleCode(id, toZipProps(props), bundleOptions);
+        bundleCode(id, toWebFunctionZipProps(props), webFunctionBundleOptions);
 
       const createNames = Effect.fn(function* (id: string, functionName: string | undefined) {
         return {
@@ -1149,7 +1131,9 @@ export const WebFunctionProvider = () =>
       }) {
         const readInlinePolicy = (PolicyName: string) =>
           iam.getRolePolicy({ RoleName: roleName, PolicyName }).pipe(
-            Effect.map((policy): unknown => JSON.parse(decodeURIComponent(policy.PolicyDocument))),
+            Effect.map(
+              (policy) => JSON.parse(decodeURIComponent(policy.PolicyDocument)) as PolicyDocument,
+            ),
             Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
           );
         const readTags = LambdaWeb.listTags({ resource: functionArn }).pipe(
@@ -1246,12 +1230,7 @@ export const WebFunctionProvider = () =>
       return {
         stables: ["functionArn", "functionName", "roleName"],
         diff: Effect.fn(function* ({ id, olds, news: desired, output, oldBindings, newBindings }) {
-          // Effect-native runtime exports remain unevaluated during
-          // planning; the bundle hash below represents them.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? ({ ...desired, exports: stripEffects(desired.exports) } as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           yield* checkWebFunctionProps(id, news);
           // Creating, or adopted without prior props: reconcile converges.

@@ -1,5 +1,4 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type * as runtime from "@cloudflare/workers-types";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -29,9 +28,12 @@ export default class AsyncSecretWorker extends Cloudflare.Worker<AsyncSecretWork
         const request = yield* HttpServerRequest;
         const pathname = new URL(request.originalUrl, "http://x").pathname;
         if (pathname === "/secret") {
-          const env = yield* Cloudflare.Workers.WorkerEnvironment;
-          const secret = (env as Record<string, runtime.SecretsStoreSecret>).MY_SECRET;
-          const value = yield* Effect.promise(() => secret.get());
+          // Typed through `InferEnv`, so `.get()` only compiles while a
+          // SecretsStore.Secret on `env` infers as `SecretsStoreSecret`.
+          const env = (yield* Cloudflare.Workers.WorkerEnvironment) as Cloudflare.InferEnv<{
+            MY_SECRET: typeof ApiKey;
+          }>;
+          const value = yield* Effect.promise(() => env.MY_SECRET.get());
           return yield* HttpServerResponse.json({
             value,
             viaGet: value,

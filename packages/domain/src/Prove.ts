@@ -249,11 +249,8 @@ export const pure = (names: ReadonlyArray<string>): ReadonlyArray<string> =>
  * console.log(Prove.render(report));
  * ```
  */
-export const report = (
-  aggregate: Aggregate.Any,
-  options: Options,
-): Effect.Effect<Report, ProveError, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+export const report = Effect.fn(
+  function* (aggregate: Aggregate.Any, options: Options) {
     const { loader, definition } = yield* Paths.load(aggregate, options.source, options);
     const names = Paths.invariantNames(definition);
     const real = (aggregate.definition.invariants ?? {}) as unknown as Record<
@@ -354,12 +351,15 @@ export const report = (
       assumptions: [...ASSUMPTIONS, ...pure(loader.opaques())],
     };
     return made;
-  }).pipe(
-    Effect.scoped,
-    Effect.catchTag(["LoadError", "SolverError"], (error) =>
-      Effect.fail(new ProveError({ message: error.message })),
+  },
+  Effect.scoped,
+  (effect): Effect.Effect<Report, ProveError, FileSystem.FileSystem | Path.Path> =>
+    effect.pipe(
+      Effect.catchTag(["LoadError", "SolverError"], (error) =>
+        Effect.fail(new ProveError({ message: error.message })),
+      ),
     ),
-  );
+);
 
 /** Whether every command keeps the state in its schema: the proofs then follow one another. */
 const closed = (report: Report): boolean =>
@@ -632,11 +632,8 @@ const decisionAt = Effect.fn(function* (
  * console.log(Prove.renderDecision(report));
  * ```
  */
-export const decisionReport = (
-  decision: Decision.Any,
-  options: DecisionOptions,
-): Effect.Effect<DecisionReport, ProveError, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+export const decisionReport = Effect.fn(
+  function* (decision: Decision.Any, options: DecisionOptions) {
     const loader = yield* Engine.loader(options);
     loader.adopt(decision);
     const solver = yield* Smt.solver;
@@ -683,12 +680,15 @@ export const decisionReport = (
       assumptions: [...ASSUMPTIONS, ATOMIC, ...pure(loader.opaques())],
     };
     return made;
-  }).pipe(
-    Effect.scoped,
-    Effect.catchTag(["LoadError", "SolverError"], (error) =>
-      Effect.fail(new ProveError({ message: error.message })),
+  },
+  Effect.scoped,
+  (effect): Effect.Effect<DecisionReport, ProveError, FileSystem.FileSystem | Path.Path> =>
+    effect.pipe(
+      Effect.catchTag(["LoadError", "SolverError"], (error) =>
+        Effect.fail(new ProveError({ message: error.message })),
+      ),
     ),
-  );
+);
 
 /**
  * Whether a report proves a decision: it keeps every state in its schema,
@@ -836,11 +836,8 @@ const aggregateAt = Effect.fn(function* (
  * console.log(Prove.renderCompaction(report));
  * ```
  */
-export const compactionReport = (
-  compaction: Compaction.Any,
-  options: CompactionOptions,
-): Effect.Effect<CompactionReport, ProveError, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+export const compactionReport = Effect.fn(
+  function* (compaction: Compaction.Any, options: CompactionOptions) {
     const aggregate = compaction.definition.of;
     const loader = yield* Engine.loader(options);
     loader.adopt(aggregate);
@@ -877,12 +874,15 @@ export const compactionReport = (
       assumptions: [...ASSUMPTIONS.slice(0, 2), ...pure(loader.opaques())],
     };
     return made;
-  }).pipe(
-    Effect.scoped,
-    Effect.catchTag(["LoadError", "SolverError"], (error) =>
-      Effect.fail(new ProveError({ message: error.message })),
+  },
+  Effect.scoped,
+  (effect): Effect.Effect<CompactionReport, ProveError, FileSystem.FileSystem | Path.Path> =>
+    effect.pipe(
+      Effect.catchTag(["LoadError", "SolverError"], (error) =>
+        Effect.fail(new ProveError({ message: error.message })),
+      ),
     ),
-  );
+);
 
 /** Whether a report proves a roll-up loses nothing, from `initial` and onto the state it is made from. */
 export const compactionProved = (report: CompactionReport): boolean =>
@@ -1006,11 +1006,8 @@ export interface RewriteReport {
  * console.log(Prove.renderRewrite(report));
  * ```
  */
-export const rewriteReport = (
-  rewrite: Rewrite.Any,
-  options: RewriteOptions,
-): Effect.Effect<RewriteReport, ProveError, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+export const rewriteReport = Effect.fn(
+  function* (rewrite: Rewrite.Any, options: RewriteOptions) {
     const aggregate = rewrite.definition.of;
     const loader = yield* Engine.loader(options);
     loader.adopt(aggregate);
@@ -1091,12 +1088,15 @@ export const rewriteReport = (
       ],
     };
     return made;
-  }).pipe(
-    Effect.scoped,
-    Effect.catchTag(["LoadError", "SolverError"], (error) =>
-      Effect.fail(new ProveError({ message: error.message })),
+  },
+  Effect.scoped,
+  (effect): Effect.Effect<RewriteReport, ProveError, FileSystem.FileSystem | Path.Path> =>
+    effect.pipe(
+      Effect.catchTag(["LoadError", "SolverError"], (error) =>
+        Effect.fail(new ProveError({ message: error.message })),
+      ),
     ),
-  );
+);
 
 /** Whether a report proves a rewrite keeps every invariant and the state's schema, through every event. */
 export const rewriteProved = (report: RewriteReport): boolean =>

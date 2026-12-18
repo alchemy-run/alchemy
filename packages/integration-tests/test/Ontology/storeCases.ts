@@ -87,6 +87,26 @@ export const storeCases: Record<string, (storeOf: StoreOf) => Effect.Effect<void
       // An expression nobody named, composed where it is asked.
       const sentByPremium = Ontology.and(Transfer, Ontology.some(SentBy, PremiumCustomer));
       expect(yield* store.members(sentByPremium)).toEqual([transfer("t-1")]);
+      // And asked of one individual.
+      expect(yield* store.has(sentByPremium, transfer("t-1"))).toBe(true);
+      expect(yield* store.has(sentByPremium, transfer("t-2"))).toBe(false);
+    }).pipe(Effect.provide(storeOf(Bank))),
+
+  "asks about every value of a property derived from a chain": (storeOf) =>
+    Effect.gen(function* () {
+      const store = yield* seed;
+      expect(
+        yield* store.members(Ontology.and(Transfer, Ontology.only(SentBy, PremiumCustomer))),
+      ).toEqual([transfer("t-1")]);
+    }).pipe(Effect.provide(storeOf(Bank))),
+
+  "counts the values of a property derived from a chain": (storeOf) =>
+    Effect.gen(function* () {
+      const store = yield* seed;
+      expect(yield* store.members(Ontology.and(Transfer, Ontology.min(SentBy, 1)))).toEqual([
+        transfer("t-1"),
+      ]);
+      expect(yield* store.members(Ontology.and(Transfer, Ontology.max(SentBy, 0)))).toEqual([]);
     }).pipe(Effect.provide(storeOf(Bank))),
 
   "the subject of a property is of its domain, and its value of its range": (storeOf) =>
@@ -99,6 +119,96 @@ export const storeCases: Record<string, (storeOf: StoreOf) => Effect.Effect<void
         "a-4",
       ]);
       expect(sorted(yield* store.members(Ontology.toClass(Customer)))).toEqual(["kim", "sam"]);
+    }).pipe(Effect.provide(storeOf(Bank))),
+
+  "many writes at once have the outcome of making them in order": (storeOf) =>
+    Effect.gen(function* () {
+      const store = yield* seed;
+      yield* store.apply([
+        // The last value stated is the one kept.
+        { _tag: "Assert", property: Balance, subject: account("a-1"), value: 10 },
+        { _tag: "Assert", property: Balance, subject: account("a-1"), value: 20 },
+        // One value is taken back only where it is the value held.
+        { _tag: "Retract", property: Balance, subject: account("a-2"), value: 999 },
+        { _tag: "Retract", property: Balance, subject: account("a-4"), value: -5 },
+        { _tag: "Retract", property: HeldBy, subject: account("a-3") },
+        // Stated and taken back again, in either order.
+        { _tag: "Assert", property: HeldBy, subject: account("a-5"), value: kim },
+        { _tag: "Retract", property: HeldBy, subject: account("a-5"), value: kim },
+        { _tag: "Assert", property: Balance, subject: account("a-6"), value: 1 },
+        { _tag: "Retract", property: Balance, subject: account("a-6") },
+        { _tag: "Assert", property: Balance, subject: account("a-6"), value: 2 },
+        // A property that keeps each value.
+        { _tag: "Assert", property: SentBy, subject: transfer("t-2"), value: sam },
+        { _tag: "Assert", property: SentBy, subject: transfer("t-2"), value: kim },
+        { _tag: "Retract", property: SentBy, subject: transfer("t-2"), value: sam },
+        { _tag: "Assert", property: SentBy, subject: transfer("t-3"), value: sam },
+        { _tag: "Retract", property: SentBy, subject: transfer("t-3") },
+        { _tag: "Assert", property: SentBy, subject: transfer("t-3"), value: kim },
+        { _tag: "Declare", class: CheckingAccount, individual: account("a-7") },
+        { _tag: "Declare", class: CheckingAccount, individual: account("a-8") },
+        { _tag: "Undeclare", class: CheckingAccount, individual: account("a-8") },
+      ]);
+      expect(yield* store.values(Balance, account("a-1"))).toEqual([20]);
+      expect(yield* store.values(Balance, account("a-2"))).toEqual([-20]);
+      expect(yield* store.values(Balance, account("a-4"))).toEqual([]);
+      expect(yield* store.values(HeldBy, account("a-3"))).toEqual([]);
+      expect(yield* store.values(HeldBy, account("a-5"))).toEqual([]);
+      expect(yield* store.values(Balance, account("a-6"))).toEqual([2]);
+      expect(sorted(yield* store.values(SentBy, transfer("t-2")))).toEqual(["kim"]);
+      expect(sorted(yield* store.values(SentBy, transfer("t-3")))).toEqual(["kim"]);
+      expect(sorted(yield* store.members(CheckingAccount))).toEqual(["a-7"]);
+      // What an earlier write stated is taken back by a later one.
+      yield* store.apply([
+        { _tag: "Retract", property: SentBy, subject: transfer("t-2"), value: kim },
+        { _tag: "Undeclare", class: CheckingAccount, individual: account("a-7") },
+        { _tag: "Assert", property: HeldBy, subject: account("a-4"), value: sam },
+      ]);
+      expect(yield* store.values(SentBy, transfer("t-2"))).toEqual([]);
+      expect(yield* store.members(CheckingAccount)).toEqual([]);
+      expect(yield* store.values(HeldBy, account("a-4"))).toEqual(["sam"]);
+      yield* store.apply([]);
+    }).pipe(Effect.provide(storeOf(Bank))),
+
+  "many subjects are read at once, and several classes asked of one individual": (storeOf) =>
+    Effect.gen(function* () {
+      const store = yield* seed;
+      const pairs = (found: ReadonlyArray<readonly [unknown, unknown]>) =>
+        found.map(([subject, value]) => `${String(subject)}=${String(value)}`).sort();
+      // A subject with no value has no pair, and nor does one nothing is known of.
+      expect(
+        pairs(
+          yield* store.pairs(Balance, [
+            account("a-1"),
+            account("a-2"),
+            account("a-3"),
+            account("a-9"),
+          ]),
+        ),
+      ).toEqual(["a-1=500", "a-2=-20"]);
+      expect(pairs(yield* store.pairs(HeldBy, [account("a-1"), account("a-4")]))).toEqual([
+        "a-1=sam",
+        "a-4=kim",
+      ]);
+      // A property read backwards, and one derived from a chain.
+      expect(pairs(yield* store.pairs(Ontology.inverse(HeldBy), [sam, kim]))).toEqual([
+        "kim=a-4",
+        "sam=a-1",
+        "sam=a-2",
+        "sam=a-3",
+      ]);
+      expect(pairs(yield* store.pairs(SentBy, [transfer("t-1"), transfer("t-2")]))).toEqual([
+        "t-1=sam",
+      ]);
+      expect(yield* store.pairs(Balance, [])).toEqual([]);
+      expect(
+        yield* store.hasEach(
+          [Overdrawn, Ontology.toClass(Account), SavingsAccount],
+          account("a-2"),
+        ),
+      ).toEqual([true, true, false]);
+      expect(yield* store.hasEach([Overdrawn], account("a-1"))).toEqual([false]);
+      expect(yield* store.hasEach([], account("a-1"))).toEqual([]);
     }).pipe(Effect.provide(storeOf(Bank))),
 
   "a functional property keeps one value; another keeps each": (storeOf) =>

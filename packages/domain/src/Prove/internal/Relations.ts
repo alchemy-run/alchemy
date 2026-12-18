@@ -89,69 +89,72 @@ const and = (formulas: ReadonlyArray<string>): string =>
       : `(and ${formulas.join(" ")})`;
 
 /** A new instance on the current path: any id no other of its aggregate has, any state its rules allow. */
-const fresh = (
+const fresh: (
   interpreter: Interpreter,
+
   over: Over,
+
   label: string,
+
   others: ReadonlyArray<Inst>,
-): Value.Eval<Inst> =>
-  Effect.gen(function* () {
-    const run = interpreter.current.run;
-    const id: V = { _tag: "Term", term: run.constant(`${label}.id`, "String") };
-    for (const other of others)
-      if (other.cls === over.cls)
-        run.assume(`(not (= ${Paths.addressOf(id)!} ${Paths.addressOf(other.id)!}))`);
-    const state = yield* Paths.assumed(interpreter, over.definition, `${label}.state`);
-    return { cls: over.cls, id, state, after: state };
-  });
+) => Value.Eval<Inst> = Effect.fn(function* (interpreter, over, label, others) {
+  const run = interpreter.current.run;
+  const id: V = { _tag: "Term", term: run.constant(`${label}.id`, "String") };
+  for (const other of others)
+    if (other.cls === over.cls)
+      run.assume(`(not (= ${Paths.addressOf(id)!} ${Paths.addressOf(other.id)!}))`);
+  const state = yield* Paths.assumed(interpreter, over.definition, `${label}.state`);
+  return { cls: over.cls, id, state, after: state };
+});
 
 /**
  * What a proof takes to hold before a step: every relation in `assumed`, on
  * every choice of the instances present. One the prover cannot read on a
  * choice is left out, which only weakens what is assumed.
  */
-const before = (
+const before: (
   interpreter: Interpreter,
+
   subject: Subject,
+
   assumed: ReadonlySet<string>,
+
   present: ReadonlyArray<Inst>,
+
   cache: Map<string, string | undefined>,
-): Value.Eval<{
+) => Value.Eval<{
   readonly formula: string;
   readonly uses: ReadonlyArray<{
     readonly relation: Relation;
     readonly on: Readonly<Record<string, number>>;
   }>;
-}> =>
-  Effect.gen(function* () {
-    const formulas: Array<string> = [];
-    const uses: Array<{ relation: Relation; on: Readonly<Record<string, number>> }> = [];
-    for (const relation of subject.relations) {
-      if (!assumed.has(relation.name)) continue;
-      for (const on of assignments(relation, present)) {
-        const key = `${relation.name}:${Object.entries(on)
-          .map(([name, index]) => `${name}=${Paths.addressOf(present[index]!.id)}`)
-          .join(",")}`;
-        if (!cache.has(key))
-          cache.set(
-            key,
-            yield* Paths.relationHolds(
-              interpreter,
-              subject.model,
-              relation.name,
-              Object.fromEntries(
-                Object.entries(on).map(([name, index]) => [name, present[index]!]),
-              ),
-            ).pipe(Effect.catchTag("NotTranslated", () => Effect.succeed(undefined))),
-          );
-        const formula = cache.get(key);
-        if (formula === undefined) continue;
-        formulas.push(formula);
-        uses.push({ relation, on });
-      }
+}> = Effect.fn(function* (interpreter, subject, assumed, present, cache) {
+  const formulas: Array<string> = [];
+  const uses: Array<{ relation: Relation; on: Readonly<Record<string, number>> }> = [];
+  for (const relation of subject.relations) {
+    if (!assumed.has(relation.name)) continue;
+    for (const on of assignments(relation, present)) {
+      const key = `${relation.name}:${Object.entries(on)
+        .map(([name, index]) => `${name}=${Paths.addressOf(present[index]!.id)}`)
+        .join(",")}`;
+      if (!cache.has(key))
+        cache.set(
+          key,
+          yield* Paths.relationHolds(
+            interpreter,
+            subject.model,
+            relation.name,
+            Object.fromEntries(Object.entries(on).map(([name, index]) => [name, present[index]!])),
+          ).pipe(Effect.catchTag("NotTranslated", () => Effect.succeed(undefined))),
+        );
+      const formula = cache.get(key);
+      if (formula === undefined) continue;
+      formulas.push(formula);
+      uses.push({ relation, on });
     }
-    return { formula: and(formulas), uses };
-  });
+  }
+  return { formula: and(formulas), uses };
+});
 
 /** The real instances a relation is given, for one choice of them. */
 const bound = (
@@ -243,8 +246,11 @@ const atStart = Effect.fn(function* (
     }
     note(
       tally,
-      yield* Check.checkAt(solver, run, condition.success, (build) =>
-        Effect.gen(function* () {
+      yield* Check.checkAt(
+        solver,
+        run,
+        condition.success,
+        Effect.fn(function* (build) {
           const real: Array<Real> = [];
           for (const inst of present)
             real.push({ id: yield* build("id", inst.id), state: inst.cls.definition.initial });
@@ -346,29 +352,28 @@ const acrossCommand = Effect.fn(function* (
     const verdict = yield* Check.check(
       solver,
       over.cls,
-      (build) =>
-        Effect.gen(function* () {
-          const real: Array<Real> = [];
-          for (const [index, inst] of present.entries())
-            real.push(
-              index === at
-                ? { id: yield* build("id", inst.id), state: undefined }
-                : yield* built(build, inst),
-            );
-          const states = (state: unknown): ReadonlyArray<Real> =>
-            real.map((one, index) => (index === at ? { id: one.id, state } : one));
-          const kept: Check.Kept = {
-            what: relation.name,
-            holds: (moved) =>
-              !assumedHold(assumption.uses, states(moved.before)) ||
-              relation.real(bound(on, states(moved.after))),
-            shown: (moved) => ({
-              state: bound(on, states(moved.before)),
-              after: bound(on, states(moved.after)),
-            }),
-          };
-          return kept;
-        }),
+      Effect.fn(function* (build) {
+        const real: Array<Real> = [];
+        for (const [index, inst] of present.entries())
+          real.push(
+            index === at
+              ? { id: yield* build("id", inst.id), state: undefined }
+              : yield* built(build, inst),
+          );
+        const states = (state: unknown): ReadonlyArray<Real> =>
+          real.map((one, index) => (index === at ? { id: one.id, state } : one));
+        const kept: Check.Kept = {
+          what: relation.name,
+          holds: (moved) =>
+            !assumedHold(assumption.uses, states(moved.before)) ||
+            relation.real(bound(on, states(moved.after))),
+          shown: (moved) => ({
+            state: bound(on, states(moved.before)),
+            after: bound(on, states(moved.after)),
+          }),
+        };
+        return kept;
+      }),
       run,
       stepped.inputs,
       condition,
@@ -508,28 +513,27 @@ const acrossDecision = Effect.fn(function* (
         solver,
         impl.cls,
         sorted,
-        (build) =>
-          Effect.gen(function* () {
-            const real: Array<Real> = [];
-            for (const inst of check.present) real.push(yield* built(build, inst));
-            const states = (moved: Check.DecisionMoved, which: "before" | "after") =>
-              real.map((one, index): Real => {
-                const stream = moved.streams[index];
-                const wrote = moved.ran.wrote.find((wrote) => wrote.stream === stream);
-                return wrote ? { id: one.id, state: wrote[which] } : one;
-              });
-            const kept: Check.DecisionKept = {
-              what: relation.name,
-              holds: (moved) =>
-                !assumedHold(check.uses, states(moved, "before")) ||
-                relation.real(bound(check.on, states(moved, "after"))),
-              shown: (moved) => ({
-                state: bound(check.on, states(moved, "before")),
-                after: bound(check.on, states(moved, "after")),
-              }),
-            };
-            return kept;
-          }),
+        Effect.fn(function* (build) {
+          const real: Array<Real> = [];
+          for (const inst of check.present) real.push(yield* built(build, inst));
+          const states = (moved: Check.DecisionMoved, which: "before" | "after") =>
+            real.map((one, index): Real => {
+              const stream = moved.streams[index];
+              const wrote = moved.ran.wrote.find((wrote) => wrote.stream === stream);
+              return wrote ? { id: one.id, state: wrote[which] } : one;
+            });
+          const kept: Check.DecisionKept = {
+            what: relation.name,
+            holds: (moved) =>
+              !assumedHold(check.uses, states(moved, "before")) ||
+              relation.real(bound(check.on, states(moved, "after"))),
+            shown: (moved) => ({
+              state: bound(check.on, states(moved, "before")),
+              after: bound(check.on, states(moved, "after")),
+            }),
+          };
+          return kept;
+        }),
         run,
         step,
         check.condition,

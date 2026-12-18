@@ -147,6 +147,7 @@ export const optionsPlugin = createPlugin<"options", OptionsApi>("options", (plu
         };
         const define = getDefine(
           pluginOptions,
+          // oxlint-disable-next-line node/no-process-env -- runs in Vite's config hook, outside Effect, and mirrors Vite's own NODE_ENV handling
           process.env.NODE_ENV || userConfig.mode || "production",
           "vite",
         );

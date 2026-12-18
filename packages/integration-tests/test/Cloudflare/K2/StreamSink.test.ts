@@ -20,7 +20,7 @@ import {
 } from "@alchemy.run/cloudflare/K2/WriteStreamBinding";
 import { makeWriteStreamClient } from "@alchemy.run/cloudflare/K2/WriteStreamClient";
 import { describe, expect, it } from "@alchemy.run/test";
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -36,7 +36,7 @@ const Order = Schema.Struct({ id: Schema.Number });
 
 const record = (bytes: number): EncodedRecord => ({ content: new Uint8Array(bytes) });
 
-const fakeClient = (failures: ReadonlyArray<k2.ProduceError["_tag"]> = []) => {
+const fakeClient = (failures: ReadonlyArray<k2.ProduceDataRecordsError["_tag"]> = []) => {
   const sent: EncodedRecord[][] = [];
   let attempt = 0;
   const client: WriteStreamClient<{ id: number }> = makeWriteStreamClient(Order, (records) =>
