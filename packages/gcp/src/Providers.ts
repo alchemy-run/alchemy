@@ -1330,8 +1330,13 @@ import {
   OrganizationStoredInfoTypeProvider,
 } from "./DLP/OrganizationStoredInfoType.ts";
 import { StoredInfoType, StoredInfoTypeProvider } from "./DLP/StoredInfoType.ts";
+import { AdapterLive as DnsAdapterLive } from "./DNS/Adapter.ts";
 import { ManagedZone, ManagedZoneProvider } from "./DNS/ManagedZone.ts";
 import { Policy as DnsPolicy, PolicyProvider as DnsPolicyProvider } from "./DNS/Policy.ts";
+import {
+  RecordList as DnsRecordList,
+  RecordListProvider as DnsRecordListProvider,
+} from "./DNS/RecordList.ts";
 import { ResourceRecordSet, ResourceRecordSetProvider } from "./DNS/ResourceRecordSet.ts";
 import { ResponsePolicy, ResponsePolicyProvider } from "./DNS/ResponsePolicy.ts";
 import { ResponsePolicyRule, ResponsePolicyRuleProvider } from "./DNS/ResponsePolicyRule.ts";
@@ -2356,6 +2361,10 @@ import {
   ServiceProvider as ServicemanagementServiceProvider,
 } from "./ServiceManagement/Service.ts";
 import { Connection, ConnectionProvider } from "./ServiceNetworking/Connection.ts";
+import {
+  ConsumerQuotaOverride,
+  ConsumerQuotaOverrideProvider,
+} from "./ServiceUsage/ConsumerQuotaOverride.ts";
 import { ProjectService, ProjectServiceProvider } from "./ServiceUsage/ProjectService.ts";
 import { WebResource, WebResourceProvider } from "./SiteVerification/WebResource.ts";
 import {
@@ -2824,6 +2833,7 @@ const makeProviders = () =>
           ManagedZone,
           DnsPolicy,
           ResourceRecordSet,
+          DnsRecordList,
           ResponsePolicy,
           ResponsePolicyRule,
           Address,
@@ -3597,6 +3607,7 @@ const makeProviders = () =>
           WorkloadIdentityPool,
           WorkloadIdentityProvider,
           ProjectService,
+          ConsumerQuotaOverride,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       return {
@@ -3690,6 +3701,7 @@ const makeProviders = () =>
         Layer.mergeAll(
           ManagedZoneProvider(),
           ResourceRecordSetProvider(),
+          DnsRecordListProvider(),
           DnsPolicyProvider(),
           ResponsePolicyProvider(),
           ResponsePolicyRuleProvider(),
@@ -4717,6 +4729,7 @@ const makeProviders = () =>
                 WorkloadIdentityPoolProvider(),
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),
+                ConsumerQuotaOverrideProvider(),
                 SasportalSignedCustomersDeploymentsDeviceProvider(),
                 SasportalSignedNodesDeploymentsDeviceProvider(),
               ),
@@ -4926,6 +4939,8 @@ const makeProviders = () =>
     // The `gcp-gke` Kubernetes cluster adapter is provideMerged (not just
     // provided) so the cluster-agnostic `Kubernetes.*` workload providers
     // can resolve it from the ambient stack context.
+    // `domain.dns: GCP.DNS.Adapter()` on any platform's custom domain.
+    Layer.provideMerge(DnsAdapterLive),
     Layer.provideMerge(
       GkeKubernetesAdapter().pipe(Layer.provide(gcpLive), Layer.provide(DockerLive)),
     ),

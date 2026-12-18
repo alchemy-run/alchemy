@@ -55,7 +55,7 @@
     "@aws-sdk/client-sqs": "3.984.0",
     "@cloudflare/containers": "catalog:",
     "@cloudflare/puppeteer": "catalog:",
-    "@cloudflare/vite-plugin": "catalog:",
+    "@cloudflare/vite-plugin": "catalog:cloudflare-vite-plugin-v1",
     "@cloudflare/workers-types": "catalog:",
     "@convex-dev/auth": "2.1.0",
     "@convex-dev/sharded-counter": "0.2.4",

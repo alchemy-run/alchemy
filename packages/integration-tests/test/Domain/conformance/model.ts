@@ -364,6 +364,56 @@ const TallyWriterV1Live = TallyWriterV1.toLayer(
   { version: 1 },
 );
 
+/** An order run's key, for a counter of the rebuild case (`order-<run>.<counter>`); other counters have none. */
+export const orderKey = (counter: string): string | undefined =>
+  counter.startsWith("order-") && counter.includes(".") ? counter.split(".")[0] : undefined;
+
+export class OrderLogged extends Domain.Event("OrderLogged", { counter: Schema.String }) {}
+
+/**
+ * Every increment of an order run's counters, in one key per run (see
+ * {@link orderKey}). The key numbers its entries in the order it applies
+ * them, and each entry keeps its event's time: the two can disagree.
+ */
+export class OrderLog extends Domain.View("OrderLog", {
+  from: [Counter],
+  key: Schema.String,
+  keyOf: { Incremented: ({ source }) => orderKey(source.id) },
+  events: [OrderLogged],
+  emit: { Incremented: (_, { source }) => new OrderLogged({ counter: source.id }) },
+}) {}
+
+export class OrderSeen extends Domain.Event("OrderSeen", { counter: Schema.String }) {}
+
+/** What {@link OrderWriter} handled, one key per order run. */
+export class Ordered extends Domain.Stream("Ordered", {
+  key: Schema.String,
+  entries: [OrderSeen],
+}) {}
+
+/**
+ * Added by the model's next version over {@link OrderLog}'s entries: its
+ * backfill takes every entry of a run's key, whatever their times.
+ */
+export class OrderWriter extends Domain.Projection("OrderWriter", {
+  from: [OrderLog],
+  key: Schema.String,
+  keyOf: { OrderLogged: ({ event }) => orderKey(event.counter) },
+  on: [OrderLogged],
+  writes: [Ordered],
+}) {}
+
+const OrderWriterLive = OrderWriter.toLayer(
+  Effect.gen(function* () {
+    const ordered = yield* Ordered;
+    return Effect.fn(function* (batch) {
+      for (const input of batch) {
+        yield* ordered.append(input, new OrderSeen({ counter: input.event.counter }));
+      }
+    });
+  }),
+);
+
 /** A backlog run's key, for a counter of the backlog case (`<run>.<n>`); other counters have none. */
 export const backlogKey = (counter: string): string | undefined =>
   counter.startsWith("backlog-") && counter.includes(".") ? counter.split(".")[0] : undefined;
@@ -628,7 +678,15 @@ const PassOnLive = PassOn.toLayer(
 export class Conformance extends Domain.Model("Conformance", {
   aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
   decisions: [Giving, GivingOwn],
-  views: [CounterTotal, CounterTimes, HiddenTotal, TicketedTotal, MemoText, ...latencyViews],
+  views: [
+    CounterTotal,
+    CounterTimes,
+    HiddenTotal,
+    TicketedTotal,
+    MemoText,
+    OrderLog,
+    ...latencyViews,
+  ],
   projections: [TotalWriter, TallyWriter, BacklogWriter, ...latencyProjections],
   streams: [Recorded, Tallies, Drained, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
@@ -639,7 +697,8 @@ export class Conformance extends Domain.Model("Conformance", {
 
 /**
  * The model's next version: {@link TallyWriterV1} in place of {@link TallyWriter},
- * and a view it adds, {@link CounterReplay}.
+ * a view it adds, {@link CounterReplay}, and a projection it adds over a view's
+ * entries, {@link OrderWriter}.
  */
 export class ConformanceV1 extends Domain.Model("Conformance", {
   aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
@@ -650,11 +709,12 @@ export class ConformanceV1 extends Domain.Model("Conformance", {
     HiddenTotal,
     TicketedTotal,
     MemoText,
+    OrderLog,
     CounterReplay,
     ...latencyViews,
   ],
-  projections: [TotalWriter, TallyWriterV1, BacklogWriter, ...latencyProjections],
-  streams: [Recorded, Tallies, Drained, ...latencyStreams],
+  projections: [TotalWriter, TallyWriterV1, BacklogWriter, OrderWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, Ordered, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
@@ -717,8 +777,8 @@ export const ConformanceLive = Conformance.layer(Layer.merge(handlers, TallyWrit
 
 /**
  * The next version's Layer: deployed over {@link ConformanceLive}, it rebuilds
- * the tallies and backfills {@link CounterReplay}.
+ * the tallies and backfills {@link CounterReplay} and {@link OrderWriter}.
  */
-export const ConformanceLiveV1 = ConformanceV1.layer(Layer.merge(handlers, TallyWriterV1Live)).pipe(
-  Layer.provideMerge(ConformanceVault),
-);
+export const ConformanceLiveV1 = ConformanceV1.layer(
+  Layer.mergeAll(handlers, TallyWriterV1Live, OrderWriterLive),
+).pipe(Layer.provideMerge(ConformanceVault));

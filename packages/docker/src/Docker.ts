@@ -254,6 +254,16 @@ export class Docker extends Context.Service<
           engineContext?: Docker.Target;
           /** Registry auth for the build itself (base images, caches); publishes nothing. */
           credentials?: RegistryCredentials;
+          /**
+           * Load the built image into the local image store (`buildx build
+           * --load`), for a build that publishes nothing but whose image is
+           * used afterwards. A builder that runs outside the engine (the
+           * `docker-container`, `kubernetes` and `remote` drivers) otherwise
+           * keeps the result only in its build cache. Without a Buildx
+           * plugin the build always lands in the local store.
+           * @default false
+           */
+          load?: boolean;
         },
         session?: ScopedPlanStatusSession,
         registry?: RegistryCredentials,
@@ -1124,7 +1134,7 @@ const makeDocker = (options: DockerOptions) =>
       },
       image: {
         build: Effect.fn("Docker.image.build")(function* (
-          { context: buildContext, engineContext, args, credentials, secrets, ...options },
+          { context: buildContext, engineContext, args, credentials, secrets, load, ...options },
           session,
           registry,
         ) {
@@ -1133,8 +1143,12 @@ const makeDocker = (options: DockerOptions) =>
           const buildArgs = [buildContext, ...formatArgs(options), ...secret.args, ...(args ?? [])];
           const engine = dockerTargetArgs(engineContext);
           if (registry === undefined) {
+            const command =
+              load && (yield* publication) !== "legacy"
+                ? ["buildx", "build", "--load"]
+                : ["image", "build"];
             return yield* run(
-              [...engine, "image", "build", ...buildArgs],
+              [...engine, ...command, ...buildArgs],
               {
                 ...(credentials ? yield* registryEnvironment(credentials) : undefined),
                 ...secret.env,

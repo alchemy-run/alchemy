@@ -771,7 +771,7 @@ export const SandboxProvider = () =>
         const created = yield* sandboxCreate({
           environmentId,
           ...(props.idleTimeoutMinutes !== undefined
-            ? { idleTimeoutMinutes: props.idleTimeoutMinutes }
+            ? { destroyAfterIdleMinutes: props.idleTimeoutMinutes }
             : {}),
           ...(props.networkIsolation !== undefined
             ? { networkIsolation: props.networkIsolation }

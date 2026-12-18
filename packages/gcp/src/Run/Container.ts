@@ -43,8 +43,12 @@ export type BoundContainer = {
 export type ContainerProps = PlatformProps &
   Omit<ContainerSpec, "image" | "env" | "ports"> & {
     /**
-     * Container image. Required unless `main` is set, in which case
-     * Alchemy builds and pushes the image.
+     * Container image. Required unless `main` is set. Beside `main`, the
+     * base the bundled program is built on, in place of the
+     * {@link runtime}'s own (`node:26-slim`, `oven/bun:1`): use it for
+     * system packages or native modules the bundle can't carry (ffmpeg,
+     * sharp); it needs the runtime's binary (`node` or `bun`) on its `PATH`.
+     * @default the runtime's base image with `main`
      */
     image?: string;
     /**
@@ -234,6 +238,7 @@ const withPort = (probe: Probe | undefined, port: number | undefined): Probe | u
 const sourceOf = (news: ContainerProps, main: string) => ({
   main,
   runtime: news.runtime,
+  image: news.image,
   handler: news.handler ?? "default",
   build: news.build,
   extraFiles: news.extraFiles,

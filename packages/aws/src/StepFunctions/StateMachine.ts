@@ -13,7 +13,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import type { PolicyStatement } from "../IAM/Policy.ts";
+import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { compileProgram, SfnCompileError } from "./Asl/compile.ts";
@@ -149,7 +149,7 @@ export interface StateMachine extends Resource<
       };
       tracingEnabled: boolean;
       tags: Record<string, string>;
-      executionRolePolicy?: unknown;
+      executionRolePolicy?: PolicyDocument;
     };
   },
   {
@@ -726,8 +726,9 @@ export const StateMachineProvider = () =>
                   PolicyName: yield* createPolicyName(id),
                 })
                 .pipe(
-                  Effect.map((policy): unknown =>
-                    JSON.parse(decodeURIComponent(policy.PolicyDocument)),
+                  Effect.map(
+                    (policy) =>
+                      JSON.parse(decodeURIComponent(policy.PolicyDocument)) as PolicyDocument,
                   ),
                   Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
                 );

@@ -41,8 +41,10 @@ export const make = (kit: Kit) => {
     fold: (a: BigDecimal.BigDecimal, b: BigDecimal.BigDecimal) => BigDecimal.BigDecimal,
     formula: (a: string, b: string) => string,
   ): Model =>
-    dual(name, 2, ([self, that], site) =>
-      Effect.gen(function* () {
+    dual(
+      name,
+      2,
+      Effect.fn(function* ([self, that], site) {
         const a = yield* decimalOf(name, self, site);
         const b = yield* decimalOf(name, that, site);
         const both = known(a, b);
@@ -60,8 +62,10 @@ export const make = (kit: Kit) => {
     fold: (a: BigDecimal.BigDecimal, b: BigDecimal.BigDecimal) => boolean,
     operator: string,
   ): Model =>
-    dual(name, 2, ([self, that], site) =>
-      Effect.gen(function* () {
+    dual(
+      name,
+      2,
+      Effect.fn(function* ([self, that], site) {
         const a = yield* decimalOf(name, self, site);
         const b = yield* decimalOf(name, that, site);
         const both = known(a, b);
@@ -128,8 +132,10 @@ export const make = (kit: Kit) => {
     fold: (a: BigDecimal.BigDecimal, scale: number) => BigDecimal.BigDecimal,
     whole: (text: string) => string,
   ): Model =>
-    dualBy(name, isDecimal, ([self, scale], site) =>
-      Effect.gen(function* () {
+    dualBy(
+      name,
+      isDecimal,
+      Effect.fn(function* ([self, scale], site) {
         const a = yield* decimalOf(name, self, site);
         const places =
           scale === undefined || scale._tag === "Undef" ? 0 : yield* counted(name, scale, site);
@@ -182,8 +188,10 @@ export const make = (kit: Kit) => {
     name: string,
     wrap: (found: Option.Option<BigDecimal.BigDecimal>) => V | undefined,
   ): Model =>
-    dual(name, 2, ([self, that], site) =>
-      Effect.gen(function* () {
+    dual(
+      name,
+      2,
+      Effect.fn(function* ([self, that], site) {
         const a = yield* decimalOf(name, self, site);
         const b = yield* decimalOf(name, that, site);
         const both = known(a, b);
@@ -278,15 +286,14 @@ export const make = (kit: Kit) => {
           ? a.pipe(BigDecimal.isInteger, Value.bool)
           : Value.term("Bool", `(is_int ${a.text})`),
       ),
-    "effect/BigDecimal:sign": ([self], site) =>
-      Effect.gen(function* () {
-        const a = yield* decimalOf("BigDecimal.sign", self, site);
-        if (Brands.isKnown(a)) return a.pipe(BigDecimal.sign, Value.num);
-        if (yield* host.decide(Value.term("Bool", `(< ${a.text} 0.0)`), site)) return Value.num(-1);
-        return (yield* host.decide(Value.term("Bool", `(> ${a.text} 0.0)`), site))
-          ? Value.num(1)
-          : Value.num(0);
-      }),
+    "effect/BigDecimal:sign": Effect.fn(function* ([self], site) {
+      const a = yield* decimalOf("BigDecimal.sign", self, site);
+      if (Brands.isKnown(a)) return a.pipe(BigDecimal.sign, Value.num);
+      if (yield* host.decide(Value.term("Bool", `(< ${a.text} 0.0)`), site)) return Value.num(-1);
+      return (yield* host.decide(Value.term("Bool", `(> ${a.text} 0.0)`), site))
+        ? Value.num(1)
+        : Value.num(0);
+    }),
     "effect/BigDecimal:between": dual("BigDecimal.between", 2, ([self, options], site) => {
       const ends = bounds(options);
       return self && ends
