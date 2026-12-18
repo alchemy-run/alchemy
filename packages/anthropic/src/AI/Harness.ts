@@ -11,7 +11,7 @@ import {
   type SessionEvent,
   type SessionState,
 } from "@alchemy.run/ai/Harness";
-import { isMcpServer } from "@alchemy.run/ai/McpServer";
+import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import {
   callTool,
@@ -29,14 +29,16 @@ import { Callbacks, type Callback } from "alchemy/Callback";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { ObjectState } from "alchemy/Workers/ObjectHost";
+import { McpClient } from "effect/ai";
 import * as Cause from "effect/Cause";
-import type * as Context from "effect/Context";
+import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { Agent } from "../Agent.ts";
@@ -146,6 +148,24 @@ interface BuiltInTool {
 
 type Resolved = CustomTool | BuiltInTool;
 
+/** A tool of an MCP server: listed when the instance first needs it, and called from here. */
+interface McpTool {
+  /** What the agent calls it: `<server>__<tool>`. */
+  readonly name: string;
+  readonly server: string;
+  readonly description: string;
+  readonly inputSchema: { readonly type: string };
+  readonly call: (input: unknown) => Effect.Effect<{ text: string; isError: boolean }>;
+}
+
+/**
+ * A server's tool as the agent names it: `<server>__<tool>`. Anthropic
+ * allows letters, digits, `_` and `-`, and keeps the `mcp__` prefix for the
+ * MCP servers it connects to itself.
+ */
+const mcpToolName = (server: string, tool: string) =>
+  `${server}__${tool}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
+
 /** What the harness remembers of a session: its id at Anthropic, and the model it started on. */
 interface Started {
   readonly id: string;
@@ -178,11 +198,8 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
           "A process on Claude Managed Agents lists AI.CodeMode, which this harness does not run yet. List the tools directly.",
         );
       }
-      if (isMcpServer(tool)) {
-        return yield* unsupported(
-          `A process on Claude Managed Agents mentions the MCP server ${tool.serverName}, which this harness does not connect yet.`,
-        );
-      }
+      // An MCP server's tools are listed when the instance first needs them.
+      if (isMcpServer(tool)) continue;
       if (isToolTag(tool)) {
         const impl = yield* Effect.service(tool as unknown as Context.Key<never, ToolTagService>);
         if (impl.kind === "tool") {
@@ -214,6 +231,16 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
       [...tools.values()].flatMap((tool) => (tool.kind === "custom" ? [[tool.name, tool]] : [])),
     );
 
+    // Each MCP server is reached through the client Layer it was provided with.
+    const servers = new Map<string, McpServerService["client"]>();
+    for (const tool of options.tools) {
+      if (!isMcpServer(tool) || servers.has(tool.serverName)) continue;
+      const service = yield* Effect.service(
+        tool as unknown as Context.Key<never, McpServerService>,
+      );
+      servers.set(tool.serverName, service.client);
+    }
+
     // Anthropic calls the model itself: a model is its id there.
     const models = new Map<AnyModel, { readonly id: string; readonly size: number }>();
     for (const model of options.models) {
@@ -241,6 +268,70 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
     const callbacks = Option.getOrUndefined(yield* Effect.serviceOption(Callbacks));
     const store = state === undefined ? memoryStore() : objectStore(state);
     const creating = yield* Semaphore.make(1);
+
+    /**
+     * The tools of every MCP server, by the name the agent calls them.
+     * Connected once per instance, on first use, where the runtime context
+     * is. The clients' scope is never closed: an instance has no teardown,
+     * and a client holds nothing to release.
+     */
+    let connected: Promise<ReadonlyMap<string, McpTool>> | undefined;
+    const mcpTools: Effect.Effect<
+      ReadonlyMap<string, McpTool>,
+      HarnessError,
+      RuntimeContext
+    > = Effect.gen(function* () {
+      if (servers.size === 0) return new Map<string, McpTool>();
+      const runtime = yield* Effect.context<RuntimeContext>();
+      const connect = Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const found = new Map<string, McpTool>();
+        for (const [server, layer] of servers) {
+          const client = yield* Layer.buildWithScope(layer, scope).pipe(
+            Effect.map((built) => Context.get(built, McpClient.McpClient)),
+            Effect.mapError(failed(`Connecting to the MCP server ${server}`)),
+          );
+          const listed = yield* client
+            .listTools()
+            .pipe(Effect.mapError(failed(`Listing the tools of the MCP server ${server}`)));
+          for (const tool of listed) {
+            const name = mcpToolName(server, tool.name);
+            found.set(name, {
+              name,
+              server,
+              description: tool.description ?? tool.title ?? tool.name,
+              inputSchema: tool.inputSchema as { readonly type: string },
+              call: (input) =>
+                client.callTool({ tool, arguments: input as Record<string, unknown> }).pipe(
+                  Effect.map((result) => ({
+                    text: result.content
+                      .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
+                      .join("\n"),
+                    isError: result.isError === true,
+                  })),
+                  // A server that fails a call is something the model is told.
+                  Effect.catchCause((cause) =>
+                    Effect.succeed({
+                      text: `MCP server ${server}: ${messageOf(cause.pipe(Cause.squash))}`,
+                      isError: true,
+                    }),
+                  ),
+                ),
+            });
+          }
+        }
+        return found as ReadonlyMap<string, McpTool>;
+      }).pipe(Effect.provideContext(runtime));
+      connected ??= Effect.runPromise(connect);
+      return yield* Effect.tryPromise({
+        try: () => connected as Promise<ReadonlyMap<string, McpTool>>,
+        catch: (cause) => {
+          // A failed connection is tried again by the next call.
+          connected = undefined;
+          return failed("Connecting to MCP servers")(cause);
+        },
+      });
+    });
 
     const startedOf = (name: string) =>
       Effect.map(store.get(`s:${name}`), (stored) =>
@@ -292,7 +383,12 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
         const marker = `c:${call.id}`;
         let text: string;
         let isError = false;
-        if (tool === undefined) {
+        const remote = tool === undefined ? (yield* mcpTools).get(call.name) : undefined;
+        if (remote !== undefined) {
+          const result = yield* remote.call(call.input);
+          text = result.text;
+          isError = result.isError;
+        } else if (tool === undefined) {
           text = `There is no tool named ${call.name}.`;
           isError = true;
         } else if ((yield* store.get(marker)) !== undefined && tool.spec.replay !== "safe") {
@@ -437,7 +533,13 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
     const overridesOf = (
       session: { readonly instructions: string; readonly tools: ReadonlyArray<unknown> },
       model: string,
+      remote: ReadonlyMap<string, McpTool>,
     ): SessionOverrides => {
+      const mentioned = new Set(
+        session.tools.flatMap((tool) =>
+          isMcpServer(tool) ? [(tool as AnyMcpServer).serverName] : [],
+        ),
+      );
       const listed = session.tools.flatMap((tool) => {
         const resolved = tools.get(tool);
         return resolved === undefined ? [] : [resolved];
@@ -469,6 +571,19 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
                     name: tool.name,
                     description: tool.spec.description,
                     input_schema: parametersJsonSchema(tool.spec) as { type: string },
+                  },
+                ]
+              : [],
+          ),
+          // Every tool of each MCP server the process mentions.
+          ...[...remote.values()].flatMap((tool) =>
+            mentioned.has(tool.server)
+              ? [
+                  {
+                    type: "custom",
+                    name: tool.name,
+                    description: tool.description,
+                    input_schema: { ...tool.inputSchema },
                   },
                 ]
               : [],
@@ -511,7 +626,7 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
                 .create({
                   title: name.slice(0, 120),
                   metadata: { "alchemy::session": name.slice(0, 512) },
-                  overrides: overridesOf(session, model.id),
+                  overrides: overridesOf(session, model.id, yield* mcpTools),
                 })
                 .pipe(Effect.mapError(failed(`Starting the session ${name}`)));
               yield* store.put(
@@ -666,12 +781,18 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
  * tool's handler with its own bindings, and sends back the result. No
  * credential of yours reaches Anthropic.
  *
+ * An MCP server a process mentions (`AI.McpServer`) is connected from the
+ * host too, through the client Layer you provided for it. Each tool it lists
+ * becomes a tool of the session named `<server>__<tool>`, and a call is
+ * answered the same way as a tool of yours, so a server on a private
+ * network or behind a service binding works.
+ *
  * On a host with objects (`AICloudflare.DurableObjectSessions`) the session's
  * object keeps its alarm armed while the session works, so a tool call is
  * answered after the object was evicted. A session keeps the prose, tools
  * and model it started with.
  *
- * Not run here yet: `AI.McpServer`, `AI.CodeMode`, bindings mentioned in
+ * Not run here yet: `AI.CodeMode`, bindings mentioned in
  * prose, and model middleware. A process that uses one fails when its
  * harness opens, and says which.
  *

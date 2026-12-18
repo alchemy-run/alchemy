@@ -8,7 +8,9 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import HarnessWorker from "./fixtures/harness.ts";
 
 const providers = Layer.mergeAll(Anthropic.providers(), Cloudflare.providers());
@@ -180,4 +182,50 @@ test.provider(
       expect(yield* observe(sessionIn(again.text))).toBeUndefined();
     }),
   { tags, timeout: 180_000 },
+);
+
+test.provider(
+  "an MCP server a process mentions is connected from the session's object, and its tools are the agent's",
+  () =>
+    Effect.gen(function* () {
+      const key = "coded?process=clerk";
+      yield* get(`/delete/${key}`);
+      const reply = yield* get<{ text: string }>(
+        `/prompt/${key}&${text("What is the secret code for the word heliotrope?")}`,
+      );
+      // Only the server knows the code.
+      expect(reply.text).toContain("CODE-HELIOTROPE-7391");
+
+      const { state, items } = yield* get<Read>(`/state/${key}`);
+      expect(state).toMatchObject({ status: "idle", stopReason: "end_turn" });
+      const calls = items.flatMap(({ item }) => (item.type === "tool" ? [item] : []));
+      expect(calls.map((call) => call.name)).toEqual(["codes__lookup_code"]);
+      expect(calls[0]).toMatchObject({ isError: false });
+      expect(calls[0]!.output).toContain("CODE-HELIOTROPE-7391");
+
+      // The session was given every tool the server lists, as tools the host answers.
+      const sessionList = yield* sessions.listSessions.items({ anthropicBeta, order: "desc" }).pipe(
+        Stream.filter((session) => session.metadata["alchemy::session"] === "Clerk/coded"),
+        Stream.runHead,
+      );
+      const session = Option.getOrUndefined(sessionList);
+      expect(
+        session?.agent.tools.flatMap((tool) => ("name" in tool ? [tool.name] : [])).sort(),
+      ).toEqual(["codes__always_fails", "codes__lookup_code"]);
+      expect(session?.agent.system).toContain("`codes`");
+
+      // A tool the server fails is an error the agent is told, not a failed session.
+      const failed = yield* get<{ text: string }>(
+        `/prompt/${key}&${text("Call the always_fails tool once and tell me exactly what it said.")}`,
+      );
+      expect(failed.text.toLowerCase()).toContain("always fails");
+      const after = yield* get<Read>(`/state/${key}`);
+      const refused = after.items.flatMap(({ item }) =>
+        item.type === "tool" && item.name === "codes__always_fails" ? [item] : [],
+      );
+      expect(refused.at(-1)).toMatchObject({ isError: true });
+
+      yield* get(`/delete/${key}`);
+    }),
+  { tags, timeout: 240_000 },
 );

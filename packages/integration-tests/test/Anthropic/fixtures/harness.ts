@@ -1,7 +1,9 @@
 /**
  * A process on Claude Managed Agents, each session in a Durable Object.
  * Its prose mentions a tool of its own, which the session's object runs,
- * and `AI.Bash`, which Anthropic runs in the session's container.
+ * and `AI.Bash`, which Anthropic runs in the session's container. A second
+ * process, `Clerk`, mentions an MCP server: the session's object connects
+ * to it and calls its tools. `?process=clerk` picks it.
  *
  * - `GET /prompt/:key?text=` sends a message and waits for the answer
  * - `GET /send/:key?text=&id=` sends a message without waiting
@@ -12,12 +14,17 @@ import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as AnthropicAI from "@alchemy.run/anthropic/AI";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { McpClient, McpProtocol } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import HarnessMcpWorker from "./mcp-worker.ts";
 
 class Fast extends AI.Model<Fast>()("fast") {}
 
@@ -45,16 +52,60 @@ const KeeperLive = Keeper.toLayer({ description: "Keeps the passphrases." })`
   When asked to run a command, run it with ${AI.Bash} and reply with what it printed, alone.
 `;
 
+/** An MCP server on another Worker, whose tools only it can answer. */
+export class Codes extends AI.McpServer<Codes>()("codes") {}
+
+/** Reached through a service binding, in place of the server's public URL. */
+const CodesLive = Layer.unwrap(
+  Effect.map(Cloudflare.Workers.Fetch(HarnessMcpWorker), (fetch) =>
+    Codes.layer(
+      McpClient.layerHttp({
+        name: "anthropic-harness-test",
+        version: "1.0.0",
+        protocol: McpProtocol.v2026_07_28,
+        url: "https://codes/mcp",
+      }).pipe(
+        Layer.provide(
+          Layer.effect(
+            HttpClient.HttpClient,
+            Effect.map(Effect.context<RuntimeContext>(), (context) =>
+              HttpClient.make((request) =>
+                fetch(request).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new HttpClientError.HttpClientError({
+                        reason: new HttpClientError.TransportError({ request, cause }),
+                      }),
+                  ),
+                  Effect.provideContext(context),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+export class Clerk extends AI.Process<Clerk>()("Clerk", {}) {}
+
+const ClerkLive = Clerk.toLayer({ description: "Looks up secret codes." })`
+  When asked for a word's code, look it up with ${Codes} and reply with the code alone.
+`;
+
 const Sessions = AICloudflare.DurableObjectSessions(
-  KeeperLive.pipe(
+  Layer.mergeAll(KeeperLive, ClerkLive).pipe(
     Layer.provide(
       Layer.mergeAll(
         AnthropicAI.HarnessLive,
         AnthropicAI.Bash,
         PassphraseLive,
+        CodesLive,
         AI.DefaultModel(Fast).pipe(Layer.provideMerge(FastLive)),
       ),
     ),
+    Layer.provideMerge(Cloudflare.Workers.FetchBinding),
   ),
 );
 
@@ -63,12 +114,14 @@ export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
   { main: import.meta.url },
   Effect.gen(function* () {
     const keeper = yield* Keeper;
+    const clerk = yield* Clerk;
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const url = new URL(request.url, "http://harness");
         const [, action, key = ""] = url.pathname.split("/");
-        const session = keeper.get(key);
+        const process = url.searchParams.get("process") === "clerk" ? clerk : keeper;
+        const session = process.get(key);
         const text = url.searchParams.get("text") ?? "";
         switch (action) {
           case "ready":
@@ -84,7 +137,7 @@ export default class HarnessWorker extends Cloudflare.Worker<HarnessWorker>()(
               items: (yield* session.history({ take: 100 })).items,
             });
           case "delete":
-            yield* keeper.delete(key);
+            yield* process.delete(key);
             return yield* HttpServerResponse.json({ deleted: true });
           default:
             return HttpServerResponse.text("not found", { status: 404 });

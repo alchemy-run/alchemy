@@ -66,7 +66,9 @@ export const Live = EngineerLive.pipe(
 
 A coding tool such as `AI.Bash` is one Anthropic runs in the session's container. A tool of yours still runs where the process is hosted: when the agent calls it, the session waits, your handler runs with its own bindings, and the result is sent back.
 
-The stack that deploys the host needs `Anthropic.providers()`, and deploys the agent and the environment the sessions reference. MCP servers, code mode and bindings mentioned in prose do not run on this harness yet.
+An MCP server a process mentions is connected from where the process is hosted, not from Anthropic: its tools reach the agent as `<server>__<tool>`, and a call runs through your own client Layer, so a server on a private network or behind a service binding works.
+
+The stack that deploys the host needs `Anthropic.providers()`, and deploys the agent and the environment the sessions reference. Code mode and bindings mentioned in prose do not run on this harness yet.
 
 ## Set the default model
 
