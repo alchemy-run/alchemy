@@ -1,4 +1,5 @@
 import { hashDockerBuildInputs, selectDockerBuildContext } from "@alchemy.run/docker/BuildHash";
+import { type IgnoreRules, listFileSystemDirectory, walkIgnoring } from "alchemy/Util/Ignore";
 import { initialCwd } from "alchemy/Util/Node";
 import { sha256Object } from "alchemy/Util/sha256";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
@@ -217,6 +218,8 @@ const checkContextLimit = (size: number, entries: number) =>
 const selectedEntries = Effect.fn(function* (selected: {
   context: string;
   includes: (relativePath: string) => boolean;
+  rules: IgnoreRules | undefined;
+  force: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -228,27 +231,32 @@ const selectedEntries = Effect.fn(function* (selected: {
   }> = [];
   let size = 2 * TAR_BLOCK_BYTES;
   let entryCount = 0;
-  for (const entry of (yield* fs.readDirectory(selected.context, {
-    recursive: true,
-  })).sort()) {
-    const relative = entry.replaceAll("\\", "/");
+  // Walk one level at a time so `.dockerignore`d directories (a pnpm
+  // workspace's `node_modules`) are never read, and never follow a symlinked
+  // directory: pnpm's links form cycles a recursive read loops through.
+  const walked = yield* walkIgnoring({
+    list: yield* listFileSystemDirectory(selected.context),
+    rules: selected.rules,
+    force: selected.force,
+  });
+  for (const { path: relative, type } of walked) {
     if (!selected.includes(relative)) continue;
-    const sourcePath = path.join(selected.context, entry);
+    const sourcePath = path.join(selected.context, relative);
     if (/[^\x20-\x7e]/.test(relative)) {
       return yield* new ServiceContextPathUnsupported({ path: sourcePath });
     }
-    if (Result.isSuccess(yield* Effect.result(fs.readLink(sourcePath)))) {
+    if (type === "SymbolicLink") {
       return yield* new ServiceContextSymlinkUnsupported({ path: sourcePath });
     }
+    if (type !== "Directory" && type !== "File") continue;
     const info = yield* fs.stat(sourcePath);
-    if (info.type !== "Directory" && info.type !== "File") continue;
     entryCount += 1;
-    size += tarEntryBytes(relative, info.type, Number(info.size));
+    size += tarEntryBytes(relative, type, Number(info.size));
     yield* checkContextLimit(size, entryCount);
     entries.push({
-      entry,
+      entry: relative,
       sourcePath,
-      type: info.type,
+      type,
       mode: info.mode & 0o7777,
     });
   }
@@ -308,6 +316,66 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
   }
   const dockerfilePath = selected.dockerfilePath!;
   const hash = yield* codeHash({ context: snapshot, dockerfilePath });
-  const tarball = yield* tarGzipDirectory(snapshot, { preserveMode: true });
-  return { codeHash: hash, dockerfilePath, tarball };
+  // The service id only exists once the service does, and the hash must not
+  // depend on it, so the Dockerfile is rewritten only in the uploaded copy.
+  const dockerfile = path.join(snapshot, dockerfilePath);
+  const original = yield* fs.readFileString(dockerfile);
+  const archive = Effect.fn(function* (serviceId: string) {
+    const prefixed = prefixCacheMounts(original, serviceId);
+    if (prefixed !== (yield* fs.readFileString(dockerfile))) {
+      // The snapshot keeps the Dockerfile's mode, which may be read-only.
+      const mode = (yield* fs.stat(dockerfile)).mode & 0o7777;
+      yield* fs.chmod(dockerfile, mode | 0o200);
+      yield* fs.writeFileString(dockerfile, prefixed);
+      yield* fs.chmod(dockerfile, mode);
+    }
+    return yield* tarGzipDirectory(snapshot, { preserveMode: true });
+  });
+  return { codeHash: hash, dockerfilePath, archive };
 });
+
+// A flag value, which may quote all or part of itself.
+const flagValue = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s\\"'])+`;
+// A RUN instruction and its leading flags, which may span line continuations
+// with comment or blank lines between them. The command after them is never touched:
+// it may mention `--mount=` as data.
+const runFlags = new RegExp(
+  String.raw`^([ \t]*RUN)((?:(?:[ \t]|\\[ \t]*\r?\n(?:[ \t]*(?:#[^\n]*)?\r?\n)*)+--[\w-]+(?:=${flagValue})?)+)`,
+  "gim",
+);
+const mountFlag = new RegExp(String.raw`--mount=(${flagValue})`, "g");
+
+/**
+ * Railway's builder rejects a BuildKit cache mount whose `id` does not start
+ * with `s/<service id>-`. Give every cache mount that prefix, so a Dockerfile
+ * that builds anywhere else builds on Railway too. A mount without an `id`
+ * is keyed by its target, as BuildKit keys it.
+ */
+const prefixCacheMounts = (dockerfile: string, serviceId: string) => {
+  const prefix = `s/${serviceId}-`;
+  const prefixMount = (flag: string, raw: string) => {
+    const quoted = /["']/.test(raw);
+    const fields = raw.replace(/"([^"]*)"|'([^']*)'/g, "$1$2").split(",");
+    const value = (...keys: string[]) => {
+      const field = fields.find((field) => keys.some((key) => field.startsWith(`${key}=`)));
+      return field?.slice(field.indexOf("=") + 1);
+    };
+    if (value("type") !== "cache") return flag;
+    const id = fields.findIndex((field) => field.startsWith("id="));
+    if (id >= 0) {
+      const current = fields[id]!.slice("id=".length);
+      if (!current.startsWith(prefix)) fields[id] = `id=${prefix}${current}`;
+    } else {
+      const target = value("target", "dst", "destination");
+      if (target === undefined) return flag;
+      fields.push(`id=${prefix}${target}`);
+    }
+    const spec = fields.join(",");
+    return `--mount=${quoted ? `"${spec}"` : spec}`;
+  };
+  return dockerfile.replace(
+    runFlags,
+    (_run, instruction: string, flags: string) =>
+      `${instruction}${flags.replace(mountFlag, prefixMount)}`,
+  );
+};

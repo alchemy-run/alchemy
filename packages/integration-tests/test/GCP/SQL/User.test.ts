@@ -6,6 +6,7 @@ import * as sqladmin from "@distilled.cloud/gcp/sqladmin_v1";
 import type { StackServices } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 
@@ -104,7 +105,7 @@ test.provider.skipIf(!runLifecycle)(
           return yield* GCP.SQL.User("AppUser", {
             instance,
             host,
-            password: "Alchemy-test-pass-1",
+            password: Redacted.make("Alchemy-test-pass-1"),
           });
         }),
       );
@@ -132,7 +133,7 @@ test.provider.skipIf(!runLifecycle)(
             instance,
             userName: created.userName,
             host: created.host,
-            password: "Alchemy-test-pass-2",
+            password: Redacted.make("Alchemy-test-pass-2"),
           });
         }),
       );

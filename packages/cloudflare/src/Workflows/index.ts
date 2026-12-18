@@ -4,4 +4,10 @@ export {
   layerDurableObjectEngine,
   type DurableObjectEngineOptions,
 } from "./DurableObjectEngine.ts";
-export { NativeEngine } from "./NativeEngine.ts";
+export {
+  ActivityStepConfig,
+  layerNativeEngine,
+  NativeEngine,
+  type NativeEngineOptions,
+  withStepConfig,
+} from "./NativeEngine.ts";

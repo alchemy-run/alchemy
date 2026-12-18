@@ -39,6 +39,7 @@ import { deleteVolume, ensureVolumeGroup, getVolumeById, volumeGroupName } from 
 
 const WAIT_TIMEOUT_SECONDS = 8;
 const waitBackoff = Schedule.exponential("500 millis");
+const START_TIMEOUT = "180 seconds";
 const SERVICE_CHECK_NAME_PREFIX = "servicecheck-";
 
 export class ReplicaNotCreated extends Data.TaggedError("Fly.ReplicaNotCreated")<{
@@ -196,17 +197,13 @@ export const toImageRef = (ref: FlyImageRef | undefined): MachineImageRef | unde
 };
 
 export const toGuestAttrs = (
-  guest:
-    | { cpu_kind?: string; cpus?: number; memory_mb?: number; gpu_kind?: string; gpus?: number }
-    | undefined,
+  guest: { cpu_kind?: string; cpus?: number; memory_mb?: number } | undefined,
 ): MachineGuest | undefined => {
   if (guest === undefined) return undefined;
   return {
     cpuKind: guest.cpu_kind,
     cpus: guest.cpus,
     memoryMb: guest.memory_mb,
-    gpuKind: guest.gpu_kind,
-    gpus: guest.gpus,
   };
 };
 
@@ -308,6 +305,25 @@ export const waitStarted = (appName: string, machineId: string) =>
         while: (e) => e._tag === "GatewayTimeout" || e._tag === "MachineWaitTimeout",
       }),
       Effect.timeout("50 seconds"),
+    );
+
+const waitSettled = (appName: string, machineId: string, version: string | undefined) =>
+  machines
+    .waitMachine({
+      app_name: appName,
+      machine_id: machineId,
+      instance_id: version,
+      state: "settled",
+      timeout: 60,
+    })
+    .pipe(
+      Retry.none,
+      Effect.retry({
+        times: 3,
+        schedule: waitBackoff,
+        while: (e) => e._tag === "GatewayTimeout" || e._tag === "MachineWaitTimeout",
+      }),
+      Effect.timeout(START_TIMEOUT),
     );
 
 export const configuredCheckNames = (config: FlyMachineConfig | undefined) => [
@@ -487,7 +503,7 @@ const ensureLeasedStarted = Effect.fn(function* (
         error._tag === "Conflict" ||
         error._tag === "GatewayTimeout",
     }),
-    Effect.timeout("180 seconds"),
+    Effect.timeout(START_TIMEOUT),
   );
   return yield* waitHealthy(appName, started, healthTimeoutMs, expectedConfig ?? machine.config);
 });
@@ -926,7 +942,15 @@ export const ownedReplicas = (
 ) =>
   listed.filter((machine) => {
     const metadata = machine.config?.metadata ?? {};
-    if (!Object.entries(input.metadata).every(([key, value]) => metadata[key] === value))
+    // A Machine taken over from other tooling has no ownership metadata until its first update.
+    const adopted =
+      !isAlchemyOwnedMetadata(metadata) &&
+      machine.id !== undefined &&
+      input.machineIds?.includes(machine.id) === true;
+    if (
+      !adopted &&
+      !Object.entries(input.metadata).every(([key, value]) => metadata[key] === value)
+    )
       return false;
     if (metadata[alchemyMetadataKeys.instance] !== undefined) {
       return (
@@ -1189,7 +1213,17 @@ const reconcileLeasedReplicas = Effect.fn(function* (
           skip_launch: input.skipLaunch === true ? true : undefined,
           min_secrets_version: input.minSecretsVersion,
         })
-        .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
+        .pipe(
+          // A storage host out of capacity may still have made the Machine;
+          // names are unique per App, so a retry that made it before hits
+          // Conflict and the listing below finds it.
+          Effect.retry({
+            while: (error) => error._tag === "StorageHostCapacity",
+            schedule: Schedule.spaced("5 seconds"),
+            times: 6,
+          }),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
       current =
         created ??
         (yield* listMachinesByApp(input.appName).pipe(
@@ -1218,7 +1252,7 @@ const reconcileLeasedReplicas = Effect.fn(function* (
       const currentVersion = current.instance_id;
       const previous = current;
       const expected = { ...previous, config };
-      yield* leases.mutate(machineId, (lease_nonce) =>
+      const updated = yield* leases.mutate(machineId, (lease_nonce) =>
         machines
           .updateMachine({
             app_name: input.appName,
@@ -1231,6 +1265,8 @@ const reconcileLeasedReplicas = Effect.fn(function* (
           })
           .pipe(Effect.timeout("30 seconds")),
       );
+      // Fly serves the previous config until the new version settles, image pull included.
+      yield* leases.guard(waitSettled(input.appName, machineId, updated.instance_id));
       // Rolling opt-out removes generation metadata; observe that transition before startup.
       current = yield* leases.guard(
         Effect.gen(function* () {

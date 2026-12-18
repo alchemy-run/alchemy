@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { FileSystem } from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -9,29 +8,15 @@ import type { Terminal } from "effect/Terminal";
 import type { HttpEffect } from "../Http.ts";
 import * as Http from "../Http.ts";
 import * as Output from "../Output.ts";
-import { packEnvValue, unpackEnvValue, type BaseRuntimeContext } from "../RuntimeContext.ts";
+import { packEnvValue, RuntimeContext, readEnvValue } from "../RuntimeContext.ts";
+import { serveSandboxAgent, type SandboxAgentConfig } from "../SandboxAgent.ts";
+import { SANDBOX_IDLE_TIMEOUT_ENV, SANDBOX_TOKEN_ENV } from "../SandboxAgentClient.ts";
+import { optionalEnv } from "../Util/Env.ts";
 import { ManagedHttpShutdown } from "./ManagedHttpShutdown.ts";
 
 export type ProcessServices = ChildProcessSpawner | FileSystem | Path | Stdio | Terminal;
 
-export interface ProcessContext extends BaseRuntimeContext {
-  run: <Req = never, RunReq = never>(
-    effect: Effect.Effect<void, never, RunReq>,
-  ) => Effect.Effect<void, never, Req | RunReq>;
-}
-
-/**
- * Long-running host loop registration (`run`). Provided by `Platform` when the
- * execution context implements {@link ProcessContext} (i.e. carries `run`).
- *
- * `Platform` wires this automatically for every host runtime context that
- * implements `run` (EC2 instances, ECS tasks, processes), so an inline program
- * can `yield* ServerHost` and call `host.run(...)` during plan/deploy without
- * the caller providing the layer itself.
- */
-export class ServerHost extends Context.Service<ServerHost, Pick<ProcessContext, "run">>()(
-  "Alchemy::ServerHost",
-) {}
+import type { ProcessContext } from "./ServerHost.ts";
 
 /**
  * Deploy-time / plan-time host context for platforms that bundle a long-lived
@@ -67,7 +52,7 @@ export const createHostRuntimeContext =
     const runners: Effect.Effect<void, never, any>[] = [];
     const env: Record<string, any> = {};
 
-    return {
+    const context: HostRuntimeContext = {
       Type: type,
       id,
       env,
@@ -79,14 +64,10 @@ export const createHostRuntimeContext =
           env[key] = output.pipe(Output.map(packEnvValue));
           return key;
         }),
-      get: <T>(key: string) =>
-        // Read straight from `process.env` — see `unpackEnvValue` for why
-        // this must never resolve through `Config.String`.
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- must read process.env directly, never through Config (see unpackEnvValue)
-        Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T),
+      get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
       run: (effect: Effect.Effect<void, never, any>) =>
         Effect.sync(() => {
-          runners.push(effect);
+          runners.push(Effect.provideService(effect, RuntimeContext, context));
         }),
       serve: ((handler) =>
         Effect.sync(() => {
@@ -119,7 +100,8 @@ export const createHostRuntimeContext =
           }),
         ),
       })),
-    } satisfies HostRuntimeContext;
+    };
+    return context;
   };
 
 /**
@@ -128,6 +110,11 @@ export const createHostRuntimeContext =
  * context so an impl shape's `run` effect is registered as a one-shot runner
  * (the container exits when it completes) and the HTTP server only boots when
  * the impl actually declares a `fetch` handler.
+ *
+ * A container started as a sandbox (its environment carries a sandbox token,
+ * set by a binding such as `AWS.ECS.CreateSandbox`) always serves: the
+ * program's methods and the sandbox agent's `exec`, `files` and `pty` answer
+ * as RPC on the program's port, and each call needs the token.
  */
 export const createContainerRuntimeContext =
   (type: string) =>
@@ -140,11 +127,24 @@ export const createContainerRuntimeContext =
     const serveBase = base.serve;
     const serve: HostRuntimeContext["serve"] = (handler, options) =>
       Effect.gen(function* () {
+        const sandbox = yield* sandboxAgentConfig;
         const shape = options?.shape;
         const run = shape?.run;
         if (Effect.isEffect(run)) {
           // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- `run` is a user program; the host runner surfaces its failures
           yield* base.run(run as Effect.Effect<void, never, any>);
+        }
+        if (sandbox !== undefined) {
+          const { run: _run, fetch: _fetch, ...methods } = shape ?? {};
+          // The agent is built by the running program, where the platform's
+          // process and filesystem services are in context.
+          yield* base.run(
+            Effect.flatMap(
+              serveSandboxAgent(sandbox, methods, Http.safeHttpEffect(handler)),
+              Http.serve,
+            ),
+          );
+          return;
         }
         // Boot the HTTP server only for an impl that declared `fetch` — a
         // pure one-shot `{ run }` program must exit when `run` completes
@@ -153,5 +153,24 @@ export const createContainerRuntimeContext =
           yield* serveBase(handler, options);
         }
       }) as Effect.Effect<void, never, never>;
-    return Object.assign(base, { serve });
+    // A sandbox serves the agent even when its program returns nothing.
+    return Object.assign(base, {
+      serve,
+      alwaysServe: Effect.map(sandboxAgentConfig, (sandbox) => sandbox !== undefined),
+    });
   };
+
+/**
+ * The sandbox settings a binding passed this container when it started it.
+ * Only a running container has them: a plan or deploy never serves the agent.
+ */
+const sandboxAgentConfig: Effect.Effect<SandboxAgentConfig | undefined> = Effect.gen(function* () {
+  if (!globalThis.__ALCHEMY_RUNTIME__) return undefined;
+  const token = yield* optionalEnv(SANDBOX_TOKEN_ENV);
+  if (token === undefined) return undefined;
+  const idleTimeoutMs = Number(yield* optionalEnv(SANDBOX_IDLE_TIMEOUT_ENV));
+  return {
+    token,
+    idleTimeoutMs: Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0 ? idleTimeoutMs : undefined,
+  };
+});

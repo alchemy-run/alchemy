@@ -1,7 +1,7 @@
+import type { ContainerRuntimeSettings } from "@alchemy.run/docker/ContainerRuntime";
 import {
   ClusterAdapter,
   ClusterNotFoundError,
-  type AdapterLifecycleServices,
   type ClusterAdapterService,
   type ClusterTransport,
   type ImageRegistryDeleteOptions,
@@ -194,6 +194,46 @@ export const apiServerEndpoint = (endpoint: string | undefined) => {
     : `https://${endpoint}`;
 };
 
+/**
+ * The endpoint Alchemy reaches a cluster's API server through, and the CA
+ * that endpoint's certificate chains to.
+ *
+ * The IP endpoint (`cluster.endpoint`) is used unless it can't be reached
+ * from outside the VPC — IP endpoints disabled, or the public endpoint off —
+ * and the DNS endpoint (`*.gke.goog`) allows external traffic. The DNS
+ * endpoint serves a certificate from a Google-managed public CA, so it
+ * carries no cluster CA.
+ */
+export const controlPlaneAccess = (
+  cluster: Pick<
+    container.Cluster,
+    "endpoint" | "masterAuth" | "privateClusterConfig" | "controlPlaneEndpointsConfig"
+  >,
+): {
+  endpoint: string | undefined;
+  certificateAuthorityData: string | undefined;
+  overDns: boolean;
+} => {
+  const ip = cluster.controlPlaneEndpointsConfig?.ipEndpointsConfig;
+  const dns = cluster.controlPlaneEndpointsConfig?.dnsEndpointConfig;
+  const ipEndpoint = apiServerEndpoint(cluster.endpoint);
+  const ipReachable =
+    ipEndpoint !== undefined &&
+    ip?.enabled !== false &&
+    ip?.enablePublicEndpoint !== false &&
+    cluster.privateClusterConfig?.enablePrivateEndpoint !== true;
+  const dnsEndpoint =
+    dns?.allowExternalTraffic === true ? apiServerEndpoint(dns.endpoint) : undefined;
+  if (!ipReachable && dnsEndpoint !== undefined) {
+    return { endpoint: dnsEndpoint, certificateAuthorityData: undefined, overDns: true };
+  }
+  return {
+    endpoint: ipEndpoint,
+    certificateAuthorityData: cluster.masterAuth?.clusterCaCertificate,
+    overDns: false,
+  };
+};
+
 export const workloadPoolOf = (project: string) => `${project}.svc.id.goog`;
 
 /**
@@ -236,7 +276,8 @@ const identityStateOf = (state: Record<string, unknown> | undefined) => ({
  */
 export const makeGkeTransport = Effect.fn(function* (options: {
   endpoint: string;
-  certificateAuthorityData: string;
+  /** Omitted for the DNS endpoint, whose certificate chains to a public CA. */
+  certificateAuthorityData: string | undefined;
 }) {
   const context = yield* Effect.context<Credentials>();
   return {
@@ -301,11 +342,10 @@ export const makeGkeServerBootstrap =
 import { BunServices } from "@effect/platform-bun";
 import { BunHttpServer } from "alchemy/Http";
 import { Stack } from "alchemy/Stack";
-import { makeEntrypointLayer, reifyBoundConfigProvider } from "alchemy/Runtime";
+import { makeEntrypointLayer, RuntimeConfigProviderLive } from "alchemy/Runtime";
 import { provideProcessTelemetry } from "alchemy/Telemetry";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -351,12 +391,7 @@ const program = tag.pipe(
       Layer.provideMerge(fromChain()),
       Layer.provideMerge(BunHttpServer()),
       Layer.provideMerge(platform),
-      Layer.provideMerge(
-        Layer.succeed(
-          ConfigProvider.ConfigProvider,
-          reifyBoundConfigProvider(ConfigProvider.fromEnv(), process.env)
-        )
-      ),
+      Layer.provideMerge(RuntimeConfigProviderLive),
     )
   ),
   Effect.scoped
@@ -381,11 +416,10 @@ export const makeGkeJobBootstrap =
     `
 import { BunServices } from "@effect/platform-bun";
 import { Stack } from "alchemy/Stack";
-import { makeEntrypointLayer, reifyBoundConfigProvider } from "alchemy/Runtime";
+import { makeEntrypointLayer, RuntimeConfigProviderLive } from "alchemy/Runtime";
 import { provideProcessTelemetry } from "alchemy/Telemetry";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -430,12 +464,7 @@ const program = tag.pipe(
       Layer.provideMerge(fromCredentials()),
       Layer.provideMerge(fromChain()),
       Layer.provideMerge(platform),
-      Layer.provideMerge(
-        Layer.succeed(
-          ConfigProvider.ConfigProvider,
-          reifyBoundConfigProvider(ConfigProvider.fromEnv(), process.env)
-        )
-      ),
+      Layer.provideMerge(RuntimeConfigProviderLive),
     )
   ),
   Effect.scoped
@@ -480,7 +509,7 @@ export const GkeKubernetesAdapter = () =>
         // STOPPING still serves the API until the endpoint is gone. A missing
         // CA with that endpoint is not "gone": connect fails and destroy retries
         // instead of skipping Service deletion.
-        const apiGone = cluster?.status === "STOPPING" && !apiServerEndpoint(cluster.endpoint);
+        const apiGone = cluster?.status === "STOPPING" && !controlPlaneAccess(cluster).endpoint;
         if (!cluster || apiGone) {
           return yield* new ClusterNotFoundError({
             message: `GKE cluster '${auth.clusterId}' no longer exists`,
@@ -496,9 +525,8 @@ export const GkeKubernetesAdapter = () =>
           // still exists, and delete uses ClusterNotFoundError to skip
           // in-cluster objects and still remove workload-identity bindings.
           const cluster = yield* getLiveCluster(auth);
-          const endpoint = apiServerEndpoint(cluster.endpoint);
-          const certificateAuthorityData = cluster.masterAuth?.clusterCaCertificate;
-          if (!endpoint || !certificateAuthorityData) {
+          const { endpoint, certificateAuthorityData, overDns } = controlPlaneAccess(cluster);
+          if (!endpoint || (!certificateAuthorityData && !overDns)) {
             return yield* new KubernetesAdapterNotReady({
               message:
                 `GKE cluster '${auth.clusterId}' has no endpoint or ` +
@@ -509,14 +537,7 @@ export const GkeKubernetesAdapter = () =>
             endpoint,
             certificateAuthorityData,
           });
-        }).pipe(
-          withGcp,
-          Effect.mapError((error): ClusterNotFoundError | Error =>
-            error instanceof ClusterNotFoundError || error instanceof Error
-              ? error
-              : new KubernetesAdapterOperationFailed({ message: String(error) }),
-          ),
-        );
+        }).pipe(withGcp);
 
       const identityReconcile = Effect.fn(function* (options: WorkloadIdentityReconcileOptions) {
         const auth = yield* narrowGkeAuth(options.connection);
@@ -648,9 +669,7 @@ export const GkeKubernetesAdapter = () =>
         }).pipe(withGcp);
       });
 
-      const registryResolve = (
-        options: ImageRegistryResolveOptions,
-      ): Effect.Effect<ImageRegistryResult, any, AdapterLifecycleServices> =>
+      const registryResolve = (options: ImageRegistryResolveOptions) =>
         Effect.gen(function* () {
           const state = options.state;
           const env = yield* GcpEnvironment.current;
@@ -674,6 +693,7 @@ export const GkeKubernetesAdapter = () =>
             port: options.port,
             isExternal: options.isExternal,
             bootstrap: options.bootstrap,
+            runtime: options.runtime,
             session: options.session,
           });
           return {
@@ -690,7 +710,7 @@ export const GkeKubernetesAdapter = () =>
                   : imageSource.resourceName(env.project, location, resolved.repositoryName),
             },
           } satisfies ImageRegistryResult;
-        }).pipe(withGcp) as Effect.Effect<ImageRegistryResult, any, AdapterLifecycleServices>;
+        }).pipe(withGcp);
 
       const registryHash = Effect.fn(function* (options: {
         source: ImageSourceLike;
@@ -698,6 +718,7 @@ export const GkeKubernetesAdapter = () =>
         port?: number | undefined;
         isExternal?: boolean | undefined;
         bootstrap: (importPath: string) => string;
+        runtime?: ContainerRuntimeSettings;
       }) {
         return yield* imageSource
           .hash({
@@ -706,17 +727,16 @@ export const GkeKubernetesAdapter = () =>
             port: options.port,
             isExternal: options.isExternal,
             bootstrap: options.bootstrap,
+            runtime: options.runtime,
           })
           .pipe(withGcp);
       });
 
-      const registryDelete = (
-        options: ImageRegistryDeleteOptions,
-      ): Effect.Effect<void, any, AdapterLifecycleServices> =>
+      const registryDelete = (options: ImageRegistryDeleteOptions) =>
         Effect.gen(function* () {
           if (typeof options.state?.name !== "string") return;
           yield* imageSource.destroyRepository(options.state.name);
-        }).pipe(withGcp) as Effect.Effect<void, any, AdapterLifecycleServices>;
+        }).pipe(withGcp);
 
       const loadBalancerDefaults = Effect.fn(function* (_options: { connection: Connection }) {
         return {
@@ -739,6 +759,7 @@ export const GkeKubernetesAdapter = () =>
           hash: registryHash,
           delete: registryDelete,
         },
+        runtimeBootstrap: "@alchemy.run/gcp/Bootstrap/Gke",
         bootstrap: {
           server: makeGkeServerBootstrap,
           job: makeGkeJobBootstrap,

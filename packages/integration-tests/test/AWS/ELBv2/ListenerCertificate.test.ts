@@ -1,13 +1,14 @@
 import * as AWS from "@alchemy.run/aws";
-import { Subnet } from "@alchemy.run/aws/EC2";
-import { Listener, ListenerCertificate, LoadBalancer } from "@alchemy.run/aws/ELBv2";
+import { Subnet, type SubnetId } from "@alchemy.run/aws/EC2";
+import { Listener, ListenerCertificate, LoadBalancer, TargetGroup } from "@alchemy.run/aws/ELBv2";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as EC2 from "@distilled.cloud/aws/ec2";
 import * as elbv2 from "@distilled.cloud/aws/elastic-load-balancing-v2";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
-import { getDefaultVpc } from "../DefaultVpc.ts";
+import { getDefaultVpc, getDefaultVpcNetwork } from "../DefaultVpc.ts";
+import { driftOf } from "../drift.ts";
 import { deleteCertBestEffort, ensureImportedCert } from "./fixtures/acm.ts";
 import { DEFAULT_CERT_PEM, DEFAULT_KEY_PEM, SNI_CERT_PEM, SNI_KEY_PEM } from "./fixtures/certs.ts";
 
@@ -53,7 +54,7 @@ test.provider(
 
         const defaultVpc = yield* getDefaultVpc;
 
-        const stage = (attachSniCert: boolean) =>
+        const stage = (attachSniCert: boolean, sslPolicy?: string) =>
           stack.deploy(
             Effect.gen(function* () {
               const subnet1 = yield* Subnet("LcSubnet1", {
@@ -75,6 +76,7 @@ test.provider(
                 loadBalancerArn: lb.loadBalancerArn,
                 port: 443,
                 protocol: "HTTPS",
+                sslPolicy,
                 certificateArn: defaultCertArn,
                 defaultActions: [
                   {
@@ -97,6 +99,14 @@ test.provider(
 
         // STAGE 1: SNI certificate attached.
         const s1 = yield* stage(true);
+        const readPolicy = elbv2
+          .describeListeners({ ListenerArns: [s1.listenerArn] })
+          .pipe(Effect.map((response) => response.Listeners?.[0]?.SslPolicy));
+        expect(yield* readPolicy).toBe("ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09");
+
+        // #4088: an HTTPS listener reads back AWS's default mutual
+        // authentication ({ Mode: "off" }); a fresh deploy is not drift.
+        expect((yield* driftOf(stack, "LcListener"))?.action).toBe("unchanged");
 
         const describeCerts = elbv2
           .describeListenerCertificates({ ListenerArn: s1.listenerArn })
@@ -114,6 +124,12 @@ test.provider(
         certs = yield* describeCerts;
         expect(certs.some((c) => c.IsDefault && c.CertificateArn === defaultCertArn)).toBe(true);
         expect(certs.some((c) => !c.IsDefault && c.CertificateArn === sniCertArn)).toBe(false);
+
+        const customPolicy = "ELBSecurityPolicy-TLS13-1-2-2021-06";
+        yield* stage(false, customPolicy);
+        expect(yield* readPolicy).toBe(customPolicy);
+        yield* stage(false);
+        expect(yield* readPolicy).toBe(customPolicy);
 
         yield* stack.destroy();
 
@@ -133,5 +149,59 @@ test.provider(
   {
     tags: ["provider:aws", "provider:aws:acm", "provider:aws:ec2", "provider:aws:elbv2", "live"],
     timeout: 600_000,
+  },
+);
+
+test.provider(
+  "network listener defaults to the post-quantum policy when upgrading TCP to TLS",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const network = yield* getDefaultVpcNetwork;
+      const certArn = yield* ensureImportedCert(
+        "default.elbv2-test.alchemy.internal",
+        DEFAULT_CERT_PEM,
+        DEFAULT_KEY_PEM,
+      );
+      const stage = (protocol: "TCP" | "TLS") =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const lb = yield* LoadBalancer("NetworkLb", {
+              type: "network",
+              scheme: "internal",
+              subnets: [network.subnetIds[0] as SubnetId],
+            });
+            const group = yield* TargetGroup("TcpTargets", {
+              vpcId: network.vpcId,
+              port: 80,
+              protocol: "TCP",
+              targetType: "ip",
+            });
+            const listener = yield* Listener("NetworkListener", {
+              loadBalancerArn: lb.loadBalancerArn,
+              targetGroupArn: group.targetGroupArn,
+              port: 443,
+              protocol,
+              certificateArn: protocol === "TLS" ? certArn : undefined,
+            });
+            return { listenerArn: listener.listenerArn };
+          }),
+        );
+
+      yield* Effect.gen(function* () {
+        const tcp = yield* stage("TCP");
+        const describe = elbv2.describeListeners({ ListenerArns: [tcp.listenerArn] });
+        expect((yield* describe).Listeners?.[0]?.SslPolicy).toBeUndefined();
+        const tls = yield* stage("TLS");
+        expect(tls.listenerArn).toBe(tcp.listenerArn);
+        expect((yield* describe).Listeners?.[0]?.SslPolicy).toBe(
+          "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09",
+        );
+        yield* stack.destroy();
+      }).pipe(Effect.ensuring(deleteCertBestEffort(certArn)));
+    }).pipe(logLevel),
+  {
+    tags: ["provider:aws", "provider:aws:acm", "provider:aws:ec2", "provider:aws:elbv2", "live"],
+    timeout: 120_000,
   },
 );

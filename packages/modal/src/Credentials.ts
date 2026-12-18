@@ -1,4 +1,3 @@
-import { ConfigError } from "@distilled.cloud/core/errors";
 import { withAuthToken } from "@distilled.cloud/modal/AuthToken";
 import { Credentials, DEFAULT_API_BASE_URL } from "@distilled.cloud/modal/Credentials";
 import { lazyCredentials } from "alchemy/Auth/Resolve";
@@ -25,14 +24,13 @@ export const fromAuthProvider = () =>
   withAuthTokens(
     Layer.effect(
       Credentials,
-      lazyCredentials<ModalResolvedCredentials, ConfigError>()(
-        MODAL_AUTH_PROVIDER_NAME,
-        (creds) => ({
-          tokenId: creds.tokenId,
-          tokenSecret: creds.tokenSecret,
-          apiBaseUrl: creds.apiBaseUrl,
-        }),
-      ),
+      // `Credentials` has no error channel: a failed resolution dies, and the
+      // engine reports it as `CredentialsRequired`.
+      lazyCredentials<ModalResolvedCredentials>()(MODAL_AUTH_PROVIDER_NAME, (creds) => ({
+        tokenId: creds.tokenId,
+        tokenSecret: creds.tokenSecret,
+        apiBaseUrl: creds.apiBaseUrl,
+      })).pipe(Effect.map(Effect.orDie)),
     ),
   );
 
@@ -51,23 +49,22 @@ export const withAuthTokens = <E, R>(
  *
  * @example
  * ```ts
- * Effect.provide(Modal.fromToken({ tokenId: "ak-…", tokenSecret: "as-…" }))
+ * Effect.provide(
+ *   Modal.fromToken({ tokenId: Redacted.make("ak-…"), tokenSecret: Redacted.make("as-…") }),
+ * )
  * ```
  */
 export const fromToken = (input: {
-  tokenId: string | Redacted.Redacted<string>;
-  tokenSecret: string | Redacted.Redacted<string>;
+  tokenId: Redacted.Redacted<string>;
+  tokenSecret: Redacted.Redacted<string>;
   apiBaseUrl?: string;
 }): Layer.Layer<Credentials> =>
   withAuthTokens(
     Layer.succeed(
       Credentials,
       Effect.succeed({
-        tokenId: typeof input.tokenId === "string" ? Redacted.make(input.tokenId) : input.tokenId,
-        tokenSecret:
-          typeof input.tokenSecret === "string"
-            ? Redacted.make(input.tokenSecret)
-            : input.tokenSecret,
+        tokenId: input.tokenId,
+        tokenSecret: input.tokenSecret,
         apiBaseUrl: input.apiBaseUrl ?? DEFAULT_API_BASE_URL,
       }),
     ),

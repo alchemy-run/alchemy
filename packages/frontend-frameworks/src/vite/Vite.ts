@@ -26,14 +26,40 @@ export interface ViteModule {
   readonly resolveConfig?: (
     config: Record<string, unknown>,
     command: "build" | "serve",
+    defaultMode?: string,
+    defaultNodeEnv?: string,
   ) => Promise<ResolvedViteConfigSlice>;
 }
 
 /** The structural slice of a resolved vite config this package reads. */
 export interface ResolvedViteConfigSlice {
   readonly root: string;
-  readonly build: { readonly outDir: string };
+  readonly publicDir?: string;
+  readonly build: { readonly outDir: string; readonly assetsDir?: string };
 }
+
+/**
+ * The resolved `build.assetsDir` when Vite alone fills it with
+ * content-hashed files, so hosts may cache it forever. Vite copies
+ * `publicDir` into `outDir` unchanged, so a `public/<assetsDir>` folder
+ * mixes unhashed files in and nothing is returned.
+ */
+export const hashedAssetsDirectory = Effect.fnUntraced(function* (config: {
+  readonly publicDir?: string | undefined;
+  readonly assetsDir?: string | undefined;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (!config.assetsDir) return undefined;
+  if (config.publicDir) {
+    const shadowed = yield* Effect.orElseSucceed(
+      fs.exists(path.join(config.publicDir, config.assetsDir)),
+      () => true,
+    );
+    if (shadowed) return undefined;
+  }
+  return config.assetsDir;
+});
 
 /** The structural slice of a Vite dev server this package reads. */
 export interface ViteDevServer {
@@ -130,6 +156,11 @@ export interface ViteOptions {
     | {
         /** Default dev-server port (overridden by `FrameworkDevOptions.port`). */
         readonly port?: number | undefined;
+        /**
+         * Vite plugins added to the dev server alongside the project's own
+         * (e.g. a deploy target's runtime plugin).
+         */
+        readonly plugins?: ReadonlyArray<unknown> | undefined;
       }
     | undefined;
 }
@@ -201,21 +232,50 @@ export const make: (
         : undefined),
     });
 
-    /** Resolve the absolute assets output directory for a build at `root`. */
+    /**
+     * Resolve the absolute assets output directory for a build at `root`,
+     * and the content-hashed `build.assetsDir` inside it when known.
+     */
     const resolveOutDir = (vite: ViteModule, root: string) =>
       Effect.gen(function* () {
-        if (options?.vite?.outDir !== undefined) {
-          return path.resolve(root, options.vite.outDir);
-        }
-        if (vite.resolveConfig === undefined) {
-          return path.resolve(root, "dist");
-        }
-        const resolved = yield* Effect.tryPromise({
+        const unresolved = {
+          outDir: path.resolve(root, options?.vite?.outDir ?? "dist"),
+          assetsDir: undefined,
+        };
+        if (vite.resolveConfig === undefined) return unresolved;
+        const resolving = Effect.tryPromise({
           try: async () =>
-            await vite.resolveConfig!({ ...inlineConfig(root), logLevel: "error" }, "build"),
+            // `vite.build` defaults to production; resolve the same config
+            // (a mode-dependent `publicDir` or `assetsDir` must agree).
+            await vite.resolveConfig!(
+              { ...inlineConfig(root), logLevel: "error" },
+              "build",
+              "production",
+              "production",
+            ),
           catch: (error) => fail("Failed to resolve the project's vite config", error),
         });
-        return path.resolve(resolved.root ?? root, resolved.build.outDir);
+        // An explicit `outDir` needs the config only for `assetsDir`, so a
+        // config that loads for `vite.build` but not here still builds,
+        // with every file `no-cache`.
+        const resolved =
+          options?.vite?.outDir !== undefined
+            ? yield* Effect.orElseSucceed(resolving, () => undefined)
+            : yield* resolving;
+        if (resolved === undefined) return unresolved;
+        return {
+          outDir:
+            options?.vite?.outDir !== undefined
+              ? path.resolve(root, options.vite.outDir)
+              : path.resolve(resolved.root ?? root, resolved.build.outDir),
+          assetsDir: yield* hashedAssetsDirectory({
+            publicDir: resolved.publicDir,
+            assetsDir: resolved.build.assetsDir,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+          ),
+        };
       });
 
     const build: Framework["Service"]["build"] = Effect.fn(function* (buildOptions) {
@@ -240,8 +300,8 @@ export const make: (
         catch: (error) => fail("Failed to build", error),
       });
 
-      const outDir = yield* resolveOutDir(vite, root);
-      const output = yield* readViteOutput({ outDir }).pipe(
+      const { outDir, assetsDir } = yield* resolveOutDir(vite, root);
+      const output = yield* readViteOutput({ outDir, assetsDir }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
       );
 
@@ -272,6 +332,9 @@ export const make: (
                 ? { configFile: path.resolve(root, options.vite.configFile) }
                 : undefined),
               ...(options?.vite?.base !== undefined ? { base: options.vite.base } : undefined),
+              ...(options?.dev?.plugins !== undefined
+                ? { plugins: [...options.dev.plugins] }
+                : undefined),
               server: {
                 port,
                 ...(host !== undefined ? { host } : undefined),
@@ -326,6 +389,8 @@ export const make: (
 export const readViteOutput = (options: {
   /** Absolute assets output directory (the resolved `build.outDir`). */
   readonly outDir: string;
+  /** The content-hashed `build.assetsDir`, relative to `outDir` (see {@link hashedAssetsDirectory}). */
+  readonly assetsDir?: string | undefined;
 }): Effect.Effect<FrameworkCore.BuildOutput, FrameworkError, FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -336,6 +401,7 @@ export const readViteOutput = (options: {
     return {
       distDirectory: options.outDir,
       clientDirectory: options.outDir,
+      immutableDirectory: options.assetsDir,
       serverModules: undefined,
       externalWorkspaces: new Set<string>(),
     } satisfies FrameworkCore.BuildOutput;

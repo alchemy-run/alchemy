@@ -1,6 +1,7 @@
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
+import { reveal } from "alchemy/Util/Redaction";
 import { WebhookHost } from "alchemy/WebhookHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,9 +32,9 @@ export const SandboxEventsLive = Layer.effect(
     // stack satisfies it at plan time.
     const createWebhook = yield* Webhook;
 
-    return Effect.fn(function* (
+    return Effect.fn(function* <Req>(
       props: SandboxEventsProps,
-      process: (event: SandboxEvent) => Effect.Effect<void, never, any>,
+      process: (event: SandboxEvent) => Effect.Effect<void, never, Req>,
     ) {
       const path = sandboxEventsPath(props);
       const secret =
@@ -75,7 +76,7 @@ const handleDelivery = <Req>(
     if (body._tag === "None") return new Response("unreadable body", { status: 400 });
     const resolved = yield* secret;
     const valid = yield* verifySignature(
-      resolved === undefined ? undefined : Redacted.value(resolved),
+      reveal(resolved),
       body.value,
       request.headers.get("e2b-signature") ?? undefined,
     );

@@ -41,12 +41,11 @@ import {
  * through `GCP.Storage.WriteBucket`. Every side effect is verified
  * out-of-band via distilled, and teardown is proven clean.
  *
- * Autopilot creation alone takes ~10 minutes, so the smoke only runs with
- * `GCP_TEST_SLOW=1` (and never under `--fast`). The images are built
- * locally, so it also needs a Docker daemon.
+ * Autopilot creation alone takes ~10 minutes, so the smoke skips under
+ * `--fast`. The images are built locally, so it also needs a Docker daemon.
  */
 
-const skip = !process.env.GCP_TEST_SLOW || !!process.env.FAST;
+const skip = !!process.env.FAST;
 
 const testOptions = {
   providers: Layer.mergeAll(GCP.providers(), Kubernetes.providers()),
@@ -240,8 +239,8 @@ describe.skipIf(skip).sequential(
           // Nothing was granted at the project level.
           const { project } = yield* GcpEnvironment.current;
           const projectPolicy = yield* resourcemanager.getIamPolicyProjects({
+            options: { requestedPolicyVersion: 3 },
             resource: `projects/${project}`,
-            body: { options: { requestedPolicyVersion: 3 } },
           });
           expect(
             (projectPolicy.bindings ?? []).filter((b) =>
@@ -378,8 +377,8 @@ describe.skipIf(skip).sequential(
           // No grant outlives the workloads at the project level either.
           const { project } = yield* GcpEnvironment.current;
           const projectPolicy = yield* resourcemanager.getIamPolicyProjects({
+            options: { requestedPolicyVersion: 3 },
             resource: `projects/${project}`,
-            body: { options: { requestedPolicyVersion: 3 } },
           });
           expect(
             (projectPolicy.bindings ?? []).filter((b) =>

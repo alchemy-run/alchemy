@@ -12,14 +12,34 @@ import * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 import {
   CallbackError,
+  nextCallbackRun,
+  resolveCallbackSchedule,
   type Callback,
-  type CallbackOptions,
+  type CallbackRecurrence,
   type CallbackScheduleOptions,
-  type CallbackFactory,
+  type CallbackStatus,
+  type Wake,
+  type WakeFactory,
 } from "../../Callback.ts";
 import { RuntimeContext } from "../../RuntimeContext.ts";
-import { ensureAlarmTables, reconcileDurableObjectAlarm } from "./DurableObjectAlarmStorage.ts";
-import { fromDurableObjectState, type WorkerdDurableObjectState } from "./DurableObjectState.ts";
+import {
+  earliestJob,
+  ensureAlarmTables,
+  WAKE_AHEAD_MS,
+  hasNoLegacyEvents,
+  instanceStarting,
+  reconcileDurableObjectAlarm,
+  sawNoLegacyEvents,
+  wakeAsked,
+  wakeOwed,
+  wakesRunning,
+  withoutWakes,
+} from "./DurableObjectAlarmStorage.ts";
+import {
+  fromDurableObjectState,
+  type NativeDurableObjectState,
+  type WorkerdDurableObjectState,
+} from "./DurableObjectState.ts";
 import { fromDurableObjectStorage } from "./DurableObjectStorage.ts";
 import { ActiveStorageTransactions } from "./DurableObjectTransactionContext.ts";
 import { inStorageTransaction } from "./internal/StorageTransaction.ts";
@@ -32,11 +52,48 @@ interface RetryPolicy {
   readonly maxAttempts: number;
   readonly parkedDelay: number;
 }
+/**
+ * How a job whose handler dies is redelivered: a recovery wake persisted
+ * before each attempt survives crashes, from 2 seconds doubling (like
+ * workerd's own alarm retries), and every hour once the doubling reaches one.
+ * A job is never dropped.
+ */
 const defaultRetryPolicy: RetryPolicy = {
-  delay: 30_000,
-  maxAttempts: 8,
+  delay: 2_000,
+  maxAttempts: 12,
   parkedDelay: 3_600_000,
 };
+
+/**
+ * @internal Override the redelivery policy, for tests of the scheduler
+ * itself. Not part of `Alchemy.makeCallback`.
+ */
+export interface AlarmRetryPolicy {
+  readonly delay?: Duration.Input;
+  readonly maxAttempts?: number;
+  readonly parkedDelay?: Duration.Input;
+}
+
+/** @internal A job's status, with the scheduler's redelivery state. */
+export interface AlarmCallbackStatus extends CallbackStatus {
+  readonly retryAt: number | undefined;
+  readonly attempts: number;
+  readonly parked: boolean;
+}
+
+/** @internal An alarm callback, with the scheduler's redelivery state. */
+export interface AlarmCallback<Payload> extends Callback<Payload> {
+  readonly getStatus: (
+    id: string,
+  ) => Effect.Effect<AlarmCallbackStatus | undefined, CallbackError, RuntimeContext>;
+}
+
+/** @internal Register an alarm callback, optionally with its own redelivery policy. */
+export type AlarmCallbackFactory = <Payload, E, R>(
+  name: string,
+  handler: (payload: Payload) => Effect.Effect<unknown, E, R>,
+  retry?: AlarmRetryPolicy,
+) => Effect.Effect<AlarmCallback<Payload>, never, Exclude<R, Scope.Scope>>;
 
 const recoveryDelay = (policy: RetryPolicy, attempts: number, parked: boolean) =>
   parked ? policy.parkedDelay : Math.min(policy.parkedDelay, policy.delay * 2 ** (attempts - 1));
@@ -47,6 +104,8 @@ interface RegisteredCallback {
 }
 interface CallbackRegistry {
   readonly callbacks: Map<string, RegisteredCallback>;
+  /** Handlers each alarm runs first (see `Wake`): they find their own work. */
+  readonly wakes: Map<string, Effect.Effect<unknown, unknown, InvocationServices>>;
   open: boolean;
 }
 type AlarmRow = {
@@ -60,6 +119,11 @@ type AlarmRow = {
   parked: number;
   progress: number;
   payload: string;
+  /**
+   * A recurring job's {@link CallbackRecurrence} and the row version it was
+   * written with, as JSON; `null` for one run.
+   */
+  recurrence: string | null;
 };
 type AlarmRef = Pick<AlarmRow, "callback" | "id" | "version">;
 interface AlarmPass {
@@ -112,7 +176,14 @@ const reportParking = (pass: AlarmPass) =>
       }
     }
   });
-const registries = new WeakMap<cf.DurableObjectState, CallbackRegistry>();
+/**
+ * Each instance's registered callbacks and wakes, by its native state: the
+ * factories and the alarm dispatch are handed the state, not each other.
+ * Handlers are closures, so they are registered again by every instance and
+ * live only in memory; the jobs they run are rows in storage. Keyed by the
+ * state's identity, whichever declaration types it.
+ */
+const registries = new WeakMap<object, CallbackRegistry>();
 
 /**
  * @internal Run background work handed to `waitUntil` apart from the callback
@@ -125,10 +196,12 @@ export const outsideAlarmPass = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 /** @internal */
 export const initializeAlarmCallbacks = (state: cf.DurableObjectState) => {
-  const registry: CallbackRegistry = { callbacks: new Map(), open: true };
+  const registry: CallbackRegistry = { callbacks: new Map(), wakes: new Map(), open: true };
   registries.set(state, registry);
+  instanceStarting(state.storage);
   return () => {
     registry.open = false;
+    if (registry.wakes.size === 0) withoutWakes(state.storage);
   };
 };
 
@@ -144,11 +217,71 @@ export const makeDurableObjectCallbackFactory = (
   raw: cf.DurableObjectState,
   stateTag: Context.Key<any, any>,
   random: SecureRandom.SecureRandom["Service"],
-): CallbackFactory => {
-  const state = fromDurableObjectState(raw);
-  return (name, handler, options) =>
-    makeAlarmCallback(state, stateTag, random, name, handler, options);
+): AlarmCallbackFactory => {
+  // `unknown` skips comparing the native state's two declarations, which
+  // hangs (see `NativeDurableObjectState`).
+  const state = fromDurableObjectState(raw as unknown as NativeDurableObjectState);
+  return (name, handler, retry) => makeAlarmCallback(state, stateTag, random, name, handler, retry);
 };
+
+/**
+ * The wake factory of one Durable Object instance (see `Wake`): a wake sets
+ * the native alarm for now, and each alarm runs every wake's handler before
+ * its due jobs. No job row is written, claimed or deleted.
+ *
+ * @internal
+ */
+export const makeDurableObjectWakeFactory =
+  (raw: cf.DurableObjectState, stateTag: Context.Key<any, any>): WakeFactory =>
+  <R>(name: string, handler: Effect.Effect<unknown, never, R>) =>
+    Effect.gen(function* () {
+      const context = (yield* Effect.context<Exclude<R, Scope.Scope>>()).pipe(
+        Context.omit(
+          ActiveStorageTransactions,
+          CurrentAlarmPass,
+          stateTag,
+          RuntimeContext,
+          Scope.Scope,
+          Tracer.ParentSpan,
+          Tracer.Tracer,
+          Logger.CurrentLoggers,
+        ),
+      );
+      const registry = registries.get(raw);
+      if (!registry?.open || !name || registry.wakes.has(name)) {
+        return yield* Effect.die(
+          new CallbackError({
+            callback: name,
+            message: !registry?.open
+              ? "Alarm callbacks must be registered during Durable Object instance initialization"
+              : "Wake names must be non-empty and unique within an instance",
+          }),
+        );
+      }
+      yield* Effect.sync(() =>
+        registry.wakes.set(
+          name,
+          Effect.gen(function* () {
+            const invocation = yield* Effect.context<InvocationServices>();
+            return yield* handler.pipe(
+              Effect.scoped,
+              Effect.provide(Context.merge(invocation, context) as Context.Context<R>),
+            );
+          }),
+        ),
+      );
+      const storage = raw.storage;
+      const wake: Wake["wake"] = Effect.gen(function* () {
+        wakeAsked(storage);
+        const at = (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS;
+        yield* Effect.tryPromise({
+          try: () => storage.setAlarm(at),
+          catch: (cause) =>
+            new CallbackError({ callback: name, message: "Could not arm the alarm", cause }),
+        });
+      });
+      return { wake } satisfies Wake;
+    });
 
 const makeAlarmCallback = <Payload, E, R>(
   state: WorkerdDurableObjectState,
@@ -156,8 +289,8 @@ const makeAlarmCallback = <Payload, E, R>(
   random: SecureRandom.SecureRandom["Service"],
   name: string,
   handler: (payload: Payload) => Effect.Effect<unknown, E, R>,
-  options?: CallbackOptions,
-): Effect.Effect<Callback<Payload>, never, RuntimeContext | Exclude<R, Scope.Scope>> =>
+  options?: AlarmRetryPolicy,
+): Effect.Effect<AlarmCallback<Payload>, never, Exclude<R, Scope.Scope>> =>
   Effect.gen(function* () {
     const context = (yield* Effect.context<Exclude<R, Scope.Scope>>()).pipe(
       Context.omit(
@@ -184,13 +317,11 @@ const makeAlarmCallback = <Payload, E, R>(
     }
     const retry = yield* Effect.try({
       try: () => {
-        const delay = Math.ceil(
-          Duration.toMillis(options?.retry?.delay ?? defaultRetryPolicy.delay),
-        );
-        const maxAttempts = options?.retry?.maxAttempts ?? defaultRetryPolicy.maxAttempts;
+        const delay = Math.ceil(Duration.toMillis(options?.delay ?? defaultRetryPolicy.delay));
+        const maxAttempts = options?.maxAttempts ?? defaultRetryPolicy.maxAttempts;
         const parkedDelay = Math.ceil(
           Duration.toMillis(
-            options?.retry?.parkedDelay ?? Math.max(defaultRetryPolicy.parkedDelay, delay),
+            options?.parkedDelay ?? Math.max(defaultRetryPolicy.parkedDelay, delay),
           ),
         );
         if (
@@ -244,27 +375,14 @@ const makeAlarmCallback = <Payload, E, R>(
     return {
       schedule: Effect.fn(function* (id: string, schedule: CallbackScheduleOptions<Payload>) {
         const now = yield* Clock.currentTimeMillis;
-        const { at, payload } = yield* Effect.try({
+        const { at, recurrence } = yield* resolveCallbackSchedule(
+          name,
+          schedule as CallbackScheduleOptions<unknown>,
+          now,
+        );
+        const payload = yield* Effect.try({
           try: () => {
             if (!id) throw new Error("Alarm IDs must be non-empty");
-            if ((schedule.at === undefined) === (schedule.after === undefined)) {
-              throw new Error("Specify exactly one of at or after");
-            }
-            const delay =
-              schedule.after === undefined ? undefined : Duration.toMillis(schedule.after);
-            const at =
-              schedule.at === undefined
-                ? now + delay!
-                : schedule.at instanceof Date
-                  ? schedule.at.getTime()
-                  : schedule.at;
-            if (
-              !Number.isFinite(at) ||
-              at <= 0 ||
-              (delay !== undefined && (!Number.isFinite(delay) || delay < 0))
-            ) {
-              throw new Error("Alarm time must be finite and delay must be non-negative");
-            }
             if (!Schema.is(Schema.Json)(schedule.payload)) {
               throw new Error("Alarm payload must be a JSON value");
             }
@@ -276,7 +394,7 @@ const makeAlarmCallback = <Payload, E, R>(
             }
             const payload = JSON.stringify(schedule.payload);
             if (payload === undefined) throw new Error("Alarm payload must be JSON-serializable");
-            return { at, payload };
+            return payload;
           },
           catch: (cause) =>
             new CallbackError({
@@ -325,12 +443,13 @@ const makeAlarmCallback = <Payload, E, R>(
             yield* Effect.sync(() =>
               raw.sql.exec(
                 `INSERT INTO alchemy_alarm_callbacks
-             (callback, id, version, run_at, payload, scheduled_at, retry_at, attempts, parked, progress)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             (callback, id, version, run_at, payload, scheduled_at, retry_at, attempts, parked, progress, recurrence)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (callback, id) DO UPDATE SET
              version = excluded.version, run_at = excluded.run_at, payload = excluded.payload,
              scheduled_at = excluded.scheduled_at, retry_at = excluded.retry_at,
-             attempts = excluded.attempts, parked = excluded.parked, progress = excluded.progress`,
+             attempts = excluded.attempts, parked = excluded.parked, progress = excluded.progress,
+             recurrence = excluded.recurrence`,
                 name,
                 id,
                 version,
@@ -341,6 +460,7 @@ const makeAlarmCallback = <Payload, E, R>(
                 attempts,
                 parked ? 1 : 0,
                 Math.max(progress, schedule.progress ?? -1),
+                recurrence === undefined ? null : JSON.stringify({ version, recurrence }),
               ),
             );
             if (
@@ -397,6 +517,18 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
     const registry = registries.get(state);
     if (!registry) return;
     const raw = state.storage;
+    // Wakes first: each finds its own work. One asked for while they run is
+    // owed again, and the alarm is re-armed for it below.
+    if (registry.wakes.size > 0) {
+      wakesRunning(raw);
+      for (const handler of registry.wakes.values()) {
+        const exit = yield* Effect.exit(handler);
+        if (Exit.isFailure(exit)) {
+          if (Cause.hasInterrupts(exit.cause)) return yield* Effect.failCause(exit.cause);
+          yield* Effect.logError("Durable Object wake failed", exit.cause);
+        }
+      }
+    }
     if (registry.callbacks.size === 0) {
       const hasJobs = yield* Effect.sync(
         () =>
@@ -406,14 +538,22 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
             )
             .toArray().length > 0,
       );
-      if (!hasJobs) return;
+      if (!hasJobs) {
+        // No jobs to re-arm for: only a wake requested while the wakes ran.
+        if (wakeOwed(raw)) {
+          const at = (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS;
+          yield* Effect.promise(() => raw.setAlarm(at));
+        }
+        return;
+      }
     }
     const storage = fromDurableObjectStorage(raw);
     yield* ensureAlarmTables(raw);
-    if (!hasLegacyHandler) {
+    if (!hasLegacyHandler && !hasNoLegacyEvents(raw)) {
       const legacy = yield* Effect.sync(() =>
         raw.sql.exec("SELECT id FROM alchemy_scheduled_events LIMIT 1").toArray(),
       );
+      if (legacy.length === 0) sawNoLegacyEvents(raw);
       if (legacy.length > 0) {
         return yield* new CallbackError({
           callback: "scheduleEvent",
@@ -431,7 +571,24 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
         )
         .toArray(),
     );
-    for (const job of due) {
+    // A pass of wakes alone: no job ran, so nothing was written to re-arm
+    // inside a transaction for. Arm for a wake asked for while they ran, or
+    // the earliest job stored; with neither, the alarm that ran this pass is
+    // cleared once it returns.
+    if (due.length === 0) {
+      const next = wakeOwed(raw) ? now : yield* Effect.sync(() => earliestJob(raw));
+      if (next !== null) {
+        const at = Math.max(next, (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS);
+        yield* Effect.promise(() => raw.setAlarm(at));
+      }
+      return;
+    }
+    // Whether the last job's own transaction re-armed the alarm: the pass then
+    // ends without another.
+    let rearmed = false;
+    for (const [index, job] of due.entries()) {
+      rearmed = false;
+      const last = index === due.length - 1;
       const callback = registry.callbacks.get(job.callback);
       const retry = callback?.retry ?? defaultRetryPolicy;
       const claimed = yield* storage.transaction(
@@ -525,26 +682,77 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
                 job.version,
               ),
             );
-            yield* reconcileDurableObjectAlarm(raw);
+            // The alarm is re-armed once a pass: by its last job, or after it.
+            // Until then it is no later than this job's new `run_at`: the claim
+            // armed it.
+            if (last) yield* reconcileDurableObjectAlarm(raw);
           }),
         );
+        rearmed = last;
         yield* Effect.logError("Durable Object alarm callback failed", result.cause);
       } else {
+        const stored = claimed.recurrence;
+        const recurrence =
+          stored === null
+            ? undefined
+            : yield* Effect.try({
+                try: () => {
+                  const { version, recurrence } = JSON.parse(stored) as {
+                    readonly version: string;
+                    readonly recurrence: CallbackRecurrence;
+                  };
+                  // Written by a release without recurrence after this was set.
+                  return version === job.version ? recurrence : undefined;
+                },
+                catch: (cause) =>
+                  new CallbackError({
+                    callback: job.callback,
+                    message: "Invalid persisted alarm recurrence",
+                    cause,
+                  }),
+              });
+        const next =
+          recurrence === undefined
+            ? undefined
+            : yield* nextCallbackRun(
+                job.callback,
+                recurrence,
+                claimed.scheduled_at,
+                yield* Clock.currentTimeMillis,
+              );
         yield* storage.transaction(
           Effect.gen(function* () {
+            // Scheduled again or cancelled while it ran: the version moved on,
+            // and that stands. A recurring job moves to its next run instead.
             yield* Effect.sync(() =>
-              raw.sql.exec(
-                "DELETE FROM alchemy_alarm_callbacks WHERE callback = ? AND id = ? AND version = ?",
-                job.callback,
-                job.id,
-                job.version,
-              ),
+              next === undefined
+                ? raw.sql.exec(
+                    "DELETE FROM alchemy_alarm_callbacks WHERE callback = ? AND id = ? AND version = ?",
+                    job.callback,
+                    job.id,
+                    job.version,
+                  )
+                : raw.sql.exec(
+                    `UPDATE alchemy_alarm_callbacks
+             SET run_at = ?, scheduled_at = ?, retry_at = NULL, attempts = 0, parked = 0
+             WHERE callback = ? AND id = ? AND version = ?`,
+                    next,
+                    next,
+                    job.callback,
+                    job.id,
+                    job.version,
+                  ),
             );
-            yield* reconcileDurableObjectAlarm(raw);
+            // Re-armed once a pass: by its last job, or after it. Removing or
+            // postponing a job only moves the earliest wake later, so an
+            // instance that dies first wakes early, finds nothing due, and
+            // re-arms then.
+            if (last) yield* reconcileDurableObjectAlarm(raw);
           }),
         );
+        rearmed = last;
       }
       yield* reportParking(pass);
     }
-    yield* storage.transaction(reconcileDurableObjectAlarm(raw));
+    if (!rearmed) yield* storage.transaction(reconcileDurableObjectAlarm(raw));
   });

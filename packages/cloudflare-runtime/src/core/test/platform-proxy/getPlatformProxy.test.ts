@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Assets from "../../bindings/assets/Assets.ts";
+import * as D1 from "../../bindings/d1/D1.ts";
 import * as KvNamespace from "../../bindings/kv-namespace/index.ts";
 import * as Text from "../../bindings/Text.ts";
 import { getPlatformProxy } from "../../platform-proxy/getPlatformProxy.ts";
@@ -75,6 +76,25 @@ it("starts with an ASSETS binding whose static directory doesn't exist yet", asy
   try {
     const response = await proxy.env.ASSETS.fetch("https://example.com/robots.txt");
     expect(response.status).toBe(404);
+  } finally {
+    await proxy.dispose();
+  }
+}, 60_000);
+
+it("D1 batch() accepts prepared statements (#4181)", async () => {
+  const proxy = await getPlatformProxy<{ DB: D1Database }>({
+    bindings: [D1.local({ binding: "DB", id: "batch-test" })],
+  });
+  try {
+    const db = proxy.env.DB;
+    await db.exec("create table t (id text)");
+    await db.prepare("insert into t values ('a')").run();
+    await db.batch([
+      db.prepare("insert into t values ('b')"),
+      db.prepare("insert into t values (?)").bind("c"),
+    ]);
+    const { results } = await db.prepare("select id from t order by id").all<{ id: string }>();
+    expect(results.map((row) => row.id)).toEqual(["a", "b", "c"]);
   } finally {
     await proxy.dispose();
   }

@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -59,7 +60,7 @@ export interface DbInstanceProps {
    * The initial InfluxDB admin username.
    * @default "admin"
    */
-  username?: string;
+  username?: Redacted.Redacted<string>;
   /**
    * The name of the initial InfluxDB organization.
    */
@@ -366,7 +367,7 @@ export const DbInstanceProvider = () =>
             oldName !== newName ||
             arraysDiffer(olds.vpcSubnetIds, news.vpcSubnetIds) ||
             arraysDiffer(olds.vpcSecurityGroupIds, news.vpcSecurityGroupIds) ||
-            olds.username !== news.username ||
+            !sameValue(olds.username, news.username) ||
             olds.organization !== news.organization ||
             olds.bucket !== news.bucket ||
             olds.publiclyAccessible !== news.publiclyAccessible ||
@@ -400,7 +401,7 @@ export const DbInstanceProvider = () =>
               allocatedStorage: news.allocatedStorage,
               vpcSubnetIds: news.vpcSubnetIds,
               vpcSecurityGroupIds: news.vpcSecurityGroupIds,
-              password: Redacted.value(news.password),
+              password: news.password,
               username: news.username,
               organization: news.organization,
               bucket: news.bucket,
@@ -475,9 +476,25 @@ export const DbInstanceProvider = () =>
           return final;
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* influxdb
-            .deleteDbInstance({ identifier: output.id })
-            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
+          yield* influxdb.deleteDbInstance({ identifier: output.id }).pipe(
+            Effect.catchTags({
+              ResourceNotFoundException: () => Effect.void,
+              // An instance already DELETING rejects a second delete with
+              // "not in a deletable state": an interrupted destroy, or a
+              // delete started outside the stack. Wait for that delete below.
+              ValidationException: (error) =>
+                influxdb.getDbInstance({ identifier: output.id }).pipe(
+                  Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+                  Effect.flatMap((instance) =>
+                    instance === undefined ||
+                    instance.status === "DELETING" ||
+                    instance.status === "DELETED"
+                      ? Effect.void
+                      : Effect.fail(error),
+                  ),
+                ),
+            }),
+          );
           yield* waitForStatus(output.id, "DELETED");
         }),
       };

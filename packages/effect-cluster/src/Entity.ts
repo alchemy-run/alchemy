@@ -25,6 +25,7 @@ import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
+import type * as Headers from "effect/http/Headers";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -40,10 +41,15 @@ export type EntityTypeId = typeof EntityTypeId;
 
 export interface EntityProps extends PlatformProps {
   /**
-   * The module whose default export is this entity: the class, or the Layer
-   * its `.make(...)` returned. Usually `import.meta.url`.
+   * The module that exports this entity: the class, or the Layer its
+   * `.make(...)` returned. Usually `import.meta.url`.
    */
   main: string;
+  /**
+   * The export of {@link main} that holds this entity.
+   * @default "default"
+   */
+  handler?: string;
   /**
    * How long an instance may sit idle before the runner stops it. Its next
    * message starts it again.
@@ -51,10 +57,25 @@ export interface EntityProps extends PlatformProps {
    */
   maxIdleTime?: Duration.Input;
   /**
-   * How many of an instance's messages run at once.
+   * How many of an instance's messages run at once. A handler that returns
+   * `Rpc.fork(...)` runs outside this limit.
    * @default 1
    */
   concurrency?: number | "unbounded";
+  /**
+   * How many messages an instance may hold, running or waiting to run.
+   * Past that, a message fails with `MailboxFull`, unless it is persisted:
+   * a persisted message is stored and runs once there is room.
+   * @default 4096
+   */
+  mailboxCapacity?: number | "unbounded";
+  /**
+   * Return a handler's defect to its caller instead of restarting the
+   * instance. By default, as on Effect Cluster's runners, a defect rebuilds
+   * the instance and runs its messages again, backing off between restarts.
+   * @default false
+   */
+  disableFatalDefects?: boolean;
 }
 
 export interface EntityAttributes {
@@ -104,6 +125,23 @@ export interface EntityNamespace<Rpcs extends Rpc.Any> {
     never,
     Rpc.MiddlewareClient<Rpcs>
   >;
+  /**
+   * Open a WebSocket to the object `entityId` runs on, on pools whose
+   * instances each have one (`ClusterCloudflare.DurableObjectPool`), from a
+   * Worker. `request` is the client's upgrade: the object accepts it, sends
+   * the instance `call`, whose handler takes the socket with
+   * `InstanceSockets`, and answers the `101` response to return to the
+   * client. `undefined` where the caller can't reach the instance's object.
+   */
+  readonly connect?: (
+    entityId: string,
+    request: Request,
+    call: {
+      readonly tag: Rpcs["_tag"];
+      readonly payload: unknown;
+      readonly headers?: Headers.Input;
+    },
+  ) => Effect.Effect<Response | undefined, PersistenceError>;
 }
 
 /** What an instance's constructor runs with: once per instance. */
@@ -254,7 +292,10 @@ export interface HostedEntity {
   readonly entity: EffectEntity.Entity<string, Rpc.Any>;
   readonly instance: Effect.Effect<Record<string, unknown>, never, any>;
   readonly context: Context.Context<never>;
-  readonly options: Pick<EntityProps, "maxIdleTime" | "concurrency">;
+  readonly options: Pick<
+    EntityProps,
+    "maxIdleTime" | "concurrency" | "mailboxCapacity" | "disableFatalDefects"
+  >;
 }
 
 export type EntityRuntimeContext = HostedRuntimeContext<HostedEntity>;
@@ -269,7 +310,12 @@ const createRuntimeContext = makeHostedRuntimeContext<HostedEntity>(
     entity: entities.get(id)!,
     instance: instance as HostedEntity["instance"],
     context,
-    options: { maxIdleTime: props?.maxIdleTime, concurrency: props?.concurrency },
+    options: {
+      maxIdleTime: props?.maxIdleTime,
+      concurrency: props?.concurrency,
+      mailboxCapacity: props?.mailboxCapacity,
+      disableFatalDefects: props?.disableFatalDefects,
+    },
   }),
   // Every RPC's middleware must reach the pool with the entity.
   (id, context) => {
@@ -549,14 +595,17 @@ const clientOf = (entity: AnyEntity, declaration: Effect.Effect<Entity, never, a
     const url = (yield* bind<string>("GATEWAY", resource?.gateway)) ?? "";
     // The pool's shard group, for Effect Cluster's own client (`.entity.client`).
     yield* bind<string>("SHARD_GROUP", resource?.pool);
-    const token = yield* bind<Redacted.Redacted<string> | string>("TOKEN", resource?.token);
+    const token = yield* bind<Redacted.Redacted<string>>("TOKEN", resource?.token);
     // A Worker calling a gateway Worker reaches it through a service binding.
     const service = sanitizeKey(`CLUSTER_${entity.type}_SERVICE`);
-    if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRoute(entity.type, service);
+    // And opens WebSockets to its instances' objects, where they are Durable Objects.
+    const objects = sanitizeKey(`CLUSTER_${entity.type}_OBJECTS`);
+    if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRoute(entity.type, service, objects);
     return makeNamespace(entity, {
       url,
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : Redacted.value(token),
       service,
+      objects,
     }) as unknown as EntityNamespace<Rpc.Any>;
   });
 

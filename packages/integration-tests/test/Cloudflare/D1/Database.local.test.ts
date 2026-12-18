@@ -169,6 +169,59 @@ test.provider(
 );
 
 /**
+ * Regression test for #1872 and #3758: each local Worker runs in a workerd
+ * of its own, and two of them binding one database used to open its SQLite
+ * file from two processes, so concurrent writes failed with `SQLITE_BUSY`.
+ * Every write from both Workers must land.
+ */
+test.provider(
+  "D1 shared by two local Workers takes concurrent writes from both",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const db = yield* Cloudflare.D1.Database("SharedLocalDB");
+          const main = pathe.resolve(import.meta.dirname, "fixtures/d1-local-worker.ts");
+          const a = yield* Cloudflare.Worker("d1-shared-a", { main, env: { DB: db } });
+          const b = yield* Cloudflare.Worker("d1-shared-b", { main, env: { DB: db } });
+          return { db, a, b };
+        }),
+      );
+      expect(deployed.db.databaseId).toMatch(/^dev:/);
+
+      // Both Workers serve before the writes start, so the writes overlap.
+      yield* getJsonReady(`${deployed.a.url}/tables`);
+      yield* getJsonReady(`${deployed.b.url}/tables`);
+
+      const [a, b] = (yield* Effect.all(
+        [
+          getJsonReady(`${deployed.a.url}/concurrent?who=a&count=200`),
+          getJsonReady(`${deployed.b.url}/concurrent?who=b&count=200`),
+        ],
+        { concurrency: "unbounded" },
+      )) as [{ errors: string[] }, { errors: string[] }];
+      expect(a.errors).toEqual([]);
+      expect(b.errors).toEqual([]);
+
+      const writes = (yield* getJsonReady(`${deployed.a.url}/writes`)) as {
+        writes: Array<{ who: string; n: number }>;
+      };
+      expect(writes.writes).toEqual([
+        { who: "a", n: 200 },
+        { who: "b", n: 200 },
+      ]);
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:d1", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+/**
  * Migrations apply against the local simulator: reconcile boots an
  * ephemeral gateway workerd and drives the same migration flow the live
  * provider uses (Alchemy's `__alchemy_migrations` table, idempotent
@@ -404,6 +457,88 @@ test.provider(
 );
 
 /**
+ * #3196: resource state can outlive the simulator's data (a deleted
+ * `.alchemy/local/d1`, a state store shared with another checkout). The
+ * local provider observes the simulator instead of trusting the migration
+ * and import hashes in state, so the next deploy re-applies both to the
+ * empty database.
+ */
+test.provider(
+  "D1 migrations and importFiles re-apply when the local data is lost",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const migrationsDir = yield* fs.makeTempDirectory({
+        prefix: "alchemy-d1-local-lost-",
+      });
+      yield* fs.writeFileString(
+        path.join(migrationsDir, "0001_users.sql"),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+      );
+      const seedDir = yield* fs.makeTempDirectory({
+        prefix: "alchemy-d1-local-lost-seed-",
+      });
+      const seed = path.join(seedDir, "seed.sql");
+      yield* fs.writeFileString(seed, "INSERT INTO users (name) VALUES ('seeded');");
+
+      yield* stack.destroy();
+
+      const program = Effect.gen(function* () {
+        const db = yield* Cloudflare.D1.Database("LocalLostDataDB", {
+          migrations: migrationsDir,
+          importFiles: [seed],
+        });
+        const worker = yield* Cloudflare.Worker("d1-lost-data-worker", {
+          main: pathe.resolve(import.meta.dirname, "fixtures/d1-local-worker.ts"),
+          env: { DB: db },
+        });
+        return { db, worker };
+      });
+
+      const v1 = yield* stack.deploy(program);
+      const url = v1.worker.url!;
+      expect(((yield* getJsonReady(`${url}/users`)) as { users: string[] }).users).toEqual([
+        "seeded",
+      ]);
+
+      // Unchanged files and intact data: nothing to do.
+      const unchanged = yield* stack.plan(program);
+      expect(unchanged.resources["LocalLostDataDB"].action).toBe("noop");
+
+      // Empty the simulator out from under the state row.
+      const client = yield* HttpClient.HttpClient;
+      const wiped = yield* client.post(`${url}/wipe`).pipe(Effect.flatMap((res) => res.json));
+      expect((wiped as { dropped: string[] }).dropped.sort()).toEqual([
+        "__alchemy_migrations",
+        "users",
+      ]);
+
+      const lost = yield* stack.plan(program);
+      expect(lost.resources["LocalLostDataDB"].action).toBe("update");
+
+      const v2 = yield* stack.deploy(program);
+      expect(v2.db.databaseId).toBe(v1.db.databaseId);
+      const migrations = (yield* getJsonReady(`${v2.worker.url}/migrations`)) as {
+        migrations: Array<{ name: string }>;
+      };
+      expect(migrations.migrations.map((m) => m.name)).toEqual(["0001_users.sql"]);
+      expect(
+        ((yield* getJsonReady(`${v2.worker.url}/users`)) as { users: string[] }).users,
+      ).toEqual(["seeded"]);
+
+      const restored = yield* stack.plan(program);
+      expect(restored.resources["LocalLostDataDB"].action).toBe("noop");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:d1", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+/**
  * `QueryDatabaseLocal` (the stack-eval capability used in Actions) reaches
  * the LOCAL simulator when the database is a `dev:` row: queries tunnel
  * through an ephemeral workerd gateway into the same DO SQLite the worker
@@ -500,7 +635,7 @@ test.provider(
       // Out-of-band: the rows are visible through the cloud API — the
       // remote-proxied binding really hit the live database.
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const queryDb = yield* d1.queryDatabase;
+      const queryDb = yield* d1.queryD1;
       const result = yield* queryDb({
         accountId,
         databaseId: deployed.db.databaseId,
@@ -514,7 +649,7 @@ test.provider(
       yield* stack.destroy();
 
       // Destroy deleted the real database (stamped live mode).
-      const gone = yield* d1.getDatabase({ accountId, databaseId: deployed.db.databaseId }).pipe(
+      const gone = yield* d1.getD1({ accountId, databaseId: deployed.db.databaseId }).pipe(
         Effect.as(false),
         Effect.catchTag("DatabaseNotFound", () => Effect.succeed(true)),
       );
@@ -522,6 +657,60 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:d1", "provider:cloudflare:worker", "live"],
+    timeout: 120_000,
+  },
+);
+
+/**
+ * #4035: databases in one stack migrate concurrently, each through its own
+ * gateway. The first gateway to boot owns the shared local storage and the
+ * others reach the simulator through it, so the owner finishing its own
+ * migrations must not fail the ones still running.
+ */
+test.provider(
+  "D1 migrations apply concurrently across databases",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const migrationsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "alchemy-d1-local-concurrent-",
+      });
+      // Enough migrations that each database is still migrating when the
+      // next gateway has booted (gateways boot one at a time).
+      const names = Array.from(
+        { length: 100 },
+        (_, i) => `${String(i + 1).padStart(4, "0")}_t${i}.sql`,
+      );
+      yield* Effect.forEach(names, (name, i) =>
+        fs.writeFileString(
+          path.join(migrationsDir, name),
+          [
+            `CREATE TABLE t${i} (id INTEGER PRIMARY KEY, body TEXT NOT NULL);`,
+            ...Array.from(
+              { length: 20 },
+              (_, j) => `INSERT INTO t${i} (body) VALUES ('row-${j}-${"x".repeat(200)}');`,
+            ),
+          ].join("\n"),
+        ),
+      );
+
+      yield* stack.destroy();
+
+      const databases = yield* stack.deploy(
+        Effect.forEach(["A", "B", "C"], (id) =>
+          Cloudflare.D1.Database(`ConcurrentMigratedDB${id}`, { migrations: migrationsDir }),
+        ),
+      );
+
+      for (const database of databases) {
+        expect(Object.keys(database.migrationsHashes).sort()).toEqual(names);
+      }
+
+      yield* stack.destroy();
+    }).pipe(Effect.scoped, logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:d1", "local"],
     timeout: 120_000,
   },
 );

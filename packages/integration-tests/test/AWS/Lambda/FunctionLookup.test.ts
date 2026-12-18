@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as lambda from "@distilled.cloud/aws/lambda";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -68,7 +69,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-function", {
-            value: AWS.Lambda.Function.lookup({ functionName: name }).functionArn,
+            value: Redacted.make(AWS.Lambda.Function.lookup({ functionName: name }).functionArn),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -96,7 +97,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-function-consumer", {
-              value: AWS.Lambda.Function.lookup({ functionName: attrs.functionName }).functionArn,
+              value: Redacted.make(
+                AWS.Lambda.Function.lookup({ functionName: attrs.functionName }).functionArn,
+              ),
             });
           }),
         ),

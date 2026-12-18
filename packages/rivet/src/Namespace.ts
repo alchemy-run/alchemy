@@ -1,4 +1,4 @@
-import * as Rivet from "@distilled.cloud/rivet";
+import * as Namespaces from "@distilled.cloud/rivet/namespaces";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClientError from "effect/http/HttpClientError";
+import type * as Redacted from "effect/Redacted";
 import { withConnection, type ConnectionProps } from "./internal/Connection.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -32,8 +33,22 @@ export interface Namespace extends Resource<
     createdAt: number;
   },
   never,
-  Providers
+  Providers,
+  NamespaceLookup
 > {}
+
+/**
+ * Props for {@link Namespace.lookup}: find a namespace this
+ * stack doesn't manage by its control plane and name.
+ */
+export interface NamespaceLookup {
+  /** Control plane endpoint. */
+  endpoint: string;
+  /** Admin token for the control plane. */
+  token: Redacted.Redacted<string>;
+  /** Namespace name. */
+  name: string;
+}
 
 /**
  * A namespace on a Rivet control plane: an isolated set of node pools and
@@ -49,6 +64,20 @@ export interface Namespace extends Resource<
  * const namespace = yield* Rivet.Namespace("App", {
  *   endpoint: "https://rivet.example.com",
  *   token: Redacted.make(adminToken),
+ * });
+ * ```
+ *
+ * ### Looking up an existing namespace
+ * `Namespace.lookup` references a namespace Alchemy doesn't manage (created with
+ * the Rivet API or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted.
+ *
+ * **Example:** Reference an existing namespace
+ * ```typescript
+ * const ns = Rivet.Namespace.lookup({
+ *   endpoint: "https://rivet.example.com",
+ *   token: Redacted.make(adminToken),
+ *   name: "production",
  * });
  * ```
  *
@@ -71,12 +100,12 @@ export const NamespaceProvider = () =>
     Namespace,
     Effect.gen(function* () {
       const observe = (connection: ConnectionProps, name: string, wait?: Duration.Input) =>
-        Rivet.namespaces.listNamespaces({ name }).pipe(
+        Namespaces.listNamespaces({ name }).pipe(
           Effect.map((res) => res.namespaces.find((ns) => ns.name === name)),
           withConnection(connection, wait === undefined ? {} : { unreachableWait: wait }),
         );
 
-      const toAttrs = (connection: ConnectionProps, ns: Rivet.namespaces.Namespace) => ({
+      const toAttrs = (connection: ConnectionProps, ns: Namespaces.Namespace) => ({
         name: ns.name,
         endpoint: connection.endpoint,
         createdAt: ns.create_ts,
@@ -94,6 +123,12 @@ export const NamespaceProvider = () =>
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* ({ endpoint, token, name }) {
+          const connection = { endpoint, token };
+          const ns = yield* observe(connection, name);
+          return ns === undefined ? undefined : toAttrs(connection, ns);
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.name ?? (yield* namespaceName(id, olds?.name));
           // A control plane that never came up (or is gone) has no namespace
@@ -101,7 +136,13 @@ export const NamespaceProvider = () =>
           // after a short wait rather than the full startup budget.
           const ns = yield* observe(olds, name, "30 seconds").pipe(
             Effect.catchTag(
-              ["BadGateway", "ServiceUnavailable", "GatewayTimeout", "TimeoutError"],
+              [
+                "BadGateway",
+                "ServiceUnavailable",
+                "GatewayTimeout",
+                "TimeoutError",
+                "EngineNotReady",
+              ],
               () => Effect.undefined,
             ),
             Effect.catchIf(
@@ -123,7 +164,7 @@ export const NamespaceProvider = () =>
           // Ensure
           if (ns === undefined) {
             yield* session.note(`Creating namespace ${name}...`);
-            ns = yield* Rivet.namespaces.createNamespace({ name }).pipe(
+            ns = yield* Namespaces.createNamespace({ name }).pipe(
               Effect.map((res) => res.namespace),
               Effect.catchTag("NamespaceAlreadyExists", () => observe(news, name)),
               withConnection(news),

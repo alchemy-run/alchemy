@@ -49,7 +49,7 @@ const getCatchAll = (zoneId: string) =>
 const setBaseline = (zoneId: string) =>
   emailRouting.enableEmailRouting({ zoneId }).pipe(
     Effect.andThen(
-      emailRouting.putRuleCatchAll({
+      emailRouting.updateRuleCatchAll({
         zoneId,
         matchers: [{ type: "all" }],
         actions: [{ type: "drop" }],

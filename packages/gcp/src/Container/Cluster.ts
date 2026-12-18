@@ -29,6 +29,7 @@ import { matchesDesired } from "../Proto.ts";
 import type { Providers } from "../Providers.ts";
 import {
   apiServerEndpoint,
+  controlPlaneAccess,
   gkeConnectionOf,
   makeGkeTransport,
   workloadPoolOf,
@@ -96,6 +97,17 @@ export type ClusterProps = {
    * Networks allowed to reach the public control-plane endpoint.
    */
   masterAuthorizedNetworksConfig?: container.MasterAuthorizedNetworksConfig;
+  /**
+   * The control plane's DNS-based (`*.gke.goog`) and IP-based endpoints.
+   * Set `dnsEndpointConfig.allowExternalTraffic` to reach the API server by
+   * DNS name with IAM-authorized Google credentials, and
+   * `ipEndpointsConfig.enabled: false` to remove the IP endpoints entirely.
+   * Alchemy connects through the DNS endpoint whenever the IP endpoint can't
+   * be reached from outside the VPC. Changing
+   * `ipEndpointsConfig.privateEndpointSubnetwork` replaces the cluster;
+   * everything else updates in place.
+   */
+  controlPlaneEndpointsConfig?: container.ControlPlaneEndpointsConfig;
   /**
    * Cluster datapath implementation (`LEGACY_DATAPATH` or
    * `ADVANCED_DATAPATH` for Dataplane V2).
@@ -285,6 +297,14 @@ export type Cluster = Resource<
     privateClusterConfig: container.PrivateClusterConfig | undefined;
     /** Control-plane authorized networks. */
     masterAuthorizedNetworksConfig: container.MasterAuthorizedNetworksConfig | undefined;
+    /** DNS-based and IP-based control-plane endpoint configuration. */
+    controlPlaneEndpointsConfig: container.ControlPlaneEndpointsConfig | undefined;
+    /**
+     * The control plane's DNS endpoint URL (`https://gke-….gke.goog`). It
+     * serves traffic from outside Google only when
+     * `dnsEndpointConfig.allowExternalTraffic` is set.
+     */
+    dnsEndpoint: string | undefined;
     /** Datapath provider (omitted by GKE for `LEGACY_DATAPATH`). */
     datapathProvider: string | undefined;
     /** Whether Shielded GKE Nodes are enabled. */
@@ -356,7 +376,8 @@ export interface ClusterLookup {
  * `oauthScopes`), or default-pool node shape (`initialNodeCount`,
  * `machineType`, `diskSizeGb`, `diskType`, `spot`, `preemptible`) replaces
  * the cluster — except that default-pool props are ignored on update while
- * `removeDefaultNodePool` is set. Labels, endpoint access, Shielded Nodes,
+ * `removeDefaultNodePool` is set. Labels, endpoint access (including the
+ * DNS and IP control-plane endpoints), Shielded Nodes,
  * addons, datapath, logging/monitoring, cost management, release channel,
  * and node locations update in place.
  *
@@ -410,6 +431,27 @@ export interface ClusterLookup {
  *   cluster: cluster.name,
  *   serviceAccount: nodes.email,
  *   shieldedInstanceConfig: { enableSecureBoot: true },
+ * });
+ * ```
+ *
+ * ### DNS-Based Control Plane Endpoint
+ * **Example:** Reach the API server only through `*.gke.goog`
+ * ```typescript
+ * const cluster = yield* GCP.Container.Cluster("App", {
+ *   controlPlaneEndpointsConfig: {
+ *     dnsEndpointConfig: { allowExternalTraffic: true },
+ *     ipEndpointsConfig: { enabled: false },
+ *   },
+ * });
+ * // Kubernetes workloads connect over the DNS endpoint with Google credentials.
+ * yield* Kubernetes.Manifest("Settings", {
+ *   cluster,
+ *   manifest: {
+ *     apiVersion: "v1",
+ *     kind: "ConfigMap",
+ *     metadata: { name: "settings", namespace: "default" },
+ *     data: { mode: "dns" },
+ *   },
  * });
  * ```
  *
@@ -492,6 +534,13 @@ export class ClusterStillExists extends Data.TaggedError("GCP.Container.ClusterS
   resourceName: string;
 }> {}
 
+/** The cluster exposes no control-plane endpoint Alchemy can connect to. */
+export class ClusterEndpointUnavailable extends Data.TaggedError(
+  "GCP.Container.ClusterEndpointUnavailable",
+)<{
+  message: string;
+}> {}
+
 export class ClusterDeletionProtected extends Data.TaggedError(
   "GCP.Container.ClusterDeletionProtected",
 )<{
@@ -530,6 +579,27 @@ const privateTopology = (config: container.PrivateClusterConfig | undefined) => 
   masterIpv4CidrBlock: config?.masterIpv4CidrBlock ?? "",
   privateEndpointSubnetwork: config?.privateEndpointSubnetwork ?? "",
 });
+
+/**
+ * The part of `controlPlaneEndpointsConfig` an update can change: without
+ * the create-time `privateEndpointSubnetwork` and output-only addresses.
+ */
+const mutableEndpointsConfig = (
+  config: container.ControlPlaneEndpointsConfig | undefined,
+): container.ControlPlaneEndpointsConfig | undefined => {
+  if (config === undefined) return undefined;
+  const { endpoint: _endpoint, ...dns } = config.dnsEndpointConfig ?? {};
+  const {
+    privateEndpointSubnetwork: _subnetwork,
+    publicEndpoint: _publicEndpoint,
+    privateEndpoint: _privateEndpoint,
+    ...ip
+  } = config.ipEndpointsConfig ?? {};
+  return {
+    dnsEndpointConfig: config.dnsEndpointConfig !== undefined ? dns : undefined,
+    ipEndpointsConfig: config.ipEndpointsConfig !== undefined ? ip : undefined,
+  };
+};
 
 const rfc1035 = (name: string): string => {
   let next = name
@@ -592,6 +662,7 @@ const toAttrs = (
   const resolvedProject = parsed.project || project;
   const endpoint = apiServerEndpoint(cluster.endpoint) ?? cluster.endpoint;
   const certificateAuthorityData = cluster.masterAuth?.clusterCaCertificate;
+  const access = controlPlaneAccess(cluster);
   return {
     name: resourceName(resolvedProject, location, clusterId),
     clusterId,
@@ -605,8 +676,8 @@ const toAttrs = (
       clusterId,
       location,
       project: resolvedProject,
-      endpoint,
-      certificateAuthorityData,
+      endpoint: access.endpoint,
+      certificateAuthorityData: access.certificateAuthorityData,
     }),
     kubernetesObjects,
     workloadPool: cluster.workloadIdentityConfig?.workloadPool,
@@ -618,6 +689,10 @@ const toAttrs = (
     ipAllocationPolicy: cluster.ipAllocationPolicy,
     privateClusterConfig: cluster.privateClusterConfig,
     masterAuthorizedNetworksConfig: cluster.masterAuthorizedNetworksConfig,
+    controlPlaneEndpointsConfig: cluster.controlPlaneEndpointsConfig,
+    dnsEndpoint: apiServerEndpoint(
+      cluster.controlPlaneEndpointsConfig?.dnsEndpointConfig?.endpoint,
+    ),
     datapathProvider: cluster.networkConfig?.datapathProvider,
     enableShieldedNodes: cluster.shieldedNodes?.enabled === true,
     addonsConfig: cluster.addonsConfig,
@@ -646,19 +721,17 @@ const getDesiredKubernetesObjects = (
     )
     .map((binding) => binding.data.object);
 
-const getKubernetesTransport = (
-  state: Pick<Cluster["Attributes"], "clusterId" | "endpoint" | "certificateAuthorityData">,
-) =>
+const getKubernetesTransport = (state: Pick<Cluster["Attributes"], "clusterId" | "connection">) =>
   Effect.suspend(() => {
-    if (!state.endpoint || !state.certificateAuthorityData) {
-      throw new Error(
-        `GKE cluster '${state.clusterId}' is missing endpoint or certificate authority data`,
+    const { endpoint, certificateAuthorityData } = state.connection;
+    if (!endpoint) {
+      return Effect.fail(
+        new ClusterEndpointUnavailable({
+          message: `GKE cluster '${state.clusterId}' has no reachable control-plane endpoint`,
+        }),
       );
     }
-    return makeGkeTransport({
-      endpoint: state.endpoint,
-      certificateAuthorityData: state.certificateAuthorityData,
-    });
+    return makeGkeTransport({ endpoint, certificateAuthorityData });
   });
 
 const getByName = (name: string) =>
@@ -854,6 +927,7 @@ const toCreateBody = (
     ipAllocationPolicy: desiredIpAllocationPolicy(news.ipAllocationPolicy),
     privateClusterConfig: news.privateClusterConfig,
     masterAuthorizedNetworksConfig: news.masterAuthorizedNetworksConfig,
+    controlPlaneEndpointsConfig: news.controlPlaneEndpointsConfig,
     networkConfig:
       news.datapathProvider !== undefined ? { datapathProvider: news.datapathProvider } : undefined,
     shieldedNodes:
@@ -947,6 +1021,17 @@ export const ClusterProvider = () =>
               privateTopology(output.privateClusterConfig),
               privateTopology(news.privateClusterConfig),
             ));
+      // The private endpoint subnetwork is fixed at creation. Compare with
+      // what GKE observed when the previous props left it to GKE.
+      const nextEndpointSubnetwork =
+        news.controlPlaneEndpointsConfig?.ipEndpointsConfig?.privateEndpointSubnetwork;
+      const previousEndpointSubnetwork =
+        olds?.controlPlaneEndpointsConfig?.ipEndpointsConfig?.privateEndpointSubnetwork ??
+        output?.controlPlaneEndpointsConfig?.ipEndpointsConfig?.privateEndpointSubnetwork;
+      const endpointSubnetworkChanged =
+        nextEndpointSubnetwork !== undefined &&
+        previousEndpointSubnetwork !== undefined &&
+        lastSegment(nextEndpointSubnetwork) !== lastSegment(previousEndpointSubnetwork);
       // Default-pool props only describe GKE's bootstrap `default-pool`.
       // Once it is removed (before or after this change) they describe no
       // live node and must not replace the cluster.
@@ -990,6 +1075,7 @@ export const ClusterProvider = () =>
         previousDescription !== nextDescription ||
         ipAllocationChanged ||
         privateTopologyChanged ||
+        endpointSubnetworkChanged ||
         defaultPoolRestored ||
         nodeShapeChanged ||
         autopilotIdentityChanged;
@@ -1073,10 +1159,8 @@ export const ClusterProvider = () =>
         const create = Effect.gen(function* () {
           const created = yield* container
             .createProjectsLocationsClusters({
+              cluster: toCreateBody(news, clusterId, desiredLabels, autopilot, env.project),
               parent: `projects/${env.project}/locations/${location}`,
-              body: {
-                cluster: toCreateBody(news, clusterId, desiredLabels, autopilot, env.project),
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {
@@ -1101,7 +1185,7 @@ export const ClusterProvider = () =>
           }
           yield* waitUntilGone(name);
         });
-        const isInternal = (error: { _tag: string; code?: number }) =>
+        const isInternal = (error: { _tag: string; code?: unknown }) =>
           error._tag === "GCP.OperationFailed" && error.code === 13;
         yield* create.pipe(
           Effect.tapError((error) => (isInternal(error) ? removeFailed : Effect.void)),
@@ -1134,11 +1218,9 @@ export const ClusterProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       if (labelsChanged) {
         const labeled = yield* container.setResourceLabelsProjectsLocationsClusters({
+          resourceLabels: desiredLabels,
+          labelFingerprint: live.labelFingerprint,
           name,
-          body: {
-            resourceLabels: desiredLabels,
-            labelFingerprint: live.labelFingerprint,
-          },
         });
         yield* waitForOperation(env.project, location, labeled);
         live = yield* waitUntilReady(name);
@@ -1153,13 +1235,11 @@ export const ClusterProvider = () =>
         (live.monitoringService ?? "") !== (desiredMonitoring ?? "")
       ) {
         const serviced = yield* container.updateProjectsLocationsClusters({
-          name,
-          body: {
-            update: {
-              desiredLoggingService: desiredLogging,
-              desiredMonitoringService: desiredMonitoring,
-            },
+          update: {
+            desiredLoggingService: desiredLogging,
+            desiredMonitoringService: desiredMonitoring,
           },
+          name,
         });
         yield* waitForOperation(env.project, location, serviced);
         live = yield* waitUntilReady(name);
@@ -1175,10 +1255,7 @@ export const ClusterProvider = () =>
       // GKE applies exactly one `desired*` field per update request.
       const applyUpdate = (update: container.ClusterUpdate) =>
         Effect.gen(function* () {
-          const updated = yield* container.updateProjectsLocationsClusters({
-            name,
-            body: { update },
-          });
+          const updated = yield* container.updateProjectsLocationsClusters({ update, name });
           yield* waitForOperation(env.project, location, updated);
           return yield* waitUntilReady(name);
         });
@@ -1201,6 +1278,14 @@ export const ClusterProvider = () =>
         live = yield* applyUpdate({
           desiredMasterAuthorizedNetworksConfig: news.masterAuthorizedNetworksConfig,
         });
+      }
+
+      const desiredEndpoints = mutableEndpointsConfig(news.controlPlaneEndpointsConfig);
+      if (
+        desiredEndpoints !== undefined &&
+        !matchesDesired(live.controlPlaneEndpointsConfig, desiredEndpoints)
+      ) {
+        live = yield* applyUpdate({ desiredControlPlaneEndpointsConfig: desiredEndpoints });
       }
 
       const desiredPrivateEndpoint = news.privateClusterConfig?.enablePrivateEndpoint;
@@ -1283,12 +1368,10 @@ export const ClusterProvider = () =>
       const observedPool = live.workloadIdentityConfig?.workloadPool ?? "";
       if (observedPool !== desiredPool) {
         const identified = yield* container.updateProjectsLocationsClusters({
-          name,
-          body: {
-            update: {
-              desiredWorkloadIdentityConfig: { workloadPool: desiredPool },
-            },
+          update: {
+            desiredWorkloadIdentityConfig: { workloadPool: desiredPool },
           },
+          name,
         });
         yield* waitForOperation(env.project, location, identified);
         live = yield* waitUntilReady(name);

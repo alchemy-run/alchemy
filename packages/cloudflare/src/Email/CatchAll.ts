@@ -215,7 +215,7 @@ export const CatchAllProvider = () =>
         return toAttributes(zoneId, observed, initial);
       }
       const result = yield* emailRouting
-        .putRuleCatchAll({
+        .updateRuleCatchAll({
           zoneId,
           matchers: [{ type: "all" }],
           actions: news.actions.map((a) =>
@@ -245,7 +245,7 @@ export const CatchAllProvider = () =>
         return;
       }
       yield* emailRouting
-        .putRuleCatchAll({
+        .updateRuleCatchAll({
           zoneId,
           matchers: [{ type: "all" }],
           actions: initialActions.map((a) =>
@@ -264,7 +264,7 @@ export const CatchAllProvider = () =>
           // drop) instead of failing.
           Effect.catchTag(["DestinationNotVerified", "WorkerScriptNotFound"], () =>
             emailRouting
-              .putRuleCatchAll({
+              .updateRuleCatchAll({
                 zoneId,
                 matchers: [{ type: "all" }],
                 actions: [{ type: "drop" }],
@@ -277,7 +277,9 @@ export const CatchAllProvider = () =>
     }),
   });
 
-type ObservedCatchAll = emailRouting.GetRuleCatchAllResponse | emailRouting.PutRuleCatchAllResponse;
+type ObservedCatchAll =
+  | emailRouting.GetRuleCatchAllResponse
+  | emailRouting.UpdateRuleCatchAllResponse;
 
 const normalizeActions = (actions: ObservedCatchAll["actions"]): Action[] =>
   (actions ?? []).map((a): Action =>

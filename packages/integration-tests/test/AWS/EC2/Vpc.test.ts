@@ -293,3 +293,119 @@ test.provider(
     }).pipe(logLevel),
   { tags: ["provider:aws", "provider:aws:ec2", "live"], timeout: 420_000 },
 );
+
+// #4080: drift repairs from the props saved in state, which hold the ids the
+// last deploy resolved. A recreated VPC gets a new id, so everything in it has
+// to be recreated in the new VPC, not the one that is gone.
+test.provider(
+  "drift repair recreates a lost vpc and the resources in it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = Effect.gen(function* () {
+        const vpc = yield* Vpc("LostVpc", { cidrBlock: "10.43.0.0/16" });
+        const subnet = yield* AWS.EC2.Subnet("LostSubnet", {
+          vpcId: vpc.vpcId,
+          cidrBlock: "10.43.1.0/24",
+        });
+        const igw = yield* AWS.EC2.InternetGateway("LostIgw", { vpcId: vpc.vpcId });
+        const routeTable = yield* AWS.EC2.RouteTable("LostRouteTable", { vpcId: vpc.vpcId });
+        yield* AWS.EC2.Route("LostRoute", {
+          routeTableId: routeTable.routeTableId,
+          destinationCidrBlock: "0.0.0.0/0",
+          gatewayId: igw.internetGatewayId,
+        });
+        const association = yield* AWS.EC2.RouteTableAssociation("LostAssociation", {
+          routeTableId: routeTable.routeTableId,
+          subnetId: subnet.subnetId,
+        });
+        const sg = yield* AWS.EC2.SecurityGroup("LostSg", {
+          vpcId: vpc.vpcId,
+          description: "lost",
+        });
+        return { vpc, subnet, igw, routeTable, association, sg };
+      });
+      const lost = yield* stack.deploy(program);
+
+      yield* EC2.disassociateRouteTable({ AssociationId: lost.association.associationId });
+      yield* EC2.deleteRouteTable({ RouteTableId: lost.routeTable.routeTableId });
+      yield* EC2.detachInternetGateway({
+        InternetGatewayId: lost.igw.internetGatewayId,
+        VpcId: lost.vpc.vpcId,
+      });
+      yield* EC2.deleteInternetGateway({ InternetGatewayId: lost.igw.internetGatewayId });
+      yield* EC2.deleteSubnet({ SubnetId: lost.subnet.subnetId });
+      yield* EC2.deleteSecurityGroup({ GroupId: lost.sg.groupId });
+      yield* EC2.deleteVpc({ VpcId: lost.vpc.vpcId });
+      yield* assertVpcDeleted(lost.vpc.vpcId);
+
+      const allAre = (expected: string) => (actions: Record<string, string | undefined>) =>
+        Object.values(actions).every((action) => action === expected);
+      const missing = yield* driftActions(stack).pipe(
+        Effect.repeat({
+          until: allAre("missing"),
+          schedule: Schedule.spaced("2 seconds"),
+          times: 15,
+        }),
+      );
+      expect(missing).toEqual({
+        LostVpc: "missing",
+        LostSubnet: "missing",
+        LostIgw: "missing",
+        LostRouteTable: "missing",
+        LostRoute: "missing",
+        LostAssociation: "missing",
+        LostSg: "missing",
+      });
+
+      const repaired = yield* repairDrift(stack);
+      expect(
+        Object.values(repaired.resources).every((resource) => resource.action === "recreated"),
+      ).toBe(true);
+      const vpcId: string = repaired.resources.LostVpc!.attr.vpcId;
+      expect(vpcId).not.toBe(lost.vpc.vpcId);
+
+      const subnets = yield* EC2.describeSubnets({
+        SubnetIds: [repaired.resources.LostSubnet!.attr.subnetId],
+      });
+      expect(subnets.Subnets?.[0]?.VpcId).toBe(vpcId);
+      const gateways = yield* EC2.describeInternetGateways({
+        InternetGatewayIds: [repaired.resources.LostIgw!.attr.internetGatewayId],
+      });
+      expect(gateways.InternetGateways?.[0]?.Attachments?.[0]?.VpcId).toBe(vpcId);
+      const groups = yield* EC2.describeSecurityGroups({
+        GroupIds: [repaired.resources.LostSg!.attr.groupId],
+      });
+      expect(groups.SecurityGroups?.[0]?.VpcId).toBe(vpcId);
+      const routeTables = yield* EC2.describeRouteTables({
+        RouteTableIds: [repaired.resources.LostRouteTable!.attr.routeTableId],
+      });
+      const routeTable = routeTables.RouteTables?.[0];
+      expect(routeTable?.VpcId).toBe(vpcId);
+      expect(
+        routeTable?.Routes?.find((route) => route.DestinationCidrBlock === "0.0.0.0/0")?.GatewayId,
+      ).toBe(repaired.resources.LostIgw!.attr.internetGatewayId);
+      expect(routeTable?.Associations?.map((association) => association.SubnetId)).toEqual([
+        repaired.resources.LostSubnet!.attr.subnetId,
+      ]);
+
+      // The repair saved the ids it used, so the program has nothing left to do.
+      const after = yield* driftActions(stack).pipe(
+        Effect.repeat({
+          until: allAre("unchanged"),
+          schedule: Schedule.spaced("2 seconds"),
+          times: 15,
+        }),
+      );
+      expect(allAre("unchanged")(after)).toBe(true);
+      const plan = yield* stack.plan(program);
+      expect(Object.values(plan.resources).map((resource) => resource.action)).toEqual(
+        Object.values(plan.resources).map(() => "noop"),
+      );
+
+      yield* stack.destroy();
+      yield* assertVpcDeleted(vpcId);
+    }).pipe(logLevel),
+  { tags: ["provider:aws", "provider:aws:ec2", "live"], timeout: 420_000 },
+);

@@ -6,7 +6,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import { readRolesAnywhereTags, syncRolesAnywhereTags, toWireTags } from "./internal.ts";
 
@@ -36,7 +38,7 @@ export interface CrlProps {
   /**
    * User-defined tags for the CRL.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface Crl extends Resource<
@@ -183,7 +185,7 @@ export const CrlProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = output?.crlName ?? (yield* createName(id, news));
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
           const desiredEnabled = news.enabled ?? true;
           const desiredPem = news.crlData.trim();
           const encodePem = Effect.sync(() => new TextEncoder().encode(desiredPem));

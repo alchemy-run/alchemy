@@ -1,7 +1,9 @@
 import { DockerLive } from "@alchemy.run/docker/Docker";
+import { Retry as GcpRetry } from "@distilled.cloud/gcp/Retry";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Command from "alchemy/Command";
+import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
 import {
   Server as WebsiteServer,
@@ -429,9 +431,6 @@ import {
   VolumesSnapshot as BaremetalsolutionVolumesSnapshot,
   VolumesSnapshotProvider as BaremetalsolutionVolumesSnapshotProvider,
 } from "./BareMetalSolution/VolumesSnapshot.ts";
-import { AppConnection, AppConnectionProvider } from "./BeyondCorp/AppConnection.ts";
-import { AppConnector, AppConnectorProvider } from "./BeyondCorp/AppConnector.ts";
-import { AppGateway, AppGatewayProvider } from "./BeyondCorp/AppGateway.ts";
 import { SecurityGateway, SecurityGatewayProvider } from "./BeyondCorp/SecurityGateway.ts";
 import {
   SecurityGatewaysApplication,
@@ -911,10 +910,6 @@ import {
 } from "./ContactCenterInsights/ConversationsFeedbackLabel.ts";
 import { Dashboard, DashboardProvider } from "./ContactCenterInsights/Dashboard.ts";
 import {
-  DashboardsChart,
-  DashboardsChartProvider,
-} from "./ContactCenterInsights/DashboardsChart.ts";
-import {
   DatasetsConversationsFeedbackLabel,
   DatasetsConversationsFeedbackLabelProvider,
 } from "./ContactCenterInsights/DatasetsConversationsFeedbackLabel.ts";
@@ -978,7 +973,6 @@ import {
   SynonymSetProvider as ContentwarehouseSynonymSetProvider,
 } from "./ContentWarehouse/SynonymSet.ts";
 import * as Credentials from "./Credentials.ts";
-import { TagTemplate, TagTemplateProvider } from "./DataCatalog/TagTemplate.ts";
 import {
   TaxonomiesPolicyTag,
   TaxonomiesPolicyTagProvider,
@@ -1009,26 +1003,6 @@ import {
   RepositoryProvider as DataformRepositoryProvider,
 } from "./Dataform/Repository.ts";
 import { Team, TeamProvider } from "./Dataform/Team.ts";
-import {
-  AnnotationSpecSet as DatalabelingAnnotationSpecSet,
-  AnnotationSpecSetProvider as DatalabelingAnnotationSpecSetProvider,
-} from "./DataLabeling/AnnotationSpecSet.ts";
-import {
-  Dataset as DatalabelingDataset,
-  DatasetProvider as DatalabelingDatasetProvider,
-} from "./DataLabeling/Dataset.ts";
-import {
-  DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessage,
-  DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessageProvider,
-} from "./DataLabeling/DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessage.ts";
-import {
-  EvaluationJob as DatalabelingEvaluationJob,
-  EvaluationJobProvider as DatalabelingEvaluationJobProvider,
-} from "./DataLabeling/EvaluationJob.ts";
-import {
-  Instruction as DatalabelingInstruction,
-  InstructionProvider as DatalabelingInstructionProvider,
-} from "./DataLabeling/Instruction.ts";
 import { Process, ProcessProvider } from "./DataLineage/Process.ts";
 import { ProcessesRun, ProcessesRunProvider } from "./DataLineage/ProcessesRun.ts";
 import {
@@ -1356,8 +1330,13 @@ import {
   OrganizationStoredInfoTypeProvider,
 } from "./DLP/OrganizationStoredInfoType.ts";
 import { StoredInfoType, StoredInfoTypeProvider } from "./DLP/StoredInfoType.ts";
+import { AdapterLive as DnsAdapterLive } from "./DNS/Adapter.ts";
 import { ManagedZone, ManagedZoneProvider } from "./DNS/ManagedZone.ts";
 import { Policy as DnsPolicy, PolicyProvider as DnsPolicyProvider } from "./DNS/Policy.ts";
+import {
+  RecordList as DnsRecordList,
+  RecordListProvider as DnsRecordListProvider,
+} from "./DNS/RecordList.ts";
 import { ResourceRecordSet, ResourceRecordSetProvider } from "./DNS/ResourceRecordSet.ts";
 import { ResponsePolicy, ResponsePolicyProvider } from "./DNS/ResponsePolicy.ts";
 import { ResponsePolicyRule, ResponsePolicyRuleProvider } from "./DNS/ResponsePolicyRule.ts";
@@ -1533,6 +1512,11 @@ import { HostServiceAccount, HostServiceAccountProvider } from "./IAM/HostServic
 import { Member as IamMember, MemberProvider as IamMemberProvider } from "./IAM/Member.ts";
 import { Policy as IamPolicy, PolicyProvider as IamPolicyProvider } from "./IAM/Policy.ts";
 import {
+  ProjectAuditConfig as IamProjectAuditConfig,
+  ProjectAuditConfigProvider as IamProjectAuditConfigProvider,
+} from "./IAM/ProjectAuditConfig.ts";
+import { Role as IamRole, RoleProvider as IamRoleProvider } from "./IAM/Role.ts";
+import {
   ServiceAccount as IamServiceAccount,
   ServiceAccountProvider as IamServiceAccountProvider,
 } from "./IAM/ServiceAccount.ts";
@@ -1540,6 +1524,10 @@ import {
   ServiceAccountKey as IamServiceAccountKey,
   ServiceAccountKeyProvider as IamServiceAccountKeyProvider,
 } from "./IAM/ServiceAccountKey.ts";
+import {
+  ServiceAccountPublicKey as IamServiceAccountPublicKey,
+  ServiceAccountPublicKeyProvider as IamServiceAccountPublicKeyProvider,
+} from "./IAM/ServiceAccountPublicKey.ts";
 import { WorkloadIdentityPool, WorkloadIdentityPoolProvider } from "./IAM/WorkloadIdentityPool.ts";
 import {
   WorkloadIdentityProvider,
@@ -1597,6 +1585,8 @@ import { DecryptHttp } from "./KMS/DecryptHttp.ts";
 import { EncryptHttp } from "./KMS/EncryptHttp.ts";
 import { ImportJob, ImportJobProvider } from "./KMS/ImportJob.ts";
 import { KeyRing, KeyRingProvider } from "./KMS/KeyRing.ts";
+import { MacSignHttp } from "./KMS/MacSignHttp.ts";
+import { MacVerifyHttp } from "./KMS/MacVerifyHttp.ts";
 import {
   SingleTenantHsmInstanceProposal,
   SingleTenantHsmInstanceProposalProvider,
@@ -1705,8 +1695,6 @@ import {
   Instance as MemcacheInstance,
   InstanceProvider as MemcacheInstanceProvider,
 } from "./Memcache/Instance.ts";
-import { MerchantReview, MerchantReviewProvider } from "./MerchantApiReviews/MerchantReview.ts";
-import { ProductReview, ProductReviewProvider } from "./MerchantApiReviews/ProductReview.ts";
 import {
   Federation as MetastoreFederation,
   FederationProvider as MetastoreFederationProvider,
@@ -1997,6 +1985,7 @@ import {
   BucketsDatasetsLinkProvider,
 } from "./Observability/BucketsDatasetsLink.ts";
 import { TraceScope, TraceScopeProvider } from "./Observability/TraceScope.ts";
+import { withTransientOperationRetry } from "./Operation.ts";
 import {
   AutonomousDatabase,
   AutonomousDatabaseProvider,
@@ -2373,6 +2362,10 @@ import {
   ServiceProvider as ServicemanagementServiceProvider,
 } from "./ServiceManagement/Service.ts";
 import { Connection, ConnectionProvider } from "./ServiceNetworking/Connection.ts";
+import {
+  ConsumerQuotaOverride,
+  ConsumerQuotaOverrideProvider,
+} from "./ServiceUsage/ConsumerQuotaOverride.ts";
 import { ProjectService, ProjectServiceProvider } from "./ServiceUsage/ProjectService.ts";
 import { WebResource, WebResourceProvider } from "./SiteVerification/WebResource.ts";
 import {
@@ -2446,6 +2439,10 @@ import {
 } from "./Storage/Object.ts";
 import { ObjectAccessControl, ObjectAccessControlProvider } from "./Storage/ObjectAccessControl.ts";
 import { PutObjectHttp } from "./Storage/PutObjectHttp.ts";
+import {
+  ReportConfig as StorageInsightsReportConfig,
+  ReportConfigProvider as StorageInsightsReportConfigProvider,
+} from "./StorageInsights/ReportConfig.ts";
 import { AgentPool, AgentPoolProvider } from "./StorageTransfer/AgentPool.ts";
 import { GetGoogleServiceAccountHttp } from "./StorageTransfer/GetGoogleServiceAccountHttp.ts";
 import { RunTransferJobHttp } from "./StorageTransfer/RunTransferJobHttp.ts";
@@ -2623,6 +2620,7 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
  */
 /** Auth + env + HTTP client for resource providers, HTTP bindings, and GKE. */
 const gcpLive = fromCredentials().pipe(
+  Layer.provideMerge(Layer.succeed(GcpRetry, DeployRetry.policy)),
   Layer.provideMerge(Credentials.fromAuthProvider()),
   Layer.provideMerge(GcpAuth),
   Layer.provideMerge(ProfileStoreLive),
@@ -2652,6 +2650,7 @@ const makeProviders = () =>
           Managed,
           ObjectAccessControl,
           StorageObject,
+          StorageInsightsReportConfig,
           AgentPool,
           TransferJob,
           Topic,
@@ -2835,6 +2834,7 @@ const makeProviders = () =>
           ManagedZone,
           DnsPolicy,
           ResourceRecordSet,
+          DnsRecordList,
           ResponsePolicy,
           ResponsePolicyRule,
           Address,
@@ -3104,7 +3104,6 @@ const makeProviders = () =>
           LakesEntity,
           LakesEntitiesPartition,
           MetadataFeed,
-          TagTemplate,
           Taxonomy,
           TaxonomiesPolicyTag,
           DataStoresBranchesDocument,
@@ -3143,7 +3142,6 @@ const makeProviders = () =>
           ConversationsAssessment,
           ConversationsFeedbackLabel,
           Dashboard,
-          DashboardsChart,
           DatasetsConversationsFeedbackLabel,
           IssueModel,
           IssueModelsIssue,
@@ -3318,8 +3316,6 @@ const makeProviders = () =>
       Object.assign(
         merged,
         (yield* Provider.collection([
-          MerchantReview,
-          ProductReview,
           ContentwarehouseDocumentSchema,
           ContentwarehouseDocument,
           ContentwarehouseRuleSet,
@@ -3386,11 +3382,6 @@ const makeProviders = () =>
           SasportalCustomersNode,
           SasportalNodesDevice,
           SasportalNodesNode,
-          DatalabelingAnnotationSpecSet,
-          DatalabelingDataset,
-          DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessage,
-          DatalabelingEvaluationJob,
-          DatalabelingInstruction,
           Process,
           ProcessesRun,
           ProcessesRunsLineageEvent,
@@ -3463,9 +3454,6 @@ const makeProviders = () =>
           ClouddeployTarget,
           ConfigDeploymentGroup,
           ConfigPreview,
-          AppConnection,
-          AppConnector,
-          AppGateway,
           SecurityGateway,
           SecurityGatewaysApplication,
           ManagedKafkaCluster,
@@ -3604,6 +3592,8 @@ const makeProviders = () =>
           IamPolicy,
           HostServiceAccount,
           IamMember,
+          IamProjectAuditConfig,
+          IamRole,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       Object.assign(
@@ -3614,15 +3604,27 @@ const makeProviders = () =>
           JobTemplate,
           IamServiceAccount,
           IamServiceAccountKey,
+          IamServiceAccountPublicKey,
           WorkloadIdentityPool,
           WorkloadIdentityProvider,
           ProjectService,
+          ConsumerQuotaOverride,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
+      );
+      // An operation Google ends with a transient code (INTERNAL, UNAVAILABLE,
+      // …) re-runs the whole reconcile/delete, a bounded number of times.
+      const providers: Record<string, any> = Object.fromEntries(
+        Object.entries(merged).map(([type, provider]) => [
+          type,
+          Provider.isProviderService(provider)
+            ? withTransientOperationRetry(type, provider)
+            : provider,
+        ]),
       );
       return {
         kind: "ProviderCollection" as const,
-        get: (service: string) => merged[service],
-        providers: merged,
+        get: (service: string) => providers[service],
+        providers,
       };
     }),
   ).pipe(
@@ -3663,6 +3665,7 @@ const makeProviders = () =>
             ManagedProvider(),
             ObjectAccessControlProvider(),
             StorageObjectProvider(),
+            StorageInsightsReportConfigProvider(),
             AgentPoolProvider(),
             TransferJobProvider(),
           ),
@@ -3709,6 +3712,7 @@ const makeProviders = () =>
         Layer.mergeAll(
           ManagedZoneProvider(),
           ResourceRecordSetProvider(),
+          DnsRecordListProvider(),
           DnsPolicyProvider(),
           ResponsePolicyProvider(),
           ResponsePolicyRuleProvider(),
@@ -4104,7 +4108,7 @@ const makeProviders = () =>
             LakesEntitiesPartitionProvider(),
             MetadataFeedProvider(),
           ),
-          Layer.mergeAll(TagTemplateProvider(), TaxonomyProvider(), TaxonomiesPolicyTagProvider()),
+          Layer.mergeAll(TaxonomyProvider(), TaxonomiesPolicyTagProvider()),
           Layer.mergeAll(
             DataStoresBranchesDocumentProvider(),
             DataStoresControlProvider(),
@@ -4149,7 +4153,6 @@ const makeProviders = () =>
               ConversationsAssessmentProvider(),
               ConversationsFeedbackLabelProvider(),
               DashboardProvider(),
-              DashboardsChartProvider(),
               DatasetsConversationsFeedbackLabelProvider(),
               IssueModelProvider(),
               IssueModelsIssueProvider(),
@@ -4397,13 +4400,6 @@ const makeProviders = () =>
             SasportalNodesNodeProvider(),
           ),
           Layer.mergeAll(
-            DatalabelingAnnotationSpecSetProvider(),
-            DatalabelingDatasetProvider(),
-            DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessageProvider(),
-            DatalabelingEvaluationJobProvider(),
-            DatalabelingInstructionProvider(),
-          ),
-          Layer.mergeAll(
             ProcessProvider(),
             ProcessesRunProvider(),
             ProcessesRunsLineageEventProvider(),
@@ -4477,8 +4473,6 @@ const makeProviders = () =>
                 ApisConfigProvider(),
               ),
               Layer.mergeAll(
-                MerchantReviewProvider(),
-                ProductReviewProvider(),
                 ContentwarehouseDocumentSchemaProvider(),
                 ContentwarehouseDocumentProvider(),
                 ContentwarehouseRuleSetProvider(),
@@ -4600,13 +4594,7 @@ const makeProviders = () =>
                 SchemaRegistriesSubjectsVersionProvider(),
                 SchemaRegistriesContextsSubjectsVersionProvider(),
               ),
-              Layer.mergeAll(
-                AppConnectionProvider(),
-                AppConnectorProvider(),
-                AppGatewayProvider(),
-                SecurityGatewayProvider(),
-                SecurityGatewaysApplicationProvider(),
-              ),
+              Layer.mergeAll(SecurityGatewayProvider(), SecurityGatewaysApplicationProvider()),
               Layer.mergeAll(
                 RepositoriesBranchRuleProvider(),
                 RepositoriesHookProvider(),
@@ -4744,11 +4732,15 @@ const makeProviders = () =>
                 IamPolicyProvider(),
                 HostServiceAccountProvider(),
                 IamMemberProvider(),
+                IamProjectAuditConfigProvider(),
+                IamRoleProvider(),
                 IamServiceAccountProvider(),
                 IamServiceAccountKeyProvider(),
+                IamServiceAccountPublicKeyProvider(),
                 WorkloadIdentityPoolProvider(),
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),
+                ConsumerQuotaOverrideProvider(),
                 SasportalSignedCustomersDeploymentsDeviceProvider(),
                 SasportalSignedNodesDeploymentsDeviceProvider(),
               ),
@@ -4825,6 +4817,8 @@ const makeProviders = () =>
           GetPubsubliteTopicHttp,
           DecryptHttp,
           EncryptHttp,
+          MacSignHttp,
+          MacVerifyHttp,
           AccessSecretVersionHttp,
           AddSecretVersionHttp,
           GetParameterHttp,
@@ -4956,6 +4950,8 @@ const makeProviders = () =>
     // The `gcp-gke` Kubernetes cluster adapter is provideMerged (not just
     // provided) so the cluster-agnostic `Kubernetes.*` workload providers
     // can resolve it from the ambient stack context.
+    // `domain.dns: GCP.DNS.Adapter()` on any platform's custom domain.
+    Layer.provideMerge(DnsAdapterLive),
     Layer.provideMerge(
       GkeKubernetesAdapter().pipe(Layer.provide(gcpLive), Layer.provide(DockerLive)),
     ),

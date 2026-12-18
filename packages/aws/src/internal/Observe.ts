@@ -39,6 +39,26 @@ export const canonicalJson = (document: string | object | undefined): string | u
  */
 export const plainJson = <T>(value: T): T => toPlain(value) as T;
 
+/**
+ * {@link plainJson} for a value that holds byte arrays or dates: the result
+ * is typed as what is stored, with those as strings.
+ */
+export const plainJsonOf = <T>(value: T): PlainJson<T> => toPlain(value) as PlainJson<T>;
+
+/**
+ * What {@link plainJson} stores for a value of type `T`: the same shape, with
+ * byte arrays and dates as strings and `null` as `undefined`.
+ */
+export type PlainJson<T> = T extends Uint8Array | Date
+  ? string
+  : T extends null
+    ? undefined
+    : T extends ReadonlyArray<infer Item>
+      ? PlainJson<Item>[]
+      : T extends object
+        ? { [Key in keyof T]: PlainJson<T[Key]> }
+        : T;
+
 const toPlain = (value: unknown): unknown => {
   if (value === null) return undefined;
   if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
