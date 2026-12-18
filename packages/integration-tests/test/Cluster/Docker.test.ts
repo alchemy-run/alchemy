@@ -124,13 +124,16 @@ describe.skipIf(!!process.env.FAST)(
             "--filter",
             `label=${label}`,
           ]);
-          const service = (yield* docker.run(["service", "ls", "-q", ...filters])).stdout;
+          const service = (yield* docker.run([
+            ...["service", "ls", "--format", "{{.Name}}"],
+            ...filters,
+          ])).stdout;
           expect(service).toBeTruthy();
           const containers = (yield* docker.run([
             "ps",
             "-q",
             "--filter",
-            `label=com.docker.swarm.service.id=${service}`,
+            `label=com.docker.swarm.service.name=${service}`,
           ])).stdout.split("\n");
           expect(containers[0]).toBeTruthy();
           return containers[0]!;
@@ -168,7 +171,7 @@ describe.skipIf(!!process.env.FAST)(
             Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 30 }),
           )).value,
         ).toBe("echo back");
-      }),
+      }).pipe(Effect.provide(Docker.DockerLive)),
       { timeout: 180_000, exclusive: true },
     );
 
