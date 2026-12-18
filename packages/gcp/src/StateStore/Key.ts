@@ -244,11 +244,10 @@ const WrappedKey = Schema.fromJsonString(
   Schema.Struct({ key: Schema.NonEmptyString, ciphertext: Schema.NonEmptyString }),
 );
 const decodeWrapped = Schema.decodeUnknownOption(WrappedKey);
-const encodeWrapped = Schema.encodeSync(WrappedKey);
 
 /** A wrapped data key (its Cloud KMS key and ciphertext) as opaque base64. */
 export const encodeWrappedKey = (key: string, ciphertext: string) =>
-  Buffer.from(encodeWrapped({ key, ciphertext }), "utf8").toString("base64");
+  Buffer.from(JSON.stringify({ key, ciphertext }), "utf8").toString("base64");
 
 /** The wrapped data key {@link encodeWrappedKey} wrote, or `undefined` for anything else. */
 export const decodeWrappedKey = (wrapped: string) =>
