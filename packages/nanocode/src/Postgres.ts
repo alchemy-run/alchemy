@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { Board, Sql } from "nanocode-ts/postgres";
-import { postgresGates } from "./internal/postgresGates.ts";
+import { postgresStorage } from "./internal/postgresGates.ts";
 import { Storage, failure } from "./Runtime.ts";
 
 const connect = (url: string, options?: Sql.Options) =>
@@ -49,7 +49,7 @@ export const pool = (
 
 /**
  * Store native session gates on PostgreSQL from Node.js. Use with Nanocode.open.
- * HarnessLive requires a single-writer SQLite database.
+ * Each HarnessLive instance takes exclusive ownership of the chosen schema.
  *
  * @layer
  * @provides Nanocode.Storage
@@ -62,8 +62,8 @@ export const PostgresStorage = (url: string, options?: Sql.Options) =>
       if (process.versions.bun)
         return yield* failure(new Error("PostgreSQL session storage requires Node.js"));
       const sql = yield* connect(url, options);
-      const gates = yield* Effect.tryPromise({ try: () => postgresGates(sql), catch: failure });
+      const storage = yield* Effect.tryPromise({ try: () => postgresStorage(sql), catch: failure });
       const module = yield* compile("nanocode_wasm.wasm");
-      return { module: () => module, sql: { ...sql, dialect: "postgres" as const }, gates };
+      return { module: () => module, ...storage };
     }),
   );

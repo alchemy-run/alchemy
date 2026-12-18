@@ -1,4 +1,4 @@
-export { open, Storage } from "./Runtime.ts";
+export { open, controls, Storage } from "./Runtime.ts";
 export {
   AgentRuntime,
   Board,
@@ -27,4 +27,5 @@ export type { SessionMetric } from "./internal/telemetry.ts";
 export { mcpHttp } from "./McpHttp.ts";
 
 export { Harness, type StandaloneSession } from "./Standalone.ts";
-export { Models } from "./Models.ts";
+export { Models, type CatalogModel } from "./Models.ts";
+export { subagents } from "./Subagents.ts";

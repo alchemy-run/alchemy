@@ -54,3 +54,7 @@ export function contextWindow(provider: Contracts.ModelProvider, model: string) 
     provider === "pi" ? {} : Models[provider];
   return entries[model]?.contextWindow;
 }
+
+type Catalog = typeof Models;
+/** One model from the pinned SDK catalog, including its matching backend and context window. */
+export type CatalogModel = { [P in keyof Catalog]: Catalog[P][keyof Catalog[P]] }[keyof Catalog];

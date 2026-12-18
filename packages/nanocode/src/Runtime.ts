@@ -12,6 +12,7 @@ export class Storage extends Context.Service<
   {
     readonly module: () => Parameters<typeof AgentRuntime.instantiate>[0];
     readonly sql: Contracts.SqlHost | Effect.Effect<Contracts.SqlHost>;
+    readonly harness?: () => Promise<{ sql: Contracts.SqlHost; gates: Contracts.GateShardHost }>;
     readonly gates?: Contracts.GateShardHost;
     readonly callbacks?: Layer.Layer<Callbacks>;
     readonly waitUntil?: (work: Promise<void>) => void;
@@ -62,3 +63,14 @@ export const open: (
   yield* Effect.tryPromise({ try: () => agent.open(config, options), catch: failure });
   return agent;
 });
+
+/** Effect operations for an open native session. Keep the runtime in its opening scope. */
+export function controls(runtime: AgentRuntime.AgentRuntime) {
+  return {
+    compact: Effect.tryPromise({ try: () => runtime.compact(), catch: failure }),
+    sideQuestion: (question: string) =>
+      Effect.tryPromise({ try: () => runtime.sideQuestion({ question }), catch: failure }),
+    setThinking: (level: Contracts.Thinking) =>
+      Effect.tryPromise({ try: () => runtime.setThinking(level), catch: failure }),
+  };
+}

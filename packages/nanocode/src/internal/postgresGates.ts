@@ -1,5 +1,4 @@
 import type { Contracts } from "nanocode-ts";
-import type { Sql } from "nanocode-ts/postgres";
 
 function binary(value: Contracts.SqlValue | undefined) {
   if (!(value instanceof ArrayBuffer)) throw new Error("Missing Nanocode gate data");
@@ -34,7 +33,7 @@ function unpack(data: Uint8Array) {
   return parts;
 }
 
-export async function postgresGates(sql: Sql.Host): Promise<Contracts.GateShardHost> {
+export async function postgresStorage(sql: Contracts.SqlHost) {
   await sql.transaction(
     "log",
     "initialize",
@@ -51,6 +50,14 @@ export async function postgresGates(sql: Sql.Host): Promise<Contracts.GateShardH
     ],
     "schema",
   );
+  return {
+    sql: { ...sql, dialect: "postgres" as const },
+    gates: postgresGates(sql),
+    harness: () => postgresHarness(sql),
+  };
+}
+
+function postgresGates(sql: Contracts.SqlHost): Contracts.GateShardHost {
   const query = async (statement: Contracts.Statement, access: Contracts.SqlAccess = "read") =>
     (await sql.transaction("log", "gates", [statement], access))[0]!;
   const shard: Contracts.GateShard = {
@@ -152,4 +159,41 @@ export async function postgresGates(sql: Sql.Host): Promise<Contracts.GateShardH
     },
   };
   return { shards: 1, namespace: { getByName: () => shard } };
+}
+
+// A harness owns its metadata and all session logs together. Lock the owner
+// row through commit so a takeover cannot race an old checkpoint or deletion.
+async function postgresHarness(sql: Contracts.SqlHost) {
+  const owner = crypto.randomUUID();
+  await sql.transaction(
+    "store",
+    "claim",
+    [
+      [
+        "CREATE TABLE IF NOT EXISTS alchemy_nc_writer (slot INTEGER PRIMARY KEY, owner TEXT NOT NULL)",
+      ],
+      [
+        "INSERT INTO alchemy_nc_writer VALUES (1,$1) ON CONFLICT(slot) DO UPDATE SET owner=excluded.owner",
+        owner,
+      ],
+    ],
+    "schema",
+  );
+  const check: Contracts.Statement = [
+    `DO $$ BEGIN
+    PERFORM 1 FROM alchemy_nc_writer WHERE slot=1 AND owner='${owner}' FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Stale Nanocode harness writer'; END IF;
+  END $$`,
+  ];
+  const owned: Contracts.SqlHost = {
+    ...sql,
+    dialect: "postgres",
+    sole_writer: true,
+    async transaction(kind, operation, statements, access, reach) {
+      if (access === "read") return sql.transaction(kind, operation, statements, access, reach);
+      const results = await sql.transaction(kind, operation, [check, ...statements], access, reach);
+      return results.slice(1);
+    },
+  };
+  return { sql: owned, gates: postgresGates(owned) };
 }

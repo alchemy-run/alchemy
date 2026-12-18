@@ -52,3 +52,13 @@ test.effect.skipIf(!url)(
     }),
   { timeout: 25000 },
 );
+
+test.effect.skipIf(!url)(
+  "PostgreSQL resumes a harness and rejects stale session deletion",
+  () =>
+    Effect.promise(async () => {
+      const script = fileURLToPath(new URL("./fixtures/PostgresHarness.ts", import.meta.url));
+      await promisify(execFile)("node", [script], { timeout: 20000 });
+    }),
+  { timeout: 25000 },
+);

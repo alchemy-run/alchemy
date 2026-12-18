@@ -31,9 +31,10 @@ function scopedStatement(
 }
 
 export function store(sql: Contracts.SqlHost) {
+  const postgres = sql.dialect === "postgres";
   const run = async (...statements: Contracts.Statement[]) => {
-    if (!sql.sole_writer || sql.dialect === "postgres")
-      throw new Error("Nanocode.HarnessLive needs single-writer SQLite");
+    if (!sql.sole_writer)
+      throw new Error("Nanocode.HarnessLive requires exclusive database ownership");
     return sql.transaction("store", "alchemy", [
       ["CREATE TABLE IF NOT EXISTS alchemy_nanocode (key TEXT PRIMARY KEY, value TEXT NOT NULL)"],
       ...statements,
@@ -52,7 +53,11 @@ export function store(sql: Contracts.SqlHost) {
         catch: failure,
       }),
     put: (key, value) =>
-      write(["INSERT OR REPLACE INTO alchemy_nanocode VALUES (?,?)", key, value]),
+      write([
+        "INSERT INTO alchemy_nanocode VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        key,
+        value,
+      ]),
     delete: (key) => write(["DELETE FROM alchemy_nanocode WHERE key = ?", key]),
   };
   // Nanocode 1.0 has no delete-session operation.
@@ -72,20 +77,30 @@ export function store(sql: Contracts.SqlHost) {
         ),
     };
     return {
-      host,
+      host: postgres ? sql : host,
       history: history(prefix),
       inbox: inbox(prefix + "inbox"),
       calls: calls(prefix + "calls"),
       remove: async (key: string) => {
-        const [, names] = await run([
-          "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB ?",
-          prefix + "*",
-        ]);
-        const drops = names!.map(([name]): Contracts.Statement => {
-          if (typeof name !== "string" || !/^\w+$/.test(name) || !name.startsWith(prefix))
-            throw new Error("Invalid GateLog table");
-          return ["DROP TABLE IF EXISTS " + name];
-        });
+        const drops: Contracts.Statement[] = [];
+        if (postgres) {
+          for (const suffix of ["history", "calls", "inbox"])
+            drops.push(["DROP TABLE IF EXISTS " + prefix + suffix]);
+          drops.push(
+            ["DELETE FROM alchemy_nc_gate WHERE id=?", id],
+            ["DELETE FROM alchemy_nc_head WHERE id=?", id],
+          );
+        } else {
+          const [, names] = await run([
+            "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB ?",
+            prefix + "*",
+          ]);
+          for (const [name] of names!) {
+            if (typeof name !== "string" || !/^\w+$/.test(name) || !name.startsWith(prefix))
+              throw new Error("Invalid GateLog table");
+            drops.push(["DROP TABLE IF EXISTS " + name]);
+          }
+        }
         const name = key.slice("session:".length);
         await run(...drops, [
           "DELETE FROM alchemy_nanocode WHERE key IN (?,?,?)",
@@ -111,7 +126,9 @@ export function store(sql: Contracts.SqlHost) {
           [
             "CREATE TABLE IF NOT EXISTS " +
               table +
-              " (seq INTEGER PRIMARY KEY, item TEXT NOT NULL)",
+              " (seq " +
+              (postgres ? "BIGINT" : "INTEGER") +
+              " PRIMARY KEY, item TEXT NOT NULL)",
           ],
           ...(entries[0]?.seq === 1 || turn === undefined
             ? [["DELETE FROM " + table] satisfies Contracts.Statement]
@@ -210,7 +227,13 @@ export function store(sql: Contracts.SqlHost) {
   function inbox(table: string) {
     const execute = async (statement: Contracts.Statement) => {
       const [, rows] = await sql.transaction("store", "inbox", [
-        ["CREATE TABLE IF NOT EXISTS " + table + " (id TEXT UNIQUE, prompt TEXT, model TEXT)"],
+        [
+          "CREATE TABLE IF NOT EXISTS " +
+            table +
+            " (" +
+            (postgres ? "rowid BIGSERIAL PRIMARY KEY, " : "") +
+            "id TEXT UNIQUE, prompt TEXT, model TEXT)",
+        ],
         statement,
       ]);
       return rows!;
@@ -219,7 +242,7 @@ export function store(sql: Contracts.SqlHost) {
       pending: async () => (await execute(["SELECT 1 FROM " + table + " LIMIT 1"])).length > 0,
       add: (request: string, text: string, model?: string) =>
         execute([
-          "INSERT OR IGNORE INTO " + table + " VALUES (?,?,?)",
+          "INSERT INTO " + table + " (id,prompt,model) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING",
           request,
           text,
           model ?? null,

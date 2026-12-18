@@ -36,8 +36,11 @@ const reply = yield* session.prompt("Find duplicate reports", { requestId: "deli
 
 A session keeps its model, tools and instructions across restarts. Use a new
 name or delete the session to change them. Give each harness in the same
-host a distinct `name`. Use `AI.Process` for tools with middleware or models
-that need a session identity. The [GitHub issue bot](../../examples/cloudflare-nanocode-github)
+host a distinct `name`. For tools or models that need a session identity,
+open the session with `{ as: Owner.context(userId) }`. Later calls can omit
+`as` to reuse the saved identity. Authorize the session key before opening it.
+Use `session.state(MyThreadState)` to read or update the state shared with tools.
+The [GitHub issue bot](../../examples/cloudflare-nanocode-github)
 uses this API in a Durable Object. For native model layers, pass an entry such
 as `Nanocode.Models.claude["claude-sonnet-5-5"]` to `Nanocode.configuredModel`
 as the second argument.
@@ -102,11 +105,33 @@ const read = Effect.gen(function* () {
 }).pipe(Effect.scoped, Effect.provide(PostgresStorage(url, { schema: "agents" })));
 ```
 
+Within the scope of `open`, `Nanocode.controls(agent)` exposes `sideQuestion(text)`,
+`compact` and `setThinking(level)` as Effects. The SDK's minimum write set
+does not retain queued edits.
+
 Persist the same session UUID and scope across restarts. The SDK writes gates
 while driving a turn. Save pending inputs separately if they must survive a
 crash before the first gate commits. The adapter fences stale writers and
-retains old gates. It does not prune stored history. `HarnessLive` still
-requires single-writer SQLite.
+retains old gates. It does not prune stored history.
+
+For durable prompts, provide the same storage layer to `HarnessLive`.
+
+```ts
+const Live = Nanocode.HarnessLive.pipe(
+  Layer.provide(PostgresStorage(url, { schema: "assistant" })),
+);
+```
+
+Use a dedicated schema for each independent harness. Opening a new harness
+on the same schema takes ownership. PostgreSQL rejects further writes from
+the previous instance, including checkpoints and session deletion. Raw
+`open` sessions retain their own per-session fencing.
+
+On Effect Cluster, provide `EntityStorage` from
+`@alchemy.run/nanocode/EffectCluster` to the harness in `AICluster.EntitySessions`.
+It uses the entity's Durable Object SQLite storage or a separate schema on
+the cluster's PostgreSQL connection. The database role needs permission
+to create schemas. Install the `postgres` peer for the SDK's SQL translator.
 
 For a shared task board, `Postgres.open(url, { scope, actor })` returns the SDK
 board and its `wake` subscription. Pass `wake` in the options to

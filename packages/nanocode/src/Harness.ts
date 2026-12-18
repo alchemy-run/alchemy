@@ -21,6 +21,7 @@ import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
 import { makeCallback, type Callback } from "alchemy/Callback";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
+import * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
@@ -124,7 +125,8 @@ function makeEngine(
   pool: Pool,
 ) {
   return Effect.gen(function* () {
-    const storage = yield* Storage;
+    const base = yield* Storage;
+    const storage = base.harness ? { ...base, ...(yield* Effect.promise(base.harness)) } : base;
     const { waitUntil } = storage;
     const sql = yield* sqlHost(storage);
     const { tables, values } = store(sql);
@@ -568,8 +570,10 @@ function makeEngine(
             : JSON.stringify(report.error ?? report.status);
         const last = calls.at(-1);
         const used = last && last.inputTokens + last.outputTokens;
+        const model = models.find((m) => m.modelName === entry.model);
+        const selected = model && Option.getOrUndefined(Context.getOption(context, model));
         const usage = used
-          ? { used, size: (await run(findModel(entry.model))).options.contextWindow ?? 128_000 }
+          ? { used, size: selected?.options.contextWindow ?? entry.usage?.size ?? 128_000 }
           : entry.usage;
         const stopReason: SessionState["stopReason"] =
           error !== undefined
