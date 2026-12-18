@@ -12,6 +12,23 @@ permissions:
   contents: read
 
 jobs:
+  # The proofs of what the engine's answers rest on: `lean/Method.lean`, read by Lean.
+  method:
+    name: method
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # elan, at the commit of its v4.1.2, installs the Lean that `lean/lean-toolchain` names.
+      - name: Check the proofs
+        working-directory: crates/formal-effect/lean
+        run: |
+          set -euo pipefail
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/13e8ade06344711b0a99be2374483872ac70d036/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          "$HOME/.elan/bin/lean" Method.lean
+
   build:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}

@@ -145,7 +145,7 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 A solver answers each question. That the questions add up to a claim about every state a model reaches is not the solver's to check, and is proved in `lean/Method.lean`, which Lean 4 checks:
 
 ```sh
-lean crates/formal-effect/lean/Method.lean
+lean crates/formal-effect/lean/Method.lean   # CI runs it on every pull request
 ```
 
 - `kept_together`: rules that each hold where an instance starts, and that every step keeps from a state where all of them hold, hold of every state that is reached. It is why a rule nobody declared, kept with the rest, can carry one that leans on it.
