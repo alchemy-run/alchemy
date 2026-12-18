@@ -5,6 +5,7 @@ import {
   type SendOptions,
 } from "@alchemy.run/ai/Harness";
 import type { ProcessService, ProcessTag, Session } from "@alchemy.run/ai/Process";
+import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import { sanitizeKey } from "alchemy/RuntimeContext";
@@ -12,13 +13,15 @@ import type * as Config from "effect/Config";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Sse from "effect/encoding/Sse";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
-import { transcript } from "../internal/history.ts";
+import { SplitLog, childSequence } from "../internal/splitLog.ts";
 
 /** How each turn of a session runs on the Split runner. */
 export interface SplitSessionsOptions<R> {
@@ -54,6 +57,8 @@ export interface SplitSessionsOptions<R> {
    * @default "5 minutes"
    */
   readonly timeout?: Duration.Input;
+  /** Enable deletion when the runner provides authenticated session deletion. */
+  readonly deleteSessions?: boolean;
 }
 
 type TurnReport = Contracts.TurnReport & { readonly ok?: { readonly message?: string } };
@@ -74,8 +79,10 @@ const unsupported = (what: string) =>
  * service binding, using Nanocode's native HTTP protocol. The native API
  * stores the session, so a native client reads the same turns by key.
  *
- * Supports `send`, `prompt`, `history` and `start` without options.
- * A runner lease can outlive its turn, so `steer` queues a new turn like `send`.
+ * Supports `send`, `prompt`, `history`, `events`, `status`, `interrupt` and `start` without options.
+ * Status reflects the native log. Messages waiting in the runner before admission
+ * appear only after Nanocode logs them. Deletion requires `deleteSessions`.
+ * `steer` delivers to a running turn, or starts one when none accepts steering.
  * Every other method fails with a
  * `HarnessError`, and `serve` answers `501`. The runner's own options
  * define tools, egress and workspace. Use a process tag without an acting identity.
@@ -135,62 +142,205 @@ export const SplitSessions = <Service, Name extends string, R>(
           : { project_instructions: options.instructions }),
       };
 
-      const fetchRunner = async (
+      const open = async (
         key: string,
-        method: "GET" | "POST",
+        method: "GET" | "POST" | "DELETE",
         path: string,
         signal: AbortSignal,
         body?: unknown,
+        stream = false,
       ) => {
         const fetcher = (env as Record<string, Fetcher | undefined>)[binding];
         if (!fetcher) throw new Error("Missing service binding " + binding);
         const name = encodeURIComponent(process.processName + "/" + key);
-        const response = await fetcher.fetch(
-          new Request(`https://runner/sessions/${name}/${path}`, {
+        return fetcher.fetch(
+          new Request(`https://runner/sessions/${name}${path ? `/${path}` : ""}`, {
             method,
             signal,
             redirect: "manual",
             headers: {
-              accept: "application/json",
+              accept: stream ? "text/event-stream" : "application/json",
               ...(body === undefined ? {} : { "content-type": "application/json" }),
               ...(token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` }),
             },
             ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           }),
         );
-        const text = await response.text();
-        return { status: response.status, text, json: response.ok ? JSON.parse(text) : undefined };
       };
-
-      const request = (key: string, method: "GET" | "POST", path: string, body?: unknown) =>
-        Effect.tryPromise({
-          try: (signal) => fetchRunner(key, method, path, signal, body),
-          catch: (cause) =>
-            new HarnessError({ message: "The Nanocode runner could not be reached", cause }),
-        });
 
       const refused = (status: number, text: string) =>
         new HarnessError({ message: `The Nanocode runner answered ${status}: ${text}` });
+      const failure = (cause: unknown) =>
+        cause instanceof HarnessError
+          ? cause
+          : new HarnessError({ message: "Unable to read the Nanocode runner response", cause });
+      const request = (
+        key: string,
+        method: "GET" | "POST" | "DELETE",
+        path: string,
+        body?: unknown,
+      ) =>
+        Effect.tryPromise({
+          try: async (signal) => {
+            const response = await open(key, method, path, signal, body);
+            const text = await response.text();
+            return {
+              status: response.status,
+              text,
+              json: response.ok && text ? JSON.parse(text) : undefined,
+            };
+          },
+          catch: failure,
+        });
 
-      const submit = (key: string, text: string, given?: SendOptions) =>
+      const frames = (response: Response) =>
+        Stream.fromReadableStream({
+          evaluate: () => response.body!,
+          onError: failure,
+        }).pipe(
+          Stream.decodeText,
+          Stream.pipeThroughChannel(Sse.decode()),
+          Stream.mapError(failure),
+        );
+
+      const follow = (key: string, log: SplitLog) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const response = yield* Effect.tryPromise({
+              try: (signal) =>
+                open(key, "GET", "events?live=1&after=" + log.cursor, signal, undefined, true),
+              catch: failure,
+            });
+            if (
+              !response.ok ||
+              !response.body ||
+              !response.headers.get("content-type")?.includes("text/event-stream")
+            )
+              return yield* refused(response.status, "Expected an event stream");
+            return frames(response).pipe(
+              Stream.mapEffect((frame) =>
+                Effect.try({
+                  try: () => log.accept(JSON.parse(frame.data), frame.event === "live"),
+                  catch: failure,
+                }),
+              ),
+              Stream.flatMap(Stream.fromIterable),
+              Stream.concat(
+                Stream.fail(new HarnessError({ message: "Nanocode event stream ended" })),
+              ),
+            );
+          }),
+        );
+
+      const replay = (key: string, log: SplitLog) =>
+        Stream.paginate(log.cursor, (after) =>
+          Effect.gen(function* () {
+            const answer = yield* request(key, "GET", "events?after=" + after);
+            if (answer.status !== 200) return yield* refused(answer.status, answer.text);
+            const page = answer.json as Contracts.LogPage;
+            const updates = page.events.flatMap((event) => log.accept(event));
+            if (!page.has_more || page.next_cursor >= childSequence)
+              return [updates, Option.none<number>()] as const;
+            if (log.cursor <= after)
+              return yield* new HarnessError({ message: "Nanocode log cursor did not advance" });
+            return [updates, Option.some(log.cursor)] as const;
+          }),
+        );
+
+      const snapshot = (key: string) =>
+        Effect.gen(function* () {
+          const log = new SplitLog();
+          const entries: SessionEntry[] = [];
+          yield* replay(key, log).pipe(
+            Stream.runForEach((update) =>
+              Effect.sync(() => {
+                if (update.type === "item") entries.push({ seq: update.seq, item: update.item });
+              }),
+            ),
+          );
+          return { log, entries };
+        });
+
+      const promptTurn = (key: string, body: unknown) =>
+        Effect.gen(function* () {
+          const response = yield* Effect.tryPromise({
+            try: (signal) => open(key, "POST", "turns", signal, body, true),
+            catch: failure,
+          });
+          if (
+            !response.headers.get("content-type")?.includes("text/event-stream") ||
+            !response.body
+          ) {
+            const text = yield* Effect.tryPromise({ try: () => response.text(), catch: failure });
+            return {
+              status: response.status,
+              text,
+              json: response.ok
+                ? yield* Effect.try({ try: () => JSON.parse(text), catch: failure })
+                : undefined,
+            };
+          }
+          let error: { status: number; body: string } | undefined;
+          yield* frames(response).pipe(
+            Stream.runForEach((frame) =>
+              Effect.try({
+                try: () => {
+                  if (frame.event === "error") error = JSON.parse(frame.data);
+                },
+                catch: failure,
+              }),
+            ),
+          );
+          // A streamed turn ends without a report. Read the persisted answer by ID,
+          // including on replay when the runner emits no new log entries.
+          return error
+            ? { status: error.status, text: error.body, json: undefined }
+            : { status: 202, text: "", json: { status: "running" } };
+        });
+
+      const submit = (
+        key: string,
+        text: string,
+        given?: SendOptions,
+        delivery: "send" | "steer" | "prompt" = "send",
+      ) =>
         Effect.gen(function* () {
           if (given?.model !== undefined)
             return yield* unsupported("a model per message; set `model` on SplitSessions");
           const requestId = given?.requestId ?? SecureRandom.uuidV4Unsafe();
+          // The SDK accepts steers for an idle session while its lease is warm.
+          const steer = delivery === "steer" && (yield* snapshot(key)).log.active !== undefined;
           const body = {
             ...turn,
             prompt: text,
             request_id: requestId,
+            ...(steer ? { steer: true } : {}),
           };
-          const answer = yield* request(key, "POST", "turns", body).pipe(
+          let answer = yield* (
+            delivery === "prompt" ? promptTurn(key, body) : request(key, "POST", "turns", body)
+          ).pipe(
             Effect.repeat({
               schedule: Schedule.spaced("500 millis"),
               until: (answer) =>
                 answer.status !== 503 &&
-                !(answer.status === 409 && answer.text.includes("runner lease moved")),
+                !(
+                  answer.status === 409 &&
+                  (answer.text.includes("runner lease moved") ||
+                    answer.text.includes('"code":"lease_moved"'))
+                ),
               times: 4,
             }),
           );
+          if (
+            steer &&
+            answer.status === 409 &&
+            answer.text ===
+              JSON.stringify({
+                error: "no running turn takes steering; submit the message as a turn",
+              })
+          ) {
+            answer = yield* request(key, "POST", "turns", { ...body, steer: false });
+          }
           if (answer.status !== 200 && answer.status !== 202)
             return yield* refused(answer.status, answer.text);
           return { requestId, report: answer.json as TurnReport };
@@ -220,30 +370,47 @@ export const SplitSessions = <Service, Name extends string, R>(
               Schedule.exponential("500 millis"),
               Schedule.spaced("5 seconds"),
             ]),
+            times: 8,
             until: (report) => report !== undefined && !unfinished.has(report.status),
           }),
-          Effect.timeoutOrElse({
-            duration: timeout,
-            orElse: () => Effect.fail(new HarnessError({ message: `Turn ${requestId} timed out` })),
-          }),
-          Effect.flatMap((report) => replyOf(report!)),
+          Effect.flatMap((report) =>
+            report && !unfinished.has(report.status)
+              ? replyOf(report)
+              : Effect.fail(new HarnessError({ message: `Turn ${requestId} has no final report` })),
+          ),
         );
 
       const session = (key: string): Session => {
         const send: Session["send"] = (text, given) => Effect.asVoid(submit(key, text, given));
         return {
           send,
-          steer: send,
+          steer: (text, given) => Effect.asVoid(submit(key, text, given, "steer")),
           prompt: (text, given) =>
-            Effect.flatMap(submit(key, text, given), ({ requestId, report }) =>
+            Effect.flatMap(submit(key, text, given, "prompt"), ({ requestId, report }) =>
               unfinished.has(report.status) ||
               (report.status === "completed" && report.ok?.message === undefined)
                 ? settle(key, requestId)
                 : replyOf(report),
+            ).pipe(
+              Effect.timeoutOrElse({
+                duration: timeout,
+                orElse: () =>
+                  Effect.fail(new HarnessError({ message: "Nanocode prompt timed out" })),
+              }),
             ),
           withdraw: () => Effect.fail(unsupported("withdraw")),
-          interrupt: Effect.fail(unsupported("interrupt; cancel a turn by its request ID")),
-          status: Effect.fail(unsupported("status")),
+          interrupt: Effect.gen(function* () {
+            const { log } = yield* snapshot(key);
+            if (!log.active) return;
+            const path = "turns/" + encodeURIComponent(log.active);
+            const current = yield* request(key, "GET", path);
+            if (current.status !== 200) return yield* refused(current.status, current.text);
+            if (current.json.status !== "running" && current.json.status !== "waiting") return;
+            const result = yield* request(key, "POST", path + "/cancel");
+            if (result.status !== 200 && result.status !== 202)
+              return yield* refused(result.status, result.text);
+          }),
+          status: snapshot(key).pipe(Effect.map(({ log }) => log.state())),
           state: (declared) => {
             const failed = Effect.fail(unsupported("AI.ThreadState"));
             return threadStateOf<typeof declared.spec.initial, HarnessError>(failed, {
@@ -252,35 +419,44 @@ export const SplitSessions = <Service, Name extends string, R>(
             });
           },
           history: ({ after, take = 50, order }: HistoryOptions = {}) =>
-            Effect.tryPromise({
-              try: async (signal) => {
-                const entries = await transcript(
-                  {
-                    async page(_, cursor) {
-                      const response = await fetchRunner(
-                        key,
-                        "GET",
-                        "events?after=" + cursor,
-                        signal,
-                      );
-                      if (response.status !== 200) throw refused(response.status, response.text);
-                      return response.json as Contracts.LogPage;
-                    },
-                  },
-                  key,
-                );
-                const desc = order === "desc";
-                if (desc) entries.reverse();
-                const all = entries.filter(
-                  ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
-                );
-                const items = all.slice(0, take);
-                return { items, next: all.length > take ? items.at(-1)?.seq : undefined };
-              },
-              catch: (cause) =>
-                new HarnessError({ message: "Unable to read Nanocode events", cause }),
+            Effect.map(snapshot(key), ({ entries }) => {
+              const desc = order === "desc";
+              if (desc) entries.reverse();
+              const all = entries.filter(
+                ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
+              );
+              const items = all.slice(0, take);
+              return { items, next: all.length > take ? items.at(-1)?.seq : undefined };
             }),
-          events: () => Stream.fail(unsupported("events")),
+          events: ({ after = 0 } = {}) =>
+            Stream.unwrap(
+              Effect.map(snapshot(key), ({ log, entries }) => {
+                const initial: SessionEvent[] = [log.status()];
+                for (const entry of entries)
+                  if (entry.seq > after) initial.push({ type: "item", ...entry });
+                initial.push(log.draft());
+                // After eviction the live hub may have lost its recent events.
+                // Catch up from the persisted log before reopening the stream.
+                let first = true;
+                const updates = Stream.suspend(() => {
+                  const live = follow(key, log);
+                  if (!first) return Stream.concat(replay(key, log), live);
+                  first = false;
+                  return live;
+                });
+                return Stream.concat(
+                  Stream.fromArray(initial),
+                  updates.pipe(
+                    Stream.filter((update) => update.type !== "item" || update.seq > after),
+                    Stream.retry(
+                      Schedule.recurs(4).pipe(
+                        Schedule.addDelay(() => Effect.succeed("500 millis")),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
           serve: () =>
             Effect.succeed(
               HttpServerResponse.text(
@@ -297,7 +473,14 @@ export const SplitSessions = <Service, Name extends string, R>(
             ? Effect.void
             : Effect.fail(unsupported("a model per session; set `model` on SplitSessions")),
         get: session,
-        delete: () => Effect.fail(unsupported("delete")),
+        delete: (key) =>
+          options.deleteSessions
+            ? Effect.flatMap(request(key, "DELETE", ""), (answer) =>
+                answer.status >= 200 && answer.status < 300
+                  ? Effect.void
+                  : Effect.fail(refused(answer.status, answer.text)),
+              )
+            : Effect.fail(unsupported("delete without deleteSessions enabled")),
       };
       return service;
     }),

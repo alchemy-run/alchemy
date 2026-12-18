@@ -7,6 +7,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 class Notes extends AI.Process<Notes>()("team-notes.v1", {}) {}
 
@@ -43,4 +44,164 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
       Effect.provide([worker, RuntimeContext.phantom]),
     );
   });
+});
+
+function client(fetch: (request: Request) => Promise<Response>) {
+  const host = { workerName: Output.literal("runner"), bind: () => () => Effect.void };
+  return SplitSessions(Notes, {
+    runner: Worker,
+    provider: "claude",
+    model: "claude-haiku-5-5",
+    deleteSessions: true,
+  }).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
+        Layer.succeed(WorkerEnvironment, { team_notes_v1NanocodeRunner: { fetch } }),
+        RuntimeContext.phantom,
+      ),
+    ),
+  );
+}
+const logged = (seq: number, type: string, payload: unknown = {}) => ({
+  seq,
+  request_id: "turn/a",
+  created_at: 0,
+  event: { source: "agent", event: { type, payload } },
+});
+const running = [
+  logged(100, "input.accepted", { kind: "prompt", input: "test" }),
+  logged(140, "run.started"),
+];
+const sse = (body: string) =>
+  new Response(body, { headers: { "content-type": "text/event-stream" } });
+
+describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.live("resumes from the native cursor and publishes each transcript item once", () => {
+    const cursors: string[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      expect(yield* session.status).toMatchObject({ status: "working", queued: [] });
+      const events = yield* session
+        .events({ after: 1 })
+        .pipe(Stream.take(6), Stream.runCollect, Effect.timeout("5 seconds"));
+      expect(cursors).toEqual(["140", "180"]);
+      expect(events).toMatchObject([
+        { type: "status", status: "working" },
+        { type: "live", text: "" },
+        { type: "live", text: "ok" },
+        { type: "item", seq: 2, item: { text: "ok" } },
+        { type: "live", text: "" },
+        { type: "status", status: "idle" },
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          if (!params.has("live")) {
+            if (params.get("after") === "140")
+              return Response.json({
+                events: [logged(180, "assistant.message", { text: "ok" })],
+                has_more: false,
+                next_cursor: 180,
+              });
+            return Response.json({ events: running, has_more: false, next_cursor: 140 });
+          }
+          cursors.push(params.get("after")!);
+          const message =
+            "data: " + JSON.stringify(logged(180, "assistant.message", { text: "ok" })) + "\n\n";
+          if (cursors.length === 1)
+            return sse(
+              "event: live\ndata: " +
+                JSON.stringify(logged(0, "assistant.delta", { text: "ok" })) +
+                "\n\n",
+            );
+          return sse(message + "data: " + JSON.stringify(logged(190, "run.completed")) + "\n\n");
+        }),
+      ),
+    );
+  });
+  test.effect("a fresh client interrupts only the running ID and refuses unsafe withdrawal", () => {
+    const calls: string[] = [];
+    let active = true;
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      yield* session.interrupt;
+      active = false;
+      yield* session.interrupt;
+      yield* Effect.flip(session.withdraw("queued"));
+      expect(calls).toEqual(["turns/turn%2Fa/cancel"]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const path = new URL(request.url).pathname.split("/").slice(3).join("/");
+          if (path === "events") return Response.json({ events: running, has_more: false });
+          if (request.method === "POST") calls.push(path);
+          return Response.json({ status: active ? "running" : "completed" });
+        }),
+      ),
+    );
+  });
+  test.effect(
+    "steering falls back only on explicit rejection and deletion propagates refusal",
+    () => {
+      const bodies: unknown[] = [];
+      let allow = false;
+      return Effect.gen(function* () {
+        const process = yield* Notes;
+        const session = process.get("one");
+        yield* session.steer("hi", { requestId: "s" });
+        yield* Effect.flip(session.steer("stop", { requestId: "other" }));
+        expect(bodies).toMatchObject([
+          { steer: true, request_id: "s" },
+          { steer: false, request_id: "s" },
+          { steer: true, request_id: "other" },
+        ]);
+        yield* Effect.flip(process.delete("one"));
+        allow = true;
+        yield* process.delete("one");
+      }).pipe(
+        Effect.provide(
+          client(async (request) => {
+            if (request.method === "DELETE")
+              return new Response(null, { status: allow ? 204 : 403 });
+            if (request.method === "GET")
+              return Response.json({ events: running, has_more: false });
+            bodies.push(await request.json());
+            if (bodies.length === 2) return Response.json({ status: "queued" }, { status: 202 });
+            return Response.json(
+              {
+                error:
+                  bodies.length === 1
+                    ? "no running turn takes steering; submit the message as a turn"
+                    : "session provider is immutable",
+              },
+              { status: 409 },
+            );
+          }),
+        ),
+      );
+    },
+  );
+  test.effect(
+    "a streamed prompt reads the persisted answer even when replay emits no frames",
+    () => {
+      const methods: string[] = [];
+      return Effect.gen(function* () {
+        expect(yield* (yield* Notes).get("one").prompt("test", { requestId: "a" })).toEqual({
+          text: "done",
+        });
+        expect(methods).toEqual(["POST text/event-stream", "GET application/json"]);
+      }).pipe(
+        Effect.provide(
+          client(async (request) => {
+            methods.push(request.method + " " + request.headers.get("accept"));
+            return request.method === "POST"
+              ? sse("")
+              : Response.json({ status: "completed", ok: { message: "done" } });
+          }),
+        ),
+      );
+    },
+  );
 });

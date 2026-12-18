@@ -25,3 +25,4 @@ export const DurableObjectStorage = (
   observe?: (sample: Sql.Observation) => void,
 ) => Storage.DurableObjectStorage(module, observe);
 export { Split, type SplitProps } from "./Split.ts";
+export { Agent, type AgentProps, type AgentEgress } from "./Agent.ts";

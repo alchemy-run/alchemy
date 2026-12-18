@@ -11,6 +11,42 @@ no WebAssembly. A socket turn or recovery alarm calls the runner through
 the `RUNNER` service binding. The runner accesses session state through
 the cross-script `SESSIONS` namespace.
 
+## Deploy a single-account agent
+
+```ts
+import { Agent } from "@alchemy.run/nanocode/Cloudflare";
+import * as Config from "effect/Config";
+
+const { runner, objects, sandbox } = yield* Agent("Agent", {
+  token: yield* Config.Redacted("ACCESS_TOKEN"),
+  provider: "claude",
+  model: "claude-haiku-5-5",
+  workspace: true,
+  deleteSessions: true,
+});
+```
+
+The runner is private by default. Every bearer of the token can operate all
+sessions on this deployment. Set `deleteSessions` only if those callers may
+also delete sessions. Use a custom `Split` runner for multiple accounts.
+
+The default route reads the provider key from Effect Config. Set `egress` to
+choose another route.
+
+- `{ type: "bedrock", region: "us-east-1" }` uses a Bedrock API key for Claude.
+- `{ type: "gateway", id: "my-gateway" }` binds Workers AI and uses the SDK's
+  Cloudflare AI Gateway. Supply `token` for an authenticated gateway. For
+  `@cf/` models use the `codex` provider and set `accountId` or `CLOUDFLARE_ACCOUNT_ID`.
+- `{ type: "service", worker }` forwards native Nanocode egress requests to a
+  Worker that implements the SDK's private binding protocol.
+
+With `workspace: true`, a third private Worker runs the SDK shell and file
+workspace. Network access from the sandbox and Code Mode is disabled.
+`tools: { worker, definitions }` sends each tool call as JSON to `POST /call`
+on the supplied Worker. Return a JSON result and deduplicate writes using
+the session and call IDs. Set `subagents: true` to enable native subagents.
+The runner accepts only its configured provider and model.
+
 ## Declare the Workers
 
 Inside a Cloudflare stack, provide two secrets for a single-account deployment.
@@ -131,15 +167,41 @@ export const Sessions = SplitSessions(Notebook, {
 
 With this layer, `(yield* Notebook).get("demo")` addresses
 `/sessions/Notebook%2Fdemo` on the native API. Authorize the key before
-granting access. The first turn creates the session. Use `prompt`, `send` and `history`
-with a fixed model. A lease can outlive the active turn, so `steer` queues
-a new turn like `send`. A prompt timeout stops waiting for
-the reply. Retry with the same request ID to retrieve the turn.
+granting access. The first turn creates the session. Use `prompt`, `send`,
+`history`, `events`, `status`, `steer` and `interrupt` with a fixed model.
+The adapter steers a running turn and starts a turn when idle. A prompt
+timeout stops waiting. Retry with the same request ID to retrieve the turn.
+Enable `deleteSessions` on both the adapter and the agent to support deletion.
 
-For sockets, use the native endpoint. The adapter returns 501 from `serve`
-and fails unsupported operations such as `events`, `state`, `status`, `withdraw`,
-`interrupt` and `delete`. For the complete Alchemy process API, use the
-private process host below. The two deployments have separate stores.
+The process cursor counts transcript items. The native stream cursor counts
+log events. Keep them separate when reconnecting. Status shows only inputs
+already in the native log. The runner has no atomic queue-only cancellation,
+so `withdraw` is unavailable. Use the private process host below for `state`
+or Alchemy sockets. The native adapter answers `serve` with HTTP 501.
+
+## Connect a native client
+
+```ts
+import { socket } from "@alchemy.run/nanocode/Client";
+
+const client = socket({
+  url, session: "Notebook/demo", token, after: savedNativeCursor,
+  reconnect: { attempts: 4, delayMs: 500 },
+  onOpen() {
+    client.turn({ request_id: "first", prompt: "Hello", provider: "claude", model: "claude-haiku-5-5" });
+  },
+  onFrame(frame) {
+    if (frame.type === "event") saveCursor(client.cursor());
+  },
+});
+```
+
+Use a trusted client with a WebSocket-compatible bearer token. Reconnecting
+retains the native cursor and sends no commands automatically. Use
+`client.cancel(requestId)` to interrupt a turn and `client.close()` to
+disconnect. For SDK streaming, attachments, hands and subagent controls,
+import `create` from the same module. Supply `url`, `headers()`, `model()`
+and a session store with `load()` and `save()` for replay across restarts.
 
 ## Split an Alchemy process across Workers
 

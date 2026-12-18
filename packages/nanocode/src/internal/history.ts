@@ -1,7 +1,7 @@
 import type { LiveTool, SessionLive, SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
 import type { AgentRuntime, Contracts } from "nanocode-ts";
 
-function agentEvent(event: Contracts.LoggedEvent) {
+export function agentEvent(event: Contracts.LoggedEvent) {
   const envelope = event.event as {
     source?: string;
     event?: { type: string; payload: Record<string, unknown> };
@@ -26,7 +26,7 @@ function toolResult(p: Record<string, unknown>) {
   };
 }
 
-function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): SessionItem | undefined {
+export function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): SessionItem | undefined {
   const agent = agentEvent(event);
   if (!agent) return;
   const { type, payload: p } = agent;

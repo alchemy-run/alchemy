@@ -1,59 +1,77 @@
-import { expect, test } from "bun:test";
-import { socket } from "../../../nanocode/src/Client.ts";
+import { socket } from "@alchemy.run/nanocode/Client";
+import { expect, test } from "@alchemy.run/test";
+import * as Effect from "effect/Effect";
 
-test("socket sends commands and tracks event cursors", async () => {
-  let received: unknown;
-  const server = Bun.serve({
-    port: 0,
-    fetch(request, server) {
-      const url = new URL(request.url);
-      expect(url.pathname).toBe("/sessions/a%20b/socket");
-      expect(url.searchParams.get("after")).toBe("3");
-      expect(request.headers.get("sec-websocket-protocol")).toBe("bearer, secret");
-      return server.upgrade(request, { headers: { "sec-websocket-protocol": "bearer" } })
-        ? undefined
-        : new Response(null, { status: 400 });
-    },
-    websocket: {
-      open(ws) {
-        ws.send(JSON.stringify({ type: "event", event: { seq: 4 } }));
-      },
-      message(ws, message) {
-        received = JSON.parse(String(message));
-        ws.send(JSON.stringify({ type: "turn", request_id: "id", status: 200, body: {} }));
-      },
-    },
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const client = socket({
-        url: server.url.href,
-        session: "a b",
-        token: "secret",
-        after: 3,
-        onFrame(frame) {
-          if (frame.type === "event")
-            client.turn({ request_id: "id", prompt: "hello", provider: "p", model: "m" });
-          if (frame.type === "turn") {
-            try {
-              expect(client.cursor()).toBe(4);
-              expect(received).toEqual({
-                type: "turn",
-                request_id: "id",
-                prompt: "hello",
-                provider: "p",
-                model: "m",
-              });
-              client.close();
-              resolve();
-            } catch (error) {
-              reject(error);
-            }
-          }
+test.live(
+  "socket resumes by cursor without resubmitting commands",
+  () =>
+    Effect.promise(async () => {
+      const cursors: string[] = [];
+      const events: number[] = [];
+      let turns = 0;
+      let received: unknown;
+      const server = Bun.serve({
+        port: 0,
+        fetch(request, server) {
+          const url = new URL(request.url);
+          expect(url.pathname).toBe("/sessions/a%20b/socket");
+          cursors.push(url.searchParams.get("after")!);
+          expect(request.headers.get("sec-websocket-protocol")).toBe("bearer, secret");
+          return server.upgrade(request, { headers: { "sec-websocket-protocol": "bearer" } })
+            ? undefined
+            : new Response(null, { status: 400 });
+        },
+        websocket: {
+          open(ws) {
+            ws.send(JSON.stringify({ type: "event", event: { seq: 4 } }));
+            if (cursors.length === 2) ws.send(JSON.stringify({ type: "event", event: { seq: 5 } }));
+          },
+          message(ws, message) {
+            turns++;
+            received = JSON.parse(String(message));
+            ws.close();
+          },
         },
       });
-    });
-  } finally {
-    server.stop(true);
-  }
-});
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const client = socket({
+            url: server.url.href,
+            session: "a b",
+            token: "secret",
+            after: 3,
+            reconnect: { attempts: 1, delayMs: 5 },
+            onOpen() {
+              client.turn({ request_id: "id", prompt: "hello", provider: "p", model: "m" });
+            },
+            onFrame(frame) {
+              if (frame.type !== "event") return;
+              events.push(frame.event.seq);
+              if (frame.event.seq === 5) {
+                try {
+                  expect(client.cursor()).toBe(5);
+                  expect(cursors).toEqual(["3", "4"]);
+                  expect(events).toEqual([4, 5]);
+                  expect(turns).toBe(1);
+                  expect(received).toEqual({
+                    type: "turn",
+                    request_id: "id",
+                    prompt: "hello",
+                    provider: "p",
+                    model: "m",
+                  });
+                  client.close();
+                  resolve();
+                } catch (error) {
+                  reject(error);
+                }
+              }
+            },
+          });
+        });
+      } finally {
+        server.stop(true);
+      }
+    }),
+  { timeout: 5000 },
+);

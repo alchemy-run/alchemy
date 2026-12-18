@@ -13,9 +13,11 @@ const sdk = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
 if (!manifest.dependencies["nanocode-ts"].endsWith("/nanocode-ts-a4c8bfd.tgz"))
   throw new Error("Review the Nanocode SDK file list before updating the release");
 
-const modules = new Set(["bash", "internal", "node", "cloudflare", "plans"]);
+const modules = new Set(["bash", "internal", "node", "cloudflare", "plans", "postgres", "client"]);
 const assets = [
   "nanocode_board.wasm",
+  "psh.wasm",
+  "interpreter.wasm",
   "nanocode_resume.wasm",
   "nanocode_wasm.wasm",
   "nanocode_wasm_front.wasm",
@@ -27,12 +29,7 @@ const files = new Set(assets.map((asset) => join(dist, asset)));
 for (const file of await readdir(dist, { recursive: true })) {
   if (!file.endsWith(".js") && !file.endsWith(".d.ts")) continue;
   const [folder, child] = file.split(/[\\/]/);
-  if (
-    !child ||
-    modules.has(folder) ||
-    (folder === "client" && /^(Plans|Relay|Subagents|ServerEvents)\./.test(child)) ||
-    (folder === "vercel" && child.startsWith("Wasm."))
-  )
+  if (!child || modules.has(folder) || (folder === "vercel" && child.startsWith("Wasm.")))
     files.add(join(dist, file));
 }
 
@@ -61,6 +58,9 @@ const entries = [
   "./node",
   "./cloudflare",
   "./cloudflare/objects",
+  "./cloudflare/sandbox",
+  "./cloudflare/transport",
+  "./postgres",
   ...assets.map((asset) => "./" + asset),
 ];
 const exports = Object.fromEntries(

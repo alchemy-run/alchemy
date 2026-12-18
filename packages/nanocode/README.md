@@ -30,8 +30,10 @@ For a native HTTP and WebSocket API, [deploy the split Workers](https://github.c
 The runner executes WebAssembly and owns model credentials. A private Worker stores
 the sessions in SQLite Durable Objects. Use `SplitSessions` from
 `@alchemy.run/nanocode/Cloudflare/SplitSessions` for an `AI.Process` client
-that shares prompts and history with the native API. It queues steers as new turns. Only the runner loads
-WebAssembly.
+that shares prompts, history and live events with the native API. It can steer or
+interrupt the current turn. Use `Agent` from `@alchemy.run/nanocode/Cloudflare`
+to deploy the runner with a model, bearer token and optional private sandbox.
+Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSocket commands.
 
 For a separate API Worker that uses the same Alchemy sessions, bind
 `AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.
@@ -50,6 +52,46 @@ and releases it when the Effect scope closes.
 Use `mcpHttp` for Effect MCP servers that deduplicate writes by session and call ID.
 Use `harness({ recover, onMetric, pricing })` to look up receipts and track
 usage. The guide covers the metadata format and Code Mode image attachments.
+
+## Native models and telemetry
+
+`configuredModel` resolves the provider key from Effect Config. It uses
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` according to the
+wire protocol. Set `bedrockRegion` for Claude Messages through Bedrock and
+provide `AWS_BEARER_TOKEN_BEDROCK`. Set `max_tokens` to override the Bedrock
+default of 8192.
+
+Enable `harness({ telemetry: true })` to trace each drive attempt and record
+Effect counters and histograms for turns, recovery, model usage and tools.
+Import the metrics from `@alchemy.run/nanocode/Telemetry`. Replayed calls do
+not increase token counts.
+
+## PostgreSQL
+
+Install the optional peer with `pnpm add postgres@^4.1.1`. On Node.js,
+provide `PostgresStorage` to the low-level `open` API.
+
+```ts
+import { open } from "@alchemy.run/nanocode";
+import { PostgresStorage } from "@alchemy.run/nanocode/Postgres";
+import * as Effect from "effect/Effect";
+
+const read = Effect.gen(function* () {
+  const agent = yield* open(config, { dispatch });
+  return yield* Effect.promise(() => agent.page(config.scope, 0, 100));
+}).pipe(Effect.scoped, Effect.provide(PostgresStorage(url, { schema: "agents" })));
+```
+
+Persist the same session UUID and scope across restarts. The SDK writes gates
+while driving a turn. Save pending inputs separately if they must survive a
+crash before the first gate commits. The adapter fences stale writers and
+retains old gates. It does not prune stored history. `HarnessLive` still
+requires single-writer SQLite.
+
+For a shared task board, `Postgres.open(url, { scope, actor })` returns the SDK
+board and its `wake` subscription. Pass `wake` in the options to
+`Postgres.pool(board, options)` to receive notifications. Run both effects
+in the same scope so workers stop before the connection pool closes.
 
 ## Measure a local session
 

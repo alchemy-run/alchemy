@@ -12,6 +12,7 @@ export class Storage extends Context.Service<
   {
     readonly module: () => Parameters<typeof AgentRuntime.instantiate>[0];
     readonly sql: Contracts.SqlHost | Effect.Effect<Contracts.SqlHost>;
+    readonly gates?: Contracts.GateShardHost;
     readonly callbacks?: Layer.Layer<Callbacks>;
     readonly waitUntil?: (work: Promise<void>) => void;
   }
@@ -48,7 +49,12 @@ export const open: (
   const sql = yield* sqlHost(storage);
   const agent = yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () => AgentRuntime.instantiate(storage.module(), sql, host),
+      try: () =>
+        AgentRuntime.instantiate(
+          storage.module(),
+          sql,
+          storage.gates ? { ...host, gate_shard: storage.gates, log_model_boundaries: true } : host,
+        ),
       catch: failure,
     }),
     (agent) => Effect.promise(() => agent.dispose()),

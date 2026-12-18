@@ -1,0 +1,80 @@
+import type {
+  QueuedMessage,
+  SessionEvent,
+  SessionLive,
+  SessionState,
+} from "@alchemy.run/ai/Session";
+import type { Contracts } from "nanocode-ts";
+import { agentEvent, itemOf, progress } from "./history.ts";
+
+// The pinned runner appends child logs in a separate sequence space.
+export const childSequence = 4_398_046_511_104;
+
+export class SplitLog {
+  cursor = 0;
+  active?: string;
+  private ordinal = 0;
+  private live: SessionLive = { text: "", tools: [] };
+  private readonly steers = new Set<string>();
+  private readonly pending = new Map<string, QueuedMessage>();
+
+  state(): SessionState {
+    return {
+      status: this.active || this.pending.size ? "working" : "idle",
+      queued: [...this.pending.values()],
+      ...(this.active ? { live: this.live } : {}),
+    };
+  }
+
+  status(): SessionEvent {
+    const { status, queued } = this.state();
+    return { type: "status", status, queued };
+  }
+
+  draft(): SessionEvent {
+    return { type: "live", ...this.live };
+  }
+
+  accept(event: Contracts.LoggedEvent, transient = false): SessionEvent[] {
+    const updates: SessionEvent[] = [];
+    if (!transient) {
+      if (event.seq <= this.cursor || event.seq >= childSequence) return updates;
+      this.cursor = event.seq;
+      const agent = agentEvent(event);
+      const id = event.request_id;
+      if (
+        id &&
+        agent?.type === "input.accepted" &&
+        agent.payload.kind !== "steer" &&
+        id !== this.active
+      ) {
+        this.pending.set(id, { id, text: String(agent.payload.input), delivery: "queue" });
+        updates.push(this.status());
+      }
+      if (id && agent?.type === "run.started") {
+        this.active = id;
+        this.pending.delete(id);
+        updates.push(this.status());
+      }
+      const item = itemOf(event, this.steers);
+      if (item) updates.push({ type: "item", item, seq: ++this.ordinal });
+      if (id && agent?.type === "run.completed") {
+        this.pending.delete(id);
+        if (this.active === id) {
+          this.active = undefined;
+          this.live = { text: "", tools: [] };
+          updates.push(this.draft());
+        }
+        updates.push(this.status());
+      }
+    }
+    if (this.active && event.request_id === this.active) {
+      const draft = progress(event, !transient, this.live);
+      if (draft) {
+        this.live = draft;
+        updates.push(this.draft());
+      }
+    }
+    return updates;
+  }
+}

@@ -88,15 +88,20 @@
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
+    "postgres": "^4.1.1",
     "typescript": "catalog:"
   },
   "peerDependencies": {
     "@alchemy.run/cloudflare": "workspace:*",
     "alchemy": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "postgres": "^4.1.1"
   },
   "peerDependenciesMeta": {
     "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "postgres": {
       "optional": true
     }
   }

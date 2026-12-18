@@ -120,3 +120,30 @@ test(
   }),
   { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
+
+test(
+  "a service-bound stream sees a new user item and interrupts its active turn",
+  Effect.gen(function* () {
+    const { client, url } = yield* deployed;
+    const control = yield* requestWorker(HttpClientRequest.get(new URL("/control", client).href));
+    expect(yield* control.json).toMatchObject({
+      state: { status: "working", queued: [] },
+      outcome: "Failure",
+      item: { value: { type: "item", seq: 1, item: { text: "hold-for-interrupt" } } },
+    });
+    const report = HttpClientRequest.bearerToken(
+      HttpClientRequest.get(url + "/sessions/SplitNotes%2Fcontrol/turns/stop-me"),
+      token,
+    );
+    const result = yield* requestWorker(report).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.repeat({
+        until: (body) => (body as { status: string }).status === "cancelled",
+        schedule: Schedule.spaced("1 second"),
+        times: 8,
+      }),
+    );
+    expect(result).toMatchObject({ status: "cancelled" });
+  }),
+  { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);

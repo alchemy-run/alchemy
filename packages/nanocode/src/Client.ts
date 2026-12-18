@@ -1,7 +1,23 @@
+import type { Contracts } from "nanocode-ts";
 import * as Transport from "nanocode-ts/cloudflare/transport";
 
 /** The SDK transport supports streaming, resume, attachments, hands and subagents. */
-export const create = Transport.create;
+export function create(options: Options): Client {
+  if (!options.url) return Transport.create(options);
+  const url = runnerUrl(options.url);
+  return Transport.create({ ...options, url: url.href });
+}
+
+function runnerUrl(base: string) {
+  const url = new URL(base);
+  if (url.username || url.password) throw new Error("Credentials are not allowed in the URL");
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    throw new Error("Invalid URL protocol");
+  url.pathname = url.pathname.replace(/\/?$/, "/");
+  url.search = "";
+  url.hash = "";
+  return url;
+}
 export type Options = Transport.create.Options;
 export type Client = Transport.create.ReturnType;
 export type Model = Transport.Model;
@@ -20,6 +36,7 @@ export interface SocketOptions {
   after?: number;
   live?: boolean;
   reconnect?: { attempts: number; delayMs: number };
+  onOpen?(): void;
   onFrame(frame: SocketFrame): void;
   onClose?(event: CloseEvent): void;
 }
@@ -28,22 +45,33 @@ export interface SocketOptions {
 export function socket(options: SocketOptions) {
   let cursor = options.after ?? 0;
   if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error("Invalid cursor");
+  if (!options.session || options.session.includes("\0")) throw new Error("Invalid session name");
+  if (
+    options.reconnect &&
+    (!Number.isSafeInteger(options.reconnect.attempts) ||
+      options.reconnect.attempts < 0 ||
+      !Number.isFinite(options.reconnect.delayMs) ||
+      options.reconnect.delayMs < 0)
+  )
+    throw new Error("Invalid reconnect bounds");
+  let opened = false;
   let connection: WebSocket;
   let closed = false;
   let attempts = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const connect = () => {
-    const url = new URL(options.url);
-    if (url.username || url.password) throw new Error("Credentials are not allowed in the URL");
-    if (url.protocol !== "https:" && url.protocol !== "http:")
-      throw new Error("Invalid URL protocol");
+    const url = runnerUrl(options.url);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.pathname = `${url.pathname.replace(/\/$/, "")}/sessions/${encodeURIComponent(options.session)}/socket`;
-    url.search = "";
-    url.hash = "";
+    url.pathname += `sessions/${encodeURIComponent(options.session)}/socket`;
     url.searchParams.set("after", String(cursor));
     if (options.live) url.searchParams.set("live", "1");
     connection = new WebSocket(url, options.token ? ["bearer", options.token] : undefined);
+    connection.onopen = () => {
+      if (!closed && !opened) {
+        opened = true;
+        options.onOpen?.();
+      }
+    };
     connection.onmessage = (message) => {
       let frame: SocketFrame;
       try {
@@ -51,12 +79,11 @@ export function socket(options: SocketOptions) {
       } catch {
         return;
       }
-      if (
-        frame.type === "event" &&
-        Number.isSafeInteger(frame.event?.seq) &&
-        frame.event.seq > cursor
-      )
+      if (!frame || typeof frame.type !== "string" || closed) return;
+      if (frame.type === "event") {
+        if (!Number.isSafeInteger(frame.event?.seq) || frame.event.seq <= cursor) return;
         cursor = frame.event.seq;
+      }
       options.onFrame(frame);
     };
     connection.onclose = (event) => {
@@ -78,8 +105,10 @@ export function socket(options: SocketOptions) {
         request_id: string;
         prompt: string;
         steer?: boolean;
+        claude_orchestration?: Contracts.ClaudeOrchestration;
+        codex_orchestration?: Contracts.CodexOrchestration;
         hand?: string;
-        images?: unknown[];
+        images?: string[];
       },
     ) => send({ ...input, type: "turn" }),
     cancel: (request_id: string) => send({ type: "cancel", request_id }),

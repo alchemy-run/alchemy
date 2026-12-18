@@ -1,0 +1,60 @@
+import { strict as assert } from "node:assert";
+import { PostgresStorage } from "@alchemy.run/nanocode/Postgres";
+import { open, Storage } from "@alchemy.run/nanocode/Runtime";
+import * as Effect from "effect/Effect";
+import model from "./ModelWorker.ts";
+
+const [id, phase] = process.argv.slice(2);
+if (!id || !phase) throw new Error("Missing session ID or test phase");
+
+await Effect.runPromise(
+  Effect.gen(function* () {
+    const storage = yield* Storage;
+    const session = { id: "fence-" + id, key: 1n };
+    const shard = storage.gates!.namespace.getByName("0");
+    yield* Effect.promise(async () => {
+      const first = await shard.claim(session);
+      const second = await shard.claim(session);
+      const write = (head: typeof first) =>
+        shard.append({
+          session,
+          head,
+          epoch: head.epoch,
+          seq: head.last + 1,
+          compaction: false,
+          gate: new Uint8Array(8),
+          chunks: new Uint8Array(),
+        });
+      assert.equal((await write(first)).status, "fenced");
+      const competing = await Promise.all([write(second), write(second)]);
+      assert.deepEqual(competing.map((result) => result.status).sort(), ["committed", "fenced"]);
+    });
+    const runtime = yield* open(
+      {
+        scope: "test",
+        session_id: id,
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        claude_orchestration: "direct",
+        subscription: false,
+        endpoint: "https://example.com",
+      },
+      { dispatch: async () => model.fetch() },
+    );
+    yield* Effect.promise(async () => {
+      if (phase !== "first") {
+        assert.equal((await runtime.turn("test", "first"))?.report.status, "completed");
+        const page = await runtime.page("test", 0, 100);
+        assert.ok(JSON.stringify(page.events).includes("split-ok"));
+      }
+      const input = {
+        request_id: phase,
+        prompt: phase === "first" ? crypto.randomUUID().repeat(30000) : "again",
+        metadata: {},
+      };
+      assert.equal((await runtime.submit("test", input)).submitted, "accepted");
+      assert.equal((await runtime.drive(phase)).finished?.report.status, "completed");
+      assert.equal((await runtime.submit("test", input)).submitted, "existing");
+    });
+  }).pipe(Effect.scoped, Effect.provide(PostgresStorage(process.env.NANOCODE_POSTGRES_URL!))),
+);
