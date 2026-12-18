@@ -134,7 +134,7 @@ node --experimental-transform-types bench/versus.mts              # against orig
 node --experimental-transform-types bench/versus.mts <commit> 1 8 # a commit, and some seeds
 ```
 
-`bench/versus.mts` asks both verifiers the one line a test writes, `Verify.report(Model, { apis })`, of the same files: the 69 files of `test/fixtures`, and the 40 models `corpus/gen.ts` writes from a seed. The other commit's `packages/domain` is written out in a temporary directory, so nothing is checked out. Each file is verified in a process of its own with no answers kept, and what the other commit found is kept in `.cache/versus/` so it is measured once. `bench/versus.json` is the last run: `main` at `72024a20b3`, on an M-series laptop busy with other work.
+`bench/versus.mts` asks both verifiers the one line a test writes, `Verify.report(Model, { apis })`, of the same files: the 70 files of `test/fixtures`, and the 40 models `corpus/gen.ts` writes from a seed. The other commit's `packages/domain` is written out in a temporary directory, so nothing is checked out. Each file is verified in a process of its own with no answers kept, and what the other commit found is kept in `.cache/versus/` so it is measured once. `bench/versus.json` is the last run: `main` at `72024a20b3`, on an M-series laptop busy with other work.
 
 | 40 generated models, 535 rules | `main` | here | here, `exact: true` |
 | --- | --- | --- | --- |
@@ -142,18 +142,18 @@ node --experimental-transform-types bench/versus.mts <commit> 1 8 # a commit, an
 | Broken, with the commands that break it | 139 | 218 | 190 |
 | Checked | 396 | 137 | 34 |
 | False by a real run, and not found | 52 | 3 | 3 |
-| Time to verify a model, median | 26.0 s | 4.9 s | 1.6 s |
-| Time to verify a model, longest | 49.0 s | 29.4 s | 28.5 s |
+| Time to verify a model, median | 26.0 s | 4.7 s | 1.3 s |
+| Time to verify a model, longest | 49.0 s | 29.5 s | 28.4 s |
 
-| 69 fixture files | `main` | here | here, `exact: true` |
+| 70 fixture files | `main` | here | here, `exact: true` |
 | --- | --- | --- | --- |
-| Proved | 34 | 88 | 149 |
-| Broken | 69 | 127 | 112 |
+| Proved | 36 | 94 | 155 |
+| Broken | 70 | 131 | 116 |
 | Checked | 153 | 200 | 154 |
 | Files not verified in two minutes | 10 | 0 | 0 |
 | Time to verify a file, median | 23.0 s | 0.6 s | 0.6 s |
 
-The times are the clock's. The engine here searches on every core, so its processor time is higher: 41.8 s for a generated model at the median. The verifier on `main` runs on one.
+The times are the clock's. The engine here searches on every core, so its processor time is higher: 38.3 s for a generated model at the median. The verifier on `main` runs on one.
 
 `exact: true` takes whole numbers as exact, as `main` does. Without it a rule of a number a command can take past `Number.MAX_SAFE_INTEGER` is not proved: 28 of the generated rules it leaves are broken instead, by commands that overflow for real.
 
