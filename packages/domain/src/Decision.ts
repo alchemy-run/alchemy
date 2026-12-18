@@ -10,7 +10,6 @@ import type { Annotations } from "./Annotations.ts";
 import type * as Command from "./Command.ts";
 import {
   DefinitionError,
-  UndeclaredDecision,
   UndeclaredEvent,
   UnhandledCommand,
   UnreadRecord,
@@ -314,160 +313,161 @@ export const predict = (
   command: { readonly _tag: string },
   options: PredictOptions,
 ): Prediction => {
-  const def = decision.definition;
-  const cls = decision.command;
-  const name = decision.decisionName;
+  const { definition: def, command: cls, decisionName: name } = decision;
   const commandId = options.commandId ?? "";
   const correlationId = options.correlationId ?? commandId;
-  const context = options.context ?? Context.empty();
-  const broken = (reason: DefinitionError["reason"]): Prediction => ({
-    _tag: "Unpredictable",
-    cause: Cause.die(new DefinitionError({ reason })),
-  });
+  const context = (options.context ?? Context.empty()) as Context.Context<unknown>;
   if (command._tag !== cls.tag)
     return broken(new UnhandledCommand({ aggregate: name, command: command._tag }));
   // The instances the command is for, as the server reads them.
-  const keys = runInstantly(keysOf(def, command, context));
-  if (keys === undefined || Exit.isFailure(keys))
-    return {
-      _tag: "Unpredictable",
-      cause: keys === undefined ? Cause.die(new NeverSettles()) : keys.cause,
-    };
-  const read = new Map<
-    string,
-    { aggregate: Aggregate.Any; id: string; state: unknown; version: number }
-  >();
-  const streams: Record<string, string | ReadonlyArray<string>> = {};
-  for (const [key, aggregate] of Object.entries(decision.reads)) {
-    const streamOf = (id: string) => {
-      const stream = `${aggregate.aggregateName}/${id}`;
-      if (!read.has(stream)) {
+  const keys = instantly(keysOf(def, command, context));
+  if (Exit.isFailure(keys)) return unpredictable(keys.cause);
+  // Each instance once, however many names stand for it.
+  const read = new Map<string, { readonly aggregate: Aggregate.Any; readonly seen: Seen }>();
+  const streams = Object.fromEntries(
+    Object.entries(decision.reads).map(([key, aggregate]) => {
+      const streamOf = (id: string) => {
+        const stream = `${aggregate.aggregateName}/${id}`;
+        if (read.has(stream)) return stream;
         const stored = states.get(stream);
         read.set(stream, {
           aggregate,
-          id,
-          state: stored ? stored.state : aggregate.definition.initial,
-          version: stored?.version ?? 0,
+          seen: {
+            id,
+            stream,
+            state: stored ? stored.state : aggregate.definition.initial,
+            version: stored?.version ?? 0,
+            record: (event) => recorded(stream, event),
+          },
         });
-      }
-      return stream;
-    };
-    const id = keys.value[key]!;
-    streams[key] = typeof id === "string" ? streamOf(id) : id.map(streamOf);
-  }
-  const byName = (of: (stream: string) => unknown): Record<string, unknown> =>
-    Object.fromEntries(
-      Object.entries(streams).map(([key, stream]) => [
-        key,
-        typeof stream === "string" ? of(stream) : stream.map(of),
-      ]),
-    );
-  const seen = new Map(
-    [...read].map(([stream, instance]) => [
-      stream,
-      {
-        id: instance.id,
-        stream,
-        state: instance.state,
-        version: instance.version,
-        record: (event: unknown) => recorded(stream, event),
-      },
-    ]),
-  );
-  let decided = def.decide(
-    byName((stream) => seen.get(stream)),
-    command,
-    { commandId, now: options.now },
-  );
-  if (Effect.isEffect(decided)) {
-    // A decide that sleeps or runs fibers is run on time that passes at once.
-    const exit = runInstantly(
-      decidedAt(decided, options.now).pipe(
-        Effect.provideContext(context as Context.Context<unknown>),
-      ),
-    );
-    const settled = settle(exit ?? Exit.die(new NeverSettles()));
-    if (settled._tag === "Failed") return { _tag: "Unpredictable", cause: settled.cause };
-    decided = settled.decision;
-  }
-  if (!Array.isArray(decided)) {
-    // A value that is not an array is a rejection, declared or not.
-    const judged = judge(name, cls, decided);
-    if (judged._tag === "Undeclared")
-      return { _tag: "Unpredictable", cause: Cause.die(judged.error) };
-    return judged as Extract<typeof judged, { readonly _tag: "Rejected" }>;
-  }
-  // Each event goes to the instance it was recorded on, in the order recorded.
-  const made = new Map<string, Array<{ readonly _tag: string }>>();
-  const events: Array<{ readonly _tag: string }> = [];
-  for (const item of decided as ReadonlyArray<unknown>) {
-    const stream = recordedOn(item);
-    if (stream === undefined || !read.has(stream))
-      return broken(
-        new UnreadRecord({
-          decision: name,
-          returned: String((item as { readonly _tag?: string } | null)?._tag ?? item),
-        }),
-      );
-    const event = (item as Recorded<{ readonly _tag: string }>).event;
-    if (!cls.events.some((declared) => declared.tag === event._tag))
-      return broken(
-        new UndeclaredDecision({
-          aggregate: name,
-          command: cls.tag,
-          returned: event._tag,
-          list: "events",
-        }),
-      );
-    const list = made.get(stream);
-    if (list) list.push(event);
-    else made.set(stream, [event]);
-    events.push(event);
-  }
-  const instances: Array<PredictedInstance> = [];
-  for (const stream of [...read.keys()].sort()) {
-    const instance = read.get(stream)!;
-    const def = instance.aggregate.definition;
-    const own = made.get(stream) ?? [];
-    const envelopes: Array<Aggregate.Envelope> = [];
-    let next = instance.state;
-    for (const [index, event] of own.entries()) {
-      if (!def.events.some((declared) => declared.tag === event._tag))
-        return broken(
-          new UndeclaredEvent({ aggregate: instance.aggregate.aggregateName, event: event._tag }),
-        );
-      const envelope: Aggregate.Envelope = {
-        id: instance.id,
-        stream,
-        seq: instance.version + index + 1,
-        at: options.now,
-        commandId,
-        correlationId,
+        return stream;
       };
-      envelopes.push(envelope);
-      next = (def.evolve[event._tag] as (s: unknown, e: unknown, env: unknown) => unknown)(
-        next,
-        event,
-        envelope,
-      );
-    }
-    instances.push({
+      const id = keys.value[key]!;
+      return [key, typeof id === "string" ? streamOf(id) : id.map(streamOf)];
+    }),
+  );
+  const decided = def.decide(
+    byName(streams, (stream) => read.get(stream)!.seen),
+    command,
+    {
+      commandId,
+      now: options.now,
+    },
+  );
+  // A decide that sleeps or runs fibers is run on time that passes at once.
+  const settled = Effect.isEffect(decided)
+    ? settle(instantly(decidedAt(decided, options.now).pipe(Effect.provideContext(context))))
+    : ({ _tag: "Decided", decision: decided } as const);
+  if (settled._tag === "Failed") return unpredictable(settled.cause);
+  const outcome = settled.decision;
+  const placed = (Array.isArray(outcome) ? (outcome as ReadonlyArray<unknown>) : []).map(
+    (item) => ({ item, stream: recordedOn(item) }),
+  );
+  const unread = placed.find(({ stream }) => stream === undefined || !read.has(stream));
+  if (unread)
+    return broken(
+      new UnreadRecord({
+        decision: name,
+        returned: String((unread.item as { readonly _tag?: string } | null)?._tag ?? unread.item),
+      }),
+    );
+  const records = placed.map(({ item, stream }) => ({
+    stream: stream!,
+    event: (item as Recorded<{ readonly _tag: string }>).event,
+  }));
+  // The rejection, or the events, against the command's declaration.
+  const judged = judge(
+    name,
+    cls,
+    Array.isArray(outcome) ? records.map((record) => record.event) : outcome,
+  );
+  if (judged._tag === "Undeclared") return unpredictable(Cause.die(judged.error));
+  if (judged._tag === "Rejected") return judged;
+  // And each event against the aggregate of the instance it is recorded on.
+  const stray = records.find(
+    ({ stream, event }) =>
+      !read.get(stream)!.aggregate.definition.events.some((e) => e.tag === event._tag),
+  );
+  if (stray)
+    return broken(
+      new UndeclaredEvent({
+        aggregate: read.get(stray.stream)!.aggregate.aggregateName,
+        event: stray.event._tag,
+      }),
+    );
+  const instances = [...read.keys()].sort().map((stream): PredictedInstance => {
+    const { aggregate, seen } = read.get(stream)!;
+    const events = records.filter((record) => record.stream === stream).map((r) => r.event);
+    const envelopes = events.map((_, index): Aggregate.Envelope => ({
+      id: seen.id,
       stream,
-      id: instance.id,
-      version: instance.version,
-      events: own,
+      seq: seen.version + index + 1,
+      at: options.now,
+      commandId,
+      correlationId,
+    }));
+    const evolve = aggregate.definition.evolve as unknown as Readonly<Record<string, Fold>>;
+    return {
+      stream,
+      id: seen.id,
+      version: seen.version,
+      events,
       envelopes,
-      state: next,
-    });
-  }
+      state: events.reduce(
+        (state, event, index) => evolve[event._tag]!(state, event, envelopes[index]!),
+        seen.state,
+      ),
+    };
+  });
   const after = new Map(instances.map((instance) => [instance.stream, instance.state]));
   return {
     _tag: "Accepted",
-    events,
-    states: byName((stream) => after.get(stream)) as StatesOf<Reads>,
+    events: judged.events,
+    states: byName(streams, (stream) => after.get(stream)) as StatesOf<Reads>,
     instances,
   };
 };
+
+/** What `decide` sees of one instance it read. */
+interface Seen {
+  readonly id: string;
+  readonly stream: string;
+  readonly state: unknown;
+  readonly version: number;
+  readonly record: (event: unknown) => Recorded;
+}
+
+type Fold = (state: unknown, event: unknown, envelope: Aggregate.Envelope) => unknown;
+
+const unpredictable = (cause: Cause.Cause<unknown>): Prediction => ({
+  _tag: "Unpredictable",
+  cause,
+});
+
+/** The server dies on a decision that breaks its declarations. */
+const broken = (reason: DefinitionError["reason"]): Prediction =>
+  unpredictable(Cause.die(new DefinitionError({ reason })));
+
+/** Run an Effect on time that passes at once: one that never settles dies. */
+const instantly = <A, E>(effect: Effect.Effect<A, E>): Exit.Exit<A, E> =>
+  runInstantly(effect) ?? Exit.die(new NeverSettles());
+
+/**
+ * A value for each name in `reads`, of its instance or of each of its
+ * instances, from the stream (or streams) each name stands for.
+ *
+ * @internal
+ */
+export const byName = <A>(
+  streams: Readonly<Record<string, string | ReadonlyArray<string>>>,
+  of: (stream: string) => A,
+): Readonly<Record<string, A | ReadonlyArray<A>>> =>
+  Object.fromEntries(
+    Object.entries(streams).map(([name, stream]) => [
+      name,
+      typeof stream === "string" ? of(stream) : stream.map(of),
+    ]),
+  );
 
 /** The widened shape of every {@link Definition}. */
 export interface AnyDefinition {
