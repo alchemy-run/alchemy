@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
  * re-bundles that graph with rolldown into `dist/server`, then writes a
  * Node HTTP program that serves `clientDirectory` first, then falls
  * through to kit's `Server.respond` on `PORT` (default 3000), and answers
- * `GET /health`.
+ * `GET /__alchemy/health`.
  *
  * - **`adapter(context)`** — an in-memory kit `Adapter` that writes client
  *   assets + prerendered pages and an unbundled fetch-handler entry.

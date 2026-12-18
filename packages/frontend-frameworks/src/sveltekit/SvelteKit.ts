@@ -14,7 +14,11 @@ import {
   type DeployTarget,
   type DeployTargetInput,
 } from "../core/index.ts";
-import { DEFAULT_VITE_CONFIG_FILES, makeSvelteKitConfigPlugin } from "./UserConfig.ts";
+import {
+  adapterVitePlugins,
+  DEFAULT_VITE_CONFIG_FILES,
+  makeSvelteKitConfigPlugin,
+} from "./UserConfig.ts";
 
 /** The shape of the project's `@sveltejs/kit/vite` module. */
 interface KitViteModule {
@@ -474,7 +478,9 @@ export const make: (
      *   including their `sveltekit(...)` call, all apply) and the inline
      *   config only injects `makeSvelteKitConfigPlugin`, which installs the
      *   deploy target's adapter (and `options.kit` overrides) into the
-     *   user's kit config before kit processes it.
+     *   user's kit config before kit processes it, plus the adapter's
+     *   own `vite.plugins` (kit only collects those from the adapter passed
+     *   to `sveltekit()`).
      * - No config file on disk: internal fallback — `configFile: false` with
      *   the `sveltekit()` plugin constructed programmatically from
      *   `options.kit` + the target's adapter.
@@ -507,6 +513,7 @@ export const make: (
           realign,
           ...(options?.vite?.plugins ?? []),
           makeSvelteKitConfigPlugin({ adapter, kit: options?.kit }),
+          ...adapterVitePlugins(adapter),
         ],
       } satisfies ViteModule.InlineConfig;
     });

@@ -121,7 +121,7 @@ export type AuthzPolicyProps = {
   /**
    * Location (`us-central1`, `global`, …). Must match the targeted
    * forwarding rules. Immutable — changing it replaces the policy.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**

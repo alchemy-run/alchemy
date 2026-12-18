@@ -2596,6 +2596,7 @@ export const FunctionProvider = () =>
         preferUpdate,
         fileSystemConfigs,
         vpc,
+        layers,
         session,
       }: {
         id: string;
@@ -2614,6 +2615,10 @@ export const FunctionProvider = () =>
         // and the stub doesn't need connectivity — `reconcile` attaches the
         // resolved VPC config afterwards.
         vpc?: FunctionProps["vpc"];
+        // Attached layers. `undefined` omits `Layers` (precreate stub: a layer
+        // created in the same deploy is still an unresolved Output and would
+        // fail to serialize); `[]` explicitly detaches every layer on update.
+        layers?: LayerRef[];
         session: { note: (note: string) => Effect.Effect<void> };
       }) {
         yield* Effect.logDebug(`creating function ${id}`);
@@ -2719,12 +2724,16 @@ export const FunctionProvider = () =>
             isFunctionImageProps(news) && news.acceleratorMemorySize !== undefined
               ? { AcceleratorMemorySize: news.acceleratorMemorySize }
               : undefined,
-          // Always explicit: `UpdateFunctionConfiguration` treats an omitted
-          // `Layers` as "leave as-is", so removing the prop would strand the
-          // previously-attached layers.
-          Layers: isFunctionImageProps(news)
-            ? undefined
-            : (news.layers ?? []).map(layerVersionArnOf),
+          // Reconcile always passes an explicit list:
+          // `UpdateFunctionConfiguration` treats an omitted `Layers` as
+          // "leave as-is", so removing the prop would strand the
+          // previously-attached layers. The precreate stub omits it: a layer
+          // created in the same deploy is still an unresolved Output there.
+          // Image functions have no layers.
+          Layers:
+            isFunctionImageProps(news) || layers === undefined
+              ? undefined
+              : layers.map(layerVersionArnOf),
           // Lambda marks every environment value sensitive; the variables
           // are built here from the env prop, the bindings and Alchemy's own.
           Environment: {
@@ -3582,6 +3591,8 @@ export const FunctionProvider = () =>
             session,
           });
 
+          // A layer ARN from this dependency cycle may still be unresolved.
+          // Reconcile attaches the resolved layers after the stub exists.
           yield* createOrUpdateFunction({
             id,
             news,
@@ -3775,6 +3786,7 @@ export const FunctionProvider = () =>
               (output !== undefined && capacityProviderArn === undefined
                 ? { subnetIds: [], securityGroupIds: [] }
                 : undefined),
+            layers: news.layers ?? [],
             preferUpdate: output !== undefined,
             // `[]` (when the prop/bindings were removed on a function that
             // previously had mounts) explicitly clears the file-system
