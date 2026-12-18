@@ -154,14 +154,13 @@ test.provider(
 
       yield* stack.destroy();
 
-      for (const subnetwork of [created.active, created.backup]) {
-        const gone = yield* waitUntilGone(
-          subnetwork.project,
-          subnetwork.region,
-          subnetwork.subnetworkName,
-        );
-        expect(gone).toEqual("gone");
-      }
+      const gone = yield* Effect.forEach(
+        [created.active, created.backup],
+        (subnetwork) =>
+          waitUntilGone(subnetwork.project, subnetwork.region, subnetwork.subnetworkName),
+        { concurrency: "unbounded" },
+      );
+      expect(gone).toEqual(["gone", "gone"]);
     }).pipe(logLevel, withNetworkSlot),
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 360_000 },
 );
