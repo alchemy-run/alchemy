@@ -3,9 +3,12 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
@@ -25,7 +28,7 @@ type TypeId = typeof TypeId;
  * `workers_trace_events` and `audit_logs` are account-scoped, while
  * `http_requests` and `firewall_events` are zone-scoped (Enterprise).
  */
-export type Dataset = Exclude<NonNullable<logpush.CreateJobForAccountRequest["dataset"]>, null>;
+export type Dataset = Exclude<logpush.LogpushDataset | (string & {}), null>;
 
 /**
  * Structured output configuration for a Logpush job — the replacement for
@@ -121,8 +124,11 @@ export interface JobProps {
    * Mutable — but Cloudflare may reject changing the destination
    * *provider/domain* of an existing job; in that case change a
    * replacement-triggering prop instead.
+   *
+   * Cloudflare marks it sensitive (it can embed credentials), so it is
+   * `Redacted`.
    */
-  destinationConf: string;
+  destinationConf: Redacted.Redacted<string>;
   /**
    * Optional human readable job name (not unique). If omitted, a unique
    * name will be generated.
@@ -176,7 +182,7 @@ export interface JobProps {
    * Write-only: Cloudflare never echoes it back, so it does not
    * participate in drift detection.
    */
-  ownershipChallenge?: string;
+  ownershipChallenge?: Redacted.Redacted<string>;
 }
 
 export interface JobAttributes {
@@ -191,10 +197,10 @@ export interface JobAttributes {
   /** Dataset the job pushes. */
   dataset: Dataset;
   /**
-   * Destination URI. Note Cloudflare redacts embedded secrets (e.g. the
-   * R2 `secret-access-key`) when echoing this back.
+   * Destination URI. Redacted because Cloudflare echoes it back in full,
+   * embedded credentials (e.g. the R2 `secret-access-key`) included.
    */
-  destinationConf: string;
+  destinationConf: Redacted.Redacted<string>;
   /** Whether the job is enabled. */
   enabled: boolean;
   /** Job kind (`""` for Logpush, `"edge"` for Edge Log Delivery). */
@@ -220,13 +226,16 @@ export type Job = Resource<TypeId, JobProps, JobAttributes, never, Providers>;
  * ### Pushing Workers trace events to R2
  * **Example:** Account-scoped job writing to an R2 bucket
  * The R2 destination authenticates with S3-compatible credentials embedded
- * in the destination URI, so no ownership challenge is required.
+ * in the destination URI, so no ownership challenge is required. Wrap the
+ * URI in `Redacted` so the secret key never shows in plans or outputs.
  * ```typescript
  * const bucket = yield* Cloudflare.R2.Bucket("logs", {});
  *
  * const job = yield* Cloudflare.Logpush.Job("worker-logs", {
  *   dataset: "workers_trace_events",
- *   destinationConf: Output.interpolate`r2://${bucket.bucketName}/{DATE}?account-id=${accountId}&access-key-id=${r2AccessKeyId}&secret-access-key=${r2SecretAccessKey}`,
+ *   destinationConf: Output.interpolate`r2://${bucket.bucketName}/{DATE}?account-id=${accountId}&access-key-id=${r2AccessKeyId}&secret-access-key=${r2SecretAccessKey}`.pipe(
+ *     Output.map(Redacted.make),
+ *   ),
  *   enabled: true,
  * });
  * ```
@@ -237,8 +246,8 @@ export type Job = Resource<TypeId, JobProps, JobAttributes, never, Providers>;
  * const job = yield* Cloudflare.Logpush.Job("http-logs", {
  *   zoneId: zone.zoneId,
  *   dataset: "http_requests",
- *   destinationConf: "s3://my-bucket/logs?region=us-east-1",
- *   ownershipChallenge: "00000000000000000000",
+ *   destinationConf: Redacted.make("s3://my-bucket/logs?region=us-east-1"),
+ *   ownershipChallenge: Redacted.make("00000000000000000000"),
  * });
  * ```
  *
@@ -299,6 +308,12 @@ export const JobProvider = () =>
         oZone !== nZone
       ) {
         return { action: "replace" } as const;
+      }
+      // State written by earlier versions holds `destinationConf` as a plain
+      // string. Reconcile to re-read it as `Redacted`; without other changes
+      // this issues no PUT.
+      if (output?.destinationConf !== undefined && !Redacted.isRedacted(output.destinationConf)) {
+        return { action: "update" } as const;
       }
     }),
 
@@ -382,12 +397,12 @@ export const JobProvider = () =>
         zoneId: (news.zoneId as string | undefined) ?? undefined,
       };
       const name = yield* createJobName(id, news.name);
-      const destinationConf = news.destinationConf as string;
+      const destinationConf = news.destinationConf;
       const body = buildMutableBody(news, name, destinationConf);
 
       // 1. Observe — by cached id first, falling back to a list scan by
       //    name so we recover from lost state or out-of-band deletes.
-      let observed: logpush.GetJobResponse | undefined;
+      let observed: logpush.GetJobForAccountResponse | undefined;
       if (output?.jobId !== undefined) {
         observed = yield* observeById(scope, output.jobId);
       }
@@ -413,9 +428,8 @@ export const JobProvider = () =>
 
       // 3. Sync — Cloudflare's update endpoint is PUT-style; resend the
       //    full desired body when anything differs. `destination_conf`
-      //    and `filter` are compared against `olds` because Cloudflare
-      //    redacts embedded secrets (destination) or omits the field
-      //    entirely (filter) in get/list responses.
+      //    and `filter` are compared against `olds`; Cloudflare omits
+      //    `filter` entirely in get/list responses.
       if (!justCreated && needsUpdate(body, news, olds, observed)) {
         observed = yield* updateJob(scope, jobId, body);
       }
@@ -426,8 +440,11 @@ export const JobProvider = () =>
           message: "Cloudflare returned a Logpush job without id/dataset/destination",
         });
       }
-      // Prefer the desired destination — the observed echo redacts secrets.
-      return { ...attrs, destinationConf, name: attrs.name || name };
+      return {
+        ...attrs,
+        destinationConf,
+        name: attrs.name || name,
+      };
     }),
 
     delete: Effect.fn(function* ({ output }) {
@@ -465,7 +482,7 @@ const observeById = (scope: Scope, jobId: number) =>
     ? logpush.getJobForZone({ zoneId: scope.zoneId, jobId })
     : logpush.getJobForAccount({ accountId: scope.accountId, jobId })
   ).pipe(
-    Effect.map((job): logpush.GetJobResponse | undefined => job),
+    Effect.map((job): logpush.GetJobForAccountResponse | undefined => job),
     Effect.catchTag("JobNotFound", () => Effect.undefined),
   );
 
@@ -475,7 +492,7 @@ const findByName = (scope: Scope, name: string, dataset: Dataset | undefined) =>
     : logpush.listJobsForAccount.items({ accountId: scope.accountId })
   ).pipe(
     Stream.runCollect,
-    Effect.map((chunk): logpush.GetJobResponse | undefined => {
+    Effect.map((chunk): logpush.GetJobForAccountResponse | undefined => {
       const match = Array.from(chunk)
         .filter((job): job is NonNullable<typeof job> => job != null)
         .find((job) => job.name === name && (dataset === undefined || job.dataset === dataset));
@@ -487,7 +504,7 @@ const findByName = (scope: Scope, name: string, dataset: Dataset | undefined) =>
  * The mutable body shared by create and update (PUT) requests.
  */
 interface JobMutableBody {
-  destinationConf: string;
+  destinationConf: Redacted.Redacted<string>;
   enabled: boolean;
   filter: string | undefined;
   kind: "" | "edge" | undefined;
@@ -496,13 +513,13 @@ interface JobMutableBody {
   maxUploadRecords: number | undefined;
   name: string;
   outputOptions: OutputOptions | undefined;
-  ownershipChallenge: string | undefined;
+  ownershipChallenge: Redacted.Redacted<string> | undefined;
 }
 
 const buildMutableBody = (
   news: JobProps,
   name: string,
-  destinationConf: string,
+  destinationConf: Redacted.Redacted<string>,
 ): JobMutableBody => ({
   destinationConf,
   enabled: news.enabled ?? false,
@@ -516,6 +533,11 @@ const buildMutableBody = (
   ownershipChallenge: news.ownershipChallenge,
 });
 
+// Cloudflare validates the destination with a test write. R2 answers it with
+// 401 for a few seconds after an API token is minted, so a token created in
+// the same deploy fails the check until it propagates. Retry only that lag.
+const destinationUnauthorizedSchedule = Schedule.exponential("1 second");
+
 const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
   (scope.zoneId !== undefined
     ? logpush.createJobForZone({ zoneId: scope.zoneId, dataset, ...body })
@@ -524,7 +546,14 @@ const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
         dataset,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobResponse => job));
+  ).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "DestinationUnauthorized",
+      schedule: destinationUnauthorizedSchedule,
+      times: 5,
+    }),
+    Effect.map((job): logpush.GetJobForAccountResponse => job),
+  );
 
 const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
   (scope.zoneId !== undefined
@@ -534,15 +563,22 @@ const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
         jobId,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobResponse => job));
+  ).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "DestinationUnauthorized",
+      schedule: destinationUnauthorizedSchedule,
+      times: 5,
+    }),
+    Effect.map((job): logpush.GetJobForAccountResponse => job),
+  );
 
 const asNumber = (v: "0" | number | null | undefined): number | undefined =>
   v == null ? undefined : typeof v === "string" ? Number(v) : v;
 
 /**
  * Decide whether a PUT is needed. Observable fields are diffed against the
- * live job; write-only/redacted fields (`destination_conf`, `filter`,
- * `ownership_challenge`) fall back to a `news` vs `olds` comparison —
+ * live job; `destination_conf`, `filter` and `ownership_challenge` fall
+ * back to a `news` vs `olds` comparison —
  * `olds === undefined` (adoption) forces a PUT so the job converges to the
  * declared destination/filter.
  */
@@ -550,10 +586,10 @@ const needsUpdate = (
   desired: JobMutableBody,
   news: JobProps,
   olds: JobProps | undefined,
-  observed: logpush.GetJobResponse,
+  observed: logpush.GetJobForAccountResponse,
 ): boolean => {
   if (olds === undefined) return true;
-  if ((news.destinationConf as string) !== (olds.destinationConf as string)) {
+  if (!sameValue(news.destinationConf, olds.destinationConf)) {
     return true;
   }
   if (news.filter !== olds.filter) return true;
@@ -592,7 +628,7 @@ const needsUpdate = (
  */
 const outputOptionsEqual = (
   desired: OutputOptions,
-  observed: logpush.GetJobResponse["outputOptions"],
+  observed: logpush.OutputOptions | null | undefined,
 ): boolean => {
   const o = observed ?? {};
   for (const key of Object.keys(desired) as (keyof OutputOptions)[]) {
@@ -617,7 +653,7 @@ const outputOptionsEqual = (
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 
 const toAttributes = (
-  observed: logpush.GetJobResponse | undefined,
+  observed: logpush.GetJobForAccountResponse | undefined,
   scope: Scope,
 ): JobAttributes | undefined => {
   if (observed?.id == null || observed.dataset == null || observed.destinationConf == null) {

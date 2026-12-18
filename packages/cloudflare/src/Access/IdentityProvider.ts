@@ -1,3 +1,4 @@
+import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_trust";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -15,6 +16,7 @@ import { listAllZones } from "../Zone/lookup.ts";
 import {
   findByName,
   findByType,
+  findFirst,
   getIdp,
   isSingletonType,
   type ObservedIdp,
@@ -31,6 +33,7 @@ type TypeId = typeof TypeId;
  */
 export type IdentityProviderType =
   | "onetimepin"
+  | "passkeys"
   | "azureAD"
   | "saml"
   | "centrify"
@@ -56,7 +59,7 @@ export type IdentityProviderType =
  * ({@link OidcConfig}, {@link SamlConfig}, {@link AzureADConfig}, …) —
  * they are enforced by the discriminated {@link IdentityProviderProps}.
  */
-export type IdentityProviderConfig = zeroTrust.CreateIdentityProviderForAccountRequest["config"];
+export type IdentityProviderConfig = zeroTrustUnstable.IdentityProviderConfig;
 
 /**
  * OAuth client credentials shared by every OAuth/OIDC-based IdP type.
@@ -67,13 +70,12 @@ export interface OAuthClientConfig {
    */
   clientId: string;
   /**
-   * OAuth client secret. Pass a `Redacted` value (e.g.
-   * `yield* Config.Redacted("GITHUB_CLIENT_SECRET")`) to keep it out of
-   * plan output and state. Cloudflare masks this field on read, so it
-   * diffs against the previously declared props rather than observed
-   * cloud state.
+   * OAuth client secret, e.g.
+   * `yield* Config.Redacted("GITHUB_CLIENT_SECRET")`. Cloudflare masks
+   * this field on read, so it diffs against the previously declared props
+   * rather than observed cloud state.
    */
-  clientSecret: string | Redacted.Redacted<string>;
+  clientSecret: Redacted.Redacted<string>;
 }
 
 /**
@@ -81,6 +83,22 @@ export interface OAuthClientConfig {
  * parameters — users receive a PIN at their email address.
  */
 export interface OneTimePinConfig {}
+
+/**
+ * Configuration for the passkeys login method. Users sign in with a
+ * WebAuthn passkey stored on their device, a security key, or a password
+ * manager. A user enrolls a passkey after confirming their identity once
+ * with another allowed login method (or an emailed code when passkeys are
+ * the application's only method).
+ */
+export interface PasskeysConfig {
+  /**
+   * Open the browser's passkey prompt automatically on the Access login
+   * page for returning users. Users can cancel it and pick another method.
+   * @default false
+   */
+  loginPageAutoPrompt?: boolean;
+}
 
 /**
  * Configuration for the simple social OAuth providers: `github`,
@@ -406,6 +424,12 @@ export type IdentityProviderProps = IdentityProviderBaseProps &
       }
     | {
         /** The identity provider type. Immutable — changing it triggers a replacement. */
+        type: "passkeys";
+        /** Passkeys configuration. */
+        config?: PasskeysConfig;
+      }
+    | {
+        /** The identity provider type. Immutable — changing it triggers a replacement. */
         type: "github" | "facebook" | "linkedin" | "yandex";
         /** OAuth client credentials for the social provider. */
         config: SocialOAuthConfig;
@@ -505,12 +529,50 @@ export type IdentityProvider = Resource<
   IdentityProviderProps,
   IdentityProviderAttributes,
   never,
-  Providers
+  Providers,
+  IdentityProviderLookup
 >;
 
 /**
+ * Props for {@link IdentityProvider.lookup}: find an identity provider this
+ * stack doesn't manage, by its id, its display name, or its type.
+ */
+export type IdentityProviderLookup = {
+  /**
+   * Zone to search (legacy zone-level Access). When omitted, the
+   * account-level (Zero Trust organization) identity providers are searched.
+   */
+  zoneId?: string;
+} & (
+  | {
+      /**
+       * The UUID of the existing identity provider.
+       */
+      identityProviderId: string;
+    }
+  | {
+      /**
+       * The display name of the existing identity provider. Names are not
+       * unique; the first match is used. `""` matches the managed WARP IdP.
+       */
+      name: string;
+      /**
+       * Also require this type, e.g. `"okta"`.
+       */
+      type?: IdentityProviderType;
+    }
+  | {
+      /**
+       * The type of the existing identity provider, e.g. `"cloudflare"` for
+       * the managed WARP login method. The first match is used.
+       */
+      type: IdentityProviderType;
+    }
+);
+
+/**
  * A Cloudflare Zero Trust Access identity provider — the login method
- * (one-time PIN, generic OIDC/SAML, or a named provider like GitHub,
+ * (one-time PIN, passkeys, generic OIDC/SAML, or a named provider like GitHub,
  * Google, Okta, or Azure AD) users authenticate with before Access
  * policies evaluate.
  *
@@ -534,13 +596,25 @@ export type IdentityProvider = Resource<
  * });
  * ```
  *
+ * **Example:** Passkeys
+ * ```typescript
+ * const passkeys = yield* Cloudflare.Access.IdentityProvider("Passkeys", {
+ *   type: "passkeys",
+ *   config: { loginPageAutoPrompt: true },
+ * });
+ * ```
+ *
+ * Passkey sign-in authenticates the user only: it carries no group
+ * memberships or custom attributes from another identity provider, so
+ * policies that match on those won't match a passkey session.
+ *
  * **Example:** Generic OIDC provider
  * ```typescript
  * const oidc = yield* Cloudflare.Access.IdentityProvider("Sso", {
  *   type: "oidc",
  *   config: {
  *     clientId: "my-client-id",
- *     clientSecret: "my-client-secret",
+ *     clientSecret: Redacted.make("my-client-secret"),
  *     authUrl: "https://idp.example.com/authorize",
  *     tokenUrl: "https://idp.example.com/token",
  *     certsUrl: "https://idp.example.com/keys",
@@ -566,7 +640,7 @@ export type IdentityProvider = Resource<
  *   type: "azureAD",
  *   config: {
  *     clientId: "my-client-id",
- *     clientSecret: "my-client-secret",
+ *     clientSecret: Redacted.make("my-client-secret"),
  *     directoryId: "my-tenant-id",
  *     supportGroups: true,
  *   },
@@ -580,7 +654,7 @@ export type IdentityProvider = Resource<
  *   type: "github",
  *   config: {
  *     clientId: "my-client-id",
- *     clientSecret: "my-client-secret",
+ *     clientSecret: Redacted.make("my-client-secret"),
  *   },
  * });
  * ```
@@ -591,6 +665,38 @@ export type IdentityProvider = Resource<
  * yield* Cloudflare.Access.Application("Admin", {
  *   domain: "admin.example.com",
  *   allowedIdps: [oidc.identityProviderId],
+ * });
+ * ```
+ *
+ * **Example:** Offer passkeys next to one-time PIN
+ * ```typescript
+ * yield* Cloudflare.Access.Application("Admin", {
+ *   domain: "admin.example.com",
+ *   allowedIdps: [passkeys.identityProviderId, otp.identityProviderId],
+ * });
+ * ```
+ *
+ * ### Looking up an existing identity provider
+ * `IdentityProvider.lookup` references an identity provider Alchemy doesn't
+ * manage (set up in the dashboard or by another stack), found by
+ * `identityProviderId`, display `name`, or `type`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Restrict an Access application to the managed WARP IdP
+ * ```typescript
+ * const warp = Cloudflare.Access.IdentityProvider.lookup({ type: "cloudflare" });
+ * yield* Cloudflare.Access.Application("Admin", {
+ *   domain: "admin.example.com",
+ *   allowedIdps: [warp.identityProviderId],
+ * });
+ * ```
+ *
+ * **Example:** By display name, in a Worker's `env`
+ * ```typescript
+ * const okta = Cloudflare.Access.IdentityProvider.lookup({ name: "Okta SSO" });
+ * yield* Cloudflare.Worker("Api", {
+ *   main: "./src/api.ts",
+ *   env: { IDP_ID: okta.identityProviderId },
  * });
  * ```
  *
@@ -642,6 +748,21 @@ export const IdentityProviderProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const observed =
+        "identityProviderId" in props
+          ? yield* getIdp(props.zoneId, accountId, props.identityProviderId)
+          : yield* findFirst(
+              props.zoneId,
+              accountId,
+              (idp) =>
+                (!("name" in props) || idp.name === props.name) &&
+                (props.type === undefined || idp.type === props.type),
+            );
+      return observed?.id ? toAttributes(observed, props.zoneId, accountId, undefined) : undefined;
+    }),
+
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
@@ -681,7 +802,7 @@ export const IdentityProviderProvider = () =>
       // identity providers and hydrate each into the `read` Attributes
       // shape. The SCIM secret is masked by the API on list, so it is
       // carried as undefined (there is no prior state to thread through).
-      const accountIdps = yield* zeroTrust.listIdentityProvidersForAccount
+      const accountIdps = yield* zeroTrust.listAccessIdentityProvidersForAccount
         .pages({ accountId })
         .pipe(
           Stream.runCollect,
@@ -701,7 +822,7 @@ export const IdentityProviderProvider = () =>
       const zoneGroups = yield* Effect.forEach(
         zones,
         (zone) =>
-          zeroTrust.listIdentityProvidersForZone.pages({ zoneId: zone.id }).pipe(
+          zeroTrust.listAccessIdentityProvidersForZone.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -826,8 +947,8 @@ const samlCertificateSetIdOf = (props: IdentityProviderProps | undefined): strin
 
 const createIdp = (zoneId: string | undefined, accountId: string, body: IdpBody) =>
   zoneId !== undefined
-    ? zeroTrust.createIdentityProviderForZone({ zoneId, ...body })
-    : zeroTrust.createIdentityProviderForAccount({ accountId, ...body });
+    ? zeroTrustUnstable.createAccessIdentityProviderForZone({ zoneId, ...body })
+    : zeroTrust.createAccessIdentityProviderForAccount({ accountId, ...body });
 
 const updateIdp = (
   zoneId: string | undefined,
@@ -836,12 +957,12 @@ const updateIdp = (
   body: IdpBody,
 ) =>
   zoneId !== undefined
-    ? zeroTrust.updateIdentityProviderForZone({
+    ? zeroTrustUnstable.updateAccessIdentityProviderForZone({
         zoneId,
         identityProviderId,
         ...body,
       })
-    : zeroTrust.updateIdentityProviderForAccount({
+    : zeroTrust.updateAccessIdentityProviderForAccount({
         accountId,
         identityProviderId,
         ...body,
@@ -849,8 +970,8 @@ const updateIdp = (
 
 const deleteIdp = (zoneId: string | undefined, accountId: string, identityProviderId: string) =>
   zoneId !== undefined
-    ? zeroTrust.deleteIdentityProviderForZone({ zoneId, identityProviderId })
-    : zeroTrust.deleteIdentityProviderForAccount({
+    ? zeroTrust.deleteAccessIdentityProviderForZone({ zoneId, identityProviderId })
+    : zeroTrust.deleteAccessIdentityProviderForAccount({
         accountId,
         identityProviderId,
       });

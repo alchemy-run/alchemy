@@ -1,3 +1,4 @@
+import type { ProviderService } from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -116,3 +117,64 @@ export const waitForOperation = <E extends { readonly _tag: string }, R>(
     Effect.flatMap(settle),
   );
 };
+
+/**
+ * `google.rpc.Code`s an operation can end with when Google failed on its own
+ * side, so the same request may succeed when sent again: `DEADLINE_EXCEEDED`
+ * (4), `RESOURCE_EXHAUSTED` (8), `ABORTED` (10), `INTERNAL` (13) and
+ * `UNAVAILABLE` (14). Client errors (`INVALID_ARGUMENT`, `PERMISSION_DENIED`,
+ * `FAILED_PRECONDITION`, …) are never in this list.
+ */
+export const TRANSIENT_OPERATION_CODES: ReadonlySet<number> = new Set([4, 8, 10, 13, 14]);
+
+/** Whether `error` is an {@link OperationFailed} with a transient code. */
+export const isTransientOperationFailure = (error: {
+  readonly _tag: string;
+}): error is OperationFailed =>
+  error._tag === "GCP.OperationFailed" &&
+  "code" in error &&
+  typeof error.code === "number" &&
+  TRANSIENT_OPERATION_CODES.has(error.code);
+
+/** Retries after the first attempt when an operation fails transiently. */
+const TRANSIENT_RETRIES = 3;
+const TRANSIENT_SPACING = "20 seconds";
+
+/**
+ * Re-run `effect` (a whole `reconcile` or `delete`) when a long-running
+ * operation inside it fails with a transient code. Bounded to
+ * {@link TRANSIENT_RETRIES} retries, 20s apart, each one logged. Re-running is
+ * safe because reconcile and delete observe the resource before writing.
+ */
+export const retryTransientOperation = <A, E extends { readonly _tag: string }, R>(
+  effect: Effect.Effect<A, E, R>,
+  label: string,
+): Effect.Effect<A, E, R> =>
+  effect.pipe(
+    Effect.tapError((error) =>
+      isTransientOperationFailure(error)
+        ? Effect.logWarning(
+            `${label}: operation ${error.operation} failed with transient code ${error.code} (${error.message}); retrying`,
+          )
+        : Effect.void,
+    ),
+    Effect.retry({
+      while: isTransientOperationFailure,
+      times: TRANSIENT_RETRIES,
+      schedule: Schedule.spaced(TRANSIENT_SPACING),
+    }),
+  );
+
+/**
+ * Wrap a provider's `reconcile` and `delete` with
+ * {@link retryTransientOperation}. Applied to every GCP provider in
+ * `GCP.providers()`.
+ */
+export const withTransientOperationRetry = (
+  type: string,
+  provider: ProviderService,
+): ProviderService => ({
+  ...provider,
+  reconcile: (input) => retryTransientOperation(provider.reconcile(input), `${type} reconcile`),
+  delete: (input) => retryTransientOperation(provider.delete(input), `${type} delete`),
+});

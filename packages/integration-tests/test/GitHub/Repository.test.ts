@@ -7,6 +7,7 @@ import * as Provider from "alchemy/Provider";
 import { destroy } from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
+import { expectFound } from "./lookup.ts";
 import { gh } from "./scope.ts";
 
 const { test } = Test.make({ providers: GitHub.providers() });
@@ -63,9 +64,16 @@ test.provider.skipIf(!owner || !canDeleteRepos)(
             // PATCH but silently keeps it false on a free-plan org, so a
             // wiki toggle can never be asserted here.
             hasIssues: false,
+            hasPullRequests: false,
             topics: ["alchemy", "test"],
+            squashMergeCommitTitle: "PR_TITLE",
+            squashMergeCommitMessage: "BLANK",
           }).pipe(destroy());
         }),
+      );
+      yield* expectFound(
+        GitHub.Repository.lookup({ owner, name: created.fullName.split("/")[1]! }),
+        created,
       );
 
       expect(created.repoId).toBeGreaterThan(0);
@@ -77,7 +85,10 @@ test.provider.skipIf(!owner || !canDeleteRepos)(
       expect(fetched?.description).toEqual("alchemy-effect integration test");
       expect(fetched?.private).toEqual(true);
       expect(fetched?.has_issues).toEqual(false);
+      expect(fetched?.has_pull_requests).toEqual(false);
       expect(fetched?.topics).toEqual(expect.arrayContaining(["alchemy", "test"]));
+      expect(fetched?.squash_merge_commit_title).toEqual("PR_TITLE");
+      expect(fetched?.squash_merge_commit_message).toEqual("BLANK");
 
       // Update — change settings and topics, same logical ID → same repoId.
       const updated = yield* stack.deploy(
@@ -88,7 +99,10 @@ test.provider.skipIf(!owner || !canDeleteRepos)(
             description: "updated description",
             visibility: "private",
             hasIssues: true,
+            hasPullRequests: true,
             topics: ["alchemy"],
+            squashMergeCommitTitle: "COMMIT_OR_PR_TITLE",
+            squashMergeCommitMessage: "COMMIT_MESSAGES",
           }).pipe(destroy());
         }),
       );
@@ -97,7 +111,10 @@ test.provider.skipIf(!owner || !canDeleteRepos)(
       const afterUpdate = yield* getRepo(name);
       expect(afterUpdate?.description).toEqual("updated description");
       expect(afterUpdate?.has_issues).toEqual(true);
+      expect(afterUpdate?.has_pull_requests).toEqual(true);
       expect(afterUpdate?.topics).toEqual(["alchemy"]);
+      expect(afterUpdate?.squash_merge_commit_title).toEqual("COMMIT_OR_PR_TITLE");
+      expect(afterUpdate?.squash_merge_commit_message).toEqual("COMMIT_MESSAGES");
 
       // Rename — new `name`, same logical ID → in-place rename, same repoId.
       const wasRenamed = yield* stack.deploy(
@@ -336,6 +353,116 @@ test.provider.skipIf(!hasToken)(
       }
 
       yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:github", "provider:github:repository", "live"],
+    timeout: 120_000,
+  },
+);
+
+// Secret scanning on a private repository needs GitHub Secret Protection,
+// which the free-plan test org doesn't have, so the security settings run on
+// a dedicated PUBLIC repository. The test token has no `delete_repo` scope,
+// so the repository is retained (and re-converged on the next run) unless
+// GITHUB_TEST_DELETE_REPO=1 opts into deleting it.
+const securityRepoName = (stage: string) =>
+  `alchemy-repo-security-${stage}`.replace(/[^a-zA-Z0-9-]/g, "-").slice(0, 90);
+
+const securityRepo = (name: string, props: Partial<GitHub.RepositoryProps>) =>
+  canDeleteRepos
+    ? GitHub.Repository("SecurityRepo", {
+        owner,
+        name,
+        visibility: "public",
+        autoInit: true,
+        ...props,
+      }).pipe(destroy())
+    : GitHub.Repository("SecurityRepo", {
+        owner,
+        name,
+        visibility: "public",
+        autoInit: true,
+        ...props,
+      });
+
+const observeSecurity = (repo: string) =>
+  gh(
+    Effect.gen(function* () {
+      const scope = { owner, repo };
+      const fetched = yield* Repos.get(scope);
+      const alerts = yield* Repos.checkVulnerabilityAlerts(scope).pipe(
+        Effect.as(true),
+        Effect.catchTag("NotFound", () => Effect.succeed(false)),
+      );
+      const fixes = yield* Repos.checkAutomatedSecurityFixes2(scope).pipe(
+        Effect.map(({ enabled }) => enabled),
+        Effect.catchTag("NotFound", () => Effect.succeed(false)),
+      );
+      const reporting = yield* Repos.checkPrivateVulnerabilityReporting(scope);
+      return {
+        secretScanning: fetched.security_and_analysis?.secret_scanning?.status,
+        pushProtection: fetched.security_and_analysis?.secret_scanning_push_protection?.status,
+        vulnerabilityAlerts: alerts,
+        automatedSecurityFixes: fixes,
+        privateVulnerabilityReporting: reporting.enabled,
+      };
+    }),
+  );
+
+test.provider.skipIf(!owner)(
+  "security settings are enabled and disabled on a public repository",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = securityRepoName(stack.stage);
+
+      yield* stack.deploy(
+        securityRepo(name, {
+          securityAndAnalysis: {
+            secretScanning: true,
+            secretScanningPushProtection: true,
+          },
+          vulnerabilityAlerts: true,
+          automatedSecurityFixes: true,
+          privateVulnerabilityReporting: true,
+        }),
+      );
+      expect(yield* observeSecurity(name)).toEqual({
+        secretScanning: "enabled",
+        pushProtection: "enabled",
+        vulnerabilityAlerts: true,
+        automatedSecurityFixes: true,
+        privateVulnerabilityReporting: true,
+      });
+
+      // Turn some off; secret scanning and alerts stay on.
+      yield* stack.deploy(
+        securityRepo(name, {
+          securityAndAnalysis: {
+            secretScanning: true,
+            secretScanningPushProtection: false,
+          },
+          vulnerabilityAlerts: true,
+          automatedSecurityFixes: false,
+          privateVulnerabilityReporting: false,
+        }),
+      );
+      expect(yield* observeSecurity(name)).toEqual({
+        secretScanning: "enabled",
+        pushProtection: "disabled",
+        vulnerabilityAlerts: true,
+        automatedSecurityFixes: false,
+        privateVulnerabilityReporting: false,
+      });
+
+      // Omitted settings keep GitHub's values.
+      yield* stack.deploy(securityRepo(name, {}));
+      expect((yield* observeSecurity(name)).secretScanning).toEqual("enabled");
+
+      yield* stack.destroy();
+      if (canDeleteRepos) {
+        expect(yield* getRepo(name)).toBeUndefined();
+      }
     }).pipe(logLevel),
   {
     tags: ["provider:github", "provider:github:repository", "live"],

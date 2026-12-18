@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as contentScanning from "@distilled.cloud/cloudflare/content-scanning";
+import * as contentScanning from "@distilled.cloud/cloudflare/content_scan";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -37,7 +37,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getStatus = (zoneId: string) =>
-  contentScanning.getContentScanning({ zoneId }).pipe(
+  contentScanning.getContentScan({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -46,7 +46,7 @@ const getStatus = (zoneId: string) =>
   );
 
 const setBaseline = (zoneId: string, value: "enabled" | "disabled") =>
-  contentScanning.putContentScanning({ zoneId, value }).pipe(
+  contentScanning.updateContentScan({ zoneId, value }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -69,16 +69,14 @@ describe.sequential(
 
           // The standard testing zone lacks the Content Scanning add-on — the
           // distilled enable call must fail with the typed entitlement tag.
-          const error = yield* contentScanning
-            .putContentScanning({ zoneId, value: "enabled" })
-            .pipe(
-              Effect.retry({
-                while: (e) => e._tag === "Forbidden",
-                schedule: forbiddenRetrySchedule,
-                times: 8,
-              }),
-              Effect.flip,
-            );
+          const error = yield* contentScanning.updateContentScan({ zoneId, value: "enabled" }).pipe(
+            Effect.retry({
+              while: (e) => e._tag === "Forbidden",
+              schedule: forbiddenRetrySchedule,
+              times: 8,
+            }),
+            Effect.flip,
+          );
           expect(error._tag).toEqual("ContentScanningNotEntitled");
 
           yield* stack.destroy();

@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
  *   - persisted state rows are stamped `providerMode: "local"`;
  *   - out-of-band raw HTTP against the emulator gateway runs the deployed
  *     task definition (RunTask) and observes it RUNNING as a real docker
- *     container (`docker ps` shows `floci-ecs-<taskId>-…`);
+ *     container (`docker ps` shows `floci-aws-ecs-<taskId>-…`);
  *   - the container round-trips HTTP: floci publishes the LITERAL host
  *     port for bridge-mode port mappings (awsvpc tasks are expose-only
  *     when floci itself runs in a container), so the fixture uses
@@ -41,6 +41,9 @@ import * as Schedule from "effect/Schedule";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import EcsDevMainTask from "./fixtures/ecs-dev/main-task.ts";
 import { rawAwsJson } from "./fixtures/raw.ts";
+
+/** Floci names a task's container `floci-aws-ecs-<taskId>-<container>`. */
+const ECS_CONTAINER_PREFIX = "floci-aws-ecs-";
 
 const { test } = Test.make({ providers: AWS.providers(), dev: true });
 
@@ -168,8 +171,8 @@ const runTaskRoundTrip = Effect.fn(function* (options: {
   expect(tasks.tasks?.[0]?.lastStatus).toBe("RUNNING");
 
   // …and the task is a REAL container on the host docker daemon
-  // (`floci-ecs-<taskId>-<containerName>`).
-  expect(yield* runningContainerNames).toContain(`floci-ecs-${taskId}`);
+  // (`floci-aws-ecs-<taskId>-<containerName>`).
+  expect(yield* runningContainerNames).toContain(`${ECS_CONTAINER_PREFIX}${taskId}`);
 
   // Round-trip HTTP to the served marker. Bridge-mode port mappings are
   // published literally on the docker host, so the container is reachable
@@ -214,7 +217,7 @@ const pollMarker = Effect.fn(function* (options: {
 /**
  * Post-destroy (hot-reload variants, where the swap replaced the original
  * task): observe until no running container belongs to the family's primary
- * container (`floci-ecs-<taskId>-<containerName>`), then assert the cluster
+ * container (`floci-aws-ecs-<taskId>-<containerName>`), then assert the cluster
  * and task definition are gone from the emulator.
  */
 const assertFamilyTornDown = Effect.fn(function* (options: {
@@ -226,7 +229,10 @@ const assertFamilyTornDown = Effect.fn(function* (options: {
     Effect.flatMap((names) =>
       names
         .split("\n")
-        .some((name) => name.startsWith("floci-ecs-") && name.endsWith(`-${options.containerName}`))
+        .some(
+          (name) =>
+            name.startsWith(ECS_CONTAINER_PREFIX) && name.endsWith(`-${options.containerName}`),
+        )
         ? Effect.fail(new Error("family container still running"))
         : Effect.void,
     ),
@@ -251,7 +257,7 @@ const assertTornDown = Effect.fn(function* (options: {
   // delete (observe until the daemon agrees — stop is asynchronous).
   yield* runningContainerNames.pipe(
     Effect.flatMap((names) =>
-      names.includes(`floci-ecs-${options.taskId}`)
+      names.includes(`${ECS_CONTAINER_PREFIX}${options.taskId}`)
         ? Effect.fail(new Error("task container still running"))
         : Effect.void,
     ),
@@ -345,6 +351,38 @@ describe.sequential("EcsDev", { tags: ["provider:aws", "provider:aws:ecs", "loca
           body: { repositoryNames: [outputs.task.repositoryName] },
         });
         expect(repositories.status).toBe(400); // RepositoryNotFoundException
+      }),
+    { timeout: 300_000 },
+  );
+
+  test.provider(
+    "dev mode plans no update for an unchanged registry-image task (#3565)",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        // A registry image has nothing local to watch. Its watch loop must
+        // stay parked rather than end, or each plan counts it as dead.
+        const program = Effect.gen(function* () {
+          return yield* AWS.ECS.Task("EcsDevRegistryTask", {
+            image: "busybox:stable",
+            command: ["true"],
+            cpu: 256,
+            memory: 512,
+            networkMode: "bridge",
+            requiresCompatibilities: ["EC2"],
+            runtimePlatform: hostRuntimePlatform,
+          });
+        });
+
+        yield* stack.deploy(program);
+        const plan = yield* stack.plan(program);
+        const action = (Object.values(plan.resources) as any[]).find(
+          (node: any) => node.resource.LogicalId === "EcsDevRegistryTask",
+        )?.action;
+        expect(action).toBe("noop");
+
+        yield* stack.destroy();
       }),
     { timeout: 300_000 },
   );
@@ -610,10 +648,9 @@ describe.sequential("EcsDev", { tags: ["provider:aws", "provider:aws:ecs", "loca
         const program = Effect.gen(function* () {
           const cluster = yield* AWS.ECS.Cluster("EcsReloadMainCluster");
           // Declared WITHOUT an inline impl — the platform marks it
-          // external and the bundle runs as-is (a plain Bun server).
+          // external and the bundle runs as-is (a plain Node.js server).
           const task = yield* AWS.ECS.Task("EcsReloadMainTask", {
             main: mainPath,
-            image: "oven/bun:1",
             port: MAIN_RELOAD_PORT,
             cpu: 256,
             memory: 512,
@@ -775,7 +812,6 @@ describe.sequential("EcsDev", { tags: ["provider:aws", "provider:aws:ecs", "loca
           const service = yield* AWS.ECS.Service("EcsSvcMainService", {
             cluster,
             main: path.join(clone, "server.ts"),
-            image: "oven/bun:1",
             port: MAIN_RELOAD_PORT,
             cpu: 256,
             memory: 512,

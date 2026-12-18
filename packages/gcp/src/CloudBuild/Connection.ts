@@ -6,11 +6,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -70,7 +73,7 @@ export type GitHubEnterpriseConfig = {
   /**
    * API key used to authenticate webhook events.
    */
-  apiKey?: string;
+  apiKey?: Redacted.Redacted<string>;
   /**
    * Id of the GitHub App created from the manifest.
    */
@@ -292,8 +295,33 @@ export type Connection = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ConnectionLookup
 >;
+
+/**
+ * Props for {@link Connection.lookup}: find a connection this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface ConnectionLookup {
+  /**
+   * Connection id (the `{connection}` segment of
+   * `projects/{project}/locations/{location}/connections/{connection}`).
+   * Must be unique per project and location.
+   */
+  connectionId: string;
+  /**
+   * Cloud Build location (`us-central1`, `us-east1`, …). `US-CENTRAL1` is
+   * accepted and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Build v2 connection to a source-control host (GitHub, GitHub
@@ -358,6 +386,19 @@ export type Connection = Resource<
  *         "projects/{project}/secrets/gitlab-api/versions/latest",
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing connection
+ * `Connection.lookup` references a connection Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * connection.
+ *
+ * **Example:** Reference an existing connection
+ * ```typescript
+ * const connection = GCP.CloudBuild.Connection.lookup({
+ *   connectionId: "my-connection",
  * });
  * ```
  *
@@ -698,7 +739,7 @@ const githubEnterpriseChanged = (
   if (desired === undefined) return false;
   return (
     fieldChanged(desired.hostUri, observed?.hostUri) ||
-    fieldChanged(desired.apiKey, observed?.apiKey) ||
+    (desired.apiKey !== undefined && !sameValue(desired.apiKey, observed?.apiKey)) ||
     fieldChanged(desired.appId, observed?.appId) ||
     fieldChanged(desired.appSlug, observed?.appSlug) ||
     fieldChanged(desired.privateKeySecretVersion, observed?.privateKeySecretVersion) ||
@@ -944,6 +985,15 @@ export const ConnectionProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ connectionId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, connectionId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const connectionId = yield* toId(id, olds?.connectionId, output?.connectionId);
@@ -996,13 +1046,13 @@ export const ConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* cloudbuild
           .createProjectsLocationsConnections({
-            parent,
-            connectionId,
-            body: compact({
+            ...compact({
               ...scmBody,
               disabled: desiredDisabled ? true : undefined,
               annotations: desiredAnnotations,
             }),
+            parent,
+            connectionId,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -1074,22 +1124,18 @@ export const ConnectionProvider = () =>
           annotations: desiredAnnotations,
         });
         const operation = yield* cloudbuild
-          .patchProjectsLocationsConnections({
-            name,
-            updateMask: updateMask.join(","),
-            body,
-          })
+          .patchProjectsLocationsConnections({ ...body, name, updateMask: updateMask.join(",") })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (operation === undefined) {
           const created = yield* cloudbuild
             .createProjectsLocationsConnections({
-              parent,
-              connectionId,
-              body: compact({
+              ...compact({
                 ...scmBody,
                 disabled: desiredDisabled ? true : undefined,
                 annotations: desiredAnnotations,
               }),
+              parent,
+              connectionId,
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {

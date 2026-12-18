@@ -5,13 +5,15 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unredact } from "./internal.ts";
+import { toTagRecord } from "./internal.ts";
 
 export class AssessmentUnexpectedResponse extends Data.TaggedError("AssessmentUnexpectedResponse")<{
   readonly message: string;
@@ -87,11 +89,11 @@ export interface AssessmentProps {
    * Name of the assessment.
    * @default ${app}-${stage}-${id}
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description of the assessment.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The unique identifier of the framework the assessment is created from.
    * Changing it replaces the assessment.
@@ -131,7 +133,7 @@ export interface Assessment extends Resource<
     /**
      * The assessment's name.
      */
-    name: string;
+    name: Redacted.Redacted<string>;
     /**
      * Current status of the assessment (`ACTIVE` or `INACTIVE`).
      */
@@ -146,8 +148,18 @@ export interface Assessment extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  AssessmentLookup
 > {}
+
+/**
+ * Props for {@link Assessment.lookup}: find an assessment this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface AssessmentLookup {
+  /** The id of the existing assessment. */
+  assessmentId: string;
+}
 
 /**
  * An AWS Audit Manager assessment — an active evidence-collection engagement
@@ -185,17 +197,32 @@ export interface Assessment extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing assessment
+ * `Assessment.lookup` references an assessment Alchemy doesn't manage (created in the
+ * console or by another stack), found by `assessmentId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing assessment
+ * ```typescript
+ * const existing = AWS.AuditManager.Assessment.lookup({ assessmentId: "..." });
+ * ```
+ *
  * @resource
  */
 export const Assessment = Resource<Assessment>("AWS.AuditManager.Assessment");
 
-const createAssessmentName = (id: string, props: { name?: string | undefined }) =>
-  props.name ? Effect.succeed(props.name) : createPhysicalName({ id, maxLength: 100 });
+const createAssessmentName = (
+  id: string,
+  props: { name?: Redacted.Redacted<string> | undefined },
+) =>
+  props.name
+    ? Effect.succeed(props.name)
+    : createPhysicalName({ id, maxLength: 100 }).pipe(Effect.map(Redacted.make));
 
 const toAttributes = (assessment: auditmanager.Assessment): Assessment["Attributes"] => ({
   assessmentId: assessment.metadata?.id ?? "",
   arn: assessment.arn ?? "",
-  name: unredact(assessment.metadata?.name) ?? "",
+  name: assessment.metadata?.name ?? Redacted.make(""),
   status: assessment.metadata?.status,
   frameworkId: assessment.framework?.id ?? "",
   tags: toTagRecord(assessment.tags),
@@ -208,11 +235,11 @@ const readAssessmentById = Effect.fn(function* (assessmentId: string) {
   return response?.assessment;
 });
 
-const findAssessmentByName = Effect.fn(function* (name: string) {
+const findAssessmentByName = Effect.fn(function* (name: Redacted.Redacted<string>) {
   const pages = yield* auditmanager.listAssessments.pages({}).pipe(EffectStream.runCollect);
   const match = Array.from(pages)
     .flatMap((page) => page.assessmentMetadata ?? [])
-    .find((assessment) => unredact(assessment.name) === name && assessment.status !== "INACTIVE");
+    .find((assessment) => sameValue(assessment.name, name) && assessment.status !== "INACTIVE");
   if (!match?.id) return undefined;
   return yield* readAssessmentById(match.id);
 });
@@ -221,8 +248,8 @@ const findAssessmentByName = Effect.fn(function* (name: string) {
  * Projection of the mutable assessment surface used for drift detection.
  */
 const projectAssessment = (input: {
-  name: string;
-  description: string;
+  name: Redacted.Redacted<string> | undefined;
+  description: Redacted.Redacted<string> | undefined;
   destinationType: string;
   destination: string;
   accountIds: string[];
@@ -274,6 +301,12 @@ export const AssessmentProvider = () =>
               assessment === undefined ? [] : [toAttributes(assessment)],
             );
           }),
+        lookup: Effect.fn(function* ({ assessmentId }) {
+          const assessment = yield* readAssessmentById(assessmentId);
+          if (!assessment) return undefined;
+          const attrs = toAttributes(assessment);
+          return attrs;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const assessment = output?.assessmentId
             ? yield* readAssessmentById(output.assessmentId)
@@ -325,17 +358,17 @@ export const AssessmentProvider = () =>
             assessment = created.assessment;
             if (!assessment?.metadata?.id) {
               return yield* new AssessmentUnexpectedResponse({
-                message: `CreateAssessment for '${name}' returned no assessment`,
+                message: `CreateAssessment for ${id} returned no assessment`,
               });
             }
-            yield* session.note(`Created assessment ${name} (${assessment.metadata.id})`);
+            yield* session.note(`Created assessment ${assessment.metadata.id}`);
           }
 
           // Sync — diff observed against desired; update on drift.
           const metadata = assessment.metadata;
           const observed = projectAssessment({
-            name: unredact(metadata?.name) ?? "",
-            description: unredact(metadata?.description) ?? "",
+            name: metadata?.name,
+            description: metadata?.description,
             destinationType: metadata?.assessmentReportsDestination?.destinationType ?? "S3",
             destination: metadata?.assessmentReportsDestination?.destination ?? "",
             accountIds: (metadata?.scope?.awsAccounts ?? []).flatMap((account) =>
@@ -351,7 +384,7 @@ export const AssessmentProvider = () =>
           });
           const desired = projectAssessment({
             name,
-            description: news.description ?? "",
+            description: news.description,
             destinationType: desiredDestination.destinationType,
             destination: desiredDestination.destination,
             accountIds: (desiredScope.awsAccounts ?? []).map((account) => account.id),
@@ -367,8 +400,8 @@ export const AssessmentProvider = () =>
             news.scope?.awsServices !== undefined &&
             JSON.stringify(observed.serviceNames) !== JSON.stringify(desired.serviceNames);
           const drifted =
-            observed.name !== desired.name ||
-            observed.description !== desired.description ||
+            !sameValue(observed.name, desired.name) ||
+            !sameValue(observed.description, desired.description) ||
             observed.destinationType !== desired.destinationType ||
             observed.destination !== desired.destination ||
             JSON.stringify(observed.accountIds) !== JSON.stringify(desired.accountIds) ||
@@ -387,7 +420,7 @@ export const AssessmentProvider = () =>
               }),
             );
             assessment = updated.assessment ?? assessment;
-            yield* session.note(`Updated assessment ${name}`);
+            yield* session.note(`Updated assessment ${assessmentId}`);
           }
 
           // Sync tags — diff against observed cloud tags.

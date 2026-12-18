@@ -53,12 +53,13 @@ const make = (
 ): Effect.Effect<Context.Context<Credentials | Organization>, never, HttpClient.HttpClient> =>
   Effect.gen(function* () {
     const http = yield* HttpClient.HttpClient;
+    // `Credentials` and `Organization` are typed as never failing, so a
+    // credentials failure dies here; the engine still reports it as
+    // `CredentialsRequired`.
     const credentials = Effect.map(resolve, (creds) => ({
       apiKey: creds.apiToken,
       apiBaseUrl: creds.apiBaseUrl,
-    }));
-    // `Organization` is typed as never failing, so a credentials failure dies
-    // here; the engine still reports it as `CredentialsRequired`.
+    })).pipe(Effect.orDie);
     const organization = yield* resolve.pipe(
       Effect.orDie,
       Effect.flatMap((creds) =>
@@ -81,17 +82,17 @@ const make = (
  *
  * @example
  * ```ts
- * Effect.provide(Turso.fromToken({ apiToken: "...", organization: "my-org" }))
+ * Effect.provide(Turso.fromToken({ apiToken: Redacted.make("..."), organization: "my-org" }))
  * ```
  */
 export const fromToken = (input: {
-  apiToken: string | Redacted.Redacted<string>;
+  apiToken: Redacted.Redacted<string>;
   organization?: string;
   apiBaseUrl?: string;
 }) =>
   Effect.succeed<TursoResolvedCredentials>({
     type: "apiToken",
-    apiToken: typeof input.apiToken === "string" ? Redacted.make(input.apiToken) : input.apiToken,
+    apiToken: input.apiToken,
     apiBaseUrl: input.apiBaseUrl ?? DEFAULT_API_BASE_URL,
     organization: input.organization,
     source: { type: "stored" },

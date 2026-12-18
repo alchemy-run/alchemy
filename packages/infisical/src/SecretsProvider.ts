@@ -11,10 +11,10 @@ import {
   type SecretsOption,
 } from "alchemy/Secrets/Provider";
 import { UserFacingError } from "alchemy/UserFacingError";
+import { reveal } from "alchemy/Util/Redaction";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
   InfisicalAuth,
@@ -108,9 +108,6 @@ const resolveCredentials = Effect.gen(function* () {
 
 const isUUID = Schema.is(Schema.String.check(Schema.isUUID()));
 
-const text = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Download the selected secrets (plus imports) as a flat env map. */
 const downloadSecrets = Effect.fn("downloadInfisicalSecrets")(function* (
   options: InfisicalOptions,
@@ -130,6 +127,10 @@ const downloadSecrets = Effect.fn("downloadInfisicalSecrets")(function* (
       includeImports,
       viewSecretValue: true,
       expandSecretReferences: true,
+      // Without it the API leaves personal secrets out. With it, the API
+      // returns one secret per key in each folder, the user's personal one
+      // when it exists.
+      includePersonalOverrides: true,
     });
   }).pipe(
     Retry.none,
@@ -149,11 +150,11 @@ const downloadSecrets = Effect.fn("downloadInfisicalSecrets")(function* (
   const env: Record<string, string> = {};
   for (const imported of response.imports ?? []) {
     for (const secret of imported.secrets) {
-      env[text(secret.secretKey)] = secret.secretValue;
+      env[reveal(secret.secretKey)] = reveal(secret.secretValue);
     }
   }
   for (const secret of response.secrets) {
-    env[text(secret.secretKey)] = secret.secretValue;
+    env[reveal(secret.secretKey)] = reveal(secret.secretValue);
   }
   return env;
 });

@@ -5,18 +5,19 @@
  */
 import { BunServices } from "@effect/platform-bun";
 import { BunHttpServer } from "alchemy/Http";
+import { RuntimeConfigProviderLive } from "alchemy/Runtime";
 import {
   entrypointLayer,
   resolveProgram,
   runProcess,
   stackConstant,
 } from "alchemy/Runtime/Bootstrap";
-import * as ConfigProvider from "effect/ConfigProvider";
+import { DebugLogLevel } from "alchemy/Util/Env";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import { MinimumLogLevel } from "effect/References";
 
 export interface PrismaBootstrapOptions {
   /** Port to serve on when the platform does not inject `PORT`. */
@@ -27,11 +28,13 @@ export interface PrismaBootstrapOptions {
 
 /** Serve the bundled app with a Bun HTTP server on `PORT` (all interfaces). */
 export const bootstrap = (entrypoint: unknown, options: PrismaBootstrapOptions): Promise<void> => {
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: sets the port the program's ConfigProvider reads, before any Effect runs
   process.env.PORT ??= String(options.port);
 
   const platform = Layer.mergeAll(
     BunServices.layer,
     FetchHttpClient.layer,
+    SecureRandom.layerWebCrypto,
     Logger.layer([Logger.consolePretty()]),
   );
 
@@ -43,16 +46,8 @@ export const bootstrap = (entrypoint: unknown, options: PrismaBootstrapOptions):
         Layer.provideMerge(stack),
         Layer.provideMerge(BunHttpServer({ hostname: "0.0.0.0" })),
         Layer.provideMerge(platform),
-        Layer.provideMerge(
-          Layer.succeed(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.orElse(
-              ConfigProvider.fromUnknown({ ALCHEMY_PHASE: "runtime" }),
-              ConfigProvider.fromEnv(),
-            ),
-          ),
-        ),
-        Layer.provideMerge(Layer.succeed(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info")),
+        Layer.provideMerge(RuntimeConfigProviderLive),
+        Layer.provideMerge(DebugLogLevel),
       ),
     ),
     Effect.scoped,

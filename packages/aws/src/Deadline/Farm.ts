@@ -5,12 +5,13 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
-  asPlain,
   deadlineArnOf,
   fetchDeadlineTags,
   reapDeadlineLogGroups,
@@ -38,7 +39,7 @@ export interface FarmProps {
   /**
    * A description of the farm.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * ARN of the KMS key used to encrypt farm data. Changing it replaces the
    * farm.
@@ -87,8 +88,23 @@ export interface Farm extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  FarmLookup
 > {}
+
+/**
+ * Props for {@link Farm.lookup}: find a farm this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type FarmLookup =
+  | {
+      /** The id of the existing farm. */
+      farmId: string;
+    }
+  | {
+      /** The display name of the existing farm. */
+      displayName: string;
+    };
 
 /**
  * An AWS Deadline Cloud farm — the top-level container for render-farm
@@ -106,10 +122,21 @@ export interface Farm extends Resource<
  * ```typescript
  * const farm = yield* AWS.Deadline.Farm("RenderFarm", {
  *   displayName: "studio-renders",
- *   description: "Production render farm",
+ *   description: Redacted.make("Production render farm"),
  *   costScaleFactor: 1.5,
  *   tags: { team: "vfx" },
  * });
+ * ```
+ *
+ * ### Looking up an existing farm
+ * `Farm.lookup` references a farm Alchemy doesn't manage (created in the
+ * console or by another stack), found by `farmId` or `displayName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing farm
+ * ```typescript
+ * const render = AWS.Deadline.Farm.lookup({ displayName: "render" });
+ * const farmId = render.farmId;
  * ```
  *
  * @resource
@@ -181,6 +208,14 @@ export const FarmProvider = () =>
               .filter((state): state is FarmState => state !== undefined)
               .map((state) => state.attrs);
           }),
+        lookup: Effect.fn(function* (props) {
+          const arnOf = yield* deadlineArnOf;
+          const state =
+            "farmId" in props
+              ? yield* readFarmById(props.farmId, arnOf)
+              : yield* findFarmByDisplayName(props.displayName, arnOf);
+          return state?.attrs;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const arnOf = yield* deadlineArnOf;
           const state = output?.farmId
@@ -237,7 +272,7 @@ export const FarmProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (asPlain(described.description) ?? "")) ||
+              !sameValue(news.description, described.description)) ||
             (news.costScaleFactor !== undefined &&
               news.costScaleFactor !== described.costScaleFactor);
           if (needsUpdate) {

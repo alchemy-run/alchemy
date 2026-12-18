@@ -1,4 +1,4 @@
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -23,7 +23,7 @@ export const waitForStreamGone = (accountId: string, streamId: string) =>
 
 /** Wait until `getSubscription` reports the subscription (or its stream) gone. */
 export const waitForSubscriptionGone = (streamId: string, subscriptionId: string) =>
-  k2.getSubscription({ streamId, subscriptionId }).pipe(
+  k2.getDataConsumeSubscription({ streamId, subscriptionId }).pipe(
     Effect.flatMap(() => Effect.fail(new SubscriptionStillExists({ subscriptionId }))),
     Effect.retry({ while: (e) => e._tag === "SubscriptionStillExists", schedule: gone }),
     Effect.catchTag(["K2SubscriptionNotFound", "K2StreamNotFound"], () => Effect.void),
@@ -54,7 +54,12 @@ export const drainSubscription = (
   Effect.gen(function* () {
     const received: VerifiedRecord[] = [];
     const once = Effect.gen(function* () {
-      const batch = yield* k2.consume({ streamId, subscriptionId, workerId, maxRecords: 1000 });
+      const batch = yield* k2.consumeDataRecords({
+        streamId,
+        subscriptionId,
+        workerId,
+        maxRecords: 1000,
+      });
       if (batch.batchId) {
         for (const record of batch.records) {
           received.push({
@@ -66,7 +71,12 @@ export const drainSubscription = (
             ),
           });
         }
-        yield* k2.ackBatch({ streamId, subscriptionId, batchId: batch.batchId, workerId });
+        yield* k2.ackDataConsumeBatch({
+          streamId,
+          subscriptionId,
+          batchId: batch.batchId,
+          workerId,
+        });
       }
       if (received.length < expected) {
         return yield* Effect.fail(new NotEnoughRecords({ expected, received: received.length }));

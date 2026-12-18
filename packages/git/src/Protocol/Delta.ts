@@ -77,6 +77,13 @@ export const readDeltaHeader = (delta: Uint8Array): DeltaHeader => {
 export const applyDelta = (
   base: Uint8Array,
   delta: Uint8Array,
+  /**
+   * A buffer to write the result into when it is large enough (the result
+   * is then a view of it): a caller that only hashes and compresses the
+   * result reuses one buffer instead of allocating one per object
+   * (DESIGN §22.20).
+   */
+  into?: Uint8Array,
 ): Effect.Effect<Uint8Array, DeltaFormatError> =>
   Effect.suspend(() => {
     let header: DeltaHeader;
@@ -96,7 +103,10 @@ export const applyDelta = (
         }),
       );
     }
-    const out = new Uint8Array(header.resultSize);
+    const out =
+      into !== undefined && into.length >= header.resultSize
+        ? into.subarray(0, header.resultSize)
+        : new Uint8Array(header.resultSize);
     let outPos = 0;
     let pos = header.offset;
     while (pos < delta.length) {

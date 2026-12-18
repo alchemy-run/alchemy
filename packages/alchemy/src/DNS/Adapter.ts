@@ -3,8 +3,8 @@
  *
  * A custom domain has two independent halves: the platform that SERVES the
  * hostname (CloudFront, an ALB, API Gateway, a Worker, a Fly App, …) and the
- * DNS host that PUBLISHES its records (Route 53, Cloudflare, Hetzner DNS, …).
- * `domain.dns` names the DNS host.
+ * DNS host that PUBLISHES its records (Route 53, Cloudflare, Hetzner DNS,
+ * Google Cloud DNS, Azure DNS, …). `domain.dns` names the DNS host.
  *
  * The prop value is a {@link DnsConfig}: plain, serializable data
  * (`{ type: "Cloudflare.DNS", zone?, options? }`) that is safe in any
@@ -12,7 +12,8 @@
  * Each DNS host contributes:
  *
  * - a data constructor (`Cloudflare.DNS.Adapter()`,
- *   `AWS.Route53.Adapter()`, `Hetzner.DNS.Adapter()`), and
+ *   `AWS.Route53.Adapter()`, `Hetzner.DNS.Adapter()`,
+ *   `GCP.DNS.Adapter()`, `Azure.Dns.Adapter()`), and
  * - a {@link DnsAdapter} — functions that declare its record resources —
  *   registered with {@link adapterLayer} from its own `providers()` layer.
  *
@@ -38,14 +39,15 @@ import type { Resource, ResourceLike } from "../Resource.ts";
 export interface DnsConfig<Type extends string = string> {
   /**
    * The adapter implementation to resolve (e.g. `"Cloudflare.DNS"`,
-   * `"AWS.Route53"`, `"Hetzner.DNS"`). Registered by the DNS host's
-   * `providers()` layer.
+   * `"AWS.Route53"`, `"Hetzner.DNS"`, `"GCP.DNS"`, `"Azure.Dns"`).
+   * Registered by the DNS host's `providers()` layer.
    */
   readonly type: Type;
   /**
    * The zone that owns the records, interpreted by the DNS host: a
    * Cloudflare zone id or name, a Route 53 hosted zone id, a Hetzner zone
-   * id or name. Inferred from each hostname when omitted.
+   * id or name, a Cloud DNS managed zone name or id, an Azure DNS zone
+   * name. Inferred from each hostname when omitted.
    */
   readonly zone?: Input<string> | undefined;
   /**
@@ -187,10 +189,11 @@ export interface DnsAdapter<R = never> {
    * A (possibly empty) set of hostnames pointed at a hostname target that
    * other composites extend by binding `{ names }` onto it (used by
    * `AWS.Website.Router`, whose attached sites add their hostnames).
+   * `ipv6` publishes IPv6 for every name in the set, as on {@link alias}.
    */
   aliasSet(
     id: string,
-    args: DnsZone & { names?: string[]; target: DnsHostnameTarget },
+    args: DnsZone & { names?: string[]; target: DnsHostnameTarget; ipv6?: boolean },
   ): Effect.Effect<DnsAliasSet, never, R>;
   /**
    * Publish explicit records whose values come from another resource

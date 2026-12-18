@@ -1,6 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
 import { CurrentRuntimeContext, RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
@@ -219,7 +220,7 @@ const encodedConnectEnv = (connection: Connection) => ({
 
 const redactedToString = (
   value: Redacted.Redacted<string> | string | undefined,
-): string | undefined => (Redacted.isRedacted(value) ? Redacted.value(value) : value);
+): string | undefined => reveal(value);
 
 const decodeConnectionValue = (
   value: Redacted.Redacted<string> | string,

@@ -2,14 +2,15 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import {
   CloudflareTelemetryCompatibilityError,
+  type CloudflareTelemetryProps,
   MIN_CLOUDFLARE_TRACING_DATE,
 } from "@alchemy.run/cloudflare/Workers/Telemetry";
-import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
-import { resolveObservability } from "@alchemy.run/cloudflare/Workers/WorkerAsyncBindings";
-import { describe, expect, test as unit } from "@alchemy.run/test";
+import type { WorkerProps } from "@alchemy.run/cloudflare/Workers/Worker";
+import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as observabilitySdk from "@distilled.cloud/cloudflare/observability";
 import * as workers from "@distilled.cloud/cloudflare/workers";
-import type { ResourceBinding } from "alchemy/Resource";
+import type { InputProps } from "alchemy/Input";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -20,6 +21,7 @@ import { stageSuffix } from "../../names.ts";
 import { expectUrlContains } from "../Utils/Http.ts";
 import { waitForWorkerToBeDeleted } from "../Utils/Worker.ts";
 import type { TraceSink } from "./fixtures/native-tracing/collector.ts";
+import { makeLogsWorker } from "./fixtures/native-tracing/logs-worker.ts";
 import NativeTracingWorker, { makeTracedWorker } from "./fixtures/native-tracing/worker.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -30,10 +32,11 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
  * A span row Workers Observability ingested: Cloudflare's own
  * `traceId` / `spanId` / `parentSpanId` (so the tree the platform recorded
  * can be checked directly) plus the `effect.exit` attribute the tracer
- * forwards on span end.
+ * forwards on span end, and the `exception.*` attributes of a failed span.
  */
-interface SpanRow extends workers.ObservabilitySharedQueriesGetResponseEventsEventsItemMetadata {
+interface SpanRow extends observabilitySdk.TelemetryEventMetadata {
   exit: unknown;
+  exception: Record<string, unknown> | undefined;
 }
 
 const exitOf = (source: unknown): unknown => {
@@ -44,11 +47,21 @@ const exitOf = (source: unknown): unknown => {
     : undefined;
 };
 
+// Workers Observability nests dotted attribute keys: `exception.type`
+// arrives as `source.exception.type`.
+const exceptionOf = (source: unknown): Record<string, unknown> | undefined => {
+  if (typeof source !== "object" || source === null) return undefined;
+  const exception = (source as Record<string, unknown>).exception;
+  return typeof exception === "object" && exception !== null
+    ? (exception as Record<string, unknown>)
+    : undefined;
+};
+
 const querySpans = (accountId: string, service: string) =>
   // The timeframe is re-evaluated per poll: rows are keyed by ingestion
   // time, so a window fixed at the first attempt never sees late arrivals.
   Effect.suspend(() =>
-    workers.queryObservabilityTelemetry({
+    observabilitySdk.queryTelemetry({
       accountId,
       queryId: "adhoc-native-tracing",
       view: "events",
@@ -71,6 +84,7 @@ const querySpans = (accountId: string, service: string) =>
       (response.events?.events ?? []).map((event): SpanRow => ({
         ...event.metadata,
         exit: exitOf(event.source),
+        exception: exceptionOf(event.source),
       })),
     ),
   );
@@ -94,74 +108,6 @@ const traceOf = (spans: SpanRow[], root: string, id: string) => {
       };
 };
 
-type Bindings = ReadonlyArray<ResourceBinding<Worker["Binding"]>>;
-
-const tracesBind = (traces: NonNullable<Worker["Binding"]["observability"]>["traces"]): Bindings =>
-  [{ sid: "Cloudflare.Telemetry", data: { observability: { traces } } }] as unknown as Bindings;
-
-describe(
-  "resolveObservability",
-  {
-    tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"],
-  },
-  () => {
-    unit("omitted props + bound traces keep default logs", () => {
-      const resolved = resolveObservability({}, tracesBind({ enabled: true }));
-      expect(resolved.enabled).toBe(true);
-      expect(resolved.logs?.enabled).toBe(true);
-      expect(resolved.logs?.invocationLogs).toBe(true);
-      expect(resolved.traces?.enabled).toBe(true);
-    });
-
-    unit("explicit traces.enabled false wins over the bind", () => {
-      const resolved = resolveObservability(
-        { observability: { enabled: true, traces: { enabled: false } } },
-        tracesBind({ enabled: true, persist: true }),
-      );
-      expect(resolved.traces?.enabled).toBe(false);
-      expect(resolved.traces?.persist).toBeUndefined();
-    });
-
-    unit("fills traces when news.observability exists without traces", () => {
-      const resolved = resolveObservability(
-        {
-          observability: {
-            enabled: true,
-            logs: { enabled: true, invocationLogs: true, persist: true },
-          },
-        },
-        tracesBind({ enabled: true, headSamplingRate: 1 }),
-      );
-      expect(resolved.logs?.persist).toBe(true);
-      expect(resolved.traces?.enabled).toBe(true);
-      expect(resolved.traces?.headSamplingRate).toBe(1);
-    });
-
-    unit("Issues coexist with Telemetry traces and explicit logs", () => {
-      const resolved = resolveObservability(
-        {
-          observability: {
-            enabled: true,
-            logs: { enabled: true, invocationLogs: true },
-            issues: { enabled: true },
-          },
-        },
-        tracesBind({ enabled: true, headSamplingRate: 0.1 }),
-      );
-      expect(resolved.issues?.enabled).toBe(true);
-      expect(resolved.logs?.invocationLogs).toBe(true);
-      expect(resolved.traces?.enabled).toBe(true);
-      expect(resolved.traces?.headSamplingRate).toBe(0.1);
-    });
-
-    unit("no bind returns default logs", () => {
-      const resolved = resolveObservability({}, []);
-      expect(resolved.traces).toBeUndefined();
-      expect(resolved.logs?.invocationLogs).toBe(true);
-    });
-  },
-);
-
 test.provider(
   "Cloudflare.Telemetry() enables traces without clobbering default logs",
   (stack) =>
@@ -175,7 +121,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });
@@ -221,7 +167,7 @@ test.provider(
         }),
       );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });
@@ -241,6 +187,304 @@ test.provider(
     ],
     timeout: 180_000,
   },
+);
+
+const logsSettings = (accountId: string, scriptName: string) =>
+  workers
+    .getLegacyScriptAndVersionSettings({ accountId, scriptName })
+    .pipe(Effect.map((settings) => settings.observability?.logs));
+
+const LOGS_TAGS = ["provider:cloudflare", "provider:cloudflare:worker", "live"];
+
+test.provider(
+  "Cloudflare.Telemetry() turns on Workers Logs by default",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      yield* stack.destroy();
+
+      // The Worker's props carry observability without logs, so the
+      // default logs config doesn't apply: only the bind turns logs on.
+      const worker = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* makeLogsWorker(
+            "NativeTracingLogsDefault",
+            {},
+            { observability: { enabled: true } },
+          );
+        }),
+      );
+
+      const logs = yield* logsSettings(accountId, worker.workerName);
+      expect(logs?.enabled).toBe(true);
+      expect(logs?.invocationLogs).toBe(true);
+
+      yield* stack.destroy();
+      yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+    }).pipe(logLevel),
+  { tags: LOGS_TAGS, timeout: 180_000 },
+);
+
+test.provider(
+  "Cloudflare.Telemetry({ logs }) configures Workers Logs and updates in place",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      yield* stack.destroy();
+
+      const deploy = (telemetry: CloudflareTelemetryProps) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const destination = yield* Cloudflare.Workers.ObservabilityDestination(
+              "NativeTracingLogsDest",
+              {
+                url: "https://example.com/v1/logs",
+                logpushDataset: "opentelemetry-logs",
+                // example.com rejects POSTs; this destination never updates.
+                skipPreflightCheck: true,
+              },
+            );
+            const worker = yield* makeLogsWorker("NativeTracingLogsOptions", {
+              ...telemetry,
+              logs: { ...telemetry.logs, destinations: [destination.slug] },
+            });
+            return { workerName: worker.workerName, slug: destination.slug };
+          }),
+        );
+
+      const first = yield* deploy({ logs: { persist: false, headSamplingRate: 0.5 } });
+      const logs = yield* logsSettings(accountId, first.workerName);
+      expect(logs?.enabled).toBe(true);
+      expect(logs?.invocationLogs).toBe(true);
+      expect(logs?.persist).toBe(false);
+      expect(logs?.headSamplingRate).toBe(0.5);
+      expect(logs?.destinations).toEqual([first.slug]);
+
+      yield* deploy({ logs: { enabled: false, invocationLogs: false } });
+      const off = yield* logsSettings(accountId, first.workerName);
+      expect(off?.enabled).toBe(false);
+      expect(off?.invocationLogs).toBe(false);
+
+      yield* stack.destroy();
+      yield* waitForWorkerToBeDeleted(first.workerName, accountId);
+    }).pipe(logLevel),
+  { tags: LOGS_TAGS, timeout: 180_000 },
+);
+
+test.provider(
+  "Cloudflare.Telemetry({ logs }) merges with observability.logs field by field",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      yield* stack.destroy();
+
+      const worker = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* makeLogsWorker(
+            "NativeTracingLogsMerge",
+            { logs: { persist: false, headSamplingRate: 0.5 } },
+            {
+              observability: {
+                enabled: true,
+                logs: { enabled: true, invocationLogs: false },
+              },
+            },
+          );
+        }),
+      );
+
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
+        accountId,
+        scriptName: worker.workerName,
+      });
+      expect(settings.observability?.traces?.enabled).toBe(true);
+      // From the Worker's props.
+      expect(settings.observability?.logs?.invocationLogs).toBe(false);
+      // From Cloudflare.Telemetry({ logs }).
+      expect(settings.observability?.logs?.persist).toBe(false);
+      expect(settings.observability?.logs?.headSamplingRate).toBe(0.5);
+
+      yield* stack.destroy();
+      yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+    }).pipe(logLevel),
+  { tags: LOGS_TAGS, timeout: 180_000 },
+);
+
+/**
+ * One case per field Telemetry can set: the Worker's props and
+ * `Cloudflare.Telemetry()` disagree on just that field.
+ */
+const CONFLICTS: ReadonlyArray<{
+  key: "traces" | "logs";
+  field: string;
+  telemetry: CloudflareTelemetryProps;
+  observability: InputProps<Partial<WorkerProps>>["observability"];
+  worker: unknown;
+  value: unknown;
+}> = [
+  {
+    key: "traces",
+    field: "enabled",
+    telemetry: { enabled: false },
+    observability: { enabled: true, traces: { enabled: true } },
+    worker: true,
+    value: false,
+  },
+  {
+    key: "traces",
+    field: "headSamplingRate",
+    telemetry: { headSamplingRate: 0.5 },
+    observability: { enabled: true, traces: { enabled: true, headSamplingRate: 1 } },
+    worker: 1,
+    value: 0.5,
+  },
+  {
+    key: "traces",
+    field: "persist",
+    telemetry: { persist: false },
+    observability: { enabled: true, traces: { enabled: true, persist: true } },
+    worker: true,
+    value: false,
+  },
+  {
+    key: "logs",
+    field: "enabled",
+    telemetry: { logs: { enabled: false } },
+    observability: { enabled: true, logs: { enabled: true, invocationLogs: true } },
+    worker: true,
+    value: false,
+  },
+  {
+    key: "logs",
+    field: "invocationLogs",
+    telemetry: { logs: { invocationLogs: true } },
+    observability: { enabled: true, logs: { enabled: true, invocationLogs: false } },
+    worker: false,
+    value: true,
+  },
+  {
+    key: "logs",
+    field: "headSamplingRate",
+    telemetry: { logs: { headSamplingRate: 0.5 } },
+    observability: {
+      enabled: true,
+      logs: { enabled: true, invocationLogs: true, headSamplingRate: 1 },
+    },
+    worker: 1,
+    value: 0.5,
+  },
+  {
+    key: "logs",
+    field: "persist",
+    telemetry: { logs: { persist: false } },
+    observability: { enabled: true, logs: { enabled: true, invocationLogs: true, persist: true } },
+    worker: true,
+    value: false,
+  },
+  {
+    key: "logs",
+    field: "destinations",
+    telemetry: { logs: { destinations: ["telemetry-logs"] } },
+    observability: {
+      enabled: true,
+      logs: { enabled: true, invocationLogs: true, destinations: ["worker-logs"] },
+    },
+    worker: ["worker-logs"],
+    value: ["telemetry-logs"],
+  },
+];
+
+for (const conflict of CONFLICTS) {
+  test.provider(
+    `observability.${conflict.key}.${conflict.field} set differently on the Worker and Cloudflare.Telemetry() fails deploy`,
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const error = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              return yield* makeLogsWorker(
+                `NativeTracingConflict-${conflict.key}-${conflict.field}`,
+                conflict.telemetry,
+                { observability: conflict.observability },
+              );
+            }),
+          )
+          .pipe(Effect.flip);
+
+        expect(error).toMatchObject({
+          _tag: "ObservabilityConflictError",
+          key: conflict.key,
+          field: conflict.field,
+          worker: conflict.worker,
+          telemetry: conflict.value,
+        });
+
+        yield* stack.destroy();
+      }).pipe(logLevel),
+    { tags: LOGS_TAGS, timeout: 120_000 },
+  );
+}
+
+test.provider(
+  "the same value on the Worker and Cloudflare.Telemetry() is not a conflict",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const destination = yield* Cloudflare.Workers.ObservabilityDestination(
+            "NativeTracingAgreeDest",
+            {
+              url: "https://example.com/v1/logs",
+              logpushDataset: "opentelemetry-logs",
+              // example.com rejects POSTs; this destination never updates.
+              skipPreflightCheck: true,
+            },
+          );
+          const worker = yield* makeLogsWorker(
+            "NativeTracingAgree",
+            {
+              persist: false,
+              headSamplingRate: 0.5,
+              logs: { persist: false, destinations: [destination.slug] },
+            },
+            {
+              observability: {
+                enabled: true,
+                traces: { enabled: true, persist: false },
+                logs: {
+                  enabled: true,
+                  invocationLogs: false,
+                  persist: false,
+                  destinations: [destination.slug],
+                },
+              },
+            },
+          );
+          return { workerName: worker.workerName, slug: destination.slug };
+        }),
+      );
+
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
+        accountId,
+        scriptName: deployed.workerName,
+      });
+      // Agreed on both sides.
+      expect(settings.observability?.traces?.persist).toBe(false);
+      expect(settings.observability?.logs?.persist).toBe(false);
+      expect(settings.observability?.logs?.destinations).toEqual([deployed.slug]);
+      // Only on the Worker, or only on Telemetry: merged field by field.
+      expect(settings.observability?.logs?.invocationLogs).toBe(false);
+      expect(settings.observability?.traces?.headSamplingRate).toBe(0.5);
+
+      yield* stack.destroy();
+      yield* waitForWorkerToBeDeleted(deployed.workerName, accountId);
+    }).pipe(logLevel),
+  { tags: LOGS_TAGS, timeout: 180_000 },
 );
 
 test.provider(
@@ -396,6 +640,17 @@ test.provider(
           send: (id: string) => hit("/enqueue", id),
           concurrent: 1,
         },
+        {
+          // Effect code run inside a JavaScript AsyncLocalStorage store
+          // sees the store (the response) and its span still nests.
+          name: "als",
+          root: "operation",
+          names: ["operation", "als.child"],
+          platformUnder: [],
+          send: (id: string) =>
+            hit("/als", id, '"direct":"from-middleware","child":"from-middleware"'),
+          concurrent: 1,
+        },
       ] as const;
       type Shape = (typeof shapes)[number];
       const complete = (spans: SpanRow[], shape: Shape, id: string) => {
@@ -474,12 +729,13 @@ test.provider(
         );
       }
       expect(missing.map((shape) => shape.name)).toEqual([]);
-      const [fanout, exits, rpc, queue] = shapes;
+      const [fanout, exits, rpc, queue, als] = shapes;
       const ids = {
         fanout: completeIds(spans, fanout),
         exits: completeIds(spans, exits)[0]!,
         rpc: completeIds(spans, rpc)[0]!,
         queue: completeIds(spans, queue)[0]!,
+        als: completeIds(spans, als)[0]!,
       };
 
       // Fan-out: siblings and nesting follow the Effect span tree, and each
@@ -515,9 +771,14 @@ test.provider(
         const failing = trace.span("failing.child");
         expect(failing.parentSpanId).toBe(trace.root.spanId);
         expect(failing.exit).toBe("failure");
+        // The failure's OpenTelemetry exception attributes.
+        expect(failing.exception).toMatchObject({ type: "Boom", message: "boom" });
+        expect(failing.exception?.stacktrace).toContain("Boom: boom");
         const interrupted = trace.span("interrupted.child");
         expect(interrupted.parentSpanId).toBe(trace.root.spanId);
         expect(interrupted.exit).toBe("interrupted");
+        expect(interrupted.exception).toBeUndefined();
+        expect(trace.root.exception).toBeUndefined();
       }
 
       // Durable Object RPC: spans opened inside the DO method nest under
@@ -535,6 +796,13 @@ test.provider(
         expect(trace.root.parentSpanId).toBeTruthy();
         expect(trace.span("queue.inner").parentSpanId).toBe(trace.root.spanId);
         expect(trace.root.exit).toBe("success");
+      }
+
+      // AsyncLocalStorage: a span opened inside the JavaScript store nests
+      // under the Effect span that called into it.
+      {
+        const trace = traceOf(spans, "operation", ids.als)!;
+        expect(trace.span("als.child").parentSpanId).toBe(trace.root.spanId);
       }
 
       yield* stack.destroy();
@@ -567,6 +835,10 @@ interface ExportedSpan {
   name: string;
   requestId: unknown;
   status: { code: "unset" | "ok" | "error"; message?: string };
+  /** The span's string attributes. */
+  attributes: Record<string, string | undefined>;
+  /** The span's events, each with its string attributes. */
+  events: Array<{ name: string; attributes: Record<string, string | undefined> }>;
 }
 
 // OTLP/JSON encodes the status code as its enum number or its name.
@@ -586,6 +858,9 @@ const parseJson = (text: string): any => {
   }
 };
 
+const stringAttributes = (attributes: any): Record<string, string | undefined> =>
+  Object.fromEntries((attributes ?? []).map((a: any) => [a.key, a.value?.stringValue]));
+
 const exportedSpans = (items: ReadonlyArray<string>): ExportedSpan[] =>
   items.flatMap((item) => {
     const body = parseJson(item);
@@ -596,6 +871,11 @@ const exportedSpans = (items: ReadonlyArray<string>): ExportedSpan[] =>
           name: span.name,
           requestId: (span.attributes ?? []).find((a: any) => a.key === "request.id")?.value
             ?.stringValue,
+          attributes: stringAttributes(span.attributes),
+          events: (span.events ?? []).map((event: any) => ({
+            name: event.name,
+            attributes: stringAttributes(event.attributes),
+          })),
           status: { code: statusCode(span.status?.code), message: span.status?.message },
         })),
       ),
@@ -603,7 +883,7 @@ const exportedSpans = (items: ReadonlyArray<string>): ExportedSpan[] =>
   });
 
 test.provider(
-  "exports a failed Effect span with error status over OTLP",
+  "exports a failed Effect span with error status and exception attributes over OTLP",
   (stack) =>
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
@@ -696,6 +976,23 @@ test.provider(
       expect(trace!.failing.status).toEqual({ code: "error", message: "boom" });
       expect(trace!.interrupted.status.code).toBe("unset");
       expect(trace!.root.status.code).toBe("unset");
+      // A failure records the OpenTelemetry exception attributes.
+      expect(trace!.failing.attributes).toMatchObject({
+        "exception.type": "Boom",
+        "exception.message": "boom",
+      });
+      expect(trace!.failing.attributes["exception.stacktrace"]).toContain("Boom: boom");
+      expect(trace!.interrupted.attributes["exception.type"]).toBeUndefined();
+      expect(trace!.root.attributes["exception.type"]).toBeUndefined();
+      // ...and one `exception` event per error, as Effect's OtlpTracer does.
+      expect(trace!.failing.events).toMatchObject([
+        {
+          name: "exception",
+          attributes: { "exception.type": "Boom", "exception.message": "boom" },
+        },
+      ]);
+      expect(trace!.failing.events[0]!.attributes["exception.stacktrace"]).toContain("Boom: boom");
+      expect(trace!.interrupted.events).toEqual([]);
 
       yield* stack.destroy();
       yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
@@ -736,7 +1033,7 @@ test.provider(
           ),
         );
 
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: worker.workerName,
       });

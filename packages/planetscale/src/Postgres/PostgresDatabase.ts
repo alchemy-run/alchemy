@@ -30,6 +30,13 @@ import {
   type PostgresClusterSize,
 } from "./PostgresClusterSize.ts";
 import { runPostgresImports, runPostgresMigrations } from "./PostgresMigrations.ts";
+import {
+  fetchPostgresParameters,
+  parametersDrifted,
+  syncPostgresParameters,
+  type ObservedPostgresParameters,
+  type PostgresParameters,
+} from "./PostgresParameters.ts";
 
 /**
  * Properties for creating or updating a PostgreSQL PlanetScale database.
@@ -59,6 +66,19 @@ export interface PostgresDatabaseProps extends BaseDatabaseProps {
    * @default "x86"
    */
   arch?: "x86" | "arm";
+
+  /**
+   * Cluster configuration parameters for the database's default branch,
+   * grouped by namespace (`pgconf`, `pgbouncer`, `patroni`).
+   *
+   * The branch converges to exactly this set: declared parameters take the
+   * declared value, and every other changeable parameter is reset to
+   * PlanetScale's default, including ones changed outside Alchemy.
+   * Omitting `parameters` resets all of them. Changes apply in place
+   * through a change request; some (e.g. `max_connections`) restart the
+   * cluster.
+   */
+  parameters?: PostgresParameters;
 }
 
 /**
@@ -67,6 +87,12 @@ export interface PostgresDatabaseProps extends BaseDatabaseProps {
 export interface PostgresDatabaseAttributes extends BaseDatabaseAttributes {
   /** PostgreSQL CPU architecture. */
   arch: "x86" | "arm";
+  /**
+   * Live cluster parameters of the default branch, grouped by namespace:
+   * each declared parameter's value, plus any other parameter that differs
+   * from its default.
+   */
+  parameters?: ObservedPostgresParameters;
 }
 
 /**
@@ -124,11 +150,137 @@ export type PostgresDatabase = Resource<
   PostgresDatabaseProps,
   PostgresDatabaseAttributes,
   never,
-  Providers
+  Providers,
+  PostgresDatabaseLookup
 >;
 
-/** @resource */
+/**
+ * Props for {@link PostgresDatabase.lookup}: find a Postgres database this
+ * stack doesn't manage by its name, in the credentialed organization.
+ */
+export interface PostgresDatabaseLookup {
+  /** Database name. */
+  name: string;
+}
+
+/**
+ * A PlanetScale Postgres database.
+ *
+ * ### Cluster parameters
+ * Pass `parameters` to configure PostgreSQL (`pgconf`), local PgBouncer
+ * (`pgbouncer`), or Patroni (`patroni`) settings on the default branch. The
+ * branch converges to exactly what you declare: removing a parameter, or
+ * changing one outside Alchemy, resets it to PlanetScale's default on the
+ * next deploy.
+ *
+ * **Example:** Tune PostgreSQL and PgBouncer parameters
+ * ```typescript
+ * const db = yield* Planetscale.PostgresDatabase("MyDb", {
+ *   clusterSize: "PS_10",
+ *   parameters: {
+ *     pgconf: {
+ *       max_connections: 200,
+ *       work_mem: "16MB",
+ *       jit: true,
+ *     },
+ *     pgbouncer: {
+ *       default_pool_size: 50,
+ *     },
+ *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing Postgres database
+ * `PostgresDatabase.lookup` references a Postgres database Alchemy doesn't manage (created in
+ * the PlanetScale dashboard or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted.
+ *
+ * **Example:** Branch an existing database
+ * ```typescript
+ * const db = Planetscale.PostgresDatabase.lookup({ name: "app" });
+ * const preview = yield* Planetscale.PostgresBranch("Preview", {
+ *   database: db,
+ *   isProduction: false,
+ * });
+ * ```
+ *
+ * @resource
+ */
 export const PostgresDatabase = Resource<PostgresDatabase>("Planetscale.PostgresDatabase");
+
+/** Observe a database by name; `read` and `lookup` share it. */
+const readPostgresDatabase = Effect.fn(function* ({
+  id,
+  output,
+  olds,
+}: {
+  id: string;
+  output?: PostgresDatabase["Attributes"];
+  olds?: Partial<PostgresDatabaseProps>;
+}) {
+  const { organization } = yield* yield* Credentials;
+  const databaseName = output?.name ?? (yield* createDatabaseName(id, olds?.name));
+
+  const data = yield* planetscale
+    .getDatabase({
+      organization,
+      database: databaseName,
+    })
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+
+  if (!data) return undefined;
+
+  if (data.kind !== "postgresql") {
+    return yield* new PlanetscaleConflict({
+      message:
+        `Planetscale database "${data.name}" has kind "${data.kind}" but this resource ` +
+        `is a PostgresDatabase. Use Planetscale.${data.kind === "mysql" ? "MySQLDatabase" : data.kind}() instead, ` +
+        `or delete the existing database and retry.`,
+    });
+  }
+
+  const defaultBranch = data.default_branch ?? "main";
+
+  // Observe `arch` and `clusterSize` from the default branch rather
+  // than echoing input.
+  const branch = yield* planetscale
+    .getBranch({
+      organization,
+      database: data.name,
+      branch: defaultBranch,
+    })
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+
+  const arch = toPostgresClusterArch(branch!.cluster_architecture);
+  const clusterSize = branch!.cluster_name;
+  const parameters = !branch!.ready
+    ? output?.parameters
+    : yield* fetchPostgresParameters(organization, data.name, defaultBranch, olds?.parameters);
+
+  return {
+    id: data.id,
+    name: data.name,
+    organization,
+    state: data.state,
+    defaultBranch,
+    plan: data.plan ?? "hobby",
+    createdAt: data.created_at,
+    updatedAt: data.updated_at,
+    htmlUrl: data.html_url,
+    region: { slug: data.region.slug },
+    migrationsDir: output?.migrationsDir ?? (olds && migrationsInputOf(olds))?.dir,
+    migrationsTable: output?.migrationsTable ?? (olds && migrationsInputOf(olds))?.table,
+    migrationsHashes: output?.migrationsHashes ?? {},
+    importHashes: output?.importHashes ?? {},
+    clusterSize,
+    arch,
+    parameters,
+    requireApprovalForDeploy: data.require_approval_for_deploy ?? false,
+    restrictBranchRegion: data.restrict_branch_region ?? false,
+    productionBranchWebConsole: data.production_branch_web_console ?? false,
+    deletionProtection: data.deletion_protected ?? false,
+  };
+});
 
 export const PostgresDatabaseProvider = () =>
   Provider.succeed(PostgresDatabase, {
@@ -174,6 +326,11 @@ export const PostgresDatabaseProvider = () =>
         }
       }
 
+      // Parameters that drifted from `parameters` while the props stayed the same.
+      if (parametersDrifted(output?.parameters, news.parameters)) {
+        return { action: "update", stables } as const;
+      }
+
       // Remaining prop changes (rename, settings, clusterSize, …) are
       // in-place updates. Decide them here instead of falling back to
       // the engine's default deep-compare so the conditional `name`
@@ -191,66 +348,9 @@ export const PostgresDatabaseProvider = () =>
       return stables ? ({ action: "noop", stables } as const) : undefined;
     }),
 
-    read: Effect.fn(function* ({ id, output, olds }) {
-      const { organization } = yield* yield* Credentials;
-      const databaseName = output?.name ?? (yield* createDatabaseName(id, olds?.name));
+    lookup: ({ name }) => readPostgresDatabase({ id: name, olds: { name } }),
 
-      const data = yield* planetscale
-        .getDatabase({
-          organization,
-          database: databaseName,
-        })
-        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-
-      if (!data) return undefined;
-
-      if (data.kind !== "postgresql") {
-        return yield* new PlanetscaleConflict({
-          message:
-            `Planetscale database "${data.name}" has kind "${data.kind}" but this resource ` +
-            `is a PostgresDatabase. Use Planetscale.${data.kind === "mysql" ? "MySQLDatabase" : data.kind}() instead, ` +
-            `or delete the existing database and retry.`,
-        });
-      }
-
-      const defaultBranch = data.default_branch ?? "main";
-
-      // Observe `arch` and `clusterSize` from the default branch rather
-      // than echoing input.
-      const branch = yield* planetscale
-        .getBranch({
-          organization,
-          database: data.name,
-          branch: defaultBranch,
-        })
-        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-
-      const arch = toPostgresClusterArch(branch!.cluster_architecture);
-      const clusterSize = branch!.cluster_name;
-
-      return {
-        id: data.id,
-        name: data.name,
-        organization,
-        state: data.state,
-        defaultBranch,
-        plan: data.plan ?? "hobby",
-        createdAt: data.created_at,
-        updatedAt: data.updated_at,
-        htmlUrl: data.html_url,
-        region: { slug: data.region.slug },
-        migrationsDir: output?.migrationsDir ?? (olds && migrationsInputOf(olds))?.dir,
-        migrationsTable: output?.migrationsTable ?? (olds && migrationsInputOf(olds))?.table,
-        migrationsHashes: output?.migrationsHashes ?? {},
-        importHashes: output?.importHashes ?? {},
-        clusterSize,
-        arch,
-        requireApprovalForDeploy: data.require_approval_for_deploy ?? false,
-        restrictBranchRegion: data.restrict_branch_region ?? false,
-        productionBranchWebConsole: data.production_branch_web_console ?? false,
-        deletionProtection: data.deletion_protected ?? false,
-      };
-    }),
+    read: readPostgresDatabase,
 
     reconcile: Effect.fn(function* ({ id, news, output, session }) {
       const { organization } = yield* yield* Credentials;
@@ -357,6 +457,16 @@ export const PostgresDatabaseProvider = () =>
         news.clusterSize,
       );
 
+      // Converge cluster parameters on the default branch before
+      // migrations, which may need them.
+      const parameters = yield* syncPostgresParameters({
+        organization,
+        database: updated.name,
+        branch,
+        declared: news.parameters,
+        session,
+      });
+
       const migrationTarget = {
         organization,
         database: updated.name,
@@ -393,6 +503,7 @@ export const PostgresDatabaseProvider = () =>
         ...migrationsAttrs({ input: migrationsInput, run: migrations, output }),
         importHashes,
         arch: news.arch ?? output?.arch ?? "x86",
+        parameters,
         requireApprovalForDeploy: updated.require_approval_for_deploy ?? false,
         restrictBranchRegion: updated.restrict_branch_region ?? false,
         productionBranchWebConsole: updated.production_branch_web_console ?? false,

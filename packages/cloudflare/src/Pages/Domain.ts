@@ -4,6 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
@@ -176,7 +177,7 @@ export const DomainProvider = () =>
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
 
-      const projectNames = yield* pages.listProjects.pages({ accountId }).pipe(
+      const projectNames = yield* pages.listPages.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) => (page.result ?? []).map((project) => project.name)),
@@ -186,7 +187,7 @@ export const DomainProvider = () =>
       const perProject = yield* Effect.forEach(
         projectNames,
         (projectName) =>
-          pages.listProjectDomains.pages({ accountId, projectName }).pipe(
+          pages.listDomains.pages({ accountId, projectName }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -232,7 +233,7 @@ export const DomainProvider = () =>
       //    tolerating the AlreadyExists race by re-reading.
       if (!observed) {
         observed = yield* pages
-          .createProjectDomain({
+          .createDomain({
             accountId,
             projectName,
             name: news.name,
@@ -240,7 +241,15 @@ export const DomainProvider = () =>
           .pipe(
             Effect.catchTag("PagesDomainAlreadyExists", (originalError) =>
               Effect.gen(function* () {
-                const existing = yield* getDomain(accountId, projectName, news.name);
+                // A fresh attachment can read as not found for a while after
+                // create reports it exists: re-read until it shows up.
+                const existing = yield* getDomain(accountId, projectName, news.name).pipe(
+                  Effect.repeat({
+                    schedule: Schedule.spaced("2 seconds"),
+                    until: (domain) => domain !== undefined,
+                    times: 20,
+                  }),
+                );
                 if (!existing) return yield* originalError;
                 return existing;
               }),
@@ -251,7 +260,7 @@ export const DomainProvider = () =>
         //    stalled validation can be re-kicked. Tolerate the domain
         //    vanishing between observe and patch.
         observed = yield* pages
-          .patchProjectDomain({
+          .retryDomainValidation({
             accountId,
             projectName,
             domainName: news.name,
@@ -267,7 +276,7 @@ export const DomainProvider = () =>
       // project may already be gone (deleting a project detaches its
       // domains) — both count as success.
       yield* pages
-        .deleteProjectDomain({
+        .deleteDomain({
           accountId: output.accountId,
           projectName: output.projectName,
           domainName: output.name,
@@ -282,9 +291,9 @@ export const DomainProvider = () =>
   });
 
 type ObservedDomain =
-  | pages.GetProjectDomainResponse
-  | pages.CreateProjectDomainResponse
-  | pages.PatchProjectDomainResponse;
+  | pages.GetDomainResponse
+  | pages.CreateDomainResponse
+  | pages.RetryDomainValidationResponse;
 
 /**
  * Read a domain attachment, mapping "gone" to `undefined` — either the
@@ -292,7 +301,7 @@ type ObservedDomain =
  * whole project no longer exists (`ProjectNotFound`, code 8000007).
  */
 const getDomain = (accountId: string, projectName: string, domainName: string) =>
-  pages.getProjectDomain({ accountId, projectName, domainName }).pipe(
+  pages.getDomain({ accountId, projectName, domainName }).pipe(
     Effect.catchTags({
       PagesDomainNotFound: () => Effect.undefined,
       ProjectNotFound: () => Effect.undefined,

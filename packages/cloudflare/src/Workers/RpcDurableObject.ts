@@ -3,11 +3,11 @@ import type { HttpEffect } from "alchemy/Http";
 import type { Input } from "alchemy/Input";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { effectClass, taggedFunction } from "alchemy/Util/effect";
+import { HostedExport } from "alchemy/Workers/HostedExport";
+import { wrapRpcDurableObjectImpl } from "alchemy/Workers/Workerd/RpcDurableObject";
 import type { ConfigError } from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import type { HttpServerError } from "effect/http/HttpServerError";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import type { HttpServerResponse } from "effect/http/HttpServerResponse";
@@ -15,10 +15,6 @@ import * as Layer from "effect/Layer";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcClientError from "effect/rpc/RpcClientError";
-import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import * as RpcSerialization from "effect/rpc/RpcSerialization";
-import * as RpcServer from "effect/rpc/RpcServer";
-import * as Scope from "effect/Scope";
 import {
   DurableObject,
   type DurableObjectGetDurableObjectOptions,
@@ -29,7 +25,6 @@ import {
 } from "./DurableObject.ts";
 import { DurableObjectState } from "./DurableObjectState.ts";
 import { bindEffectRpc } from "./Rpc.ts";
-import * as RpcWebSocket from "./RpcWebSocket.ts";
 import type { Worker as WorkerService } from "./Worker.ts";
 
 export interface RpcDurableObjectProps<Rpcs extends Rpc.Any> {
@@ -126,29 +121,34 @@ export interface RpcDurableObjectClass extends Effect.Effect<
     <Rpcs extends Rpc.Any>(
       name: string,
       props: RpcDurableObjectProps<Rpcs>,
-    ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService | Self> & {
-      new (_: never): {};
-      from(
-        scriptName: Input<string>,
-      ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService>;
-      from<Req = never>(
-        worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, ConfigError, Req>,
-      ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService | Req>;
-      make<Provided = never, InnerR = never, InitReq = never>(
-        impl: HandlerImplementation<Rpcs, Provided, InnerR, InitReq>,
-      ): Layer.Layer<Self, never, HandlerRequirements<Rpcs, Provided, InnerR, InitReq>>;
-      make<InnerR = never, InitReq = never>(
-        impl: Effect.Effect<
-          Effect.Effect<
-            Effect.Effect<HttpEffect<InnerR>, never, InnerR | RuntimeContext>,
-            never,
-            DurableObjectServices | RuntimeContext
+    ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService | Self> &
+      HostedExport & {
+        new (_: never): {};
+        from(
+          scriptName: Input<string>,
+        ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService>;
+        from<Req = never>(
+          worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, ConfigError, Req>,
+        ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService | Req>;
+        make<Provided = never, InnerR = never, InitReq = never>(
+          impl: HandlerImplementation<Rpcs, Provided, InnerR, InitReq>,
+        ): Layer.Layer<Self, never, HandlerRequirements<Rpcs, Provided, InnerR, InitReq>>;
+        make<InnerR = never, InitReq = never>(
+          impl: Effect.Effect<
+            Effect.Effect<
+              Effect.Effect<HttpEffect<InnerR>, never, InnerR | RuntimeContext>,
+              never,
+              DurableObjectServices | RuntimeContext
+            >,
+            ConfigError,
+            InitReq
           >,
-          ConfigError,
-          InitReq
-        >,
-      ): Layer.Layer<Self, never, WorkerService | Exclude<InitReq | InnerR, DurableObjectServices>>;
-    };
+        ): Layer.Layer<
+          Self,
+          never,
+          WorkerService | Exclude<InitReq | InnerR, DurableObjectServices>
+        >;
+      };
     /** Inline handler Layer; the runtime supplies the RPC transports. */
     <Rpcs extends Rpc.Any, Provided = never, InnerR = never, InitReq = never>(
       name: string,
@@ -158,7 +158,8 @@ export interface RpcDurableObjectClass extends Effect.Effect<
       RpcDurableObject<Self, Rpcs>,
       never,
       HandlerRequirements<Rpcs, Provided, InnerR, InitReq>
-    > & { new (_: never): {} };
+    > &
+      HostedExport & { new (_: never): {} };
     /** Inline-impl form. */
     <Rpcs extends Rpc.Any, InnerR = never, InitReq = never>(
       name: string,
@@ -369,9 +370,8 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  *
  * ### Cross-script binding via `Counter.from(Worker)`
  * **Example:** Hosting on WorkerA, binding from WorkerB
- * The host Worker declares `Counter` in its `Deps` (third type
- * arg of `Worker<Self, Bindings, Deps>` or second of
- * `RpcWorker<Self, Deps>`) and provides `CounterLive`. Any other
+ * The host Worker lists `Counter` under `objects` (beside the id of a
+ * `Worker`, or in the props of an `RpcWorker`) and provides `CounterLive`. Any other
  * Worker uses `Counter.from(HostWorker)` to bind to the same DO
  * instances — writes through `HostWorker.getByName(name)` are
  * visible from `Counter.from(HostWorker).getByName(name)`.
@@ -379,10 +379,9 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  * // host worker (declares + provides Counter)
  * import CounterLive, { Counter } from "./counter.ts";
  *
- * export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
- *   "WorkerA",
- *   { main: import.meta.url },
- * ) {}
+ * export class WorkerA extends Cloudflare.Worker<WorkerA>()("WorkerA", {
+ *   objects: [Counter],
+ * }) {}
  *
  * export default WorkerA.make(
  *   Effect.gen(function* () {
@@ -409,16 +408,15 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  * ```
  *
  * **Example:** Self-hosted isolated namespace
- * A Worker that declares `Counter` in its own `Deps` and provides
+ * A Worker that lists `Counter` under its own `objects` and provides
  * `CounterLive` hosts its own isolated namespace — instances under
  * it are separate from any other host's. Use `Counter.from(Self)`
  * inside the host to be explicit about which script's namespace
  * you're binding to.
  * ```typescript
- * export class WorkerC extends Cloudflare.Worker<WorkerC, {}, Counter>()(
- *   "WorkerC",
- *   { main: import.meta.url },
- * ) {}
+ * export class WorkerC extends Cloudflare.Worker<WorkerC>()("WorkerC", {
+ *   objects: [Counter],
+ * }) {}
  *
  * export default WorkerC.make(
  *   Effect.gen(function* () {
@@ -510,82 +508,7 @@ const rpcWrap = (
 };
 
 const wrapImpl = (impl: Effect.Effect<Effect.Effect<any>>, props: RpcDurableObjectProps<any>) =>
-  impl.pipe(
-    Effect.map((inner) =>
-      inner.pipe(
-        Effect.flatMap((value) => {
-          if (Layer.isLayer(value)) {
-            // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- untyped impl value; layer requirements are provided by the DO bridge
-            return makeHandlers(props, value as Layer.Layer<any, never, any>);
-          }
-          return Effect.succeed({ fetch: value });
-        }),
-      ),
-    ),
-  ) as Effect.Effect<Effect.Effect<any>>;
-
-class RpcRequestLifetime extends RpcMiddleware.Service<RpcRequestLifetime>()(
-  "Cloudflare.RpcDurableObject.RequestLifetime",
-) {}
-
-const makeHandlers = Effect.fn(function* (
-  props: RpcDurableObjectProps<any>,
-  handlers: Layer.Layer<any, never, any>,
-) {
-  // The protocol outlives the constructor's temporary layer scope.
-  return yield* Effect.acquireUseRelease(
-    Scope.make(),
-    (instanceScope) =>
-      Effect.gen(function* () {
-        const memoMap = Layer.makeMemoMapUnsafe();
-        const context = yield* Layer.buildWithMemoMap(handlers, memoMap, instanceScope);
-        const services = Layer.succeedContext(context);
-        const http = Effect.gen(function* () {
-          const handler = yield* RpcServer.toHttpEffect(props.schema).pipe(
-            Effect.provide(Layer.mergeAll(services, RpcSerialization.layerNdjson)),
-          );
-          return yield* handler;
-        });
-        const state = yield* DurableObjectState;
-        const runtime = yield* RuntimeContext;
-        const lifetime = Layer.succeed(RpcRequestLifetime, (effect) =>
-          Effect.withFiber((fiber) =>
-            // RpcServer sends Exit before finalization and drops sends after disconnect.
-            state
-              .waitUntil(Fiber.await(fiber))
-              .pipe(Effect.provideService(RuntimeContext, runtime), Effect.andThen(effect)),
-          ),
-        );
-        const transport = yield* RpcWebSocket.make.pipe(Effect.provide(RpcSerialization.layerJson));
-        yield* Layer.buildWithMemoMap(
-          RpcServer.layer(props.schema.middleware(RpcRequestLifetime)).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                services,
-                lifetime,
-                Layer.succeed(RpcServer.Protocol, transport.protocol),
-              ),
-            ),
-          ),
-          memoMap,
-          instanceScope,
-        );
-        return {
-          webSocketMessage: transport.webSocketMessage,
-          webSocketClose: transport.webSocketClose,
-          webSocketError: transport.webSocketError,
-          fetch: Effect.gen(function* () {
-            const request = yield* HttpServerRequest;
-            return yield* request.headers.upgrade?.toLowerCase() === "websocket"
-              ? transport.fetch
-              : http;
-          }),
-        };
-      }),
-    (instanceScope, exit) =>
-      Exit.isFailure(exit) ? Scope.close(instanceScope, exit) : Effect.void,
-  );
-});
+  wrapRpcDurableObjectImpl(DurableObjectState, impl, props.schema);
 
 const build = (
   name: string,
@@ -603,7 +526,9 @@ const build = (
   const rpcBound = underlyingEff.pipe(
     Effect.map((rawNs) => rpcWrap(rawNs, props.schema)),
   ) as unknown as Effect.Effect<RpcDurableObject<any>>;
-  return effectClass(rpcBound);
+  return class extends effectClass(rpcBound) {
+    static readonly [HostedExport] = underlying[HostedExport] as string;
+  };
 };
 
 const buildModular = (name: string, props: RpcDurableObjectProps<any>) => {
@@ -624,6 +549,7 @@ const buildModular = (name: string, props: RpcDurableObjectProps<any>) => {
       RpcDurableObject<any>
     >,
   ) {
+    static readonly [HostedExport] = Underlying[HostedExport] as string;
     static make = (impl: Effect.Effect<Effect.Effect<any>>) =>
       Underlying.make(wrapImpl(impl, props));
 
