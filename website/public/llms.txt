@@ -231,6 +231,7 @@ A linear six-part walkthrough from zero to a tested, locally-developed, CI-deplo
 - [Secrets Store & auth tokens](https://alchemy.run/cloudflare/security/secrets-store) — Store secrets in Cloudflare's account-level Secrets Store, generate stable tokens with Alchemy.Random, and read them in a Worker through the ReadSecret binding.
 - [Protect a Worker with Access](https://alchemy.run/cloudflare/security/access) — Put Cloudflare Access in front of a Worker with the access prop — per-Worker policies, shared applications, ctx.access identity at runtime, and a local dev simulation.
 - [Turnstile CAPTCHA](https://alchemy.run/cloudflare/security/turnstile) — Manage Cloudflare Turnstile widgets as resources — deploy a widget, embed its sitekey in HTML, and verify tokens server-side with the redacted secret.
+- [Federated identity](https://alchemy.run/cloudflare/security/federated-identity) — How a Cloudflare Worker reaches AWS, GCP and Azure with the OIDC tokens Cloudflare signs for it, through Alchemy bindings or a federated credential binding, instead of a stored key.
 - [Secrets & env](https://alchemy.run/cloudflare/security/secrets-env) — Bind env vars and secrets to Workers with effect/Config, generate stable tokens with Alchemy.Random, and graduate to Secrets Store when secrets are shared across Workers.
 
 ## Cloudflare — Observability
