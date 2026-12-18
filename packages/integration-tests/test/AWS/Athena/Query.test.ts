@@ -169,7 +169,7 @@ describe(
           };
           expect(body.state).toBe("SUCCEEDED");
           expect(body.columns).toEqual(["x", "y"]);
-          expect(body.types).toEqual(["integer", "integer"]);
+          expect(body.types).toEqual(["bigint", "bigint"]);
           // The header row, then 2,500 data rows across three pages of at most 1,000.
           expect(body.rows).toBe(2501);
           expect(body.values.length).toBe(2500);
