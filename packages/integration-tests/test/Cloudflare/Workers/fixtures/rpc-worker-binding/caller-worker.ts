@@ -20,9 +20,11 @@ export default class BindingCallerRpcWorker extends Cloudflare.RpcWorker<Binding
   { main: import.meta.url, schema: CallerRpcs },
   Effect.gen(function* () {
     const target = yield* Cloudflare.RpcWorker.bind(BindingTargetRpcWorker);
+    const jobs = yield* Cloudflare.RpcWorker.bind(BindingTargetRpcWorker, { entrypoint: "Jobs" });
 
     const handlers = CallerRpcs.toLayer({
       ProxyGreet: ({ name }) => target.Greet({ name }).pipe(Effect.orDie),
+      ProxyJobsGreet: ({ name }) => jobs.Greet({ name }).pipe(Effect.orDie),
     });
     return RpcServer.toHttpEffect(CallerRpcs).pipe(
       Effect.provide(Layer.mergeAll(handlers, RpcSerialization.layerNdjson)),

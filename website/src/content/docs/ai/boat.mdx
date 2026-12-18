@@ -1,0 +1,62 @@
+---
+title: Boat
+description: Run a harness's sandboxes on Boat with AIBoat.Sandboxes, each started from a Boat snapshot, found by a key label and stopped with its disk kept.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Run a harness's [sandboxes](/ai/sandboxes) on [Boat](/boat). Each sandbox starts from a Boat snapshot, and stopping one keeps its disk.
+
+## Install
+
+<PackageManagers add="@alchemy.run/boat" />
+
+`@alchemy.run/boat` is an optional peer of `@alchemy.run/ai`. Add `Boat.providers()` to your Stack and sign in to Boat with your profile, as [Setup](/boat/setup) shows.
+
+## Start sandboxes from a snapshot
+
+`AIBoat.Sandboxes` takes the snapshot every sandbox starts from:
+
+```typescript title="src/Sandbox.ts"
+import * as AIBoat from "@alchemy.run/ai/Boat";
+import * as Boat from "@alchemy.run/boat";
+
+const Base = Boat.Snapshot("Base", {
+  run: ["npm install --global pnpm"],
+});
+
+export const Sandbox = AIBoat.Sandboxes(Base);
+```
+
+The deploy builds the snapshot. See [Snapshots & forks](/boat/sandboxes/snapshots).
+
+## Size and auto-stop
+
+`type` is the size of each sandbox, `"small"` by default. Boat stops a sandbox `autoStop` after its last use, `"10 minutes"` by default:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+import * as AIBoat from "@alchemy.run/ai/Boat";
+import * as Boat from "@alchemy.run/boat";
+
+const Base = Boat.Snapshot("Base", {
+  run: ["npm install --global pnpm"],
+});
+
+-export const Sandbox = AIBoat.Sandboxes(Base);
++export const Sandbox = AIBoat.Sandboxes(Base, {
++  type: "large",
++  autoStop: "30 minutes",
++});
+```
+
+The sizes are `"small"`, `"default"`, `"large"` and `"xlarge"`.
+
+## Keys and suspending
+
+Boat finds a key's sandbox by a `key` label. `open` creates the sandbox, or resumes a stopped one. `suspend` stops it and keeps its disk, and so does Boat itself after `autoStop`.
+
+New sandboxes get none of your account's [environments](/boat/security/environments), so nothing of yours reaches a sandbox a model drives unless a tool puts it there.
+
+## The image
+
+Boat's own image has everything Pi installs its daemon with, and every command OpenCode's coding tools run. See [What the image needs](/ai/sandboxes#what-the-image-needs).

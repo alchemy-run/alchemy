@@ -1,14 +1,6 @@
 import * as datazone from "@distilled.cloud/aws/datazone";
 import { diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
-
-/**
- * Unwrap a DataZone `SensitiveString` (decoded as `Redacted`) to its plain
- * string value. `String(redacted)` would yield `"<redacted>"`, not the value.
- */
-export const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * Coerce a DataZone wire tag map (values may be `undefined` on the wire) into

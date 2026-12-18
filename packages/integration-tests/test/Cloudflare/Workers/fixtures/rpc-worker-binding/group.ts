@@ -22,4 +22,10 @@ export class CallerRpcs extends RpcGroup.make(
     payload: { name: Schema.String },
     success: Schema.Struct({ greeting: Schema.String }),
   }),
+  // Forwards to the target's named `Jobs` entrypoint, which serves the same
+  // group as its default export with its own greeting.
+  Rpc.make("ProxyJobsGreet", {
+    payload: { name: Schema.String },
+    success: Schema.Struct({ greeting: Schema.String }),
+  }),
 ) {}

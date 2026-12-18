@@ -1,8 +1,14 @@
 import { makePostgresState } from "@alchemy.run/sql/PostgresState";
 import { describe, expect, it } from "@alchemy.run/test";
-import { StateStoreError, type StateService } from "alchemy/State/State";
+import * as PgClient from "@effect/sql-pg/PgClient";
+import { ReadOnlyStateAccess, StateStoreError, type StateService } from "alchemy/State/State";
+import { StateEncryption, type StateEncryptionService } from "alchemy/State/StateEncryption";
+import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as SqlClient from "effect/sql/SqlClient";
 
 /**
  * Live counterpart of `PostgresState.test.ts`. The hermetic suite answers the
@@ -39,15 +45,37 @@ if (wantsLive && !liveUrl) {
 /** Each store gets its own pool, as separate deploy processes would. */
 const withLiveStore = <A, E>(
   use: (store: StateService) => Effect.Effect<A, E>,
+  url = liveUrl!,
 ): Effect.Effect<A, E | StateStoreError> =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
-    const store = yield* makePostgresState({ url: Redacted.make(liveUrl!) }, scope);
+    const store = yield* makePostgresState({ url: Redacted.make(url) }, scope);
     return yield* use(store);
   }).pipe(Effect.scoped);
 
 const stack = "alchemy-postgres-state-live";
 const request = { stack, stage: "test", fqn: `${stack}/test/db` };
+
+/**
+ * A role that can only `select` from the store's tables, as a plan or a
+ * drift check in CI would connect. Returns its connection URL.
+ */
+const selectOnlyRole = Effect.gen(function* () {
+  const sql = yield* PgClient.PgClient;
+  yield* sql`
+    do $$ begin
+      create role alchemy_state_reader login password 'reader';
+    exception when duplicate_object then null;
+    end $$
+  `;
+  yield* sql`grant usage on schema public to alchemy_state_reader`;
+  yield* sql`revoke create on schema public from alchemy_state_reader`;
+  yield* sql`grant select on alchemy_state_store, alchemy_resource_state, alchemy_stack_output to alchemy_state_reader`;
+  const url = new URL(liveUrl!);
+  url.username = "alchemy_state_reader";
+  url.password = "reader";
+  return url.toString();
+}).pipe(Effect.provide(PgClient.layer({ url: Redacted.make(liveUrl!) })));
 
 const sampleState = {
   kind: "resource",
@@ -96,6 +124,37 @@ describe.skipIf(!runLive)("Postgres state store against real Postgres", { tags: 
     ),
   );
 
+  // #2751: `alchemy plan` and `alchemy drift` only read state.
+  it.effect("a read-only run reads as a select-only role while a deploy holds the lock", () =>
+    withLiveStore((holder) =>
+      Effect.gen(function* () {
+        yield* holder.deleteStack({ stack });
+        yield* holder.set({ ...request, value: sampleState });
+        const readerUrl = yield* selectOnlyRole;
+
+        yield* Effect.provide(
+          withLiveStore(
+            (reader) =>
+              Effect.gen(function* () {
+                expect(yield* reader.list({ stack, stage: "test" })).toEqual([request.fqn]);
+                expect(yield* reader.get(request)).toBeDefined();
+                const refused = yield* reader
+                  .set({ ...request, value: sampleState })
+                  .pipe(Effect.flip);
+                expect(refused.message).toContain("read-only");
+              }),
+            readerUrl,
+          ),
+          ReadOnlyStateAccess,
+        );
+
+        // The deploy still holds its lock and can keep writing.
+        yield* holder.set({ ...request, value: sampleState });
+        yield* holder.deleteStack({ stack });
+      }),
+    ),
+  );
+
   it.effect("releases the lock when the store's scope closes", () =>
     Effect.gen(function* () {
       yield* withLiveStore((store) => store.set({ ...request, value: sampleState }));
@@ -121,4 +180,54 @@ describe.skipIf(!runLive)("Postgres state store against real Postgres", { tags: 
       { concurrency: 2 },
     ),
   );
+
+  it.effect("renames a database's value column, so versions before format records fail on it", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The schema an earlier version created, with a row in it.
+      yield* sql`drop table if exists alchemy_resource_state, alchemy_stack_output, alchemy_state_store`;
+      yield* sql`create table alchemy_resource_state (stack text not null, stage text not null, fqn text not null, value jsonb not null, updated_at timestamptz not null default now(), primary key (stack, stage, fqn))`;
+      yield* sql`create table alchemy_stack_output (stack text not null, stage text not null, value jsonb not null, updated_at timestamptz not null default now(), primary key (stack, stage))`;
+      yield* sql`insert into alchemy_resource_state (stack, stage, fqn, value) values (${request.stack}, ${request.stage}, ${request.fqn}, ${JSON.stringify({ status: "created", logicalId: "db" })}::jsonb)`;
+
+      yield* withLiveStore((store) =>
+        Effect.gen(function* () {
+          expect(yield* store.get(request)).toMatchObject({ status: "created" });
+          yield* store.deleteStack({ stack });
+        }),
+      );
+
+      const [format] = yield* sql`select format from alchemy_state_store`;
+      expect(Number(format!.format)).toBe(STATE_STORE_FORMAT);
+      // What an earlier version runs to read a record now fails.
+      const old = yield* sql`select value from alchemy_resource_state`.pipe(Effect.flip);
+      expect(Cause.pretty(Cause.fail(old))).toContain('column "value" does not exist');
+    }).pipe(Effect.provide(PgClient.layer({ url: Redacted.make(liveUrl ?? "") }))),
+  );
+
+  it.effect("keeps a StateEncryption's ciphertext in the row, readable by status", () =>
+    withLiveStore((store) =>
+      Effect.gen(function* () {
+        yield* store.deleteStack({ stack });
+        yield* store.set({
+          ...request,
+          value: { ...(sampleState as object), status: "replaced" } as never,
+        });
+        const replaced = (yield* store.getReplacedResources(request)) as unknown as ReadonlyArray<{
+          output: { password: Redacted.Redacted<string> };
+        }>;
+        expect(replaced.length).toBe(1);
+        expect(Redacted.value(replaced[0]!.output.password)).toBe("s3cret");
+        yield* store.deleteStack({ stack });
+      }),
+    ).pipe(Effect.provide(Layer.succeed(StateEncryption, testEncryption))),
+  );
 });
+
+/** A fixed-key StateEncryption, enough to exercise the store's use of it. */
+const fixedKey = new Uint8Array(32).fill(7);
+const testEncryption: StateEncryptionService = {
+  id: "test",
+  generate: () => Effect.succeed({ plaintext: fixedKey, wrapped: "Zml4ZWQ=" }),
+  unwrap: () => Effect.succeed(fixedKey),
+};

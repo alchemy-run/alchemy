@@ -1,4 +1,3 @@
-import { ConfigError } from "@distilled.cloud/core/errors";
 import {
   type Config as PlanetscaleClientConfig,
   Credentials,
@@ -28,24 +27,24 @@ export {
  * ```ts
  * Effect.provide(
  *   Planetscale.fromToken({
- *     tokenId: "abcd1234",
- *     token: "api-token-secret",
+ *     tokenId: Redacted.make("abcd1234"),
+ *     token: Redacted.make("api-token-secret"),
  *     organization: "my-org",
  *   }),
  * )
  * ```
  */
 export const fromToken = (input: {
-  tokenId: string | Redacted.Redacted<string>;
-  token: string | Redacted.Redacted<string>;
+  tokenId: Redacted.Redacted<string>;
+  token: Redacted.Redacted<string>;
   organization: string;
   apiBaseUrl?: string;
 }) =>
   Layer.succeed(
     Credentials,
     Effect.succeed({
-      tokenId: typeof input.tokenId === "string" ? Redacted.make(input.tokenId) : input.tokenId,
-      token: typeof input.token === "string" ? Redacted.make(input.token) : input.token,
+      tokenId: input.tokenId,
+      token: input.token,
       organization: input.organization,
       apiBaseUrl: input.apiBaseUrl ?? DEFAULT_API_BASE_URL,
     }),
@@ -67,7 +66,9 @@ export const fromAuthProvider = () =>
       // never expire) so a long `alchemy dev` session re-resolves — and
       // thereby refreshes — the token instead of keeping the first, by then
       // dead, resolution forever.
-      return yield* lazyCredentials<PlanetscaleResolvedCredentials, ConfigError>()(
+      // `Credentials` has no error channel: a failed resolution dies, and the
+      // engine reports it as `CredentialsRequired`.
+      return yield* lazyCredentials<PlanetscaleResolvedCredentials>()(
         PLANETSCALE_AUTH_PROVIDER_NAME,
         (creds): PlanetscaleClientConfig =>
           creds.type === "oauth"
@@ -87,6 +88,6 @@ export const fromAuthProvider = () =>
         {
           expiresAt: (creds) => (creds.type === "oauth" ? creds.expires : undefined),
         },
-      );
+      ).pipe(Effect.map(Effect.orDie));
     }),
   );

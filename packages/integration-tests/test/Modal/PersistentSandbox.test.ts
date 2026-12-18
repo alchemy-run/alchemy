@@ -1,8 +1,9 @@
 import * as Modal from "@alchemy.run/modal";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as persistent from "@distilled.cloud/modal/persistent";
+import * as sx from "@distilled.cloud/modal/sx";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: Modal.providers() });
 
@@ -23,16 +24,20 @@ const deployBox = (workdir: string) =>
     });
   });
 
-test.provider.skipIf(entitled)(
-  "a workspace outside the beta gets PersistentSandboxesNotAvailable",
+// Skipped: since 2026-11-29 Modal answers `CreatePersistentSandbox` with gRPC
+// UNIMPLEMENTED ("Unexpected <class 'NotImplementedError'>: Method not
+// implemented!", surfaced as `InternalServerError`) instead of
+// PERMISSION_DENIED, so the beta's gate can no longer be probed.
+test.provider.skip(
+  "a workspace outside the beta gets SxSandboxesNotAvailable",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const app = yield* stack.deploy(Modal.App("PersistentProbeApp", {}));
-      const error = yield* persistent
-        .createPersistentSandbox({ appId: app.appId, definition: {} })
+      const error = yield* sx
+        .createSxSandbox({ appId: app.appId, definition: {} })
         .pipe(Effect.flip);
-      expect(error._tag).toBe("PersistentSandboxesNotAvailable");
+      expect(error._tag).toBe("SxSandboxesNotAvailable");
       yield* stack.destroy();
     }),
   { tags: ["provider:modal", "provider:modal:sandbox", "live"], timeout: 120_000 },
@@ -45,10 +50,10 @@ test.provider.skipIf(!entitled)(
       yield* stack.destroy();
 
       const box = yield* stack.deploy(deployBox("/root"));
-      const found = yield* persistent.getPersistentSandbox({
-        persistentSandboxId: box.persistentSandboxId,
+      const found = yield* sx.getSxSandbox({
+        sxId: box.persistentSandboxId,
       });
-      expect(found.persistentSandboxId).toBe(box.persistentSandboxId);
+      expect(found.sxId).toBe(box.persistentSandboxId);
 
       // Unchanged props keep the box.
       const same = yield* stack.deploy(deployBox("/root"));
@@ -59,10 +64,10 @@ test.provider.skipIf(!entitled)(
       expect(replaced.persistentSandboxId).not.toBe(box.persistentSandboxId);
 
       yield* stack.destroy();
-      const after = yield* persistent
-        .getPersistentSandbox({ persistentSandboxId: replaced.persistentSandboxId })
-        .pipe(Effect.catchTag("PersistentSandboxNotFound", () => Effect.succeed(undefined)));
-      expect(after?.sandboxId ?? "").toBe("");
+      const after = yield* sx
+        .getSxSandbox({ sxId: replaced.persistentSandboxId })
+        .pipe(Effect.catchTag("SxSandboxNotFound", () => Effect.succeed(undefined)));
+      expect(after?.currentSandboxId ?? "").toBe("");
     }),
   { tags: ["provider:modal", "provider:modal:sandbox", "live"], timeout: 600_000 },
 );

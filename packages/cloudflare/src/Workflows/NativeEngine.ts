@@ -9,6 +9,7 @@ import {
 } from "alchemy/WorkflowEncoding";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -18,7 +19,12 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Activity, Workflow as EffectWorkflow, WorkflowEngine } from "effect/workflow";
 import type { Worker } from "../Workers/Worker.ts";
-import { Workflow, type WorkflowHandle, type WorkflowStepConfig } from "./Workflow.ts";
+import {
+  Workflow,
+  type WorkflowHandle,
+  type WorkflowJurisdiction,
+  type WorkflowStepConfig,
+} from "./Workflow.ts";
 import { WorkflowStep } from "./WorkflowRuntime.ts";
 
 /** What each Cloudflare Workflow instance runs: one execution of one Effect workflow. */
@@ -132,6 +138,12 @@ const SUSPENDED = "alchemy-suspended";
 const SIGNAL_TIMEOUT = "365 days";
 
 /**
+ * A Workflows binding defect carried through a retry; it dies again as the
+ * original defect once retries run out.
+ */
+class BindingDefect extends Data.TaggedError("BindingDefect")<{ readonly defect: unknown }> {}
+
+/**
  * Retry a Workflows binding call while the Workflow class is still
  * propagating after a deploy, which Cloudflare reports as "Worker not found",
  * for about a minute.
@@ -139,14 +151,16 @@ const SIGNAL_TIMEOUT = "365 days";
 const inTransit = <A>(call: Effect.Effect<A>): Effect.Effect<A> =>
   call.pipe(
     Effect.catchDefect((defect) =>
-      String(defect).includes("Worker not found") ? Effect.fail(defect) : Effect.die(defect),
+      String(defect).includes("Worker not found")
+        ? Effect.fail(new BindingDefect({ defect }))
+        : Effect.die(defect),
     ),
     Effect.retry({
       schedule: Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("2 seconds")]),
       times: 35,
     }),
-    Effect.orDie,
-  ) as Effect.Effect<A>;
+    Effect.catchTag("BindingDefect", (error) => Effect.die(error.defect)),
+  );
 
 /**
  * Send an event to an instance, retrying any failure for about a minute: a run
@@ -160,7 +174,7 @@ const sendEvent = (
 ) =>
   handle.get(id).pipe(
     Effect.flatMap((instance) => instance.sendEvent(event)),
-    Effect.catchDefect((defect) => Effect.fail(defect)),
+    Effect.catchDefect((defect) => Effect.fail(new BindingDefect({ defect }))),
     Effect.catch((error) =>
       Effect.flatMap(statusOf(handle, id), (status) =>
         status?.status === "complete" ||
@@ -174,8 +188,8 @@ const sendEvent = (
       schedule: Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("2 seconds")]),
       times: 35,
     }),
-    Effect.orDie,
-  ) as Effect.Effect<void>;
+    Effect.catchTag("BindingDefect", (error) => Effect.die(error.defect)),
+  );
 
 /** An instance's status, or undefined if there's no such instance. */
 const statusOf = (handle: WorkflowHandle, id: string) =>
@@ -206,6 +220,12 @@ const resultOf = (
         return undefined;
     }
   });
+
+/** One engine per jurisdiction: see {@link layerNativeEngine}. */
+const engines = new Map<
+  WorkflowJurisdiction | undefined,
+  Layer.Layer<WorkflowEngine.WorkflowEngine, never, Worker>
+>();
 
 /**
  * Run Effect workflows on Cloudflare Workflows. One Cloudflare Workflow class,
@@ -262,291 +282,354 @@ const resultOf = (
  * );
  * ```
  *
+ * ### Running workflows in a jurisdiction
+ * A run's payload, each step's result and its output are stored by
+ * Cloudflare Workflows. `layerNativeEngine({ jurisdiction })` creates the
+ * `NativeEngine` Workflow in a jurisdiction, so they are run and stored only
+ * there. Cloudflare sets a Workflow's jurisdiction when it creates it:
+ * changing it later replaces the Workflow and deletes its runs, so choose it
+ * before the first deploy.
+ *
+ * **Example:** Every run in the EU
+ * ```typescript
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Layer from "effect/Layer";
+ * import { SendWelcomeLive } from "./SendWelcome.ts";
+ *
+ * const WorkflowsLive = SendWelcomeLive.pipe(
+ *   Layer.provideMerge(Cloudflare.Workflows.layerNativeEngine({ jurisdiction: "eu" })),
+ * );
+ * ```
+ *
  * @layer
  * @provides WorkflowEngine
  * @product Workflows
  */
-export const NativeEngine: Layer.Layer<WorkflowEngine.WorkflowEngine, never, Worker> = Layer.effect(
+export const NativeEngine: Layer.Layer<WorkflowEngine.WorkflowEngine, never, Worker> =
+  layerNativeEngine();
+
+/**
+ * {@link NativeEngine}, with its Workflow created in a jurisdiction. A Worker
+ * has one `NativeEngine` Workflow, so it runs every workflow in one
+ * jurisdiction.
+ */
+export function layerNativeEngine({ jurisdiction }: NativeEngineOptions = {}): Layer.Layer<
   WorkflowEngine.WorkflowEngine,
-  Effect.gen(function* () {
-    const handlers = new Map<
-      string,
-      { readonly workflow: EffectWorkflow.AnyWithProps; readonly execute: Execute }
-    >();
-    let engine: WorkflowEngine.WorkflowEngine["Service"];
+  never,
+  Worker
+> {
+  // The same options return the same Layer, so providing it in several places
+  // builds one engine.
+  let engine = engines.get(jurisdiction);
+  if (engine === undefined) engines.set(jurisdiction, (engine = makeEngine(jurisdiction)));
+  return engine;
+}
 
-    const handle = yield* Workflow(
-      "NativeEngine",
-      Effect.succeed((invocation: Invocation) =>
-        Effect.gen(function* () {
-          const registration = handlers.get(invocation.workflow);
-          if (!registration) {
-            return yield* Effect.die(
-              new Error(`Workflow ${invocation.workflow} is not hosted here`),
+/** Options for {@link layerNativeEngine}. */
+export interface NativeEngineOptions {
+  /**
+   * Run and store every run (its payload, steps and output) only inside this
+   * jurisdiction, e.g. `"eu"`. Cloudflare sets a Workflow's jurisdiction when
+   * it creates it: changing it replaces the `NativeEngine` Workflow and
+   * deletes its runs, so choose it before the first deploy.
+   *
+   * Enforced when deployed, not emulated in `alchemy dev`.
+   *
+   * @default undefined (no jurisdiction restriction)
+   */
+  readonly jurisdiction?: WorkflowJurisdiction;
+}
+
+function makeEngine(
+  jurisdiction: WorkflowJurisdiction | undefined,
+): Layer.Layer<WorkflowEngine.WorkflowEngine, never, Worker> {
+  return Layer.effect(
+    WorkflowEngine.WorkflowEngine,
+    Effect.gen(function* () {
+      const handlers = new Map<
+        string,
+        { readonly workflow: EffectWorkflow.AnyWithProps; readonly execute: Execute }
+      >();
+      let engine: WorkflowEngine.WorkflowEngine["Service"];
+
+      const handle = yield* Workflow(
+        "NativeEngine",
+        { jurisdiction },
+        Effect.succeed((invocation: Invocation) =>
+          Effect.gen(function* () {
+            const registration = handlers.get(invocation.workflow);
+            if (!registration) {
+              return yield* Effect.die(
+                new Error(`Workflow ${invocation.workflow} is not hosted here`),
+              );
+            }
+            const step = yield* WorkflowStep;
+            const context = yield* Effect.context<never>();
+            const { workflow, execute } = registration;
+            const payload = yield* Schema.decodeEffect(payloadCodec(workflow))(
+              invocation.payload,
+            ).pipe(Effect.orDie);
+            const instance = WorkflowEngine.WorkflowInstance.initial(
+              workflow,
+              invocation.executionId,
             );
-          }
-          const step = yield* WorkflowStep;
-          const context = yield* Effect.context<never>();
-          const { workflow, execute } = registration;
-          const payload = yield* Schema.decodeEffect(payloadCodec(workflow))(
-            invocation.payload,
-          ).pipe(Effect.orDie);
-          const instance = WorkflowEngine.WorkflowInstance.initial(
-            workflow,
-            invocation.executionId,
-          );
-          const result = yield* execute(payload as object, invocation.executionId).pipe(
-            EffectWorkflow.intoResult,
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.succeed(WorkflowEngine.WorkflowInstance, instance),
-                Layer.succeed(WorkflowEngine.WorkflowEngine, engine),
-                Layer.succeed(CurrentRun, { step, context, clocks: new Map(), instance }),
-              ),
-            ),
-          );
-          // Every wait blocks inside the instance, so a run always finishes.
-          if (result._tag === "Suspended") {
-            return yield* Effect.die(new Error(`Workflow ${workflow._tag} suspended unexpectedly`));
-          }
-          return yield* encodeResult(workflow, result.exit);
-        }),
-      ),
-    ) as Effect.Effect<WorkflowHandle, never, Worker>;
-
-    engine = WorkflowEngine.makeUnsafe({
-      register: (workflow, execute) =>
-        Effect.sync(
-          () =>
-            void handlers.set(workflow._tag, {
-              workflow: workflow as EffectWorkflow.AnyWithProps,
-              execute,
-            }),
-        ),
-
-      execute: (workflow, opts) =>
-        Effect.gen(function* () {
-          const id = nameOf(workflow._tag, opts.executionId);
-          const payload = yield* Schema.encodeEffect(
-            payloadCodec(workflow as EffectWorkflow.AnyWithProps),
-          )(opts.payload).pipe(Effect.orDie);
-          // The same key always names the same run: create it only once.
-          if ((yield* statusOf(handle, id)) === undefined) {
-            yield* inTransit(
-              handle.create({
-                id,
-                params: { workflow: workflow._tag, executionId: opts.executionId, payload },
-              }),
-            ).pipe(
-              Effect.exit,
-              Effect.flatMap((exit) =>
-                Exit.isSuccess(exit)
-                  ? Effect.void
-                  : Effect.flatMap(statusOf(handle, id), (status) =>
-                      status === undefined ? Effect.failCause(exit.cause) : Effect.void,
-                    ),
-              ),
-            );
-          }
-          if (opts.discard) return undefined;
-          const run = yield* Effect.serviceOption(CurrentRun);
-          if (Option.isNone(run)) {
-            const result = yield* resultOf(handle, workflow as EffectWorkflow.AnyWithProps, id);
-            return result ?? EffectWorkflow.Suspended.make({});
-          }
-          // A child workflow: wait for it here, sleeping between checks.
-          for (let check = 0; ; check++) {
-            const text = yield* run.value.step.do({
-              name: `child/${id}/${check}`,
-              effect: resultOf(handle, workflow as EffectWorkflow.AnyWithProps, id).pipe(
-                Effect.flatMap((result) =>
-                  result
-                    ? encodeResult(workflow as EffectWorkflow.AnyWithProps, result.exit)
-                    : Effect.succeed(""),
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the engine hosts every workflow, so a registration's execute is type-erased
+            const result = yield* execute(payload as object, invocation.executionId).pipe(
+              EffectWorkflow.intoResult,
+              Effect.provide(
+                Layer.mergeAll(
+                  Layer.succeed(WorkflowEngine.WorkflowInstance, instance),
+                  Layer.succeed(WorkflowEngine.WorkflowEngine, engine),
+                  Layer.succeed(CurrentRun, { step, context, clocks: new Map(), instance }),
                 ),
               ),
-            });
-            if (text !== "") {
-              return yield* decodeResult(workflow as EffectWorkflow.AnyWithProps, text);
+            );
+            // Every wait blocks inside the instance, so a run always finishes.
+            if (result._tag === "Suspended") {
+              return yield* Effect.die(
+                new Error(`Workflow ${workflow._tag} suspended unexpectedly`),
+              );
             }
-            yield* run.value.step.sleep(`child-wait/${id}/${check}`, "5 seconds");
-          }
-        }) as Effect.Effect<any>,
+            return yield* encodeResult(workflow, result.exit);
+          }),
+        ),
+      ) as Effect.Effect<WorkflowHandle, never, Worker>;
 
-      poll: (workflow, executionId) =>
-        Effect.map(
-          resultOf(
-            handle,
-            workflow as EffectWorkflow.AnyWithProps,
-            nameOf(workflow._tag, executionId),
+      engine = WorkflowEngine.makeUnsafe({
+        register: (workflow, execute) =>
+          Effect.sync(
+            () =>
+              void handlers.set(workflow._tag, {
+                workflow: workflow as EffectWorkflow.AnyWithProps,
+                execute,
+              }),
           ),
-          (result) =>
-            result === null
-              ? Option.none()
-              : Option.some(result ?? EffectWorkflow.Suspended.make({})),
-        ),
 
-      // The run wakes from whatever it waits for, fails there, and runs
-      // its compensations.
-      interrupt: (workflow, executionId) =>
-        sendEvent(handle, nameOf(workflow._tag, executionId), { type: INTERRUPT }),
-
-      interruptUnsafe: (workflow, executionId) =>
-        inTransit(
-          handle
-            .get(nameOf(workflow._tag, executionId))
-            .pipe(Effect.flatMap((instance) => instance.terminate())),
-        ),
-
-      // Only a run suspended on a failure waits to be resumed.
-      resume: (workflow, executionId) =>
-        sendEvent(handle, nameOf(workflow._tag, executionId), { type: RESUME }),
-
-      activityExecute: (activity, attempt) =>
-        Effect.gen(function* () {
-          const run = yield* currentRun("activity execution");
-          const instance = yield* WorkflowEngine.WorkflowInstance;
-          const activityInstance = WorkflowEngine.WorkflowInstance.initial(
-            instance.workflow,
-            instance.executionId,
-          );
-          activityInstance.interrupted = instance.interrupted;
-          // The step's exit, failure or not, is its result. A defect the
-          // workflow doesn't capture fails the step instead, so Cloudflare
-          // retries it, and is a defect again once retries run out. An
-          // activity that suspends on a failure records that, and a resume
-          // runs it again under a new step name.
-          for (let generation = 0; ; generation++) {
-            const text = yield* run.step
-              .do({
-                ...Context.get(activity.annotations, ActivityStepConfig),
-                name:
-                  generation === 0
-                    ? `${activity.name}/${attempt}`
-                    : `${activity.name}/${attempt}/resumed-${generation}`,
-                effect: activity.executeEncoded.pipe(
-                  EffectWorkflow.intoResult,
-                  Effect.catchCauseIf(
-                    (cause) => !Cause.hasInterruptsOnly(cause),
-                    (cause) =>
-                      Effect.fail<ActivityDefect>({
-                        _tag: "ActivityDefect",
-                        message: Cause.pretty(cause),
-                      }),
-                  ),
+        execute: (workflow, opts) =>
+          Effect.gen(function* () {
+            const id = nameOf(workflow._tag, opts.executionId);
+            const payload = yield* Schema.encodeEffect(
+              payloadCodec(workflow as EffectWorkflow.AnyWithProps),
+            )(opts.payload).pipe(Effect.orDie);
+            // The same key always names the same run: create it only once.
+            if ((yield* statusOf(handle, id)) === undefined) {
+              yield* inTransit(
+                handle.create({
+                  id,
+                  params: { workflow: workflow._tag, executionId: opts.executionId, payload },
+                }),
+              ).pipe(
+                Effect.exit,
+                Effect.flatMap((exit) =>
+                  Exit.isSuccess(exit)
+                    ? Effect.void
+                    : Effect.flatMap(statusOf(handle, id), (status) =>
+                        status === undefined ? Effect.failCause(exit.cause) : Effect.void,
+                      ),
+                ),
+              );
+            }
+            if (opts.discard) return undefined;
+            const run = yield* Effect.serviceOption(CurrentRun);
+            if (Option.isNone(run)) {
+              const result = yield* resultOf(handle, workflow as EffectWorkflow.AnyWithProps, id);
+              return result ?? EffectWorkflow.Suspended.make({});
+            }
+            // A child workflow: wait for it here, sleeping between checks.
+            for (let check = 0; ; check++) {
+              const text = yield* run.value.step.do({
+                name: `child/${id}/${check}`,
+                effect: resultOf(handle, workflow as EffectWorkflow.AnyWithProps, id).pipe(
                   Effect.flatMap((result) =>
-                    result._tag === "Complete"
-                      ? encodeExit(result.exit)
-                      : Effect.succeed(SUSPENDED),
+                    result
+                      ? encodeResult(workflow as EffectWorkflow.AnyWithProps, result.exit)
+                      : Effect.succeed(""),
                   ),
-                  // The run's services, with the step's own instance.
-                  Effect.provide(
-                    Layer.succeedContext(
-                      run.context.pipe(
-                        Context.add(WorkflowEngine.WorkflowInstance, activityInstance),
-                        // The step runs on its own fiber: carry the attempt `Activity.retry` set.
-                        Context.add(Activity.CurrentAttempt, attempt),
-                        Context.add(
-                          CurrentActivity,
-                          makeCurrentActivity(
-                            instance.workflow._tag,
-                            instance.executionId,
-                            activity.name,
+                ),
+              });
+              if (text !== "") {
+                return yield* decodeResult(workflow as EffectWorkflow.AnyWithProps, text);
+              }
+              yield* run.value.step.sleep(`child-wait/${id}/${check}`, "5 seconds");
+            }
+          }) as Effect.Effect<any>,
+
+        poll: (workflow, executionId) =>
+          Effect.map(
+            resultOf(
+              handle,
+              workflow as EffectWorkflow.AnyWithProps,
+              nameOf(workflow._tag, executionId),
+            ),
+            (result) =>
+              result === null
+                ? Option.none()
+                : Option.some(result ?? EffectWorkflow.Suspended.make({})),
+          ),
+
+        // The run wakes from whatever it waits for, fails there, and runs
+        // its compensations.
+        interrupt: (workflow, executionId) =>
+          sendEvent(handle, nameOf(workflow._tag, executionId), { type: INTERRUPT }),
+
+        interruptUnsafe: (workflow, executionId) =>
+          inTransit(
+            handle
+              .get(nameOf(workflow._tag, executionId))
+              .pipe(Effect.flatMap((instance) => instance.terminate())),
+          ),
+
+        // Only a run suspended on a failure waits to be resumed.
+        resume: (workflow, executionId) =>
+          sendEvent(handle, nameOf(workflow._tag, executionId), { type: RESUME }),
+
+        activityExecute: (activity, attempt) =>
+          Effect.gen(function* () {
+            const run = yield* currentRun("activity execution");
+            const instance = yield* WorkflowEngine.WorkflowInstance;
+            const activityInstance = WorkflowEngine.WorkflowInstance.initial(
+              instance.workflow,
+              instance.executionId,
+            );
+            activityInstance.interrupted = instance.interrupted;
+            // The step's exit, failure or not, is its result. A defect the
+            // workflow doesn't capture fails the step instead, so Cloudflare
+            // retries it, and is a defect again once retries run out. An
+            // activity that suspends on a failure records that, and a resume
+            // runs it again under a new step name.
+            for (let generation = 0; ; generation++) {
+              const text = yield* run.step
+                .do({
+                  ...Context.get(activity.annotations, ActivityStepConfig),
+                  name:
+                    generation === 0
+                      ? `${activity.name}/${attempt}`
+                      : `${activity.name}/${attempt}/resumed-${generation}`,
+                  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- an activity of any workflow, encoded
+                  effect: activity.executeEncoded.pipe(
+                    EffectWorkflow.intoResult,
+                    Effect.catchCauseIf(
+                      (cause) => !Cause.hasInterruptsOnly(cause),
+                      (cause) =>
+                        Effect.fail<ActivityDefect>({
+                          _tag: "ActivityDefect",
+                          message: Cause.pretty(cause),
+                        }),
+                    ),
+                    Effect.flatMap((result) =>
+                      result._tag === "Complete"
+                        ? encodeExit(result.exit)
+                        : Effect.succeed(SUSPENDED),
+                    ),
+                    // The run's services, with the step's own instance.
+                    Effect.provide(
+                      Layer.succeedContext(
+                        run.context.pipe(
+                          Context.add(WorkflowEngine.WorkflowInstance, activityInstance),
+                          // The step runs on its own fiber: carry the attempt `Activity.retry` set.
+                          Context.add(Activity.CurrentAttempt, attempt),
+                          Context.add(
+                            CurrentActivity,
+                            makeCurrentActivity(
+                              instance.workflow._tag,
+                              instance.executionId,
+                              activity.name,
+                            ),
                           ),
                         ),
                       ),
                     ),
+                  ) as Effect.Effect<string, ActivityDefect>,
+                })
+                .pipe(
+                  Effect.catchTag("ActivityDefect", (defect) =>
+                    Effect.die(new Error(defect.message)),
                   ),
-                ) as Effect.Effect<string, ActivityDefect>,
-              })
-              .pipe(
-                Effect.catchTag("ActivityDefect", (defect) =>
-                  Effect.die(new Error(defect.message)),
+                );
+              if (text !== SUSPENDED) {
+                return new EffectWorkflow.Complete({ exit: yield* decodeExit(text) });
+              }
+              // Suspended on a failure: wait here for a resume, then run the
+              // activity again, or for an interrupt.
+              const waiting = `${activity.name}/${attempt}/suspended-${generation}`;
+              const resumed = yield* run.step
+                .waitForEvent(waiting, { type: RESUME, timeout: SIGNAL_TIMEOUT })
+                .pipe(
+                  Effect.as(true),
+                  Effect.raceFirst(
+                    run.step
+                      .waitForEvent(`${waiting}/interrupt`, {
+                        type: INTERRUPT,
+                        timeout: SIGNAL_TIMEOUT,
+                      })
+                      .pipe(Effect.as(false)),
+                  ),
+                );
+              if (!resumed) {
+                run.instance.interrupted = true;
+                run.instance.suspended = false;
+                return yield* Effect.interrupt;
+              }
+            }
+          }),
+
+        deferredResult: (deferred) =>
+          Effect.gen(function* () {
+            const run = yield* currentRun("DurableDeferred reads");
+            // A race asks for its recorded winner before it runs. A step can only
+            // be replayed by running it, so a winner can't be looked up first.
+            if (deferred.name.startsWith("raceAll/")) {
+              return yield* Effect.die(
+                new Error(
+                  "Activity.raceAll and DurableDeferred.raceAll aren't supported on Cloudflare Workflows: a step's result can't be looked up before the step runs. Use the Durable Object engine.",
                 ),
               );
-            if (text !== SUSPENDED) {
-              return new EffectWorkflow.Complete({ exit: yield* decodeExit(text) });
             }
-            // Suspended on a failure: wait here for a resume, then run the
-            // activity again, or for an interrupt.
-            const waiting = `${activity.name}/${attempt}/suspended-${generation}`;
-            const resumed = yield* run.step
-              .waitForEvent(waiting, { type: RESUME, timeout: SIGNAL_TIMEOUT })
-              .pipe(
-                Effect.as(true),
-                Effect.raceFirst(
-                  run.step
-                    .waitForEvent(`${waiting}/interrupt`, {
-                      type: INTERRUPT,
+            const duration = run.clocks.get(deferred.name);
+            // Every wait also waits for an interrupt.
+            const interrupt = run.step
+              .waitForEvent(`${deferred.name}/interrupt`, {
+                type: INTERRUPT,
+                timeout: SIGNAL_TIMEOUT,
+              })
+              .pipe(Effect.as({ interrupted: true, payload: "" }));
+            const signal = yield* (
+              duration !== undefined
+                ? run.step
+                    .sleep(deferred.name, Duration.toMillis(duration))
+                    .pipe(Effect.as({ interrupted: false, payload: "" }))
+                : run.step
+                    .waitForEvent<string>(deferred.name, {
+                      type: nameOf(deferred.name),
                       timeout: SIGNAL_TIMEOUT,
                     })
-                    .pipe(Effect.as(false)),
-                ),
-              );
-            if (!resumed) {
+                    .pipe(Effect.map((event) => ({ interrupted: false, payload: event.payload })))
+            ).pipe(Effect.raceFirst(interrupt));
+            if (signal.interrupted) {
               run.instance.interrupted = true;
               run.instance.suspended = false;
               return yield* Effect.interrupt;
             }
-          }
-        }),
-
-      deferredResult: (deferred) =>
-        Effect.gen(function* () {
-          const run = yield* currentRun("DurableDeferred reads");
-          // A race asks for its recorded winner before it runs. A step can only
-          // be replayed by running it, so a winner can't be looked up first.
-          if (deferred.name.startsWith("raceAll/")) {
-            return yield* Effect.die(
-              new Error(
-                "Activity.raceAll and DurableDeferred.raceAll aren't supported on Cloudflare Workflows: a step's result can't be looked up before the step runs. Use the Durable Object engine.",
-              ),
+            return Option.some(
+              duration !== undefined ? Exit.void : yield* decodeExit(signal.payload),
             );
-          }
-          const duration = run.clocks.get(deferred.name);
-          // Every wait also waits for an interrupt.
-          const interrupt = run.step
-            .waitForEvent(`${deferred.name}/interrupt`, {
-              type: INTERRUPT,
-              timeout: SIGNAL_TIMEOUT,
-            })
-            .pipe(Effect.as({ interrupted: true, payload: "" }));
-          const signal = yield* (
-            duration !== undefined
-              ? run.step
-                  .sleep(deferred.name, Duration.toMillis(duration))
-                  .pipe(Effect.as({ interrupted: false, payload: "" }))
-              : run.step
-                  .waitForEvent<string>(deferred.name, {
-                    type: nameOf(deferred.name),
-                    timeout: SIGNAL_TIMEOUT,
-                  })
-                  .pipe(Effect.map((event) => ({ interrupted: false, payload: event.payload })))
-          ).pipe(Effect.raceFirst(interrupt));
-          if (signal.interrupted) {
-            run.instance.interrupted = true;
-            run.instance.suspended = false;
-            return yield* Effect.interrupt;
-          }
-          return Option.some(
-            duration !== undefined ? Exit.void : yield* decodeExit(signal.payload),
-          );
-        }),
+          }),
 
-      deferredDone: (opts) =>
-        Effect.gen(function* () {
-          const payload = yield* encodeExit(opts.exit);
-          yield* sendEvent(handle, nameOf(opts.workflowName, opts.executionId), {
-            type: nameOf(opts.deferredName),
-            payload,
-          });
-        }),
+        deferredDone: (opts) =>
+          Effect.gen(function* () {
+            const payload = yield* encodeExit(opts.exit);
+            yield* sendEvent(handle, nameOf(opts.workflowName, opts.executionId), {
+              type: nameOf(opts.deferredName),
+              payload,
+            });
+          }),
 
-      scheduleClock: (_workflow, opts) =>
-        Effect.flatMap(currentRun("DurableClock scheduling"), (run) =>
-          Effect.sync(() => void run.clocks.set(opts.clock.deferred.name, opts.clock.duration)),
-        ),
-    });
-    return engine;
-  }),
-);
+        scheduleClock: (_workflow, opts) =>
+          Effect.flatMap(currentRun("DurableClock scheduling"), (run) =>
+            Effect.sync(() => void run.clocks.set(opts.clock.deferred.name, opts.clock.duration)),
+          ),
+      });
+      return engine;
+    }),
+  );
+}

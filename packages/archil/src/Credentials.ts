@@ -5,11 +5,11 @@ import {
   REGIONS,
 } from "@distilled.cloud/archil/Credentials";
 import { ConfigError } from "@distilled.cloud/core/errors";
-import { lazyCredentials } from "alchemy/Auth/Resolve";
+import { lazyCredentials, orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { ARCHIL_AUTH_PROVIDER_NAME, type ArchilResolvedCredentials } from "./AuthProvider.ts";
 
 export {
@@ -53,9 +53,10 @@ const make = (
               message: `Unknown Archil region "${creds.region}". Valid regions: ${Object.keys(REGIONS).join(", ")}`,
             }),
           );
-    });
-    // `Account` is typed as never failing, so a credentials failure dies
-    // here; the engine still reports it as `CredentialsRequired`.
+      // `Credentials` has no error channel, so a failed resolution dies
+      // here; the engine reports it as `CredentialsRequired`.
+    }).pipe(orDieCredentialsUnavailable(ARCHIL_AUTH_PROVIDER_NAME));
+    // `Account` is typed as never failing too, and dies the same way.
     const accountInfo = yield* resolve.pipe(
       Effect.map((creds) => ({ region: creds.region, organization: creds.organization })),
       Effect.orDie,
@@ -70,17 +71,17 @@ const make = (
  *
  * @example
  * ```ts
- * Effect.provide(Archil.fromApiKey({ apiKey: "key-...", region: "aws-us-east-1" }))
+ * Effect.provide(Archil.fromApiKey({ apiKey: Redacted.make("key-..."), region: "aws-us-east-1" }))
  * ```
  */
 export const fromApiKey = (input: {
-  apiKey: string | Redacted.Redacted<string>;
+  apiKey: Redacted.Redacted<string>;
   region?: string;
   organization?: string;
 }) =>
   Effect.succeed<ArchilResolvedCredentials>({
     type: "apiKey",
-    apiKey: typeof input.apiKey === "string" ? Redacted.make(input.apiKey) : input.apiKey,
+    apiKey: input.apiKey,
     region: input.region ?? DEFAULT_REGION,
     organization: input.organization,
     source: { type: "stored" },

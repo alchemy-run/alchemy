@@ -3,11 +3,11 @@ import * as Neon from "@alchemy.run/neon";
 import * as SQL from "@alchemy.run/sql/Postgres";
 import * as Test from "@alchemy.run/test/Bun";
 import * as SDK from "@distilled.cloud/neon";
+import * as SDKUnstable from "@distilled.cloud/neon/unstable/neon";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Api from "../src/Api.ts";
 import Events from "../src/Events.ts";
@@ -37,14 +37,14 @@ test.provider(
         project_id: project.projectId,
         branch_id: branch.branchId,
       };
-      const observed = yield* SDK.listProjectBranchBuckets(scope);
+      const observed = yield* SDKUnstable.listProjectBranchBuckets(scope);
       expect(
         observed.buckets.find((bucket) => bucket.name === uploads.bucketName)?.access_level,
       ).toBe("private");
       expect(
         observed.buckets.find((bucket) => bucket.name === publicAssets.bucketName)?.access_level,
       ).toBe("public_read");
-      const triggers = yield* SDK.listProjectBranchTriggers(scope);
+      const triggers = yield* SDKUnstable.listProjectBranchTriggers(scope);
       expect(
         triggers.triggers.some(
           (trigger) =>
@@ -85,7 +85,7 @@ test.provider(
       expect((yield* http.post(`${apiUrl}/__alchemy/neon/bucket/ProcessUploads`)).status).toBe(403);
 
       const sql = yield* SQL.Postgres({
-        url: Redacted.make(branch.connectionUri),
+        url: branch.connectionUri,
       });
       const files = yield* Neon.bucketStorageClient(uploads);
       const id = "10000000-0000-4000-8000-000000000001";

@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
@@ -74,7 +75,7 @@ export type ServiceConnectionToken = Resource<
     /** VPC network resource path. */
     network: string | undefined;
     /** Automation-generated token value. */
-    token: string | undefined;
+    token: Redacted.Redacted<string> | undefined;
     /** RFC3339 expiry. */
     expireTime: string | undefined;
     /** User-provided description. */
@@ -233,13 +234,11 @@ export const ServiceConnectionTokenProvider = () =>
       if (current === undefined) {
         const created = yield* networkconnectivity
           .createProjectsLocationsServiceConnectionTokens({
+            network,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             serviceConnectionTokenId,
-            body: {
-              network,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({

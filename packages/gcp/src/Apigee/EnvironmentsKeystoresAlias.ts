@@ -4,6 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -80,7 +81,7 @@ export type EnvironmentsKeystoresAliasProps = {
   /**
    * Private key password when `format` is `keycertfile` or `pkcs12`.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * RSA key size for `selfsignedcert` (`1024`, `2048`, `4096`).
    * @default "2048"
@@ -391,22 +392,22 @@ export const EnvironmentsKeystoresAliasProvider = () =>
       if (current === undefined) {
         const created = yield* apigee
           .createOrganizationsEnvironmentsKeystoresAliases({
+            ...createBody(aliasId, news),
             parent,
             alias: aliasId,
             format: news.format ?? DEFAULT_FORMAT,
             ignoreNewlineValidation: news.ignoreNewlineValidation,
             ignoreExpiryValidation: news.ignoreExpiryValidation,
             _password: news.password,
-            body: createBody(aliasId, news),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       } else if (news.certPem !== undefined) {
         current = yield* apigee.updateOrganizationsEnvironmentsKeystoresAliases({
+          ...keyCertBody(news),
           name,
           ignoreNewlineValidation: news.ignoreNewlineValidation,
           ignoreExpiryValidation: news.ignoreExpiryValidation ?? true,
-          body: keyCertBody(news),
         });
       }
 

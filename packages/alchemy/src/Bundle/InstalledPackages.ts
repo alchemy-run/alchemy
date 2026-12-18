@@ -3,9 +3,11 @@ import { builtinModules } from "node:module";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import { ChildProcess } from "effect/process";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import type * as rolldown from "rolldown";
 import { parseAllDocuments, parse as parseYaml } from "yaml";
 import { exec } from "../Util/exec.ts";
 import { sha256, sha256Object } from "../Util/sha256.ts";
@@ -25,7 +27,7 @@ export type PackageInstall = ReadonlyArray<string> | Readonly<Record<string, str
 export type NpmInstallRunner = (
   directory: string,
   args: ReadonlyArray<string>,
-) => Effect.Effect<void, unknown>;
+) => Effect.Effect<void, BundleError | PlatformError>;
 
 export interface ResolveInstallTargetsOptions {
   readonly cwd: string;
@@ -147,6 +149,42 @@ export function parsePackageRootFromSpecifier(specifier: string): string | undef
 /** Whether `moduleId` is `root` itself or a subpath import of it. */
 export function matchesPackageRoot(moduleId: string, root: string): boolean {
   return moduleId === root || moduleId.startsWith(`${root}/`);
+}
+
+/**
+ * Evaluates a user-supplied Rolldown `external` option (string, RegExp, array,
+ * or predicate) for a single module id, preserving its original semantics.
+ */
+export function matchesConfiguredExternal(
+  external: rolldown.InputOptions["external"],
+  moduleId: string,
+  parentId: string | undefined,
+  isResolved: boolean,
+): boolean {
+  if (external === undefined) return false;
+  if (typeof external === "function") {
+    return external(moduleId, parentId, isResolved) === true;
+  }
+  const matchers = Array.isArray(external) ? external : [external];
+  return matchers.some((matcher) =>
+    typeof matcher === "string" ? matcher === moduleId : matcher.test(moduleId),
+  );
+}
+
+/**
+ * A Rolldown `external` predicate that keeps every `build.install` root (and
+ * its subpath imports) out of the bundle, then defers to the user's own
+ * `external` option. `build.external` stays a pure Rolldown escape hatch:
+ * only `requested` roots are installed.
+ */
+export function externalizeInstalled(
+  requested: Readonly<Record<string, string>>,
+  configured: rolldown.InputOptions["external"],
+): (moduleId: string, parentId: string | undefined, isResolved: boolean) => boolean {
+  const roots = Object.keys(requested);
+  return (moduleId, parentId, isResolved) =>
+    roots.some((root) => matchesPackageRoot(moduleId, root)) ||
+    matchesConfiguredExternal(configured, moduleId, parentId, isResolved);
 }
 
 export function npmInstallArgs(architecture: "x86_64" | "arm64"): ReadonlyArray<string> {
@@ -379,7 +417,6 @@ const runNpmInstall = (
     ChildProcess.setCwd(
       ChildProcess.make("npm", args, {
         shell: false,
-        env: { ...process.env },
       }),
       directory,
     ),
@@ -412,7 +449,6 @@ const printBunBinaryLockfile = (
   Effect.sync(() =>
     ChildProcess.make("bun", [lockfilePath], {
       shell: false,
-      env: { ...process.env },
     }),
   ).pipe(
     Effect.flatMap(exec),

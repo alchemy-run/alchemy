@@ -1,5 +1,6 @@
 import type * as Output from "alchemy/Output";
 import { CurrentRuntimeContext, RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -54,9 +55,7 @@ const backendValue = (key: string): Effect.Effect<EnvValue, never, RuntimeContex
   );
 
 export const backendString = (key: string): Effect.Effect<string, never, RuntimeContext> =>
-  backendValue(key).pipe(
-    Effect.map((value) => (Redacted.isRedacted(value) ? Redacted.value(value) : value)),
-  );
+  backendValue(key).pipe(Effect.map((value) => reveal(value)));
 
 export const backendSecret = (
   key: string,

@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import { expectDeployFails, missingName } from "../../lookup.ts";
@@ -80,9 +80,9 @@ test.provider(
 
       // Destroying the stack that looked them up leaves both alone.
       yield* stack.destroy();
-      const ns = yield* aisearch.readNamespace({ accountId, name: namespace });
+      const ns = yield* aiSearch.getNamespace({ accountId, name: namespace });
       expect(ns.name).toBe(namespace);
-      const survivor = yield* aisearch.readNamespaceInstance({
+      const survivor = yield* aiSearch.getNamespaceInstance({
         accountId,
         namespace: instanceNamespace,
         id: instanceId,
