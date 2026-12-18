@@ -7,6 +7,7 @@ import * as ecs from "@distilled.cloud/aws/ecs";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { getDefaultVpc } from "../AWS/DefaultVpc.ts";
 import MountTask, { ECS_MARKER_KEY, ECS_MARKER_TEXT, EcsDisk } from "./fixtures/mount-task.ts";
@@ -43,7 +44,7 @@ const EcsHost = Effect.gen(function* () {
     instanceProfileName: profile.instanceProfileName,
     userData: Output.interpolate`#!/bin/bash
 echo ECS_CLUSTER=${cluster.clusterName} >> /etc/ecs/ecs.config
-`,
+`.pipe(Output.map(Redacted.make)),
   });
   return cluster;
 });

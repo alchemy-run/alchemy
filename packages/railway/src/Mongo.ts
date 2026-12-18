@@ -218,7 +218,7 @@ export interface MongoProps {
    * password is generated on first create and stored as
    * `MONGO_INITDB_ROOT_PASSWORD`. Create-only.
    */
-  password?: Redacted.Redacted<string> | string;
+  password?: Redacted.Redacted<string>;
   /**
    * Initial database name (`MONGO_INITDB_DATABASE`). Create-only.
    *
@@ -1109,7 +1109,7 @@ export const MongoProvider = () =>
         existingVars.MONGO_INITDB_DATABASE ?? props.database ?? DEFAULT_MONGO_DATABASE;
       const password =
         existingVars.MONGO_INITDB_ROOT_PASSWORD ??
-        (props.password !== undefined ? reveal(props.password) : undefined) ??
+        (props.password !== undefined ? Redacted.value(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 

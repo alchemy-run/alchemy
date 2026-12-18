@@ -36,9 +36,8 @@ export {
  */
 export const bindFlyApiToken = (): Effect.Effect<void, never, Credentials> =>
   Effect.gen(function* () {
-    // Bound as Redacted so a Service that owns its App stores the token
-    // as an App secret, not plain Machine env. The runtime reads it back
-    // with `CredentialsFromEnv`.
+    // Bound as Redacted so a Service stores the token as a scoped App secret,
+    // not plain Machine env. The runtime reads it back with `CredentialsFromEnv`.
     const token = globalThis.__ALCHEMY_RUNTIME__
       ? Redacted.make("")
       : yield* Credentials.pipe(
@@ -60,9 +59,8 @@ export const bindFlyApiToken = (): Effect.Effect<void, never, Credentials> =>
  * `FLY_API_TOKEN` in its env once the token lives in the Alchemy profile.
  * Inside a deployed Machine there is no profile; `bindFlyApiToken`
  * has already `RuntimeContext.set` the org token, which reaches the
- * Machine as `FLY_API_TOKEN` (an App secret, or Machine env in a shared
- * App). So: reuse the ambient `Credentials` when present, otherwise read
- * it with {@link CredentialsFromEnv}.
+ * Machine as `FLY_API_TOKEN` via a scoped App secret. So: reuse the ambient
+ * `Credentials` when present, otherwise read it with {@link CredentialsFromEnv}.
  */
 export const CredentialsFromAmbientOrEnv: Layer.Layer<Credentials> = Layer.effect(
   Credentials,

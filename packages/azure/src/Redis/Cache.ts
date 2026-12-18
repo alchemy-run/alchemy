@@ -116,13 +116,13 @@ export interface CacheRedisConfiguration {
    * back (see `rdbStorageConnectionString`).
    * @default none
    */
-  aofStorageConnectionString0?: string;
+  aofStorageConnectionString0?: Redacted.Redacted<string>;
   /**
    * Second storage account connection string for AOF persistence. Not read
    * back (see `rdbStorageConnectionString`).
    * @default none
    */
-  aofStorageConnectionString1?: string;
+  aofStorageConnectionString1?: Redacted.Redacted<string>;
   /**
    * Auth method for the persistence storage account: `SAS` or
    * `ManagedIdentity`.
@@ -491,7 +491,6 @@ export interface Cache extends Resource<
  * **Example:** Count hits with an access key from an Azure Function
  * ```typescript
  * import * as Redis from "@alchemy.run/redis";
- * import * as Redacted from "effect/Redacted";
  *
  * // init
  * const host = yield* cache.hostName;
@@ -503,7 +502,7 @@ export interface Cache extends Resource<
  * const url = Redis.connectionUrl({
  *   host: hostName,
  *   port: 6380,
- *   password: Redacted.value(primaryKey!),
+ *   password: primaryKey!,
  *   tls: true,
  * });
  * const count = yield* Redis.run(url, "INCR", ["hits"]);
@@ -630,8 +629,8 @@ const toConfiguration = (config: CacheRedisConfiguration | undefined) => {
   };
   const secrets: WireConfiguration = {
     rdb_storage_connection_string: c.rdbStorageConnectionString,
-    aof_storage_connection_string_0: c.aofStorageConnectionString0,
-    aof_storage_connection_string_1: c.aofStorageConnectionString1,
+    aof_storage_connection_string_0: c.aofStorageConnectionString0?.pipe(Redacted.value),
+    aof_storage_connection_string_1: c.aofStorageConnectionString1?.pipe(Redacted.value),
   };
   const strip = (value: WireConfiguration) =>
     Object.fromEntries(

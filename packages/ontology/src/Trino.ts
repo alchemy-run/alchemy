@@ -60,10 +60,7 @@ export const Engine = <E = never, R = never>(options: {
   /** The user statements run as. */
   readonly user: string;
   /** The user's password, where the coordinator asks for one. */
-  readonly password?:
-    | string
-    | Redacted.Redacted<string>
-    | Effect.Effect<string | Redacted.Redacted<string>, E, R>;
+  readonly password?: Redacted.Redacted<string> | Effect.Effect<Redacted.Redacted<string>, E, R>;
   /** The catalog the lake's views are made in. */
   readonly catalog: string;
   /** The schema the lake's views are made in. */
