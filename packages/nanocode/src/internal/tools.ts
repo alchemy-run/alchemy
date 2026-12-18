@@ -2,7 +2,7 @@ import { isCodeMode } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
 import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
-import { Sandbox, SandboxError, sandboxOf, granting, Sandboxes } from "@alchemy.run/ai/Sandbox";
+import { Sandbox, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import { CodingTools as SandboxCodingTools } from "@alchemy.run/ai/SandboxCodingTools";
 import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import {
@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
+import { sessionSandbox } from "./sessionSandbox.ts";
 import { workspaceHost } from "./workspace.ts";
 
 type Content =
@@ -142,26 +143,7 @@ export const toolset = Effect.fn(function* (
   cwd: string | undefined,
 ) {
   const context = yield* Effect.context<RuntimeContext | ThreadStateStore>();
-  const open = yield* Effect.cached(
-    Effect.gen(function* () {
-      if (!sandboxes) return yield* Effect.fail("Provide AI.Sandboxes to use this tool");
-      return sandboxOf(yield* sandboxes.open(key));
-    }).pipe(
-      Effect.provideContext(context),
-      Effect.mapError(
-        (cause) => new SandboxError({ operation: "open", code: "unknown", message: String(cause) }),
-      ),
-    ),
-  );
-  const sandbox = granting(
-    {
-      exec: (cmd, options) => Effect.flatMap(open, (s) => s.exec(cmd, options)),
-      readFile: (path) => Effect.flatMap(open, (s) => s.readFile(path)),
-      readTextFile: (path) => Effect.flatMap(open, (s) => s.readTextFile(path)),
-      writeFile: (path, data) => Effect.flatMap(open, (s) => s.writeFile(path, data)),
-    },
-    grantsOf(grants, session),
-  );
+  const sandbox = yield* sessionSandbox(sandboxes, key, grantsOf(grants, session));
   let codeMode = false;
   const flatten = (ref: unknown): unknown[] => {
     if (isCodeMode(ref)) codeMode = true;
