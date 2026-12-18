@@ -36,14 +36,17 @@ const runOnTestClock = Effect.fn(function* <A, E>(effect: Effect.Effect<A, E>) {
 });
 
 describe("retryTransientOperation", { tags: ["unit", "provider:gcp", "local"] }, () => {
-  it.effect("treats only server-side google.rpc.Codes as transient", () =>
+  it.effect("retries only codes distilled marks transient", () =>
     Effect.sync(() => {
-      for (const code of [4, 8, 10, 13, 14]) {
+      // DEADLINE_EXCEEDED (504), RESOURCE_EXHAUSTED (429), INTERNAL (500),
+      // UNAVAILABLE (503).
+      for (const code of [4, 8, 13, 14]) {
         expect(isTransientOperationFailure(failed(code))).toBe(true);
       }
       // INVALID_ARGUMENT, NOT_FOUND, ALREADY_EXISTS, PERMISSION_DENIED,
-      // FAILED_PRECONDITION, UNIMPLEMENTED, UNAUTHENTICATED, and no code.
-      for (const code of [3, 5, 6, 7, 9, 12, 16, undefined]) {
+      // FAILED_PRECONDITION, ABORTED (409), UNIMPLEMENTED, UNAUTHENTICATED,
+      // and no code.
+      for (const code of [3, 5, 6, 7, 9, 10, 12, 16, undefined]) {
         expect(isTransientOperationFailure(failed(code))).toBe(false);
       }
       expect(isTransientOperationFailure(new Rejected())).toBe(false);

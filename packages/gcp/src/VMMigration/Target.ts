@@ -244,7 +244,7 @@ export const TargetProvider = () =>
         if (created !== undefined) {
           // ALREADY_EXISTS (6): a concurrent create won the race.
           yield* waitForOperation(created).pipe(
-            Effect.catchTag("GCP.OperationFailed", (error) =>
+            Effect.catchTag("OperationFailed", (error) =>
               error.code === 6 ? Effect.void : Effect.fail(error),
             ),
           );
@@ -286,7 +286,7 @@ export const TargetProvider = () =>
       if (operation !== undefined) {
         // NOT_FOUND (5): already gone.
         yield* waitForOperation(operation).pipe(
-          Effect.catchTag("GCP.OperationFailed", (error) =>
+          Effect.catchTag("OperationFailed", (error) =>
             error.code === 5 ? Effect.void : Effect.fail(error),
           ),
         );

@@ -43,7 +43,7 @@ export const waitForOperation = (
   waitForGcpOperation(operation, getOperation, { budget: "30 minutes" }).pipe(
     Effect.catchIf(
       (error) =>
-        (error._tag === "GCP.OperationFailed" &&
+        (error._tag === "OperationFailed" &&
           (error.code === 6 || (options?.notFoundOk === true && error.code === 5))) ||
         (options?.notFoundOk === true && error._tag === "NotFound"),
       () => Effect.succeed(operation),

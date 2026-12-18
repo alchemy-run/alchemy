@@ -121,7 +121,7 @@ export const waitForOperation = (operation: firebase.Operation) => {
   ).pipe(
     Effect.map(() => latest),
     Effect.catchIf(
-      (error) => error._tag === "GCP.OperationFailed" && error.code === 6,
+      (error) => error._tag === "OperationFailed" && error.code === 6,
       () => Effect.succeed(latest),
     ),
   );

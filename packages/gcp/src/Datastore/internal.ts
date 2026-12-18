@@ -151,7 +151,7 @@ export const waitForOperation = (operation: datastore.GoogleLongrunningOperation
   }).pipe(
     // ALREADY_EXISTS (6): an identical index already exists.
     Effect.catchIf(
-      (error) => error._tag === "GCP.OperationFailed" && error.code === 6,
+      (error) => error._tag === "OperationFailed" && error.code === 6,
       () => Effect.void,
     ),
     // Re-read the finished operation for its typed response/metadata.

@@ -662,7 +662,7 @@ export const PipelineProvider = () =>
           }
         }),
       ).pipe(
-        Effect.catchTag("GCP.OperationFailed", (error) =>
+        Effect.catchTag("OperationFailed", (error) =>
           getByName(output.name).pipe(
             Effect.flatMap((current) => (current === undefined ? Effect.void : Effect.fail(error))),
           ),

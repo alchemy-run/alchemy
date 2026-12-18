@@ -74,7 +74,7 @@ test.provider(
 );
 
 test.provider.skipIf(!runLifecycle)(
-  "a model trained from an empty dataset fails with GCP.OperationFailed",
+  "a model trained from an empty dataset fails with OperationFailed",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -92,7 +92,7 @@ test.provider.skipIf(!runLifecycle)(
           }),
         ),
       );
-      expect(error._tag).toEqual("GCP.OperationFailed");
+      expect(error._tag).toEqual("OperationFailed");
 
       yield* stack.destroy();
       yield* deleteDataset(dataset);

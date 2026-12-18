@@ -233,7 +233,7 @@ export const waitForOperation = (operation: apim.Operation, options?: { notFound
   }).pipe(
     Effect.catchIf(
       (error) =>
-        error._tag === "GCP.OperationFailed" &&
+        error._tag === "OperationFailed" &&
         (error.code === 6 || (options?.notFoundOk === true && error.code === 5)),
       () => Effect.void,
     ),

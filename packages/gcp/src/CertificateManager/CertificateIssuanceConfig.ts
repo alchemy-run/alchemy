@@ -590,7 +590,7 @@ export const CertificateIssuanceConfigProvider = () =>
           Effect.retry({
             // "config validation failed" (INVALID_ARGUMENT) while the CA
             // pool grant for the Certificate Manager agent propagates.
-            while: (error) => error._tag === "GCP.OperationFailed" && error.code === 3,
+            while: (error) => error._tag === "OperationFailed" && error.code === 3,
             times: 8,
             schedule: Schedule.spaced("3 seconds"),
           }),

@@ -600,7 +600,7 @@ const waitForOperation = (operation: redis.Operation, options?: { notFoundOk?: b
     // is success for a delete.
     Effect.catchIf(
       (error) =>
-        error._tag === "GCP.OperationFailed" &&
+        error._tag === "OperationFailed" &&
         (error.code === 6 || (options?.notFoundOk === true && error.code === 5)),
       () => Effect.void,
     ),

@@ -215,7 +215,7 @@ export const waitForOperation = (
     { budget: "15 minutes" },
   ).pipe(
     // google.rpc.Code ALREADY_EXISTS = 6, NOT_FOUND = 5.
-    Effect.catchTag("GCP.OperationFailed", (error) =>
+    Effect.catchTag("OperationFailed", (error) =>
       error.code === 6 || (options?.notFoundOk === true && error.code === 5)
         ? Effect.succeed<LongRunningOperation>(operation)
         : Effect.fail(error),
@@ -227,7 +227,7 @@ export const retryOnTransient = <A, E extends { readonly _tag: string }, R>(
 ) =>
   effect.pipe(
     Effect.retry({
-      while: (error) => error._tag === "Conflict" || error._tag === "GCP.OperationFailed",
+      while: (error) => error._tag === "Conflict" || error._tag === "OperationFailed",
       times: 8,
       schedule: Schedule.spaced("3 seconds"),
     }),

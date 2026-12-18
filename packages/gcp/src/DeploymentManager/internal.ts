@@ -157,7 +157,7 @@ export const waitForOperation = (
       { budget: "20 minutes" },
     ).pipe(
       Effect.map(() => latest),
-      Effect.catchTag("GCP.OperationFailed", (error) => {
+      Effect.catchTag("OperationFailed", (error) => {
         const reason = (error.reason ?? "").toUpperCase();
         return reason.endsWith("ALREADY_EXISTS") ||
           (options?.notFoundOk === true &&

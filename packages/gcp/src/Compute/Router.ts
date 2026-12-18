@@ -878,7 +878,7 @@ export const RouterProvider = () =>
           Effect.catchTag("NotFound", () => Effect.void),
           Effect.retry({
             while: (error) =>
-              error._tag === "GCP.OperationFailed" &&
+              error._tag === "OperationFailed" &&
               error.reason === "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE",
             times: 10,
             schedule: Schedule.spaced("3 seconds"),

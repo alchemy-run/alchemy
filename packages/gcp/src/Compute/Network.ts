@@ -299,7 +299,7 @@ const waitInsertedNetwork = (
     yield* waitGlobalOperation(project, operation, {
       ignore: ["RESOURCE_NOT_FOUND"],
     }).pipe(
-      Effect.catchTag("GCP.OperationFailed", (error) =>
+      Effect.catchTag("OperationFailed", (error) =>
         getByName(project, networkName).pipe(
           Effect.flatMap((network) => (network !== undefined ? Effect.void : Effect.fail(error))),
         ),
@@ -437,7 +437,7 @@ export const NetworkProvider = () =>
           Effect.catchTag("Conflict", () => Effect.undefined),
           Effect.flatMap((inserted) => waitInsertedNetwork(env.project, networkName, inserted)),
           Effect.retry({
-            while: (error) => error._tag === "NotFound" || error._tag === "GCP.OperationFailed",
+            while: (error) => error._tag === "NotFound" || error._tag === "OperationFailed",
             times: 6,
             schedule: Schedule.spaced("5 seconds"),
           }),
@@ -521,7 +521,7 @@ export const NetworkProvider = () =>
           Effect.retry({
             while: (error) =>
               error._tag === "Conflict" ||
-              (error._tag === "GCP.OperationFailed" &&
+              (error._tag === "OperationFailed" &&
                 (error.reason === "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE" ||
                   error.reason === "RESOURCE_NOT_READY")),
             times: 20,

@@ -663,7 +663,7 @@ export const SubnetworkProvider = () =>
           Effect.retry({
             while: (error) =>
               error._tag === "Conflict" ||
-              (error._tag === "GCP.OperationFailed" &&
+              (error._tag === "OperationFailed" &&
                 error.reason === "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE"),
             times: 8,
             schedule: Schedule.spaced("2 seconds"),

@@ -365,7 +365,7 @@ export const BindingProvider = () =>
           // ALREADY_EXISTS (code 6): a concurrent create won the race.
           yield* waitForOperation(created).pipe(
             Effect.catchIf(
-              (error) => error._tag === "GCP.OperationFailed" && error.code === 6,
+              (error) => error._tag === "OperationFailed" && error.code === 6,
               () => Effect.void,
             ),
           );

@@ -784,7 +784,7 @@ const waitForOperation = (
   ).pipe(
     Effect.catchIf(
       (error) =>
-        (error._tag === "GCP.OperationFailed" &&
+        (error._tag === "OperationFailed" &&
           (error.code === 6 || (options?.notFoundOk === true && error.code === 5))) ||
         (options?.notFoundOk === true && error._tag === "NotFound"),
       () => Effect.succeed(operation),
@@ -1186,7 +1186,7 @@ export const ClusterProvider = () =>
           yield* waitUntilGone(name);
         });
         const isInternal = (error: { _tag: string; code?: unknown }) =>
-          error._tag === "GCP.OperationFailed" && error.code === 13;
+          error._tag === "OperationFailed" && error.code === 13;
         yield* create.pipe(
           Effect.tapError((error) => (isInternal(error) ? removeFailed : Effect.void)),
           Effect.retry({

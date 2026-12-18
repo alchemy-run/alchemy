@@ -299,7 +299,7 @@ const waitForOperation = (
   }).pipe(
     Effect.catchIf(
       (error) =>
-        error._tag === "GCP.OperationFailed" &&
+        error._tag === "OperationFailed" &&
         (error.code === 6 ||
           (options?.notFoundOk === true && error.code === 5) ||
           (options?.ignoreRangeConflict === true && error.code === 9)),
@@ -557,7 +557,7 @@ export const ConnectionProvider = () =>
           // connection. Removing the peering from the consumer VPC is
           // always allowed and drops the connection with it.
           Effect.catchIf(
-            (error) => error._tag === "GCP.OperationFailed" && error.code === 9,
+            (error) => error._tag === "OperationFailed" && error.code === 9,
             () => removeConsumerPeering(output.project, output.networkName, output.peering),
           ),
         );

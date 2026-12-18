@@ -308,7 +308,7 @@ export const SchemasSchemaVersionProvider = () =>
       if (operation !== undefined) {
         // NOT_FOUND (5): already gone.
         yield* waitForOperation(operation).pipe(
-          Effect.catchTag("GCP.OperationFailed", (error) =>
+          Effect.catchTag("OperationFailed", (error) =>
             error.code === 5 ? Effect.void : Effect.fail(error),
           ),
         );

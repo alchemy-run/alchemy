@@ -282,7 +282,7 @@ export const AndroidAppProvider = () =>
       if (operation) {
         yield* waitForOperation(operation).pipe(
           Effect.catchIf(
-            (error) => error._tag === "GCP.OperationFailed" && error.code === 5,
+            (error) => error._tag === "OperationFailed" && error.code === 5,
             () => Effect.void,
           ),
         );

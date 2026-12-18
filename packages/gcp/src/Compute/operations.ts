@@ -16,7 +16,7 @@ export interface WaitComputeOptions {
    * Compute error codes (`error.errors[].code`) that mean the desired state
    * already holds — e.g. `RESOURCE_ALREADY_EXISTS` on an insert or
    * `RESOURCE_NOT_FOUND` on a delete. The settled operation is returned
-   * instead of failing with `GCP.OperationFailed`.
+   * instead of failing with `OperationFailed`.
    */
   readonly ignore?: ReadonlyArray<string>;
 }
@@ -56,14 +56,14 @@ const settle = <E extends { readonly _tag: string }, R>(
       Effect.map(() => last),
       Effect.catchIf(
         (error) =>
-          error._tag === "GCP.OperationFailed" &&
+          error._tag === "OperationFailed" &&
           operationErrorCodes(last).some((code) => ignore.includes(code)),
         () => Effect.succeed(last),
       ),
     );
   });
 
-/** Wait for a zonal Compute operation. Fails with `GCP.OperationFailed` if it errored. */
+/** Wait for a zonal Compute operation. Fails with `OperationFailed` if it errored. */
 export const waitZoneOperation = (
   project: string,
   zone: string,
@@ -76,7 +76,7 @@ export const waitZoneOperation = (
     options,
   );
 
-/** Wait for a regional Compute operation. Fails with `GCP.OperationFailed` if it errored. */
+/** Wait for a regional Compute operation. Fails with `OperationFailed` if it errored. */
 export const waitRegionOperation = (
   project: string,
   region: string,
@@ -89,7 +89,7 @@ export const waitRegionOperation = (
     options,
   );
 
-/** Wait for a global Compute operation. Fails with `GCP.OperationFailed` if it errored. */
+/** Wait for a global Compute operation. Fails with `OperationFailed` if it errored. */
 export const waitGlobalOperation = (
   project: string,
   operation: compute.Operation,
@@ -99,7 +99,7 @@ export const waitGlobalOperation = (
 
 /**
  * Wait for an organization-scoped Compute operation (hierarchical firewall
- * and security policies). Fails with `GCP.OperationFailed` if it errored.
+ * and security policies). Fails with `OperationFailed` if it errored.
  */
 export const waitOrganizationOperation = (
   operation: compute.Operation,

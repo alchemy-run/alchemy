@@ -340,7 +340,7 @@ const waitForQuotaOperation = (
   }).pipe(
     Effect.catchIf(
       (error) =>
-        (error._tag === "GCP.OperationFailed" &&
+        (error._tag === "OperationFailed" &&
           ((options?.allowAlreadyExists === true && error.code === 6) ||
             (options?.notFoundOk === true && error.code === 5))) ||
         (options?.notFoundOk === true && error._tag === "NotFound"),

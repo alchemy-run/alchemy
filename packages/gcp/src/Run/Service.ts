@@ -1275,7 +1275,7 @@ const waitForOperation = (
     { budget: "10 minutes" },
   ).pipe(
     // google.rpc.Code NOT_FOUND: the resource was already gone.
-    Effect.catchTag("GCP.OperationFailed", (error) =>
+    Effect.catchTag("OperationFailed", (error) =>
       options?.notFoundOk === true && error.code === 5
         ? Effect.succeed<LongRunningOperation>(operation)
         : Effect.fail(error),

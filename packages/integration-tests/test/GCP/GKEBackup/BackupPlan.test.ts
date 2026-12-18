@@ -58,7 +58,7 @@ test.provider(
           }),
         ),
       );
-      expect(error._tag).toEqual("GCP.OperationFailed");
+      expect(error._tag).toEqual("OperationFailed");
 
       yield* stack.destroy();
     }).pipe(logLevel),
