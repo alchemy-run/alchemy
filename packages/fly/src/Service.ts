@@ -843,8 +843,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *
  * ### Guest size
  * `guest` is CPU kind, CPU count, and memory. Default is shared-cpu,
- * 1 CPU, 256 MB. Set `gpuKind` and `gpus` for a GPU. Guest updates in
- * place.
+ * 1 CPU, 256 MB. Guest updates in place.
  *
  * **Example:** Bigger guest
  * ```typescript
@@ -1177,16 +1176,11 @@ const resolveMachineName = (id: string, name: string | undefined, existing?: str
     return yield* createFlyResourceName(id);
   });
 
-const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => {
-  const fly: FlyMachineGuest = {
-    cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
-    cpus: guest?.cpus ?? DEFAULT_CPUS,
-    memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
-  };
-  if (guest?.gpuKind !== undefined) fly.gpu_kind = guest.gpuKind;
-  if (guest?.gpus !== undefined) fly.gpus = guest.gpus;
-  return fly;
-};
+const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => ({
+  cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
+  cpus: guest?.cpus ?? DEFAULT_CPUS,
+  memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
+});
 
 /**
  * Prefix of the App secrets a Service writes. Scoped to its FQN so they
@@ -1397,9 +1391,7 @@ const sameImage = (machine: FlyMachine, image: string) => {
 const sameGuest = (observed: FlyMachineGuest | undefined, desired: FlyMachineGuest) =>
   (observed?.cpu_kind ?? DEFAULT_CPU_KIND) === desired.cpu_kind &&
   (observed?.cpus ?? DEFAULT_CPUS) === desired.cpus &&
-  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb &&
-  observed?.gpu_kind === desired.gpu_kind &&
-  observed?.gpus === desired.gpus;
+  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb;
 
 const sameEnv = (
   observed: Record<string, string | undefined> | undefined,
