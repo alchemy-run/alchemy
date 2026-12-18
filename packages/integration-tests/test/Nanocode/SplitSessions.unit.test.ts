@@ -94,6 +94,24 @@ const sse = (body: string) =>
   new Response(body, { headers: { "content-type": "text/event-stream" } });
 
 describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("queued image prompts show the text without embedded data", () => {
+    const input = [
+      { type: "text", text: "Describe" },
+      { type: "image", image_url: "data:image/png;base64,AAAA" },
+    ];
+    const page = {
+      events: [logged(100, "input.accepted", { kind: "prompt", input })],
+      next_cursor: 100,
+      has_more: false,
+    };
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      expect((yield* session.status).queued).toEqual([
+        { id: "turn/a", text: "Describe", delivery: "queue" },
+      ]);
+      expect((yield* session.history()).items[0]?.item).toEqual({ type: "user", text: "Describe" });
+    }).pipe(Effect.provide(client(async () => Response.json(page))));
+  });
   test.effect("status reports the last call's usage, failures and cancellation", () => {
     let terminal = logged(190, "run.failed", { error: "model offline" });
     return Effect.gen(function* () {

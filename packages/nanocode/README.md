@@ -57,7 +57,8 @@ const checkpoint = yield* session.snapshot;
 
 Both `send` and `prompt` persist image inputs with the queued message. The SDK
 formats file references as prompt text. A reference does not upload data or
-grant file access. A snapshot writes to the session's storage. If it returns
+grant file access. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
+`{ snapshot: false }` when no checkpoint is due. If it returns
 `{ busy: true }`, wait until the turn finishes before trying again.
 
 When handling `AI.HarnessError`, inspect its `cause` for `AuthorizationError`,

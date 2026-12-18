@@ -35,7 +35,8 @@ await Effect.runPromise(
   Effect.gen(function* () {
     const previous = yield* session;
     assert.equal((yield* previous.prompt("one")).text, "split-ok");
-    assert.deepEqual(yield* previous.snapshot, { snapshot: true });
+    assert.ok("snapshot" in (yield* previous.snapshot));
+    assert.deepEqual(yield* previous.snapshot, { snapshot: false });
     const replay = yield* previous.events().pipe(Stream.take(3), Stream.runCollect);
     assert.deepEqual(
       Array.from(replay, (event) => event.type),

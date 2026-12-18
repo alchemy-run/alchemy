@@ -236,4 +236,4 @@ const reply = yield* session.prompt("Describe this screenshot.", {
 const result = yield* session.snapshot;
 ```
 
-Both `prompt` and `send` accept PNG, JPEG, GIF and WebP bytes as a `Uint8Array`. You can also pass an SDK file reference with `name`, `path`, `type` and `size` for files already in the workspace. The model needs a permitted tool to read the file. A snapshot checkpoints the session in its own storage. If the result is `{ busy: true }`, try again after the turn finishes.
+Both `prompt` and `send` accept PNG, JPEG, GIF and WebP bytes as a `Uint8Array`. You can also pass an SDK file reference with `name`, `path`, `type` and `size` for files already in the workspace. The model needs a permitted tool to read the file. A snapshot writes to the session’s storage and returns `{ snapshot: false }` when no new checkpoint is due. If the result is `{ busy: true }`, try again after the turn finishes.

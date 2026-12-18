@@ -77,13 +77,15 @@ export class SplitLog {
       this.cursor = event.seq;
       const agent = agentEvent(event);
       const id = event.request_id;
+      const item = itemOf(event, this.steers);
       if (
         id &&
         agent?.type === "input.accepted" &&
+        item?.type === "user" &&
         agent.payload.kind !== "steer" &&
         id !== this.active
       ) {
-        this.pending.set(id, { id, text: String(agent.payload.input), delivery: "queue" });
+        this.pending.set(id, { id, text: item.text, delivery: "queue" });
         updates.push(this.status());
       }
       if (id && agent?.type === "run.started") {
@@ -96,7 +98,6 @@ export class SplitLog {
       if (call && call.inputTokens + call.outputTokens > 0) {
         this.usage = { used: call.inputTokens + call.outputTokens, size: this.contextWindow };
       }
-      const item = itemOf(event, this.steers);
       if (item) updates.push({ type: "item", item, seq: ++this.ordinal });
       if (id && (agent?.type === "run.completed" || agent?.type === "run.failed")) {
         this.pending.delete(id);
