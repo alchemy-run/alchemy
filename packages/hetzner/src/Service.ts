@@ -63,6 +63,14 @@ export interface ServiceProps extends PlatformProps {
    */
   port?: number;
   /**
+   * Path the deploy probes with `GET` on `port` until it answers 2xx, when
+   * `port` is set. Website resources point it at the serve entry's
+   * `/__alchemy/health`, so an app's own `/health` stays the app's.
+   *
+   * @default "/health"
+   */
+  healthPath?: string;
+  /**
    * Named export to load from `main`.
    *
    * @default "default"
@@ -381,6 +389,7 @@ export const ServiceProvider = () =>
                   archive,
                   env,
                   entryRel,
+                  healthPath: news.healthPath,
                 });
               }
             }),

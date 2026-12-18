@@ -1,99 +1,159 @@
-import { planEnvSync } from "@alchemy.run/convex/internal/env";
-import { cliEnvironment, parseDeployedUrl, redactOutput } from "@alchemy.run/convex/internal/push";
+import { planEnvSync, resolveEnv } from "@alchemy.run/convex/internal/env";
+import { checkSchema } from "@alchemy.run/convex/internal/schemaChecks";
+import * as Convex from "@alchemy.run/convex/Server";
 import { expect, it } from "@alchemy.run/test";
+import {
+  type DataModelFromSchemaDefinition,
+  type FunctionReference,
+  type GenericDataModel,
+  getFunctionName,
+  queryGeneric,
+} from "convex/server";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 
 const tags = ["unit", "provider:convex", "local"];
 
-it.effect(
-  "parseDeployedUrl reads the deployed origin, ignoring colour codes",
-  () =>
-    Effect.sync(() => {
-      expect(
-        parseDeployedUrl(
-          "\u001b[32m✔\u001b[39m Deployed Convex functions to https://happy-otter-123.convex.cloud\n",
-        ),
-      ).toBe("https://happy-otter-123.convex.cloud");
-    }),
-  { tags },
+/** Two shapes that no field tells apart: the first has only optional fields. */
+const Users = Convex.Table(
+  "users",
+  Schema.Union([
+    Schema.Struct({ name: Schema.optionalKey(Schema.String) }),
+    Schema.Struct({ deletedAt: Schema.DateTimeUtcFromMillis }),
+  ]),
+  (table) => table.index("by_name", ["name"]),
 );
 
-it.effect(
-  "parseDeployedUrl keeps a regional host and drops a trailing slash",
-  () =>
-    Effect.sync(() => {
-      expect(
-        parseDeployedUrl(
-          "Deployed Convex functions to https://calm-cow-456.eu-west-1.convex.cloud",
-        ),
-      ).toBe("https://calm-cow-456.eu-west-1.convex.cloud");
-      expect(parseDeployedUrl("Deployed Convex functions to https://convex.example.com/")).toBe(
-        "https://convex.example.com",
-      );
-    }),
-  { tags },
+/** One field that each shape stores in its own way. */
+const Visits = Convex.Table(
+  "visits",
+  Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("counted"), at: Schema.DateTimeUtcFromMillis }),
+    Schema.Struct({ kind: Schema.Literal("dated"), at: Schema.DateTimeUtcFromString }),
+  ]),
 );
 
-it.effect(
-  "parseDeployedUrl is undefined when the CLI printed no deployed line",
-  () =>
-    Effect.sync(() => {
-      expect(parseDeployedUrl("✖ Error: Unable to push")).toBeUndefined();
-    }),
-  { tags },
-);
+/** A database of one document, with the calls that the tests make. */
+const database = () => {
+  const rows = new Map<string, Record<string, unknown>>();
+  const put = async (_table: string, id: string, value: object) => {
+    rows.set(id, { ...value, _id: id, _creationTime: 1 });
+  };
+  const db = {
+    normalizeId: (_table: string, id: string) => (rows.has(id) ? id : null),
+    get: async (_table: string, id: string) => rows.get(id) ?? null,
+    insert: async (table: string, value: object) => put(table, "1", value).then(() => "1"),
+    replace: put,
+  };
+  const onDatabase = Effect.provideContext(
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the calls that the tests make
+    Context.make(Convex.Reader, db as never).pipe(Context.add(Convex.Writer, db as never)),
+  );
+  return { rows, onDatabase };
+};
 
 it.effect(
-  "cliEnvironment drops every CONVEX_ variable and keeps the rest, HOME included",
+  "a table keeps the fields of the shape that a document has, and refuses a mix",
   () =>
-    Effect.sync(() => {
-      // Node version managers (asdf, mise, nodenv) find `node` through HOME.
-      expect(
-        cliEnvironment({
-          PATH: "/bin",
-          CONVEX_DEPLOYMENT: "dev:x",
-          convex_deploy_key: "k",
-          HOME: "/Users/me",
-          XDG_CONFIG_HOME: "/Users/me/.config",
-          UNSET: undefined,
-        }),
-      ).toEqual({ PATH: "/bin", HOME: "/Users/me", XDG_CONFIG_HOME: "/Users/me/.config" });
-    }),
-  { tags },
-);
+    Effect.gen(function* () {
+      expect(Convex.validator(Users.schema).kind).toBe("union");
+      const deletedAt = DateTime.makeUnsafe(5);
+      const { rows, onDatabase } = database();
+      const id = yield* Users.insert({ deletedAt }).pipe(onDatabase);
+      expect(rows.get("1")).toMatchObject({ deletedAt: 5 });
+      expect(Option.getOrThrow(yield* Users.get(id).pipe(onDatabase))).toMatchObject({ deletedAt });
+      expect(yield* Users.normalizeId("elsewhere").pipe(onDatabase)).toEqual(Option.none());
+      const mixed = { name: "Ada", deletedAt };
+      expect((yield* Users.insert(mixed).pipe(onDatabase, Effect.flip))._tag).toBe("SchemaError");
 
-it.effect(
-  "redactOutput removes secrets",
-  () =>
-    Effect.sync(() => {
-      const text = redactOutput("line1\nkey prod:abc|eyJsecretsecret\n", [
-        "prod:abc|eyJsecretsecret",
-        "eyJsecretsecret",
+      // `Document` keeps the shape too, with the options of any caller.
+      expect(Convex.validator(Users.Document).kind).toBe("union");
+      const document = { deletedAt, _id: id, _creationTime: 1 };
+      expect(yield* Schema.decodeUnknownEffect(Users.Document)(rows.get("1"))).toEqual(document);
+      expect(yield* Schema.encodeEffect(Schema.Array(Users.Document))([document])).toEqual([
+        rows.get("1"),
       ]);
-      expect(text).toContain("[REDACTED]");
-      expect(text).not.toContain("eyJsecret");
     }),
   { tags },
 );
 
 it.effect(
-  "redactOutput ignores secrets shorter than 8 characters",
+  "a patch stores a field as the shape of its document does, and can change the shape",
   () =>
-    Effect.sync(() => {
-      expect(redactOutput("deploy ok", ["ok"])).toBe("deploy ok");
+    Effect.gen(function* () {
+      const { rows, onDatabase } = database();
+      const id = yield* Visits.insert({ kind: "dated", at: DateTime.makeUnsafe(0) }).pipe(
+        onDatabase,
+      );
+      yield* Visits.patch(id, { at: DateTime.makeUnsafe(5) }).pipe(onDatabase);
+      expect(rows.get("1")).toMatchObject({ kind: "dated", at: "1970-01-01T00:00:00.005Z" });
+      yield* Visits.patch(id, { kind: "counted" }).pipe(onDatabase);
+      expect(rows.get("1")).toMatchObject({ kind: "counted", at: 5 });
+
+      const user = yield* Users.insert({ name: "Ada" }).pipe(onDatabase);
+      yield* Users.patch(user, { name: undefined, deletedAt: DateTime.makeUnsafe(5) }).pipe(
+        onDatabase,
+      );
+      expect(rows.get("1")).toEqual({ deletedAt: 5, _id: "1", _creationTime: 1 });
     }),
   { tags },
 );
 
 it.effect(
-  "redactOutput keeps the last 20 non-empty lines",
+  "a Layer cannot overwrite an explicit deployment variable",
   () =>
-    Effect.sync(() => {
-      const lines = Array.from({ length: 25 }, (_, index) => `line ${index}`).join("\n\n");
-      const tail = redactOutput(lines, []).split("\n");
-      expect(tail).toHaveLength(20);
-      expect(tail[0]).toBe("line 5");
-      expect(tail[19]).toBe("line 24");
+    Effect.gen(function* () {
+      const bound = { PREFIX: Redacted.make("captured") };
+      const error = yield* resolveEnv({ PREFIX: "explicit" }, bound).pipe(Effect.flip);
+      expect(error.path).toBe("env.PREFIX");
+      expect(error.message).not.toContain("captured");
+      expect(error.message).not.toContain("explicit");
+      expect(yield* resolveEnv({ MODE: "prod" }, bound)).toEqual({
+        MODE: "prod",
+        PREFIX: "captured",
+      });
+    }),
+  { tags },
+);
+
+it.effect(
+  "adding or dropping an index requires opt-in from 100,000 documents",
+  () =>
+    Effect.gen(function* () {
+      const check = (
+        change: "added" | "dropped",
+        numDocs: number,
+        skipLargeIndexesCheck = false,
+      ) => {
+        const index = {
+          name: "messages.by_body",
+          type: "database" as const,
+          fields: ["body"],
+          change,
+          needsBackfill: change === "added",
+          numDocs,
+        };
+        return checkSchema(
+          {
+            componentSchemaEvaluations: {
+              "": { definitionPath: "", schemaValidation: true, tables: [], indexes: [index] },
+            },
+            newComponentDefinitions: [],
+          },
+          { url: "https://example.test", allowUnstagingSchema: false, skipLargeIndexesCheck },
+        );
+      };
+      for (const change of ["added", "dropped"] as const) {
+        yield* check(change, 99_999);
+        const error = yield* check(change, 100_000).pipe(Effect.flip);
+        expect(error._tag).toBe(change === "added" ? "LargeIndexBackfill" : "LargeIndexDeletion");
+        yield* check(change, 100_000, true);
+      }
     }),
   { tags },
 );
@@ -173,6 +233,68 @@ it.effect(
         API_URL: "default",
       });
       expect(plan.foreign).toEqual(["API_URL"]);
+    }),
+  { tags },
+);
+
+it(
+  "the data model of a table with a list is one that Convex's own tools accept",
+  () => {
+    const Posts = Convex.Table(
+      "posts",
+      Schema.Struct({
+        tags: Schema.Array(Schema.String),
+        author: Schema.Struct({ name: Schema.String }),
+      }),
+      (table) => table.index("by_author", ["author.name"]),
+    );
+    const schema = Convex.schema(Posts);
+    type Model = DataModelFromSchemaDefinition<typeof schema>;
+    const accepted = <M extends GenericDataModel>(model?: M) => model;
+    accepted<Model>();
+    const stored: Model["posts"]["document"]["tags"] = [];
+    stored.push("first");
+    expect(stored).toEqual(["first"]);
+  },
+  { tags },
+);
+
+it.effect(
+  "a list of functions becomes the modules a convex folder would export, with a typed reference to each",
+  () =>
+    Effect.gen(function* () {
+      const here = { main: import.meta.url };
+      class Add extends Convex.Mutation<Add>()("notes/write:add", {
+        args: Schema.Struct({ body: Schema.String }),
+        returns: Schema.Number,
+        internal: true,
+      }) {}
+      const add = Convex.serve(
+        Add,
+        here,
+        Layer.succeed(Add, ({ body }) => Effect.succeed(body.length)),
+      );
+      const count = () => queryGeneric({ args: {}, handler: () => 0 });
+      const plain = Convex.serve("notes:count", here, count());
+      // A name that every object has already.
+      const inherited = Convex.serve("constructor:count", here, count());
+
+      const modules = Convex.modules([add, plain, inherited]);
+      expect(modules).toEqual({
+        "notes/write": { add },
+        notes: { count: plain },
+        constructor: { count: inherited },
+      });
+      expect(modules["notes/write"].add.isInternal).toBe(true);
+      expect(() => Convex.serve("notes:total", here, plain)).toThrow(
+        'already served as "notes:count"',
+      );
+
+      const reference = Convex.reference(Add);
+      expect(getFunctionName(reference)).toBe("notes/write:add");
+      reference satisfies FunctionReference<"mutation", "internal", { body: string }, number>;
+      // @ts-expect-error -- the function is internal
+      reference satisfies FunctionReference<"mutation", "public">;
     }),
   { tags },
 );
