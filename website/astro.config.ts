@@ -55,6 +55,7 @@ function providersSidebarEntry() {
       { label: "Better Auth", link: "/better-auth" },
       { label: "Axiom", link: "/axiom" },
       { label: "GitHub", link: "/github" },
+      { label: "Discord", link: "/discord" },
       { label: "Stripe", link: "/stripe" },
       { label: "Polar", link: "/polar" },
       { label: "Docker", link: "/docker" },
@@ -597,6 +598,10 @@ export default defineConfig({
                   link: "/cloudflare/security/secrets-store",
                 },
                 { label: "Access", link: "/cloudflare/security/access" },
+                {
+                  label: "Federated identity",
+                  link: "/cloudflare/security/federated-identity",
+                },
               ],
             },
             {
@@ -2497,6 +2502,15 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("GitHub"),
+          ],
+        },
+        {
+          label: "Discord",
+          items: [
+            { label: "Overview", link: "/discord" },
+            { label: "What is Discord?", link: "/discord/what-is-discord" },
+            { label: "Setup", link: "/discord/setup" },
+            providerResourcesEntry("Discord"),
           ],
         },
         {

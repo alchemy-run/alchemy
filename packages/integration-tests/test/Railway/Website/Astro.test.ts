@@ -73,7 +73,7 @@ test.provider(
       });
 
       const client = yield* HttpClient.HttpClient;
-      const health = yield* client.get(`${url!}/health`).pipe(
+      const health = yield* client.get(`${url!}/__alchemy/health`).pipe(
         Effect.flatMap((res) =>
           res.status === 200 ? res.text : Effect.fail(new Error(`health returned ${res.status}`)),
         ),

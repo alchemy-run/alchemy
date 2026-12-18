@@ -103,5 +103,21 @@ framework module used by `Azure.Website.Nextjs`. It needs no OpenNext:
 
 ## Upstream references
 
-- Next.js: [`55d30fb91d8197597c5c400174f1d38a89333de8`](https://github.com/vercel/next.js/tree/55d30fb91d8197597c5c400174f1d38a89333de8)
-- OpenNext for Cloudflare: [`da4b7fc8c89441a6f96205635fa70e329d1f0df7`](https://github.com/opennextjs/opennextjs-cloudflare/tree/da4b7fc8c89441a6f96205635fa70e329d1f0df7)
+- Next.js: [`48b4194cf6864e85853d656e8f0a12ad090726bc`](https://github.com/vercel/next.js/tree/48b4194cf6864e85853d656e8f0a12ad090726bc) (`v16.5.2`)
+- OpenNext for Cloudflare: [`72676e85eefcdb228f0b276d08d1053c2cbc0e4d`](https://github.com/opennextjs/opennextjs-cloudflare/tree/72676e85eefcdb228f0b276d08d1053c2cbc0e4d) (`@opennextjs/cloudflare@1.21.1`, peer range `>=1.20.13`)
+- OpenNext for AWS: [`f879ae28ef75f031b10b93a20bebb211f6b3a227`](https://github.com/opennextjs/opennextjs-aws/tree/f879ae28ef75f031b10b93a20bebb211f6b3a227) (`@opennextjs/aws@4.3.1`)
+
+The build hands OpenNext's `build()` an in-memory wrangler-config stand-in
+(`makeWranglerConfig` in `Runner.ts`). Since 1.21 `build()` validates it:
+run-worker-first assets must use `html_handling`/`not_found_handling: "none"`,
+and the DO queue needs a `WORKER_SELF_REFERENCE` service. The stand-in
+mirrors the worker alchemy deploys, and preview dev serves assets the same
+way. Older versions ignore the extra fields.
+
+Deliberately not ported, because they are wrangler or CLI concerns:
+
+- `retrieveCompiledConfig`'s custom `buildOutputPath` lookup, lazy `wrangler`
+  imports, `--env` forwarding, the `cloudflare` SDK swap in the skew-protection
+  CLI, and the `populateCache` worker's compatibility date.
+- The `initOpenNextCloudflareForDev` call deduplication. `"hmr"` mode plants
+  the context itself and never calls it.

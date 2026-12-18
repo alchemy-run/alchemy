@@ -44,13 +44,6 @@ import type {
 const seconds = (duration: Duration.Input) =>
   Math.max(1, Math.round(Duration.toMillis(Duration.fromInputUnsafe(duration)) / 1000));
 
-const redact = (token: string | Redacted.Redacted<string> | null | undefined) =>
-  token === undefined || token === null
-    ? undefined
-    : Redacted.isRedacted(token)
-      ? token
-      : Redacted.make(token);
-
 /** Read a file and collect its streamed body; an empty response is an empty file. */
 const readBytes = (path: string) =>
   envd
@@ -88,16 +81,16 @@ interface Reach {
 const reachOf = (
   info: {
     readonly sandboxID: string;
-    readonly envdAccessToken?: string | Redacted.Redacted<string>;
-    readonly trafficAccessToken?: string | Redacted.Redacted<string> | null;
+    readonly envdAccessToken?: Redacted.Redacted<string>;
+    readonly trafficAccessToken?: Redacted.Redacted<string> | null;
     readonly domain?: string | null;
   },
   domain: string,
   trafficToken?: Redacted.Redacted<string>,
 ): Reach => ({
   sandboxId: info.sandboxID,
-  accessToken: redact(info.envdAccessToken),
-  trafficToken: redact(info.trafficAccessToken) ?? trafficToken,
+  accessToken: info.envdAccessToken,
+  trafficToken: info.trafficAccessToken ?? trafficToken,
   domain: info.domain ?? domain,
 });
 

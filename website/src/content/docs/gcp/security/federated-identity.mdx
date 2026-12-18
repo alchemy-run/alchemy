@@ -171,7 +171,8 @@ templates, App Runner services, Batch jobs, EKS pods, Fly Services, and
 Cloudflare Workers reach GCP this way.
 Cloud Run services, jobs, and worker pools, Cloud Functions, Fly
 Services, and Cloudflare Workers reach AWS this way. A Worker sends a
-Workers OIDC token whose subject is its immutable Worker ID.
+Workers OIDC token whose subject is its immutable Worker ID. See
+[Cloudflare federated identity](/cloudflare/security/federated-identity).
 
 Runtimes without an identity the other cloud can trust still get a key:
 a Railway service, a Fly Sprite, a GKE pod calling AWS, and a Worker

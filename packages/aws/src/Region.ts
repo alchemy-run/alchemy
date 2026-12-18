@@ -8,6 +8,7 @@ import { AWSEnvironment } from "./Environment.ts";
 import { globalRegionOf } from "./Partition.ts";
 
 export { AWS_REGION, type RegionID } from "./Environment.ts";
+import type { RegionName } from "@distilled.cloud/aws/Region";
 export { Region } from "@distilled.cloud/aws/Region";
 
 declare module "@distilled.cloud/aws/Region" {
@@ -17,6 +18,17 @@ declare module "@distilled.cloud/aws/Region" {
 }
 
 export const of = (region: string) => Layer.succeed(Region.Region, Effect.succeed(region));
+
+/**
+ * Override the default AWS region for a stack — the region every provider
+ * deploys to — over `AWS_REGION` and the profile's region. Like
+ * `GCP.region(...)` and `Azure.location(...)`.
+ *
+ * ```typescript
+ * providers: AWS.providers().pipe(Layer.provideMerge(AWS.region("eu-west-1"))),
+ * ```
+ */
+export const region = (name: RegionName) => of(name);
 
 export const fromEnvOrElse = (region: string) =>
   Layer.succeed(

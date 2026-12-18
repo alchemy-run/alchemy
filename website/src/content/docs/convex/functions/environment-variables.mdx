@@ -70,7 +70,13 @@ The `Config.Redacted(...)` code doesn't change. See [Secret providers](/environm
 
 Remove its name from `env`. Alchemy deletes it after the push succeeds, so one deploy can stop reading a variable in `auth.config.ts` and drop it. A variable set by hand and never listed is left alone.
 
-If the pushed code still reads it, Convex refuses and the deploy fails with `AuthConfigMissingEnvironmentVariable`. The next deploy tries again.
+If the new `auth.config.ts` still needs a variable, Convex can refuse to remove it. The code is already live, so the deploy succeeds with a warning. Alchemy remembers the name and retries removal on the next deploy. Remove the reference from the auth config and deploy again.
+
+If you change a variable in the dashboard and remove it from `env`, Alchemy warns, keeps your value and stops managing that name after a successful deploy. It still removes the other dropped variables.
+
+An edit during a push or between pushes can stop the deploy with `ConcurrentPush`. Check the edit and retry. If Alchemy first sees the edit during cleanup, the code is already live. It warns and leaves the edited variable under dashboard control.
+
+When upgrading from the CLI provider, complete one successful deploy before removing `Functions`. Older state lacks per-variable hashes. If you remove the resource first, Alchemy lists the variables it cannot verify and leaves them on the deployment.
 
 ## Take over a variable set by hand
 

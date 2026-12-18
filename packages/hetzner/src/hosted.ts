@@ -482,6 +482,7 @@ WantedBy=multi-user.target
     archive: Uint8Array<ArrayBufferLike>;
     env: Record<string, unknown>;
     entryRel?: string;
+    healthPath?: string;
   }) {
     const appDir = `/opt/${input.unitName}`;
     const envFile = yield* systemdEnvFile(input.env);
@@ -543,7 +544,9 @@ WantedBy=multi-user.target
     );
     const port = typeof input.env.PORT === "string" ? input.env.PORT : undefined;
     const health =
-      port !== undefined ? `curl -sf -o /dev/null http://127.0.0.1:${port}/health` : "true";
+      port !== undefined
+        ? `curl -sf -o /dev/null http://127.0.0.1:${port}${input.healthPath ?? "/health"}`
+        : "true";
     yield* input.ssh.exec(
       [
         `set -uo pipefail`,

@@ -8,7 +8,6 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Api from "../src/Api.ts";
 import Events from "../src/Events.ts";
@@ -86,7 +85,7 @@ test.provider(
       expect((yield* http.post(`${apiUrl}/__alchemy/neon/bucket/ProcessUploads`)).status).toBe(403);
 
       const sql = yield* SQL.Postgres({
-        url: Redacted.make(branch.connectionUri),
+        url: branch.connectionUri,
       });
       const files = yield* Neon.bucketStorageClient(uploads);
       const id = "10000000-0000-4000-8000-000000000001";

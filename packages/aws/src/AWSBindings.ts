@@ -726,12 +726,10 @@ export const withCredentials: <Op>(
   const base = Layer.succeed(
     Credentials,
     Effect.gen(function* () {
-      const secret = yield* runtime.get<string | Redacted.Redacted<string>>(
-        KEY_ENV.secretAccessKey,
-      );
+      const secret = yield* runtime.get<Redacted.Redacted<string>>(KEY_ENV.secretAccessKey);
       return {
         accessKeyId: Redacted.make((yield* runtime.get<string>(KEY_ENV.accessKeyId)) ?? ""),
-        secretAccessKey: Redacted.isRedacted(secret) ? secret : Redacted.make(secret ?? ""),
+        secretAccessKey: secret ?? Redacted.make(""),
         sessionToken: undefined,
         // Operations provide their own Region.
         region: stsRegion,

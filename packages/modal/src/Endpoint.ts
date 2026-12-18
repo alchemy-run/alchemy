@@ -5,7 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
   environmentNames,
@@ -36,7 +36,7 @@ export type EndpointModel =
   | {
       readonly huggingface: string;
       readonly revision?: string;
-      readonly token?: string | Redacted.Redacted<string>;
+      readonly token?: Redacted.Redacted<string>;
       /** The catalog model it's derived from, for serving defaults. */
       readonly baseModel: string;
     }
@@ -210,10 +210,7 @@ const modelSource = (model: EndpointModel): endpoint.EndpointModelSource => {
         huggingface: {
           repoId: model.huggingface,
           revision: model.revision,
-          huggingfaceToken:
-            model.token === undefined || Redacted.isRedacted(model.token)
-              ? model.token
-              : Redacted.make(model.token),
+          huggingfaceToken: model.token,
         },
       },
     };

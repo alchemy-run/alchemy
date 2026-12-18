@@ -6,7 +6,6 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
-import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -18,7 +17,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { App } from "../App.ts";
 import { Bucket } from "../Bucket.ts";
 import { Certificate, type CertificateDnsRequirements } from "../Certificate.ts";
@@ -86,7 +85,8 @@ const acmeChallengeRecords = (
 export const publishWebsiteDomainDns = Effect.fn("Fly.Website.publishDomainDns")(function* (args: {
   readonly domain: WebsiteDomain;
   readonly certificate: Certificate;
-  readonly ip: IpAssignment;
+  readonly ip?: IpAssignment | undefined;
+  readonly ipv6?: IpAssignment | undefined;
 }) {
   if (typeof args.domain === "string" || args.domain.dns === undefined) {
     return;
@@ -101,11 +101,26 @@ export const publishWebsiteDomainDns = Effect.fn("Fly.Website.publishDomainDns")
   yield* dns.alias("Domain", {
     name,
     target: {
-      ipv4: Output.map(args.ip.ip, (ip) => [ip]) as unknown as Input<string[]>,
-      ipv6: Output.map(
-        args.certificate.dnsRequirements,
-        (requirements) => requirements?.aaaa ?? [],
-      ) as unknown as Input<string[]>,
+      ipv4: (args.ip !== undefined
+        ? Output.map(args.ip.ip, (ip) => [ip])
+        : Output.map(
+            args.certificate.dnsRequirements,
+            (requirements) => requirements?.a ?? [],
+          )) as unknown as Input<string[]>,
+      ipv6: (args.ipv6 !== undefined
+        ? Output.map(
+            Output.all(
+              args.ipv6.ip as unknown as Output.Output<string>,
+              args.certificate.dnsRequirements as unknown as Output.Output<
+                CertificateDnsRequirements | undefined
+              >,
+            ) as unknown as Output.Output<[string, CertificateDnsRequirements | undefined]>,
+            ([v6, requirements]) => Array.from(new Set([...(requirements?.aaaa ?? []), v6])),
+          )
+        : Output.map(
+            args.certificate.dnsRequirements,
+            (requirements) => requirements?.aaaa ?? [],
+          )) as unknown as Input<string[]>,
     },
   });
 });
@@ -135,6 +150,11 @@ export interface FrameworkSiteProps {
   /**
    * Parent Fly App. Accepts a `Fly.App` or an Effect that produces one.
    * When omitted, a `Fly.App` is created under this site's namespace.
+   *
+   * When omitted, the site also allocates the App's shared IPv4 and a
+   * dedicated IPv6. A provided App keeps its own addresses: allocate them
+   * with `Fly.IpAssignment` beside the App, so removing the site never
+   * releases an address other Services on that App answer on.
    */
   app?: Ref<App>;
   /**
@@ -218,8 +238,10 @@ export interface FrameworkSite {
   app: App | undefined;
   /** Hosted Fly Service. `undefined` during `alchemy dev`. */
   service: Service | undefined;
-  /** Shared Anycast IPv4 so `{app}.fly.dev` answers. */
+  /** Shared Anycast IPv4 so `{app}.fly.dev` answers. `undefined` when `app` is provided or during `alchemy dev`. */
   ip: IpAssignment | undefined;
+  /** Dedicated IPv6 so `{app}.fly.dev` and custom domains answer over IPv6. `undefined` when `app` is provided or during `alchemy dev`. */
+  ipv6?: IpAssignment | undefined;
   /** ACME certificate when {@link FrameworkSiteProps.domain} is set. */
   certificate: Certificate | undefined;
 }
@@ -234,15 +256,6 @@ const DEFAULT_PORT = 3000;
 
 const resolveRef = <T>(ref: Ref<T>): Effect.Effect<T, never, Providers> =>
   Effect.isEffect(ref) ? ref : Effect.succeed(ref);
-
-const envRecord = (
-  env:
-    | Record<string, string | Redacted.Redacted<string> | Output.Output<string | undefined>>
-    | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined => {
-  if (env === undefined) return undefined;
-  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
-};
 
 const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
   _id: string,
@@ -260,7 +273,7 @@ const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
     target: config.target,
     runtime: config.runtime,
     root: props.rootDir,
-    env: envRecord(props.env),
+    env: props.env,
     options: config.options,
     memo: props.memo,
     dev: props.dev,
@@ -272,6 +285,7 @@ const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
       app: undefined,
       service: undefined,
       ip: undefined,
+      ipv6: undefined,
       certificate: undefined,
     } satisfies FrameworkSite;
   }
@@ -315,12 +329,21 @@ const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
     packSiteExtraFiles(out.distDir, config.skipClientAssets === true ? "next" : "client"),
   )(buildOut);
 
-  const app = props.app !== undefined ? yield* resolveRef(props.app) : yield* App("App");
+  const ownsApp = props.app === undefined;
+  const app = ownsApp ? yield* App("App") : yield* resolveRef(props.app!);
 
-  const ip = yield* IpAssignment("Shared", {
-    app,
-    type: "shared_v4",
-  });
+  const ip = ownsApp
+    ? yield* IpAssignment("Shared", {
+        app,
+        type: "shared_v4",
+      })
+    : undefined;
+  const ipv6 = ownsApp
+    ? yield* IpAssignment("V6", {
+        app,
+        type: "v6",
+      })
+    : undefined;
 
   // SPA: hashed `/assets` at Tigris. HTML and unknown paths stay on
   // origin (NodeServe `notFoundHandling: "spa"`). Intercepting `/` with
@@ -351,16 +374,19 @@ const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
       },
     );
     const bucket = yield* Bucket("Assets", { public: true });
-    yield* AssetDeployment("Files", {
+    const assets = yield* AssetDeployment("Files", {
       bucket,
       sourcePath: clientDir as unknown as string,
       purge: true,
     });
-    statics = Output.mapEffect(([clientDir, bucketName]: [string, string]) =>
-      Effect.gen(function* () {
-        const assetsDir = path.join(clientDir, "assets");
-        const exists = yield* fs.exists(assetsDir).pipe(Effect.orElseSucceed(() => false));
-        return exists
+    statics = Output.map(
+      Output.all(
+        assets.bucketName as unknown as Output.Output<string>,
+        assets.files as unknown as Output.Output<string[]>,
+        assets.version as unknown as Output.Output<string>,
+      ) as unknown as Output.Output<[string, string[], string]>,
+      ([bucketName, files]) =>
+        files.some((file) => file.startsWith("assets/"))
           ? [
               {
                 guestPath: "/assets",
@@ -368,13 +394,7 @@ const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
                 tigrisBucket: bucketName,
               },
             ]
-          : undefined;
-      }),
-    )(
-      Output.all(
-        clientDir,
-        bucket.name as unknown as Output.Output<string>,
-      ) as unknown as Output.Output<[string, string]>,
+          : undefined,
     );
   }
 
@@ -418,12 +438,12 @@ const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
         })
       : undefined;
   if (props.domain !== undefined && certificate !== undefined) {
-    yield* publishWebsiteDomainDns({ domain: props.domain, certificate, ip });
+    yield* publishWebsiteDomainDns({ domain: props.domain, certificate, ip, ipv6 });
   }
 
   const url = domainName !== undefined ? `https://${domainName}` : app.url;
 
-  return { url, app, service, ip, certificate };
+  return { url, app, service, ip, ipv6, certificate };
 });
 
 /**

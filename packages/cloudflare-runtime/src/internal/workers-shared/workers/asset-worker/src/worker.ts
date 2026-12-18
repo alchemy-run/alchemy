@@ -25,21 +25,13 @@ import { getAssetWithMetadataFromKV } from "./utils/kv.ts";
 // SECTION 1: SHARED TYPES & INTERFACE CONTRACT
 // ============================================================
 
-export type Env = {
-  /*
-   * ASSETS_MANIFEST is a pipeline binding to an ArrayBuffer containing the
-   * binary-encoded site manifest
-   */
-  ASSETS_MANIFEST: ArrayBuffer;
-
-  /*
-   * ASSETS_KV_NAMESPACE is a pipeline binding to the KV namespace that the
-   * assets are in.
-   */
-  ASSETS_KV_NAMESPACE: KVNamespace;
-
+type NativeAssetProps = {
   CONFIG: AssetConfig;
+  ASSETS_MANIFEST: ArrayBuffer;
+  ASSETS_KV_NAMESPACE?: KVNamespace;
+};
 
+export type SharedBindings = {
   SENTRY_DSN: string;
   SENTRY_ACCESS_CLIENT_ID: string;
   SENTRY_ACCESS_CLIENT_SECRET: string;
@@ -54,6 +46,8 @@ export type Env = {
   VERSION_METADATA: WorkerVersionMetadata;
   ACCOUNT_COHORT_QUERIER?: AccountCohortQuerierBinding;
 };
+
+export type Env = SharedBindings & NativeAssetProps & { ASSETS_KV_NAMESPACE: KVNamespace };
 
 export type AssetWorkerEntrypointProps = {
   traceContext?: SpanContext | null;
@@ -101,7 +95,8 @@ type AssetWorkerContext = ExecutionContext & {
 // ============================================================
 
 async function unstableExistsImpl(
-  env: Env,
+  env: SharedBindings,
+  deployment: NativeAssetProps,
   pathname: string,
   _request?: Request,
 ): Promise<string | null> {
@@ -109,16 +104,16 @@ async function unstableExistsImpl(
   const performance = new PerformanceTimer(env.UNSAFE_PERFORMANCE);
   const jaeger = env.JAEGER ?? mockJaegerBinding();
   return jaeger.enterSpan("unstable_exists", async (span) => {
-    if (env.COLO_METADATA && env.VERSION_METADATA && env.CONFIG) {
+    if (env.COLO_METADATA && env.VERSION_METADATA && deployment.CONFIG) {
       analytics.setData({
-        accountId: env.CONFIG.account_id,
+        accountId: deployment.CONFIG.account_id,
         experimentName: "manifest-read-timing",
       });
     }
 
     const startTimeMs = performance.now();
     try {
-      const assetsManifest = new AssetsManifest(env.ASSETS_MANIFEST);
+      const assetsManifest = new AssetsManifest(deployment.ASSETS_MANIFEST);
       const eTag = await assetsManifest.get(pathname);
 
       span.setTags({
@@ -138,7 +133,8 @@ async function unstableExistsImpl(
 }
 
 async function unstableGetByETagImpl(
-  env: Env,
+  env: SharedBindings,
+  namespace: KVNamespace,
   eTag: string,
   _request?: Request,
 ): Promise<GetByETagResult> {
@@ -146,7 +142,7 @@ async function unstableGetByETagImpl(
   const jaeger = env.JAEGER ?? mockJaegerBinding();
   return jaeger.enterSpan("unstable_getByETag", async (span) => {
     const startTime = performance.now();
-    const asset = await getAssetWithMetadataFromKV(env.ASSETS_KV_NAMESPACE, eTag);
+    const asset = await getAssetWithMetadataFromKV(namespace, eTag);
     const endTime = performance.now();
     const assetFetchTime = endTime - startTime;
 
@@ -249,11 +245,12 @@ export async function lookupCohort(
 
 async function runFetchRequest(
   request: Request,
-  env: Env,
+  env: SharedBindings,
+  deployment: NativeAssetProps,
   ctx: ExecutionContext,
+  entrypoint: EntrypointType,
   exists: ExistsFn,
   getByETag: GetByETagFn,
-  cohort?: string,
 ): Promise<Response> {
   let sentry: ReturnType<typeof setupSentry> | undefined;
   const analytics = new Analytics(env.ANALYTICS);
@@ -272,23 +269,23 @@ async function runFetchRequest(
       env.SENTRY_ACCESS_CLIENT_SECRET,
       env.COLO_METADATA,
       env.VERSION_METADATA,
-      env.CONFIG?.account_id,
-      env.CONFIG?.script_id,
+      deployment.CONFIG?.account_id,
+      deployment.CONFIG?.script_id,
     );
 
-    const config = normalizeConfiguration(env.CONFIG);
+    const config = normalizeConfiguration(deployment.CONFIG);
     sentry?.setContext("compatibilityOptions", {
       compatibilityDate: config.compatibility_date,
       compatibilityFlags: config.compatibility_flags,
-      originalCompatibilityFlags: env.CONFIG.compatibility_flags,
+      originalCompatibilityFlags: deployment.CONFIG.compatibility_flags,
     });
     const userAgent = request.headers.get("user-agent") ?? "UA UNKNOWN";
 
     const url = new URL(request.url);
-    if (env.COLO_METADATA && env.VERSION_METADATA && env.CONFIG) {
+    if (env.COLO_METADATA && env.VERSION_METADATA && deployment.CONFIG) {
       analytics.setData({
-        accountId: env.CONFIG.account_id,
-        scriptId: env.CONFIG.script_id,
+        accountId: deployment.CONFIG.account_id,
+        scriptId: deployment.CONFIG.script_id,
 
         coloId: env.COLO_METADATA.coloId,
         metalId: env.COLO_METADATA.metalId,
@@ -301,8 +298,8 @@ async function runFetchRequest(
         notFoundHandling: config.not_found_handling,
         compatibilityFlags: config.compatibility_flags,
         userAgent: userAgent,
-        entrypoint: EntrypointType.Inner,
-        cohort: cohort ?? "unknown",
+        entrypoint,
+        cohort: ctx.version?.cohort ?? "unknown",
         requestKind: getRequestKind(request),
       });
     }
@@ -499,15 +496,15 @@ export class AssetWorkerInner<TEnv extends Env = Env>
     this.env.JAEGER ??= mockJaegerBinding();
     const loopbackCtx = this.ctx as AssetWorkerContext;
     const traceContext = loopbackCtx.props?.traceContext ?? null;
-    const cohort = this.ctx.version?.cohort;
     const runRequest = () =>
       runFetchRequest(
         request,
         this.env,
+        this.env,
         this.ctx,
+        EntrypointType.Inner,
         this.unstable_exists.bind(this),
         this.unstable_getByETag.bind(this),
-        cohort,
       );
 
     const response = traceContext
@@ -534,7 +531,7 @@ export class AssetWorkerInner<TEnv extends Env = Env>
   }
 
   async unstable_getByETag(eTag: string, request?: Request): Promise<GetByETagResult> {
-    return unstableGetByETagImpl(this.env, eTag, request);
+    return unstableGetByETagImpl(this.env, this.env.ASSETS_KV_NAMESPACE, eTag, request);
   }
 
   async unstable_getByPathname(
@@ -551,7 +548,28 @@ export class AssetWorkerInner<TEnv extends Env = Env>
   }
 
   async unstable_exists(pathname: string, request?: Request): Promise<string | null> {
-    return unstableExistsImpl(this.env, pathname, request);
+    return unstableExistsImpl(this.env, this.env, pathname, request);
+  }
+}
+
+export class AssetWorkerNative extends WorkerEntrypoint<SharedBindings, NativeAssetProps> {
+  override fetch(request: Request): Promise<Response> {
+    const deployment = this.ctx.props;
+    return runFetchRequest(
+      request,
+      this.env,
+      deployment,
+      this.ctx,
+      EntrypointType.Native,
+      (pathname, req) => unstableExistsImpl(this.env, deployment, pathname, req),
+      (eTag, req) => {
+        const namespace = deployment.ASSETS_KV_NAMESPACE;
+        if (!namespace) {
+          throw new Error("Asset manifest matched but the deployment has no KV namespace.");
+        }
+        return unstableGetByETagImpl(this.env, namespace, eTag, req);
+      },
+    );
   }
 }
 
