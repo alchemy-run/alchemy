@@ -339,7 +339,7 @@ const flagValue = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s\\"'])+`;
 // with comment lines between them. The command after them is never touched:
 // it may mention `--mount=` as data.
 const runFlags = new RegExp(
-  String.raw`^([ \t]*RUN)((?:(?:[ \t]|\\\r?\n(?:[ \t]*#[^\n]*\n)*)+--[\w-]+(?:=${flagValue})?)+)`,
+  String.raw`^([ \t]*RUN)((?:(?:[ \t]|\\[ \t]*\r?\n(?:[ \t]*#[^\n]*\n)*)+--[\w-]+(?:=${flagValue})?)+)`,
   "gim",
 );
 const mountFlag = new RegExp(String.raw`--mount=(${flagValue})`, "g");
