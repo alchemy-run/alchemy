@@ -41,7 +41,27 @@ interface Options {
   };
   readonly mounts?: ReadonlyArray<ComponentSpec> | undefined;
   readonly component?: (definitionFile: string) => string;
+  /** The text of files that a resource makes, by absolute path. */
+  readonly generated?: ReadonlyMap<string, string>;
 }
+
+/** An import of a generated file gets its text from the deploy, whatever the disk holds. */
+const generatedFiles = (texts: ReadonlyMap<string, string>, path: Path.Path): Plugin => ({
+  name: "convex-generated",
+  setup(build) {
+    // The file may not exist, so resolve its relative imports here.
+    build.onResolve({ filter: /^\.\.?\// }, ({ path: source, resolveDir }) => {
+      const file = path.resolve(resolveDir, source);
+      return texts.has(file) ? { path: file } : undefined;
+    });
+    build.onLoad({ filter: /.*/ }, ({ path: file }) => {
+      const contents = texts.get(file);
+      return contents === undefined
+        ? undefined
+        : { contents, loader: "default", resolveDir: path.dirname(file) };
+    });
+  },
+});
 
 /** Convex resolves component imports to deployment addresses instead of inlining them. */
 const components = (register: (file: string) => string, mounts: Options["mounts"]): Plugin => ({
@@ -134,6 +154,7 @@ export const bundle = Effect.fn(function* (input: Options) {
       },
     });
   }
+  if (input.generated?.size) plugins.push(generatedFiles(input.generated, path));
   if (component) plugins.push(components(component, input.mounts));
   else {
     if (isolate) plugins.push(asyncHooksShimPlugin);

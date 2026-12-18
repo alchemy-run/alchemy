@@ -34,6 +34,8 @@ export const buildPushRequest = Effect.fn(function* (
     | { readonly appDir: string; readonly spec?: never }
     | { readonly spec: AppSpec; readonly appDir?: never },
   json?: ProjectJson,
+  /** Files that a resource makes, by absolute path. Their imports get this text, never the disk's. */
+  generated: ReadonlyMap<string, string> = new Map(),
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -77,7 +79,7 @@ export const buildPushRequest = Effect.fn(function* (
     dir: string,
   ) {
     const { modules, mounts } = part;
-    const options = { rootDir, dir };
+    const options = { rootDir, dir, generated };
     const dependencies = new Set(part.dependencies);
     const register = (file: string) => {
       const directory = path.dirname(file);

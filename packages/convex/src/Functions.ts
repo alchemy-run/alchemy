@@ -198,7 +198,11 @@ interface FunctionsState extends FunctionsAttributes {
  * `functions.bind(id, file)`.
  */
 export interface GeneratedFile {
-  /** The file, from `rootDir` or the folder that Alchemy runs from. */
+  /**
+   * The file, from `rootDir` or the folder that Alchemy runs from. The app
+   * imports it by a relative path. Alchemy never writes it: the build takes
+   * its text from the binding.
+   */
   path: string;
   /** The text of the file until its resource has made it. The first push of a new app has it. */
   placeholder: string;
@@ -219,10 +223,10 @@ export type Functions = Resource<
 type Bound = ReadonlyArray<{ data: GeneratedFile }>;
 
 /** The generated files of a push, each with the text to build with. */
-const generatedFiles = (bindings: Bound, placeholders: boolean) =>
+const generatedFiles = (bindings: Bound) =>
   bindings.map(({ data: { path, placeholder, revision, made } }) => ({
     path,
-    text: !placeholders && made?.revision === revision ? made.contents : placeholder,
+    text: made?.revision === revision ? made.contents : placeholder,
   }));
 
 /** A file is still the one of an earlier deploy: its resource has yet to run. */
@@ -317,7 +321,11 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * of the functions, and bind its file to them. Each now needs the other, so
  * Alchemy orders the steps. A new app is pushed with `placeholder`, the
  * resource runs, and a second push carries its file. Later deploys push once:
- * the push waits until the resource has made the file of `revision`.
+ * the push waits until the resource has made the file of `revision`. The
+ * resource returns no file while the functions it needs are not live.
+ *
+ * Alchemy does not write the file. The build gives its text to the import, so
+ * the app imports it by a relative path, and a copy on disk is not read.
  *
  * **Example:** Import a manifest that an upload returns
  * ```typescript
@@ -817,22 +825,16 @@ const prepareDeployment = Effect.fn(function* (
   const path = yield* Path.Path;
   const cwd = props.rootDir ?? initialCwd;
   const root = path.resolve(initialCwd, cwd);
-  // The build reads a generated file from disk, as the app's imports do. An
-  // unchanged file is left alone, so a file watcher sees no edit.
-  const fs = yield* FileSystem.FileSystem;
-  for (const file of generated) {
-    const target = path.resolve(root, file.path);
-    const current = yield* fs.readFileString(target).pipe(Effect.catch(() => Effect.undefined));
-    if (current === file.text) continue;
-    yield* fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(Effect.orDie);
-    yield* fs.writeFileString(target, file.text).pipe(Effect.orDie);
-  }
   // Share one read between the build, file tracking and AuthKit.
   const json = props.app ? Effect.undefined : yield* Effect.cached(readConvexJson(root));
   const input = props.app ? { spec: props.app } : { appDir: props.rootDir };
+  // esbuild names an importer by its real path.
+  const fs = yield* FileSystem.FileSystem;
+  const realRoot = yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => root));
+  const texts = new Map(generated.map((file) => [path.resolve(realRoot, file.path), file.text]));
   // A cyclic dependency can change an input during apply, such as the auth
   // issuer or a generated file.
-  const build = buildPushRequest(input, json).pipe(
+  const build = buildPushRequest(input, json, texts).pipe(
     Artifacts.cached(
       "convex-request:" + (yield* hashInput(generated.length ? { input, generated } : input)),
     ),
@@ -974,31 +976,27 @@ export const FunctionsProvider = () =>
         );
       };
 
-      /** One push. With `placeholders`, each generated file is its placeholder. */
-      const deploy = Effect.fn(function* (
-        {
-          fqn,
-          news,
-          olds,
-          output,
-          session,
-          bindings,
-        }: {
-          fqn: string;
-          news: ProviderProps;
-          olds: ProviderProps | undefined;
-          output: FunctionsAttributes | undefined;
-          session: { note: (note: string) => Effect.Effect<void> };
-          bindings: ReadonlyArray<{ data: Functions["Binding"] }>;
-        },
-        placeholders: boolean,
-      ) {
+      const reconcile = Effect.fn(function* ({
+        fqn,
+        news,
+        olds,
+        output,
+        session,
+        bindings,
+      }: {
+        fqn: string;
+        news: ProviderProps;
+        olds: ProviderProps | undefined;
+        output: FunctionsAttributes | undefined;
+        session: { note: (note: string) => Effect.Effect<void> };
+        bindings: ReadonlyArray<{ data: Functions["Binding"] }>;
+      }) {
         // The file of an earlier deploy: push when this deploy's file is made.
-        if (output && !placeholders && waitsForFile(bindings)) {
+        if (output && waitsForFile(bindings)) {
           yield* session.note("Waiting for a generated file...");
           return output;
         }
-        const generated = generatedFiles(bindings, placeholders);
+        const generated = generatedFiles(bindings);
         const saved = output && previousState(output, olds);
         const salt =
           output?.salt ?? Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
@@ -1165,7 +1163,7 @@ export const FunctionsProvider = () =>
             news,
             desired,
             output.salt,
-            generatedFiles(newBindings, false),
+            generatedFiles(newBindings),
           ).pipe(Effect.provide(services));
           return { action: hash === output.hash ? "noop" : "update" } as const;
         }),
@@ -1176,18 +1174,10 @@ export const FunctionsProvider = () =>
           if (prior?.envHashes && sameTarget(prior, olds)) return prior;
           return output;
         }),
-        reconcile: (input) => deploy(input, false),
-        // In a cycle, a resource that makes a file needs the functions live:
-        // push with the placeholder. Without such a file no peer needs them
-        // live, so peers get the address and `reconcile` makes the first push.
-        precreate: Effect.fn(function* ({ fqn, news, session, bindings }) {
-          if (bindings.length) {
-            const pushed = yield* deploy(
-              { fqn, news, olds: undefined, output: undefined, session, bindings },
-              true,
-            );
-            return { ...pushed, hash: "" };
-          }
+        reconcile,
+        // In a cycle, peers get the address and `reconcile` makes the first
+        // push. Nothing is written here: the deployment may already serve an app.
+        precreate: Effect.fn(function* ({ fqn, news }) {
           const url = urlOf(news);
           if (typeof url !== "string")
             return yield* new InvalidConvexProject({

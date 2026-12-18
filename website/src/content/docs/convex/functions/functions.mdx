@@ -386,17 +386,18 @@ yield* functions.bind("Manifest", {
 
 Each resource now needs the other, so Alchemy orders the steps:
 
-- **A new app:** Alchemy pushes with `placeholder`, runs the resource, then pushes again with its file.
+- **A new app:** the resource finds no functions and returns no file. Alchemy pushes with `placeholder`, runs the resource again, then pushes with its file.
 - **A later deploy:** the resource runs against the functions that are live, and one push carries the new code and the new file.
-- **A file added to a deployed app:** the same two pushes as a new app, when the resource returns no file until the functions it needs are live.
+- **A file added to a deployed app:** the same two pushes as a new app.
+- **An app that Alchemy has no record of:** if the functions that the resource needs are live, it makes the file first and one push carries it.
+
+The resource must return no file while the functions it needs are not live. Alchemy pushes nothing before the resource first runs, so a deployment that already serves an app keeps serving it when the resource fails.
 
 `revision` names the file this deploy needs, such as a hash of the files to upload. The stack must know it before the resource runs. The push waits while `made.revision` differs from it. Return the same contents for the same revision, or each push triggers another one.
 
 `pushed: functions.hash` runs the resource again after each push. Use that run for a step that needs the new code live, such as marking an uploaded version as served.
 
-Alchemy writes the file before each build, also during a plan, under `rootDir` or the folder it runs from. Keep it out of version control. With an explicit list of functions the stack loads your handler files before the file exists, so import it inside an HTTP action with `await import("./manifest.js")`. A query cannot import at run time.
-
-If the resource fails on a new app, the functions stay live with the placeholder. The next deploy continues from there.
+Alchemy does not write the file. The build gives its text to every relative import of `path`, taken from `rootDir` or the folder Alchemy runs from, and does not read a copy on disk. With an explicit list of functions the stack loads your handler files, where the file does not exist, so import it inside an HTTP action with `await import("./manifest.js")`. A query cannot import at run time.
 
 ## Push to the right deployment
 

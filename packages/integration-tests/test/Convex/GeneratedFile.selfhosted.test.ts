@@ -28,13 +28,15 @@ const FINISH_PUSH = "/api/deploy2/finish_push";
 
 const live = (url: string, site: string) =>
   Effect.tryPromise(async () => {
-    const code: string = await new ConvexHttpClient(url).query(anyApi.site!.code!, {});
+    const code: string | undefined = await new ConvexHttpClient(url)
+      .query(anyApi.site!.code!, {})
+      .catch(() => undefined);
     const answer = await fetch(site);
     return { code, made: answer.ok ? await answer.text() : undefined };
   });
 
-const told = ({ code, made }: { code: string; made: string | undefined }) =>
-  `${code} ${made ?? "(no route)"}`;
+const told = ({ code, made }: { code: string | undefined; made: string | undefined }) =>
+  `${code ?? "(no functions)"} ${made ?? "(no route)"}`;
 
 /** What each run of the maker found live, in order. */
 const saw: string[] = [];
@@ -121,26 +123,24 @@ const countingProxy = (backend: SiteBackend) =>
   );
 
 /** Runs while the proxy is up: the teardown talks to the backend through it. */
-const tearDown = (stack: Test.ScratchStack, fs: FileSystem.FileSystem) =>
-  stack
-    .destroy()
-    .pipe(
-      Effect.ignore,
-      Effect.andThen(
-        fs.remove(FILE.slice(0, FILE.lastIndexOf("/")), { recursive: true, force: true }),
-      ),
-      Effect.ignore,
-    );
+const tearDown = (stack: Test.ScratchStack) => stack.destroy().pipe(Effect.ignore);
 
-const app = (backend: SiteBackend, url: string, code: "c1" | "c2", files: string) =>
+/** With another `name`, the same app is one that Alchemy has no record of. */
+const app = (
+  backend: SiteBackend,
+  url: string,
+  code: "c1" | "c2",
+  files: string,
+  name = "generated",
+) =>
   Effect.gen(function* () {
     const container = yield* containerFor("Backend-generated", backend);
-    const functions = yield* Convex.Functions("Functions-generated", {
+    const functions = yield* Convex.Functions(`Functions-${name}`, {
       backend: { url: Output.map(container.id, () => url), adminKey: backend.adminKey },
       functions: [code === "c1" ? codeOne : codeTwo],
       http: Site,
     });
-    const made = yield* Maker("Maker", {
+    const made = yield* Maker(`Maker-${name}`, {
       url: functions.url,
       site: backend.siteUrl,
       files,
@@ -163,7 +163,7 @@ test.provider(
       const backend = yield* makeSiteBackend;
       yield* startBackend(stack, "generated", backend);
       const proxy = yield* countingProxy(backend);
-      yield* Effect.addFinalizer(() => tearDown(stack, fs));
+      yield* Effect.addFinalizer(() => tearDown(stack));
 
       const deploy = (code: "c1" | "c2", files: string) =>
         Effect.gen(function* () {
@@ -177,13 +177,15 @@ test.provider(
           };
         });
 
-      // A new app: the placeholder goes out first, so the maker finds the functions.
+      // A new app: the maker finds nothing, the placeholder goes out, and it runs again.
       expect(yield* deploy("c1", "f1")).toEqual({
         pushes: 2,
-        saw: ["c1 none", "c1 manifest(f1)"],
+        saw: ["(no functions) (no route)", "c1 none", "c1 manifest(f1)"],
         live: "c1 manifest(f1)",
       });
       expect(yield* deploy("c1", "f1")).toEqual({ pushes: 0, saw: [], live: "c1 manifest(f1)" });
+      // The build takes the file from the binding.
+      expect(yield* fs.exists(FILE)).toBe(false);
 
       // Only the file changes.
       const site = yield* deploy("c1", "f2");
@@ -210,11 +212,10 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const fs = yield* FileSystem.FileSystem;
       const backend = yield* makeSiteBackend;
       yield* startBackend(stack, "generated", backend);
       const proxy = yield* countingProxy(backend);
-      yield* Effect.addFinalizer(() => tearDown(stack, fs));
+      yield* Effect.addFinalizer(() => tearDown(stack));
 
       // The app as it was: the same functions, no route and no maker.
       yield* stack.deploy(
@@ -248,29 +249,39 @@ test.provider(
 );
 
 test.provider(
-  "the next deploy continues after the resource failed on a new app",
+  "a live app that Alchemy has no record of keeps its file when the resource fails",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const fs = yield* FileSystem.FileSystem;
       const backend = yield* makeSiteBackend;
       yield* startBackend(stack, "generated", backend);
       const proxy = yield* countingProxy(backend);
-      yield* Effect.addFinalizer(() => tearDown(stack, fs));
-      const program = app(backend, proxy.url, "c1", "f1");
+      yield* Effect.addFinalizer(() => tearDown(stack));
 
+      yield* stack.deploy(app(backend, proxy.url, "c1", "f1"));
+      expect(told(yield* live(backend.url, backend.siteUrl))).toBe("c1 manifest(f1)");
+
+      const unknown = app(backend, proxy.url, "c2", "f2", "unknown");
       maker.fails = true;
       const failed = yield* stack
-        .deploy(program)
+        .deploy(unknown)
         .pipe(Effect.ensuring(Effect.sync(() => (maker.fails = false))), Effect.exit);
       expect(Exit.isFailure(failed)).toBe(true);
-      // The functions are live with the placeholder.
-      expect(told(yield* live(backend.url, backend.siteUrl))).toBe("c1 none");
-
-      proxy.counts.pushes = 0;
-      yield* stack.deploy(program);
-      expect(proxy.counts.pushes).toBe(1);
       expect(told(yield* live(backend.url, backend.siteUrl))).toBe("c1 manifest(f1)");
+
+      // The functions it needs are live: the file is made first, and one push carries it.
+      proxy.counts.pushes = 0;
+      saw.length = 0;
+      yield* stack.deploy(unknown);
+      expect({
+        pushes: proxy.counts.pushes,
+        saw: [...saw],
+        live: told(yield* live(backend.url, backend.siteUrl)),
+      }).toEqual({
+        pushes: 1,
+        saw: ["c1 manifest(f1)", "c2 manifest(f2)"],
+        live: "c2 manifest(f2)",
+      });
     }).pipe(Effect.scoped),
   options,
 );
