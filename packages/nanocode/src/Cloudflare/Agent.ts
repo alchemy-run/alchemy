@@ -276,6 +276,19 @@ export const Agent = (id: string, props: AgentProps) => {
           },
         })
       : undefined;
+    if (sandbox && tools && stateBinding) {
+      yield* tools.worker.bind`${stateBinding}_SANDBOX`({
+        bindings: [
+          {
+            type: "service",
+            name: stateBinding + "_SANDBOX",
+            service: sandbox.workerName,
+            entrypoint: "SandboxRunner",
+          },
+          { type: "plain_text", name: stateBinding + "_CWD", text: shell.cwd ?? "/workspace" },
+        ],
+      });
+    }
     const split = yield* Split(id, {
       ...worker,
       authority,

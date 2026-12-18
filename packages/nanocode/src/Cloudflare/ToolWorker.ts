@@ -1,6 +1,6 @@
 import { around, needsAs } from "@alchemy.run/ai/Middleware";
 import { resolveTool } from "@alchemy.run/ai/Process";
-import { Sandbox, SandboxError } from "@alchemy.run/ai/Sandbox";
+import { Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
 import { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import {
   callTool,
@@ -29,6 +29,7 @@ import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import { RecoveryError } from "../Errors.ts";
 import { sessionState, stateStore } from "../internal/sessionState.ts";
+import { CurrentWorkspace, sessionSandboxes, workspaceForTool } from "../internal/toolSandbox.ts";
 
 export type ToolWorker = Effect.Effect<Worker, never, Providers> & {
   readonly recover: boolean;
@@ -46,7 +47,7 @@ const unavailable = (operation: string) =>
     new SandboxError({
       operation,
       code: "unavailable",
-      message: "AI.Sandbox tools require a harness with AI.Sandboxes",
+      message: "Enable the Nanocode agent workspace to use AI.Sandbox",
     }),
   );
 
@@ -89,7 +90,11 @@ export function ToolWorker<const T extends readonly (AnyTool | ToolGroup)[]>(
       RuntimeContext | ThreadStateStore | ToolCall
     >;
   },
-  live: Layer.Layer<Needs<Member<T[number]>>, never, Worker | WorkerEnvironment | PlatformServices>,
+  live: Layer.Layer<
+    Exclude<Needs<Member<T[number]>>, Sandboxes>,
+    never,
+    Worker | WorkerEnvironment | PlatformServices | Sandboxes
+  >,
 ): ToolWorker {
   const flatten = (tool: unknown): AnyTool[] => {
     if (isToolGroup(tool)) return tool.tools.flatMap(flatten);
@@ -160,12 +165,17 @@ export function ToolWorker<const T extends readonly (AnyTool | ToolGroup)[]>(
             return Response.empty({ status: found.status === "running" ? 202 : 204 });
           }
 
-          const result = yield* callTool(tool.spec, tool.handler, call.input).pipe(
+          const open = workspaceForTool(env, call.stateBinding, call.authority);
+          const workspace = open ? yield* open : undefined;
+          const invoke = callTool(tool.spec, tool.handler, call.input).pipe(
             Effect.provideService(ToolCall, service),
             Effect.provideService(ThreadStateStore, store),
             Effect.provideService(Caller, call),
-            Effect.provideService(Sandbox, noSandbox),
+            Effect.provideService(Sandbox, workspace ? sandboxOf(workspace.handle) : noSandbox),
           );
+          const result = yield* workspace
+            ? Effect.provideService(invoke, CurrentWorkspace, workspace)
+            : invoke;
           return yield* Response.json(
             result.isError
               ? { error: result.text }
@@ -175,7 +185,7 @@ export function ToolWorker<const T extends readonly (AnyTool | ToolGroup)[]>(
           );
         }).pipe(Effect.catchCause(() => Effect.succeed(Response.empty({ status: 500 })))),
       };
-    }).pipe(Effect.provide(live)),
+    }).pipe(Effect.provide(live.pipe(Layer.provide(sessionSandboxes)))),
   );
   return Object.assign(Worker(id, { main: options.main, workersDev: false }, implementation), {
     definitions,

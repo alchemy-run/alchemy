@@ -38,6 +38,15 @@ export default ToolWorker(
       Effect.fn(function* () {
         const { authority, grant, context } = yield* currentToolCall;
         const call = yield* AI.ToolCall;
+        const sandbox = yield* AI.Sandbox;
+        yield* sandbox.writeFile("/workspace/check.txt", "hello").pipe(Effect.orDie);
+        const check = yield* sandbox.exec(["cat", "/workspace/check.txt"]).pipe(Effect.orDie);
+        if (
+          check.exitCode !== 0 ||
+          check.stdout.trim() !== "hello" ||
+          (yield* sandbox.readTextFile("/workspace/check.txt").pipe(Effect.orDie)) !== "hello"
+        )
+          return "failed";
         yield* Receipt.set(call.callId);
         return authority.account_id === "test" &&
           grant === "writer" &&

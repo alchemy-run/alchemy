@@ -21,6 +21,18 @@ export class AgentSession extends Base {
     super(...args);
     this.storage = (args[0] as NativeDurableObjectState).storage;
   }
+  async alchemyWorkspace(sessionId: string) {
+    // The pinned SDK owns the lease. Its sandbox checks this epoch on SQL writes.
+    const session = this as unknown as {
+      leaseEpoch: number;
+      deleted: boolean;
+      describeRead(request: { scope: string }): { lease_fresh: boolean; session_id?: string };
+    };
+    const meta = session.describeRead({ scope: "owner" });
+    if (session.deleted || !meta.lease_fresh || meta.session_id !== sessionId)
+      throw new Error("Inactive Nanocode workspace");
+    return session.leaseEpoch;
+  }
   async alchemyIndex(page?: Append) {
     return index(this.storage, page);
   }
