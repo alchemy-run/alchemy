@@ -39,6 +39,9 @@ enum Flow {
 /// The most turns a loop is run for: past it, the loop is said not to have been run.
 const TURNS: u32 = 1_000_000;
 
+/// The most turns of a loop while the values to try are being made: see where it is asked.
+const WEIGHED: u32 = 256;
+
 /// What running an effect asks of an engine.
 pub trait Host {
     /// Send a command to an aggregate: what it replied, or the rejection.
@@ -471,6 +474,13 @@ impl Program {
                         *env = inner.cut(depth);
                         flow?;
                         turns += 1;
+                        // A field that stands for itself while the values to try are being
+                        // made is a number past any a handler sets: a loop that ends on one
+                        // would go round to the last turn, every time. What it is held
+                        // against is noted on its first turn.
+                        if crate::scope::weighing() && turns > WEIGHED {
+                            return unread(0, "a loop that ends on a field, while its values are made");
+                        }
                         if turns > TURNS {
                             return unread(0, "a loop that goes on past a million turns");
                         }

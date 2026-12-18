@@ -278,6 +278,30 @@ impl Scope {
     }
 }
 
+/// Whether a pattern takes something as this name.
+fn binds(pattern: &Pattern, name: Sym) -> bool {
+    match pattern {
+        Pattern::Name(known) => *known == name,
+        Pattern::Ignore => false,
+        Pattern::Default(inner, _) => binds(inner, name),
+        Pattern::Object(fields, rest) => {
+            fields.iter().any(|(_, inner)| binds(inner, name))
+                || rest.as_deref().is_some_and(|rest| binds(rest, name))
+        }
+        Pattern::Array(items, rest) => {
+            items.iter().any(|inner| binds(inner, name))
+                || rest.as_deref().is_some_and(|rest| binds(rest, name))
+        }
+    }
+}
+
+/// Whether a block declares a name itself: not in a block inside it, whose name it is then.
+fn declares(statements: &[Stmt], name: Sym) -> bool {
+    statements
+        .iter()
+        .any(|statement| matches!(statement, Stmt::Let(pattern, _) if binds(pattern, name)))
+}
+
 /// Whether a value counts as true: known, or a term the solver decides.
 #[derive(Clone)]
 enum Truth {
@@ -288,8 +312,16 @@ enum Truth {
 enum Flow {
     Next,
     Break,
+    /// `continue`: the rest of this turn of a loop is left out.
+    Continue,
     Return(S),
 }
+
+/// The most ways through one rule that are put together as one value.
+const RULE_WAYS: usize = 256;
+
+/// The most turns of a loop a proof follows: one that goes round more is left to a search.
+const TURNS: usize = 64;
 
 /// One thing the solver is asked: can this rule be false here?
 struct Query {
@@ -348,6 +380,16 @@ struct Run<'m> {
     /// The state being held to its schema is of an aggregate whose whole numbers are not
     /// shown to stay exact: nothing is asked of them.
     lax: bool,
+    /// Each name given another value in the function being run, in order: a block that
+    /// ends hands what it gave a name on to the block around it.
+    writes: Vec<(Sym, S)>,
+    /// How many times this way went one way on a condition, and how many times it chose
+    /// among things that are no condition and its opposite: see `held`.
+    forks: usize,
+    chosen: usize,
+    /// The rules asked are an aggregate's own, of one state: the ways through one are put
+    /// together as one value.
+    fold: bool,
     /// The class of the rejection a handler last failed with.
     rejected: Option<Sym>,
     /// The rows of the views a step is on, and what the step gave each projection.
@@ -531,6 +573,13 @@ impl<'m> Run<'m> {
             self.forked = true;
             return 0;
         }
+        // A choice that is not between a condition and its opposite: see `held`.
+        self.chosen += 1;
+        self.pick(of)
+    }
+
+    /// The choice made here on this way through: the next one, the next time.
+    fn pick(&mut self, of: u32) -> u32 {
         if self.at == self.decisions.len() {
             self.decisions.push((0, of));
         }
@@ -544,8 +593,9 @@ impl<'m> Run<'m> {
             self.forked = true;
             return true;
         }
-        let taken = self.choose(2) == 0;
+        let taken = self.pick(2) == 0;
         self.path.push(if taken { term } else { format!("(not {term})") });
+        self.forks += 1;
         taken
     }
 
@@ -1031,6 +1081,9 @@ impl<'m> Run<'m> {
         for pattern in &function.params {
             scope = self.bind(pattern, args.next().unwrap_or(S::Val(Value::Undef)), scope)?;
         }
+        // What a function gives its own names is its own: nothing of it is handed on to
+        // whoever called it.
+        let writes = std::mem::take(&mut self.writes);
         let made = match &function.body {
             Body::Expr(expr) => self.expr(expr, &scope),
             Body::Block(statements) => self.block(statements, &mut scope).map(|flow| match flow {
@@ -1038,6 +1091,7 @@ impl<'m> Run<'m> {
                 _ => S::Val(Value::Undef),
             }),
         };
+        self.writes = writes;
         self.depth -= 1;
         made
     }
@@ -1612,7 +1666,111 @@ impl<'m> Run<'m> {
 
     /// What a rule comes to. One written as an effect is run: it reads who is calling as a
     /// handler does. A rule that fails is no rule that holds.
+    /// What a rule comes to of what it is given: one value, whichever way its own code goes.
+    ///
+    /// A rule that goes one way or the other on a condition is each of its ways in turn,
+    /// here, and what they come to is put together: it holds where the conditions of some
+    /// way hold and it holds on that way. Exactly one way's conditions hold, so that is
+    /// what the rule comes to. A rule's ways are then not ways through the command it is
+    /// asked of: ten rules that each go two ways are ten questions' worth, not a thousand.
+    ///
+    /// Only a way that did nothing but take conditions is put together so. One that made
+    /// a name for a value, said something of one, or chose among things that are no
+    /// condition and its opposite is a way through the command as before: what is said of
+    /// a name has to be said whichever way is taken, and a choice among kinds has to hold
+    /// of every one.
     fn held(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
+        // Already being put together as one value: it is run as it is. So is a rule of the
+        // model, which is run for more than what it comes to: what it counts and adds up
+        // is noted way by way, and each way is one of the step's.
+        if self.quiet || !self.fold {
+            return self.held_once(rule, args);
+        }
+        let outer = std::mem::take(&mut self.decisions);
+        let outer_at = self.at;
+        let base = self.path.len();
+        let (declared, unknown) = (self.declared.len(), self.unknown.len());
+        let (typed, mapped, began) = (self.typed.len(), self.mapped.len(), self.fresh);
+        let noted = self.noted.as_ref().map(Vec::len);
+        let mut inner: Vec<(u32, u32)> = Vec::new();
+        let mut ways: Vec<(Vec<String>, S)> = Vec::new();
+        let mut plain = true;
+        let made = loop {
+            self.decisions = std::mem::take(&mut inner);
+            self.at = 0;
+            let (forks, chosen, fresh) = (self.forks, self.chosen, self.fresh);
+            let held = self.held_once(rule, args.clone());
+            let taken = self.path.split_off(base);
+            inner = std::mem::take(&mut self.decisions);
+            plain &= self.chosen == chosen
+                && self.fresh == fresh
+                && self.declared.len() == declared
+                && self.unknown.len() == unknown
+                && taken.len() == self.forks - forks;
+            if !plain {
+                break Ok(());
+            }
+            match held {
+                Ok(held) => ways.push((taken, held)),
+                Err(stopped) => break Err(stopped),
+            }
+            // The next way: the last choice with another to make takes it.
+            while inner.last().is_some_and(|(taken, of)| taken + 1 == *of) {
+                inner.pop();
+            }
+            match inner.last_mut() {
+                Some(last) => last.0 += 1,
+                None => break Ok(()),
+            }
+            if ways.len() >= RULE_WAYS {
+                plain = false;
+                break Ok(());
+            }
+        };
+        self.decisions = outer;
+        self.at = outer_at;
+        made?;
+        if !plain {
+            // What the ways tried left behind is taken back: it is run again from here, as
+            // one way through the command, and says of each name what it says.
+            self.declared.truncate(declared);
+            self.unknown.truncate(unknown);
+            self.typed.truncate(typed);
+            self.mapped.truncate(mapped);
+            self.fresh = began;
+            if let (Some(noted), Some(had)) = (self.noted.as_mut(), noted) {
+                noted.truncate(had);
+            }
+            return self.held_once(rule, args);
+        }
+        // One way, taken on nothing: what it came to, as it is.
+        if let [(taken, held)] = ways.as_slice() {
+            if taken.is_empty() {
+                return Ok(held.clone());
+            }
+        }
+        let mut terms: Vec<String> = Vec::new();
+        for (mut taken, held) in ways {
+            match self.truth(&held) {
+                Truth::Known(false) => continue,
+                Truth::Known(true) => {}
+                Truth::Term(term) => taken.push(term),
+            }
+            match taken.len() {
+                // A way taken whatever the values, on which it holds: it holds.
+                0 => return Ok(S::Val(Value::Bool(true))),
+                1 => terms.push(taken.remove(0)),
+                _ => terms.push(format!("(and {})", taken.join(" "))),
+            }
+        }
+        Ok(match terms.len() {
+            0 => S::Val(Value::Bool(false)),
+            1 => S::Bool(terms.remove(0)),
+            _ => S::Bool(format!("(or {})", terms.join(" "))),
+        })
+    }
+
+    fn held_once(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
         match self.call(&S::Val(rule.clone()), args, 0)? {
             effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
                 Err(No::Rejected) => Err(gave_up()),
@@ -1897,13 +2055,51 @@ impl<'m> Run<'m> {
         Ok(Some((before, after, events)))
     }
 
+    /// Run a block inside another, with names of its own, and hand on what it gave the
+    /// names around it. A name the block itself declares is its own: what it is given
+    /// ends with the block. `own` are the names the block is run with besides: what a loop
+    /// takes each item as.
+    fn inner(&mut self, statements: &[Stmt], inner: &mut Scope, scope: &mut Scope, own: &Pattern) -> P<Flow> {
+        let mark = self.writes.len();
+        let flow = self.block(statements, inner)?;
+        let given: Vec<(Sym, S)> = self.writes.drain(mark..).collect();
+        for (name, value) in given {
+            if declares(statements, name) || binds(own, name) {
+                continue;
+            }
+            *scope = scope.with(name, value.clone());
+            // The block around that one is told in its turn.
+            self.writes.push((name, value));
+        }
+        Ok(flow)
+    }
+
     fn block(&mut self, statements: &[Stmt], scope: &mut Scope) -> P<Flow> {
         for statement in statements {
             match statement {
-                // A loop over a list that is a name for a value is not followed.
-                Stmt::Each(..) => {
-                    halt("a loop".to_string());
-                    return Err(gave_up());
+                // A loop over a list every item of which is in hand is each item in turn.
+                // One over a list only part of which is known has no last turn to follow.
+                Stmt::Each(pattern, list, body) => {
+                    let items: Vec<S> = match self.expr(list, scope)? {
+                        S::Arr(items) => items.to_vec(),
+                        S::Val(Value::Arr(items)) => items.iter().cloned().map(S::Val).collect(),
+                        _ => {
+                            halt("a loop over a list that is not known whole".to_string());
+                            return Err(gave_up());
+                        }
+                    };
+                    if items.len() > TURNS {
+                        halt(format!("a loop of more than {TURNS} turns"));
+                        return Err(gave_up());
+                    }
+                    for item in items {
+                        let mut each = self.bind(pattern, item, scope.clone())?;
+                        match self.inner(body, &mut each, scope, pattern)? {
+                            Flow::Next | Flow::Continue => {}
+                            Flow::Break => break,
+                            flow => return Ok(flow),
+                        }
+                    }
                 }
                 Stmt::Let(pattern, expr) => {
                     let value = self.expr(expr, scope)?;
@@ -1921,7 +2117,7 @@ impl<'m> Run<'m> {
                 Stmt::If(test, then, otherwise) => {
                     let tested = self.expr(test, scope)?;
                     let taken = if self.test(&tested) { then } else { otherwise };
-                    match self.block(taken, &mut scope.clone())? {
+                    match self.inner(taken, &mut scope.clone(), scope, &Pattern::Ignore)? {
                         Flow::Next => {}
                         flow => return Ok(flow),
                     }
@@ -1942,7 +2138,7 @@ impl<'m> Run<'m> {
                     if let Some(from) = from {
                         let mut inner = scope.clone();
                         for (_, body) in &cases[from..] {
-                            match self.block(body, &mut inner)? {
+                            match self.inner(body, &mut inner, scope, &Pattern::Ignore)? {
                                 Flow::Next => {}
                                 Flow::Break => break,
                                 flow => return Ok(flow),
@@ -1951,9 +2147,50 @@ impl<'m> Run<'m> {
                     }
                 }
                 Stmt::Break => return Ok(Flow::Break),
-                // A name given another value, and a loop with no list to end it, are run and
-                // not followed.
-                Stmt::Assign(..) | Stmt::Loop(..) | Stmt::Continue => return Err(gave_up()),
+                Stmt::Continue => return Ok(Flow::Continue),
+                // A name is given another value: from here on, on this way through, it is
+                // that one. The block around this one is told when this one ends.
+                Stmt::Assign(name, expr) => {
+                    let value = self.expr(expr, scope)?;
+                    if scope.get(*name).is_none() {
+                        return Err(gave_up());
+                    }
+                    *scope = scope.with(*name, value.clone());
+                    self.writes.push((*name, value));
+                }
+                // `while`, `do while` and `for (;;)`: followed turn by turn while whether
+                // it goes round again is known. One that ends on a name for a value has
+                // no last turn to follow, and is left to a search.
+                Stmt::Loop(test, body, step, first) => {
+                    let mut turns = 0;
+                    loop {
+                        if turns > 0 || !*first {
+                            let tested = self.expr(test, scope)?;
+                            match self.truth(&tested) {
+                                Truth::Known(true) => {}
+                                Truth::Known(false) => break,
+                                Truth::Term(_) => {
+                                    halt("a loop that ends on a value that is not known".to_string());
+                                    return Err(gave_up());
+                                }
+                            }
+                        }
+                        turns += 1;
+                        if turns > TURNS {
+                            halt(format!("a loop of more than {TURNS} turns"));
+                            return Err(gave_up());
+                        }
+                        match self.inner(body, &mut scope.clone(), scope, &Pattern::Ignore)? {
+                            Flow::Next | Flow::Continue => {}
+                            Flow::Break => break,
+                            flow => return Ok(flow),
+                        }
+                        match self.block(step, scope)? {
+                            Flow::Next => {}
+                            flow => return Ok(flow),
+                        }
+                    }
+                }
             }
         }
         Ok(Flow::Next)
@@ -2776,6 +3013,8 @@ impl<'m> Run<'m> {
         let (Some(state_type), Some(input)) = (&aggregate.state, &command.input) else {
             return Err(gave_up());
         };
+        // An aggregate's own rules, each of one state: the ways through one are one value.
+        self.fold = true;
         // Any state its schema allows: that every command leaves one is asked below.
         let before = self.any(state_type, "state", true)?;
         let before = self.found(aggregate.name, before);
@@ -8519,6 +8758,10 @@ fn every(
         chain: None,
         loose: false,
         lax: false,
+        writes: Vec::new(),
+        forks: 0,
+        chosen: 0,
+        fold: false,
         rejected: None,
         noted: None,
         reading: None,
@@ -8554,6 +8797,7 @@ fn every(
         run.rebuilt = None;
         run.chain = None;
         run.loose = false;
+        run.fold = false;
         run.rejected = None;
         run.noted = None;
         run.reading = None;
@@ -9468,6 +9712,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         chain: None,
         loose: false,
         lax: false,
+        writes: Vec::new(),
+        forks: 0,
+        chosen: 0,
+        fold: false,
         rejected: None,
         noted: None,
         reading: None,

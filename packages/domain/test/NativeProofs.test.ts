@@ -140,6 +140,50 @@ it.effect(
   120_000,
 );
 
+it.effect(
+  "a loop every turn of which is known, and a name given another value, are followed by a proof",
+  () =>
+    Effect.gen(function* () {
+      const loops = yield* Effect.promise(() => import("./fixtures/Loops.model.ts"));
+      const report = yield* Native.check(loops.Loops, {
+        source: fixture("Loops.model.ts"),
+        apis: [loops.LoopsApi],
+        proofs: true,
+        depth: 2,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(report.refuted ?? []).toEqual([]);
+      expect(said(report)).toEqual({
+        // The meter's handler adds its fees up in a loop over a list, skips one with
+        // `continue`, and adds more in a counted loop or in the other branch of an `if`.
+        // Each turn is known, so a proof follows them: what the fees come to is a number.
+        "Meter.FeesAreNeverBelowNothing": "proved",
+        "Meter.FeesAreNoMoreThanWhatWasPaid": "proved",
+        // And that number is seven for a rush of one, which is more than six.
+        "Meter.FeesAreNoMoreThanSixACharge": "broken",
+        // The tally's loop ends on what a command says: no proof follows it, and it says so.
+        "Tally.NeverBelowNothing":
+          "checked: the proof is not followed through Count: a loop that ends on a value that is not known is something only a search runs",
+      });
+      // The real code charges what the search says it does.
+      const real = (
+        loops.Meter as unknown as {
+          readonly definition: {
+            readonly decide: Record<string, (state: unknown, input: unknown) => unknown>;
+          };
+        }
+      ).definition;
+      const fee = (rush: boolean) =>
+        (
+          real.decide.Charge!({ paid: 0, fees: 0 }, { id: "a", amount: 1, rush }) as ReadonlyArray<{
+            readonly fee: number;
+          }>
+        )[0]!.fee;
+      expect([fee(false), fee(true)]).toEqual([6, 7]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
 interface Tills {
   readonly decide: Record<
     string,
