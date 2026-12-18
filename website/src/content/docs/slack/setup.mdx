@@ -1,0 +1,57 @@
+---
+title: Setup
+description: Install the Slack provider and give Alchemy a service token to create and install apps with.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Install `@alchemy.run/slack`:
+
+<PackageManagers add="@alchemy.run/slack" />
+
+Register the provider next to your cloud's:
+
+```typescript
+// alchemy.run.ts
+import * as Slack from "@alchemy.run/slack";
+
+providers: Layer.mergeAll(Cloudflare.providers(), Slack.providers()),
+```
+
+## A service token
+
+Slack has no account-wide API key. Everything is done as an app, and an app is created and installed by a person. A **service token** stands in for that person: `Slack.App` uses it to create apps, install them and read back their bot tokens.
+
+Slack's own CLI issues one. [Install it](https://docs.slack.dev/tools/slack-cli/guides/installing-the-slack-cli-for-mac-and-linux), then run:
+
+```sh
+slack auth token
+```
+
+It prints a `/slackauthticket` command to send in the workspace the apps belong to, then the token. A service token does not expire.
+
+Set it as `SLACK_SERVICE_TOKEN`, in your shell, a `.env` file, or your CI's secrets:
+
+```sh
+SLACK_SERVICE_TOKEN=xoxp-…
+```
+
+There is no Slack entry in `alchemy profile`. To take the token from somewhere else, provide it to the providers as a Layer:
+
+```typescript
+providers: Layer.mergeAll(
+  Cloudflare.providers(),
+  Slack.providers().pipe(Layer.provide(Slack.serviceTokenFromConfig("ACME_SLACK_SERVICE_TOKEN"))),
+),
+```
+
+`Slack.serviceToken(token)` does the same with a `Redacted` value you already hold.
+
+## An app installed by hand
+
+A stack doesn't have to create its app. Channels and bindings can act as one you installed yourself, found by its bot token (**OAuth & Permissions** → **Bot User OAuth Token**), and then no service token is needed:
+
+```typescript
+const app = Slack.App.lookup({ token: yield* Config.Redacted("SLACK_BOT_TOKEN") });
+const alerts = yield* Slack.Channel("Alerts", { app });
+```

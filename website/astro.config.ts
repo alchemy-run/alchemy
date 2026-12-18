@@ -55,6 +55,7 @@ function providersSidebarEntry() {
       { label: "Better Auth", link: "/better-auth" },
       { label: "Axiom", link: "/axiom" },
       { label: "GitHub", link: "/github" },
+      { label: "Slack", link: "/slack" },
       { label: "Discord", link: "/discord" },
       { label: "Stripe", link: "/stripe" },
       { label: "Polar", link: "/polar" },
@@ -2460,6 +2461,14 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Axiom"),
+          ],
+        },
+        {
+          label: "Slack",
+          items: [
+            { label: "Overview", link: "/slack" },
+            { label: "Setup", link: "/slack/setup" },
+            providerResourcesEntry("Slack"),
           ],
         },
         {

@@ -40,6 +40,7 @@ const packages = [
   "railway",
   "fly",
   "github",
+  "slack",
   "discord",
   "stripe",
   "polar",

@@ -1049,6 +1049,14 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Slack",
+    intro:
+      "Slack apps, channels and user groups as Stack resources; messaging bindings and Events API delivery for runtimes.",
+    pages: {
+      slugs: ["slack/index", "slack/setup"],
+    },
+  },
+  {
     heading: "Discord",
     intro:
       "Discord guild channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, bot bindings for runtimes, and verified interactions on Workers.",
