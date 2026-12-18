@@ -7,9 +7,11 @@ import * as NodePath from "node:path";
  * pins it as `serverModules[0]`. The program is a complete bun/node entry
  * (`isExternal: true` on the platform Service): it listens on
  * `AWS_LAMBDA_HTTP_ENDPOINT` when Lambda sets it, otherwise `PORT`
- * (default 3000), answers `GET /health`, serves `clientDirectory` on GET
- * first, then falls through to the framework fetch/Node handler.
+ * (default 3000), answers `GET /__alchemy/health` (and `GET /health` when
+ * there is no framework handler), serves `clientDirectory` on GET first, then
+ * falls through to the framework fetch/Node handler, which owns `/health`.
  */
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -22,8 +24,15 @@ export const NODE_BUNDLE_CONDITIONS = ["node", "import", "module", "default"] as
 /** The file name the finishing pass writes next to the framework server entry. */
 export const NODE_SERVE_ENTRY_FILE_NAME = "serve-node.mjs";
 
-/** Default listen port (Hetzner `deployUnit` curls `/health` whenever `PORT` is set). */
+/** Default listen port (Hetzner `deployUnit` probes the health path whenever `PORT` is set). */
 export const NODE_DEFAULT_PORT = 3000;
+
+/**
+ * Path the serve entry always answers with 200 `ok` before the app sees the
+ * request. Deploy probes use it: it proves the process is up, independent of
+ * whatever the app's own `/health` checks.
+ */
+export const NODE_HEALTH_PATH = WEBSITE_HEALTH_PATH;
 
 export type NodeServeHtmlHandling = "none" | "drop-trailing-slash";
 export type NodeServeNotFoundHandling = "none" | "spa" | "404-page";
@@ -127,8 +136,9 @@ export const staticAssetPathSource = (assetBasePath = "/"): string => {
 };
 
 /**
- * Generate a complete Node/Bun HTTP program: `/health`, GET static assets,
- * then the framework handler. No package imports other than `node:*` and
+ * Generate a complete Node/Bun HTTP program: `/__alchemy/health` (plus
+ * `/health` for assets-only sites), GET static assets, then the framework
+ * handler. No package imports other than `node:*` and
  * the handler module the caller passes in.
  */
 export const makeNodeServeEntrySource = (options: NodeServeEntryOptions): string => {
@@ -397,7 +407,7 @@ const server = http.createServer(async (req, res) => {
     const urlPath = pathnameOf(req.url ?? "/");
     if (
       (req.method === "GET" || req.method === "HEAD") &&
-      urlPath === "/health"
+      (urlPath === ${JSON.stringify(NODE_HEALTH_PATH)}${handler === undefined ? ` || urlPath === "/health"` : ""})
     ) {
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
       res.end("ok");
