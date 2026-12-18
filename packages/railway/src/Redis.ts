@@ -20,6 +20,7 @@ import * as Schedule from "effect/Schedule";
 import {
   addServiceInstance,
   environmentServiceInstances,
+  guardForkServiceRename,
   projectServices,
   waitUntilDeleted,
 } from "./GraphQL.ts";
@@ -353,11 +354,11 @@ const isGoneService = (service: CloudService | undefined) =>
 const isGoneInstance = (instance: ServiceInstanceResponse | undefined) =>
   instance === undefined || instance.deletedAt != null;
 
-const resolveName = (id: string, name: string | undefined, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string, project?: unknown) =>
   Effect.gen(function* () {
     if (name !== undefined) return name;
     if (existing !== undefined) return existing;
-    return yield* createRailwayName(id);
+    return yield* createRailwayName(id, project);
   });
 
 const generatePassword = Effect.sync(() => {
@@ -624,7 +625,7 @@ const readRedisAttributes = Effect.fn(function* ({
     (olds !== undefined
       ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
       : undefined);
-  const name = yield* resolveName(id, olds?.name, output?.name);
+  const name = yield* resolveName(id, olds?.name, output?.name, olds?.project);
   const byId =
     output?.serviceId !== undefined && output.serviceId.length > 0
       ? yield* getById(output.serviceId)
@@ -739,7 +740,7 @@ export const RedisProvider = () =>
             "Redis requires a Railway environment (pass environment or a Project with environmentId)",
         });
       }
-      const name = yield* resolveName(id, props.name, output?.name);
+      const name = yield* resolveName(id, props.name, output?.name, props.project);
       const image = props.image ?? output?.image ?? DEFAULT_REDIS_IMAGE;
 
       let current: CloudService | undefined =
@@ -781,6 +782,13 @@ export const RedisProvider = () =>
       }
 
       if (current.name !== name) {
+        yield* guardForkServiceRename({
+          project: props.project,
+          environmentId,
+          serviceId: current.id,
+          from: current.name,
+          to: name,
+        });
         current = yield* serviceUpdateName(current.id, name);
       }
 

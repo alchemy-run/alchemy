@@ -15,7 +15,13 @@ import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { environmentVolumes, waitUntilDeleted } from "./GraphQL.ts";
+import {
+  deleteVolumeInstance,
+  environmentVolumes,
+  guardForkVolumeRename,
+  volumeSharedWithOtherEnvironments,
+  waitUntilDeleted,
+} from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { MultipleVolumes } from "./MountVolume.ts";
 import { ownedProjects, type Project } from "./Project.ts";
@@ -519,11 +525,11 @@ const toAttrs = (instance: CloudInstance, fallback?: { name?: string }): Volume[
   createdAt: instance.createdAt,
 });
 
-const resolveName = (id: string, name: string | undefined, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string, project?: unknown) =>
   Effect.gen(function* () {
     if (name !== undefined) return name;
     if (existing !== undefined) return existing;
-    return yield* createRailwayName(id);
+    return yield* createRailwayName(id, project);
   });
 
 const readVolumeInstance = Query.fn((id: string) => volumeFields(Railway.volumeInstance({ id })));
@@ -807,7 +813,7 @@ const readVolumeAttributes = Effect.fn(function* ({
     return attrs;
   }
 
-  const name = yield* resolveName(id, olds?.name, output?.name);
+  const name = yield* resolveName(id, olds?.name, output?.name, olds?.project);
 
   const byInstance =
     output?.volumeInstanceId !== undefined && output.volumeInstanceId.length > 0
@@ -931,7 +937,7 @@ export const VolumeProvider = () =>
             "Volume requires a Railway environment (pass environment or a Project with environmentId)",
         });
       }
-      const name = yield* resolveName(id, props.name, output?.name);
+      const name = yield* resolveName(id, props.name, output?.name, props.project);
       const desiredServiceId = props.service !== undefined ? serviceIdOf(props.service) : undefined;
 
       let current: CloudInstance | undefined =
@@ -997,6 +1003,13 @@ export const VolumeProvider = () =>
           }
 
           if (current.volume.name !== name) {
+            yield* guardForkVolumeRename({
+              project: props.project,
+              environmentId,
+              volumeInstanceId: current.id,
+              from: current.volume.name,
+              to: name,
+            });
             yield* stampName(current.volumeId, name);
             current =
               (yield* getByInstanceId(current.id)) ??
@@ -1042,7 +1055,18 @@ export const VolumeProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       const volumeId = output.volumeId;
       if (volumeId.length === 0) return;
-      yield* volumeDelete(volumeId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
+      // A forked environment shares the volume with the environment it
+      // copied: delete only this environment's instance, and the volume only
+      // when no other environment holds one.
+      const shared =
+        output.volumeInstanceId.length > 0 &&
+        output.environmentId.length > 0 &&
+        (yield* volumeSharedWithOtherEnvironments(output.volumeInstanceId, output.environmentId));
+      if (shared) {
+        yield* deleteVolumeInstance(output.environmentId, volumeId);
+      } else {
+        yield* volumeDelete(volumeId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
+      }
       yield* waitUntilGone({
         volumeInstanceId: output.volumeInstanceId,
         volumeId,

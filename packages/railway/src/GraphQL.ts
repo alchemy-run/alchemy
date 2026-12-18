@@ -11,6 +11,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { forkOf } from "./Fork.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
@@ -96,6 +97,94 @@ export const sharedWithOtherEnvironments = (serviceId: string, environmentId: st
     ),
     Effect.catchTag("RailwayNotFound", () => Effect.succeed(false)),
   );
+
+/**
+ * Whether an environment other than `environmentId` holds an instance of the
+ * volume behind `volumeInstanceId`. A forked environment shares its volumes
+ * with the environment it copied, each with an instance of its own.
+ */
+export const volumeSharedWithOtherEnvironments = (
+  volumeInstanceId: string,
+  environmentId: string,
+) =>
+  collect(
+    Railway.volumeInstance({ id: volumeInstanceId })
+      .volume.volumeInstances({ first: 50 })
+      .pipe(
+        Query.map((instance) => ({
+          environmentId: instance.environmentId,
+          deletedAt: instance.deletedAt,
+        })),
+      ),
+  ).pipe(
+    Effect.map((instances) =>
+      instances.some(
+        (instance) => instance.deletedAt == null && instance.environmentId !== environmentId,
+      ),
+    ),
+    Effect.catchTag("RailwayNotFound", () => Effect.succeed(false)),
+  );
+
+/**
+ * Delete one environment's instance of a volume and its data, leaving the
+ * volume and its other environments' instances. `volumeDelete` would delete
+ * the volume in every environment.
+ */
+export const deleteVolumeInstance = (environmentId: string, volumeId: string) =>
+  withEnvironmentConfigLock(
+    environmentId,
+    environmentPatchCommit({
+      environmentId,
+      commitMessage: "Delete volume instance",
+      patch: { volumes: { [volumeId]: { isDeleted: true } } },
+    }),
+  );
+
+/**
+ * Railway names a service or volume once for every environment. A
+ * resource on a forked Project shares its copy with the stage it forked,
+ * so renaming it there would rename the source's too.
+ */
+export class ForkRenameRefused extends Data.TaggedError("Railway.ForkRenameRefused")<{
+  from: string;
+  to: string;
+  message: string;
+}> {}
+
+const refuseForkRename = (from: string, to: string, kind: string) =>
+  new ForkRenameRefused({
+    from,
+    to,
+    message: `Can't rename ${kind} '${from}' to '${to}' on a forked Railway.Project: the stage it forked shares the ${kind}, and Railway would rename it there too. Rename it in that stage.`,
+  });
+
+/** Fail with {@link ForkRenameRefused} before renaming a forked, shared service. */
+export const guardForkServiceRename = Effect.fn(function* (input: {
+  project: unknown;
+  environmentId: string;
+  serviceId: string;
+  from: string;
+  to: string;
+}) {
+  if (forkOf(input.project) === undefined) return;
+  if (!(yield* sharedWithOtherEnvironments(input.serviceId, input.environmentId))) return;
+  return yield* refuseForkRename(input.from, input.to, "service");
+});
+
+/** Fail with {@link ForkRenameRefused} before renaming a forked, shared volume. */
+export const guardForkVolumeRename = Effect.fn(function* (input: {
+  project: unknown;
+  environmentId: string;
+  volumeInstanceId: string;
+  from: string;
+  to: string;
+}) {
+  if (forkOf(input.project) === undefined) return;
+  if (!(yield* volumeSharedWithOtherEnvironments(input.volumeInstanceId, input.environmentId))) {
+    return;
+  }
+  return yield* refuseForkRename(input.from, input.to, "volume");
+});
 
 const environmentDeleted = Query.fn((id: string, projectId: string) => ({
   deletedAt: Railway.environment({ id, projectId }).deletedAt,

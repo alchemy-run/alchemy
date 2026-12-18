@@ -27,6 +27,7 @@ import {
   addServiceInstance,
   environmentServiceInstances,
   environmentVolumes,
+  guardForkServiceRename,
   projectServices,
   sharedWithOtherEnvironments,
   waitUntilDeleted,
@@ -555,11 +556,11 @@ const deployReady = (status: string | undefined) => status === "SUCCESS";
 const deployFailed = (status: string | undefined) =>
   status === "FAILED" || status === "CRASHED" || status === "REMOVED";
 
-const resolveName = (id: string, name: string | undefined, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string, project?: unknown) =>
   Effect.gen(function* () {
     if (name !== undefined) return name;
     if (existing !== undefined) return existing;
-    return yield* createRailwayName(id);
+    return yield* createRailwayName(id, project);
   });
 
 const encodePart = (value: string) => encodeURIComponent(value);
@@ -903,7 +904,7 @@ const readMySQLAttributes = Effect.fn(function* ({
     (olds !== undefined
       ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
       : undefined);
-  const name = yield* resolveName(id, olds?.name, output?.name);
+  const name = yield* resolveName(id, olds?.name, output?.name, olds?.project);
   const byId =
     output?.serviceId !== undefined && output.serviceId.length > 0
       ? yield* getById(output.serviceId)
@@ -1068,10 +1069,10 @@ export const MySQLProvider = () =>
             "MySQL requires a Railway environment (pass environment or a Project with environmentId)",
         });
       }
-      const name = yield* resolveName(id, props.name, output?.name);
+      const name = yield* resolveName(id, props.name, output?.name, props.project);
       const sourceImage = props.image ?? DEFAULT_MYSQL_IMAGE;
       const wantPublic = props.public !== false;
-      const volumeName = yield* createRailwayName(`${id}-mysqldata`);
+      const volumeName = yield* createRailwayName(`${id}-mysqldata`, props.project);
       const startCommand = mysqlStartCommand(sourceImage);
 
       let current: CloudService | undefined =
@@ -1117,6 +1118,13 @@ export const MySQLProvider = () =>
       }
 
       if (current.name !== name) {
+        yield* guardForkServiceRename({
+          project: props.project,
+          environmentId,
+          serviceId: current.id,
+          from: current.name,
+          to: name,
+        });
         current = yield* serviceUpdate({ id: current.id, input: { name } });
       }
 
