@@ -1767,3 +1767,113 @@ describe("a projection key fed by many sources", { tags: ["unit"] }, () => {
     { timeout: 60_000 },
   );
 });
+
+// ---------------------------------------------------------------- a backfill merge keeps each source's order
+
+/** What a `receive` carries: the deliveries of one call. */
+const deliveriesOf = (
+  arg: unknown,
+): ReadonlyArray<{ readonly source: string; readonly seq: number }> =>
+  Array.isArray(arg) ? arg : [arg as { readonly source: string; readonly seq: number }];
+
+class Tallied extends Domain.Event("Tallied", { n: Schema.Number }) {}
+/** One key fed by every counter: it numbers its entries in the order it applies them. */
+class Tally extends Domain.View("Tally", {
+  from: [Counter],
+  key: Schema.String,
+  keyOf: { Counter: () => "all" },
+  events: [Tallied],
+  emit: { Counted: (e) => new Tallied({ n: e.n }) },
+}) {}
+/** The view's entries, into a key of its own: a scanner reads the view key and the key merges. */
+class TallyLog extends Domain.Projection("TallyLog", {
+  from: [Tally],
+  key: Schema.String,
+  keyOf: { Tally: () => "log" },
+  on: [Tallied],
+}) {}
+class Tallying extends Domain.Model("Tallying", {
+  aggregates: [Counter],
+  views: [Tally],
+  projections: [TallyLog],
+}) {}
+class TallyingBefore extends Domain.Model("Tallying", { aggregates: [Counter], views: [Tally] }) {}
+
+describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () => {
+  it.live(
+    "a key takes a source's rows in seq order when their times are not: a view key's entries",
+    () => {
+      const handled: Array<string> = [];
+      const disk: Disk = { objects: new Map() };
+      /** Counter a's event reaches the view after b's, which is later. */
+      const deliver = Deferred.makeUnsafe<void>();
+      const before = simHost(
+        { rowsRead: 0 },
+        {
+          disk,
+          intercept: ({ cls, method, args }, run) =>
+            cls === "Tallying.TallyView" &&
+            method === "receive" &&
+            deliveriesOf(args[1]).some((d) => d.source === "Counter/a")
+              ? Deferred.await(deliver).pipe(Effect.andThen(run))
+              : run,
+        },
+      );
+      const entries = () =>
+        [
+          ...(disk.objects.get("Tallying.TallyView/all")?.data ?? new Map<string, unknown>()),
+        ].filter(([row]) => row.startsWith("entry:"));
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const counters = yield* Counter;
+          yield* counters.send(new Count({ id: "a" }));
+          yield* Effect.sleep("5 millis");
+          yield* counters.send(new Count({ id: "b" }));
+          // Entry 1 is b's event, entry 2 a's: the view key's seqs and times disagree.
+          yield* eventually(() => entries().length === 1);
+          yield* Deferred.succeed(deliver, undefined);
+          yield* eventually(() => entries().length === 2);
+          const [first, second] = entries().map(
+            ([, entry]) => (entry as { readonly envelope: { readonly at: number } }).envelope.at,
+          );
+          expect(second!).toBeLessThan(first!);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            TallyingBefore.layer(Layer.empty).pipe(
+              Layer.provideMerge(DurableObjects.makePlatform(before.host)),
+              Layer.provideMerge(SecureRandom.layerWebCrypto),
+            ),
+          ),
+        );
+        yield* before.evict;
+        // The deploy that adds the projection: its run reads the view key's entries.
+        yield* Effect.gen(function* () {
+          yield* (yield* Counter).send(new Count({ id: "c" }));
+          yield* eventually(() => handled.includes("Tally/all#3"));
+          expect(handled).toEqual(["Tally/all#1", "Tally/all#2", "Tally/all#3"]);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Tallying.layer(
+              TallyLog.toLayer(
+                Effect.succeed(
+                  Effect.fn(function* (batch) {
+                    for (const { envelope } of batch)
+                      handled.push(`${envelope.stream}#${envelope.seq}`);
+                  }),
+                ),
+              ),
+            ).pipe(
+              Layer.provideMerge(
+                DurableObjects.makePlatform(simHost({ rowsRead: 0 }, { disk }).host),
+              ),
+              Layer.provideMerge(SecureRandom.layerWebCrypto),
+            ),
+          ),
+        );
+      });
+    },
+    { timeout: 60_000 },
+  );
+});

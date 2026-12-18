@@ -910,8 +910,9 @@ export interface RebuildOptions extends Omit<ConformanceOptions, "within"> {
  * A projection rebuilt by a version bump, writing a stream it wrote before:
  * every entry is kept, none is appended twice, and what happens after the
  * bump is appended. A view the bump adds is backfilled from every counter
- * that recorded events before it. The case redeploys the front, so it runs
- * alone and last.
+ * that recorded events before it, and a projection it adds over a view's
+ * entries gets every entry, though their seqs and times disagree. The case
+ * redeploys the front, so it runs alone and last.
  */
 export const rebuild = ({ test, url, kind, deploy }: RebuildOptions) => {
   const call = <T>(path: string) => Effect.flatMap(url, (base) => get<T>(base, path));
@@ -930,6 +931,17 @@ export const rebuild = ({ test, url, kind, deploy }: RebuildOptions) => {
       }),
     );
 
+  type Logged = ReadonlyArray<{ readonly counter: string; readonly at: number }>;
+  /** Read an order run's log until it has `n` entries, or time is up. */
+  const orderLog = (order: string, n: number) =>
+    call<Logged>(`/order-log/${order}`).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 second"),
+        until: (entries) => entries.length >= n,
+        times: 60,
+      }),
+    );
+
   test(
     "a version bump rebuilds a projection, keeping its stream, and backfills a view it adds",
     Effect.gen(function* () {
@@ -939,6 +951,17 @@ export const rebuild = ({ test, url, kind, deploy }: RebuildOptions) => {
       expect(yield* call(`/increment/${run}~a?by=5`)).toMatchObject({ accepted: 5 });
       expect(yield* call(`/give/${run}~a?to=${run}~b&by=2`)).toMatchObject({ accepted: 3 });
       expect(yield* tally(`${run}~a`, 1)).toEqual([5, -2, 1]);
+
+      // An order run's log, one key fed by two counters: the later event is entry 1,
+      // the earlier entry 2. A key's seqs and its entries' times disagree.
+      const order = fresh("order");
+      const at = yield* Clock.currentTimeMillis;
+      expect(yield* call(`/import/${order}.late?at=${at - 1_000}`)).toEqual({ version: 1 });
+      expect(yield* orderLog(order, 1)).toHaveLength(1);
+      expect(yield* call(`/import/${order}.early?at=${at - 60_000}`)).toEqual({ version: 1 });
+      const logged = yield* orderLog(order, 2);
+      expect(logged.map((entry) => entry.counter)).toEqual([`${order}.late`, `${order}.early`]);
+      expect(logged[1]!.at).toBeLessThan(logged[0]!.at);
 
       // Version 1 tallies increments alone, rebuilt from the history: two inputs replayed.
       yield* deploy(1);
@@ -969,6 +992,17 @@ export const rebuild = ({ test, url, kind, deploy }: RebuildOptions) => {
         total: 7,
         increments: 2,
       });
+
+      // The projection version 1 adds over the order log takes both entries, in seq order.
+      expect(
+        yield* call<ReadonlyArray<string>>(`/ordered/${order}`).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (handled) => handled.length >= 2,
+            times: 30,
+          }),
+        ),
+      ).toEqual([`${order}.late`, `${order}.early`]);
     }),
     { timeout: 900_000, tags: [kind], exclusive: true },
   );
