@@ -96,7 +96,7 @@ catalog:
   "@opennextjs/aws": "4.3.1"
   "@opennextjs/cloudflare": "1.21.1"
   "@opentui/core": "^0.6.6"
-  "@oxc-project/types": "^0.163.0"
+  "@oxc-project/types": "^0.153.0"
   "@playwright/test": "^1.64.0"
   "@tsrx/oxc": "0.20.0"
   "@prisma/orm-family-sql": "^8.0.0-rc.11"
@@ -225,7 +225,7 @@ catalog:
   react-router: "^8.5.5"
   react-server-dom-webpack: "~19.3.1"
   remotion: "4.0.535"
-  rolldown: "1.5.1"
+  rolldown: "1.2.16"
   satteri: "^0.10.5"
   sharp: "^0.35.5"
   shiki: "^4.5.0"
@@ -322,7 +322,6 @@ overrides:
   # packages so TypeScript sees one drizzle-orm identity.
   mysql2: 3.24.5
   zod: 4.5.4
-  rolldown: 1.5.1
   # Old glob majors are deprecated; their dependents (archiver-utils,
   # @node-minify/core) only use `sync`/`globSync`, which glob 13 keeps.
   "glob@<11": ^13.0.6

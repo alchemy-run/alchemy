@@ -83,7 +83,7 @@ layer(NodeServices.layer)("rawPlugin load hook", (it) => {
           typeof plugin.load.handler === "function",
         "plugin has no load hook",
       );
-      const result = await plugin.load.handler.call({ fs: NodeFs } as any, id, {} as any);
+      const result = await plugin.load.handler.call({ fs: NodeFs } as any, id);
       assert(Predicate.isObject(result), "load hook returned non-object");
       return result;
     });
