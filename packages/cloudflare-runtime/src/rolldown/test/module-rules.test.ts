@@ -51,6 +51,28 @@ describe("module rules", () => {
     });
   });
 
+  // Git for Windows checks symlinks out as plain files by default.
+  it.skipIf(process.platform === "win32")(
+    "matches a symlink by the path it is imported as",
+    async () => {
+      const types = await readFile(
+        new URL("./fixtures/module-rules-symlink/types.d.ts", import.meta.url),
+        "utf8",
+      );
+      const txt = { type: "Text" as const, test: (path: string) => path.endsWith(".txt") };
+      for (const moduleRules of [undefined, [txt]]) {
+        const built = await buildFixture({
+          fixture: "module-rules-symlink/index.ts",
+          pluginOptions: { compatibilityDate: "2025-07-01", moduleRules },
+        });
+        await using miniflare = await createMiniflareFromRolldown(built.output, {
+          compatibilityDate: "2025-07-01",
+        });
+        expect(await miniflare.fetchText("/")).toBe(types);
+      }
+    },
+  );
+
   it("leaves an unmatched extension to rolldown", async () => {
     await expect(buildFixture({ fixture })).rejects.toThrow(/font\.ttf/);
   });

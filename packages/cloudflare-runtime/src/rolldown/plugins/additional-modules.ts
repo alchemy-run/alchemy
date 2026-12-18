@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import MagicString from "magic-string";
 import type {
@@ -70,12 +71,13 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
             return;
           }
 
-          const type = matchType(source, resolved, importer);
+          const id = await importedPath(source, resolved.id, importer);
+          const type = matchType(source, { ...resolved, id }, importer);
           if (!type) {
             return resolved;
           }
 
-          const filePath = sanitizePath(resolved.id);
+          const filePath = sanitizePath(id);
           // In dev, Vite resolves each environment's `input`, which defaults to
           // the client's `index.html`; recording an entry would restart the
           // server whenever `index.html` changes.
@@ -158,6 +160,22 @@ function uniqueFileName(name: string, type: ModuleType, content: string) {
 
 function isPlainFile(id: string) {
   return path.isAbsolute(id) && !/[?#]/.test(id.replace(/\?module$/, ""));
+}
+
+/**
+ * The path a relative import names when it reaches the resolved file
+ * through a symlink, and the resolved id otherwise. Resolution follows
+ * symlinks, but rules match a file by the path it is imported as
+ * (`types.txt` → `types.d.ts` is Text), as in Wrangler.
+ */
+async function importedPath(source: string, id: string, importer: string | undefined) {
+  if (!importer || !/^\.\.?\//.test(source)) return id;
+  const imported = path.resolve(path.dirname(importer), source);
+  if (imported === id) return id;
+  return realpath(imported).then(
+    (real) => (real === id ? imported : id),
+    () => id,
+  );
 }
 
 function moduleReferenceId(type: ModuleType, id: string) {
