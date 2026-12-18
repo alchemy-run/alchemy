@@ -5181,6 +5181,12 @@ export const LiveWorkerProvider = () =>
             // change from the legacy shape to the real ID (downstream
             // consumers must see the fresh value).
             const stables: string[] = legacyWorkerId ? [] : ["workerId"];
+            // An update never moves a Worker to another account. A resource
+            // that reads it (an OIDC issuer URL) must not plan an update of
+            // its own each time this Worker does.
+            if (output.accountId === accountId) {
+              stables.push("accountId");
+            }
             if (oldWorkerName === workerName) {
               stables.push("workerName");
             }

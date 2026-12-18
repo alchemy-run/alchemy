@@ -24,7 +24,7 @@ import { addBasePath, stripBasePath } from "./utils/base-path.ts";
 import { attachCustomHeaders, getAssetHeaders } from "./utils/headers.ts";
 import { generateRedirectsMatcher, staticRedirectsMatcher } from "./utils/rules-engine.ts";
 import type EntrypointType from "./worker.ts";
-import type { Env } from "./worker.ts";
+import type { SharedBindings } from "./worker.ts";
 
 export const REDIRECTS_VERSION = 1;
 export const HEADERS_VERSION = 2;
@@ -38,7 +38,7 @@ export type AssetIntentWithResolver = AssetIntent & { resolver: Resolver };
 
 const getResponseOrAssetIntent = async (
   request: Request,
-  env: Env,
+  env: SharedBindings,
   configuration: NormalizedAssetConfig,
   exists: typeof EntrypointType.prototype.unstable_exists,
   originalDecodedPathname: string,
@@ -145,7 +145,7 @@ const getResponseOrAssetIntent = async (
  * Proxied rewrites are claimed as 404s unless the caller explicitly opts out.
  */
 function noIntent(
-  env: Env,
+  env: SharedBindings,
   analytics: Analytics | undefined,
   configuration: NormalizedAssetConfig,
   decodedPathname: string,
@@ -170,7 +170,7 @@ function noIntent(
 const resolveAssetIntentToResponse = async (
   assetIntent: AssetIntentWithResolver,
   request: Request,
-  env: Env,
+  env: SharedBindings,
   configuration: NormalizedAssetConfig,
   getByETag: typeof EntrypointType.prototype.unstable_getByETag,
   analytics: Analytics,
@@ -250,7 +250,7 @@ function getRequestBasePath(
 
 export const canFetch = async (
   request: Request,
-  env: Env,
+  env: SharedBindings,
   configuration: NormalizedAssetConfig,
   exists: typeof EntrypointType.prototype.unstable_exists,
 ): Promise<boolean> => {
@@ -287,7 +287,7 @@ export const canFetch = async (
 
 export const handleRequest = async (
   request: Request,
-  env: Env,
+  env: SharedBindings,
   configuration: NormalizedAssetConfig,
   exists: typeof EntrypointType.prototype.unstable_exists,
   getByETag: typeof EntrypointType.prototype.unstable_getByETag,
@@ -1093,7 +1093,7 @@ const encodePath = (pathname: string) =>
     .join("/");
 
 const handleRedirects = (
-  env: Env,
+  env: SharedBindings,
   request: Request,
   configuration: NormalizedAssetConfig,
   host: string,
