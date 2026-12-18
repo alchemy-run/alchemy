@@ -44,10 +44,52 @@ const DEFAULT_POOL_NAME = "default-pool";
 const MAX_NAME_LENGTH = 40;
 
 /**
- * GKE maintenance policy without `resourceVersion`, which Alchemy reads from
- * the cluster before each update.
+ * When GKE may run automatic maintenance such as upgrades. Either a
+ * recurring window, or GKE's daily window.
  */
-export type ClusterMaintenancePolicy = Omit<container.MaintenancePolicy, "resourceVersion">;
+export type ClusterMaintenanceWindow =
+  | {
+      /**
+       * Start of the first window, as an RFC 3339 timestamp
+       * (`2026-01-03T00:00:00Z`). Only its time of day and the date it
+       * first applies matter; `recurrence` repeats it.
+       */
+      startTime: string;
+      /**
+       * End of the first window, as an RFC 3339 timestamp. The window may
+       * span several days.
+       */
+      endTime: string;
+      /**
+       * An RFC 5545 RRULE for how the window repeats, e.g.
+       * `FREQ=WEEKLY;BYDAY=SA,SU` or `FREQ=DAILY`. `HOURLY`, `MINUTELY`
+       * and `SECONDLY` are not supported.
+       */
+      recurrence: string;
+    }
+  | {
+      /**
+       * Start of a daily window as `HH:MM` in UTC. GKE chooses the
+       * window's length.
+       */
+      dailyStartTime: string;
+    };
+
+/**
+ * A period in which GKE runs no non-emergency maintenance.
+ */
+export interface ClusterMaintenanceExclusion {
+  /** Start of the exclusion, as an RFC 3339 timestamp. */
+  startTime: string;
+  /** End of the exclusion, as an RFC 3339 timestamp. */
+  endTime: string;
+  /**
+   * Which upgrades the exclusion blocks: `NO_UPGRADES` (at most 30 days),
+   * `NO_MINOR_UPGRADES` or `NO_MINOR_OR_NODE_UPGRADES`.
+   * @default "NO_UPGRADES"
+   */
+  scope?: container.MaintenanceExclusionOptionsScopeEnum | (string & {});
+}
 
 export type ClusterProps = {
   /**
@@ -158,12 +200,19 @@ export type ClusterProps = {
    */
   releaseChannel?: container.ReleaseChannelChannelEnum | (string & {});
   /**
-   * When GKE may run automatic maintenance such as upgrades: a recurring or
-   * daily window, plus exclusions. Emergency maintenance can still happen
-   * outside it. Updates in place, replacing the whole policy. Omitting it
-   * leaves the current policy alone; `{}` clears it.
+   * When GKE may run automatic maintenance such as upgrades. Emergency
+   * maintenance can still happen outside it. GKE needs at least 48 hours
+   * of availability in any 32 days. Updates in place. Never declaring it
+   * leaves the cluster's window alone; removing it after declaring it
+   * clears the window.
    */
-  maintenancePolicy?: ClusterMaintenancePolicy;
+  maintenanceWindow?: ClusterMaintenanceWindow;
+  /**
+   * Named periods in which GKE runs no non-emergency maintenance, keyed by
+   * exclusion name. Updates in place. Never declaring it leaves the
+   * cluster's exclusions alone; removing it after declaring it clears them.
+   */
+  maintenanceExclusions?: Record<string, ClusterMaintenanceExclusion>;
   /**
    * Zones in which nodes should run. Must include the cluster's primary
    * zone for zonal clusters.
@@ -320,8 +369,10 @@ export type Cluster = Resource<
     enableKubernetesAlpha: boolean;
     /** Release channel (`RAPID`, `REGULAR`, …). */
     releaseChannel: string | undefined;
-    /** Maintenance policy currently applied. */
-    maintenancePolicy: ClusterMaintenancePolicy | undefined;
+    /** Maintenance window currently applied. */
+    maintenanceWindow: ClusterMaintenanceWindow | undefined;
+    /** Maintenance exclusions currently applied, keyed by name. */
+    maintenanceExclusions: Record<string, ClusterMaintenanceExclusion>;
     /** Node locations currently configured. */
     nodeLocations: string[];
     /** Services IPv4 CIDR. */
@@ -373,7 +424,7 @@ export interface ClusterLookup {
  * the cluster — except that default-pool props are ignored on update while
  * `removeDefaultNodePool` is set. Labels, endpoint access, Shielded Nodes,
  * addons, datapath, logging/monitoring, cost management, release channel,
- * maintenance policy, and node locations update in place.
+ * maintenance window and exclusions, and node locations update in place.
  *
  * Provisioning typically takes several minutes.
  *
@@ -454,16 +505,34 @@ export interface ClusterLookup {
  * });
  * ```
  *
- * ### Maintenance Window
+ * ### Maintenance Windows
  * **Example:** Allow automatic upgrades only on weekends, 00:00-08:00 UTC
  * ```typescript
  * const cluster = yield* GCP.Container.Cluster("App", {
- *   maintenancePolicy: {
- *     window: {
- *       recurringWindow: {
- *         window: { startTime: "2026-01-03T00:00:00Z", endTime: "2026-01-03T08:00:00Z" },
- *         recurrence: "FREQ=WEEKLY;BYDAY=SA,SU",
- *       },
+ *   maintenanceWindow: {
+ *     startTime: "2026-01-03T00:00:00Z",
+ *     endTime: "2026-01-03T08:00:00Z",
+ *     recurrence: "FREQ=WEEKLY;BYDAY=SA,SU",
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** A daily window starting at 03:00 UTC
+ * ```typescript
+ * const cluster = yield* GCP.Container.Cluster("App", {
+ *   maintenanceWindow: { dailyStartTime: "03:00" },
+ * });
+ * ```
+ *
+ * **Example:** No upgrades over a holiday
+ * ```typescript
+ * const cluster = yield* GCP.Container.Cluster("App", {
+ *   maintenanceWindow: { dailyStartTime: "03:00" },
+ *   maintenanceExclusions: {
+ *     "black-friday": {
+ *       startTime: "2026-11-27T00:00:00Z",
+ *       endTime: "2026-12-01T00:00:00Z",
+ *       scope: "NO_UPGRADES",
  *     },
  *   },
  * });
@@ -610,14 +679,6 @@ const toId = (id: string, clusterId: string | undefined, existing?: string) =>
     );
   });
 
-const withoutResourceVersion = (
-  policy: container.MaintenancePolicy | undefined,
-): ClusterMaintenancePolicy | undefined => {
-  if (policy === undefined) return undefined;
-  const { resourceVersion: _, ...rest } = policy;
-  return rest;
-};
-
 // RFC 3339 times can be spelled several ways (`Z` or `+00:00`, with or
 // without fractional seconds); compare the instant, not the text.
 const normalizeTime = (value: string | undefined) => {
@@ -626,69 +687,143 @@ const normalizeTime = (value: string | undefined) => {
   return Number.isNaN(ms) ? value : new Date(ms).toISOString();
 };
 
-const normalizeTimeWindow = (
-  window: container.TimeWindow | undefined,
-): container.TimeWindow | undefined =>
-  window === undefined
-    ? undefined
-    : {
-        ...window,
-        startTime: normalizeTime(window.startTime),
-        endTime: normalizeTime(window.endTime),
-      };
+const DEFAULT_EXCLUSION_SCOPE = "NO_UPGRADES";
 
-const normalizeMaintenancePolicy = (
-  policy: ClusterMaintenancePolicy | undefined,
-): ClusterMaintenancePolicy | undefined => {
-  const window = policy?.window;
-  if (policy === undefined || window === undefined) return policy;
+const maintenanceWindowOf = (
+  window: container.MaintenanceWindow | undefined,
+): ClusterMaintenanceWindow | undefined => {
+  const recurring = window?.recurringWindow;
+  if (recurring?.window?.startTime && recurring.window.endTime && recurring.recurrence) {
+    return {
+      startTime: recurring.window.startTime,
+      endTime: recurring.window.endTime,
+      recurrence: recurring.recurrence,
+    };
+  }
+  const daily = window?.dailyMaintenanceWindow?.startTime;
+  return daily ? { dailyStartTime: daily } : undefined;
+};
+
+const maintenanceExclusionsOf = (
+  window: container.MaintenanceWindow | undefined,
+): Record<string, ClusterMaintenanceExclusion> =>
+  Object.fromEntries(
+    Object.entries(window?.maintenanceExclusions ?? {}).flatMap(([key, value]) =>
+      value?.startTime && value.endTime
+        ? [
+            [
+              key,
+              {
+                startTime: value.startTime,
+                endTime: value.endTime,
+                scope: value.maintenanceExclusionOptions?.scope ?? DEFAULT_EXCLUSION_SCOPE,
+              },
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+
+const toMaintenanceWindowFields = (
+  window: ClusterMaintenanceWindow | undefined,
+): Pick<container.MaintenanceWindow, "recurringWindow" | "dailyMaintenanceWindow"> =>
+  window === undefined
+    ? {}
+    : "dailyStartTime" in window
+      ? { dailyMaintenanceWindow: { startTime: window.dailyStartTime } }
+      : {
+          recurringWindow: {
+            window: { startTime: window.startTime, endTime: window.endTime },
+            recurrence: window.recurrence,
+          },
+        };
+
+const toMaintenanceExclusions = (
+  exclusions: Record<string, ClusterMaintenanceExclusion> | undefined,
+): container.TimeWindowMap =>
+  Object.fromEntries(
+    Object.entries(exclusions ?? {}).map(([key, value]) => [
+      key,
+      {
+        startTime: value.startTime,
+        endTime: value.endTime,
+        maintenanceExclusionOptions: { scope: value.scope ?? DEFAULT_EXCLUSION_SCOPE },
+      },
+    ]),
+  );
+
+/**
+ * The maintenance policy to apply, or `undefined` to leave the cluster's
+ * policy alone. `setMaintenancePolicy` replaces the whole policy, so the
+ * parts the props have never declared are carried over from the observed
+ * policy; a part declared before (`olds`) and removed since is cleared.
+ */
+const desiredMaintenancePolicy = (
+  news: ClusterProps,
+  olds: ClusterProps | undefined,
+  observed: container.MaintenancePolicy | undefined,
+): container.MaintenancePolicy | undefined => {
+  const manageWindow =
+    news.maintenanceWindow !== undefined || olds?.maintenanceWindow !== undefined;
+  const manageExclusions =
+    news.maintenanceExclusions !== undefined || olds?.maintenanceExclusions !== undefined;
+  if (!manageWindow && !manageExclusions) return undefined;
+  const live = observed?.window;
+  const budget = observed?.disruptionBudget;
   return {
-    ...policy,
     window: {
-      ...window,
-      recurringWindow:
-        window.recurringWindow === undefined
-          ? undefined
-          : {
-              ...window.recurringWindow,
-              window: normalizeTimeWindow(window.recurringWindow.window),
-            },
-      maintenanceExclusions:
-        window.maintenanceExclusions === undefined
-          ? undefined
-          : Object.fromEntries(
-              Object.entries(window.maintenanceExclusions).map(([key, value]) => [
-                key,
-                normalizeTimeWindow(value),
-              ]),
-            ),
+      ...(manageWindow
+        ? toMaintenanceWindowFields(news.maintenanceWindow)
+        : {
+            recurringWindow: live?.recurringWindow,
+            dailyMaintenanceWindow: live?.dailyMaintenanceWindow?.startTime
+              ? { startTime: live.dailyMaintenanceWindow.startTime }
+              : undefined,
+            recurringMaintenanceWindow: live?.recurringMaintenanceWindow,
+          }),
+      maintenanceExclusions: manageExclusions
+        ? toMaintenanceExclusions(news.maintenanceExclusions)
+        : live?.maintenanceExclusions,
     },
+    disruptionBudget:
+      budget === undefined
+        ? undefined
+        : {
+            minorVersionDisruptionInterval: budget.minorVersionDisruptionInterval,
+            patchVersionDisruptionInterval: budget.patchVersionDisruptionInterval,
+          },
   };
 };
 
-const hasMaintenanceWindow = (window: container.MaintenanceWindow | undefined) =>
-  window?.recurringWindow !== undefined ||
-  window?.recurringMaintenanceWindow !== undefined ||
-  window?.dailyMaintenanceWindow !== undefined ||
-  Object.keys(window?.maintenanceExclusions ?? {}).length > 0;
-
-/**
- * Whether the observed policy differs from the desired one. Keys the
- * desired policy leaves out are ignored (GKE fills in output-only fields
- * such as a daily window's `duration`), except that a desired policy with
- * no window clears any window GKE still reports.
- */
-const maintenancePolicyChanged = (
-  observed: container.MaintenancePolicy | undefined,
-  desired: ClusterMaintenancePolicy,
-) => {
-  if (!hasMaintenanceWindow(desired.window) && desired.disruptionBudget === undefined) {
-    return hasMaintenanceWindow(observed?.window);
-  }
-  return !matchesDesired(
-    normalizeMaintenancePolicy(withoutResourceVersion(observed)),
-    normalizeMaintenancePolicy(desired),
-  );
+// Compare policies by what they mean: instants rather than spellings, the
+// default exclusion scope filled in, and output-only fields left out.
+const canonicalMaintenancePolicy = (policy: container.MaintenancePolicy | undefined) => {
+  const window = policy?.window;
+  const recurring = window?.recurringWindow;
+  return {
+    recurring:
+      recurring === undefined
+        ? undefined
+        : {
+            startTime: normalizeTime(recurring.window?.startTime),
+            endTime: normalizeTime(recurring.window?.endTime),
+            recurrence: recurring.recurrence,
+          },
+    daily: window?.dailyMaintenanceWindow?.startTime,
+    recurringMaintenanceWindow: window?.recurringMaintenanceWindow,
+    exclusions: Object.fromEntries(
+      Object.entries(window?.maintenanceExclusions ?? {}).map(([key, value]) => [
+        key,
+        {
+          startTime: normalizeTime(value?.startTime),
+          endTime: normalizeTime(value?.endTime),
+          scope: value?.maintenanceExclusionOptions?.scope ?? DEFAULT_EXCLUSION_SCOPE,
+        },
+      ]),
+    ),
+    minorVersionDisruptionInterval: policy?.disruptionBudget?.minorVersionDisruptionInterval,
+    patchVersionDisruptionInterval: policy?.disruptionBudget?.patchVersionDisruptionInterval,
+  };
 };
 
 const toAttrs = (
@@ -740,7 +875,8 @@ const toAttrs = (
     autopilot: cluster.autopilot?.enabled === true,
     enableKubernetesAlpha: cluster.enableKubernetesAlpha === true,
     releaseChannel: cluster.releaseChannel?.channel,
-    maintenancePolicy: withoutResourceVersion(cluster.maintenancePolicy),
+    maintenanceWindow: maintenanceWindowOf(cluster.maintenancePolicy?.window),
+    maintenanceExclusions: maintenanceExclusionsOf(cluster.maintenancePolicy?.window),
     nodeLocations: [...(cluster.locations ?? [])],
     servicesIpv4Cidr: cluster.servicesIpv4Cidr,
     selfLink: cluster.selfLink,
@@ -994,7 +1130,7 @@ const toCreateBody = (
     workloadIdentityConfig: { workloadPool: workloadPoolOf(project) },
     releaseChannel:
       channel.length > 0 ? { channel: channel as container.ReleaseChannelChannelEnum } : undefined,
-    maintenancePolicy: news.maintenancePolicy,
+    maintenancePolicy: desiredMaintenancePolicy(news, undefined, undefined),
     nodePools: autopilot ? undefined : [defaultPool(news)],
   };
 };
@@ -1167,7 +1303,7 @@ export const ClusterProvider = () =>
           .map((cluster) => toAttrs(cluster, env.project));
       }),
 
-    reconcile: Effect.fn(function* ({ id, news, output, bindings }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output, bindings }) {
       const env = yield* GcpEnvironment.current;
       const clusterId = yield* toId(id, news.clusterId, output?.clusterId);
       const location = normalizeLocation(news.location ?? output?.location);
@@ -1301,13 +1437,18 @@ export const ClusterProvider = () =>
       // `ClusterUpdate` has no maintenance field. `setMaintenancePolicy`
       // replaces the whole policy and needs the live `resourceVersion`, so
       // a concurrent change fails instead of being overwritten.
+      const maintenancePolicy = desiredMaintenancePolicy(news, olds, live.maintenancePolicy);
       if (
-        news.maintenancePolicy !== undefined &&
-        maintenancePolicyChanged(live.maintenancePolicy, news.maintenancePolicy)
+        maintenancePolicy !== undefined &&
+        !deepEqual(
+          canonicalMaintenancePolicy(live.maintenancePolicy),
+          canonicalMaintenancePolicy(maintenancePolicy),
+          { stripNullish: true },
+        )
       ) {
         const scheduled = yield* container.setMaintenancePolicyProjectsLocationsClusters({
           maintenancePolicy: {
-            ...news.maintenancePolicy,
+            ...maintenancePolicy,
             resourceVersion: live.maintenancePolicy?.resourceVersion,
           },
           name,
