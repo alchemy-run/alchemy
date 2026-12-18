@@ -10,21 +10,9 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
+import { messageOf } from "./internal/HostTools.ts";
 import { SandboxError, Sandboxes, type SandboxHandle } from "./Sandbox.ts";
-import { Workspaces } from "./Workspaces.ts";
-
-/** Options of {@link LocalSandboxes}. */
-export interface LocalSandboxesOptions {
-  /**
-   * The directory that holds each sandbox's working directory, one per
-   * key. An `AI.Workspaces` provided to this Layer takes its place: give
-   * it one (`AIAWS.EfsWorkspaces`) and a sandbox's files outlive the
-   * machine.
-   *
-   * @default the program's working directory
-   */
-  readonly directory?: string;
-}
+import { mountWorkspaces, WorkspaceUnsupported } from "./Workspaces.ts";
 
 interface RunOptions {
   readonly cwd?: string;
@@ -39,7 +27,7 @@ const failed = (operation: string) => (cause: { readonly message: string }) =>
 /**
  * Give a harness the machine its program runs on as its sandboxes: a
  * command is a child process of the program, as the program's own user,
- * and a sandbox is a working directory of its own under `directory`.
+ * and a sandbox is a working directory of its own.
  *
  * Use it where the machine is the isolation: a program hosted on an
  * `AWS.BedrockAgentCore.Runtime`, whose every session runs in a microVM of
@@ -49,18 +37,26 @@ const failed = (operation: string) => (cause: { readonly message: string }) =>
  * sandboxes, a binding that would put a secret there fails the deploy
  * unless it runs in a gateway.
  *
+ * Where a sandbox's directory is comes from the `AI.Workspaces` it is
+ * given, which mounts on the program's own host. With
+ * `AI.EphemeralWorkspaces` it is a directory beside the program.
+ *
  * `suspend` does nothing, and `remove` deletes the sandbox's directory.
  * The program must run where processes can be started: a server or a
  * container, not a Cloudflare Worker.
  *
- * **Example:** Claude Code beside the program
+ * **Example:** Claude Code beside the program, in a directory of the machine
  * ```typescript
  * import * as AI from "@alchemy.run/ai";
  * import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
  * import * as Layer from "effect/Layer";
  *
  * export const Harness = ClaudeCode.Harness().pipe(
- *   Layer.provide(AI.LocalSandboxes({ directory: "/tmp/sandboxes" })),
+ *   Layer.provide(
+ *     AI.LocalSandboxes().pipe(
+ *       Layer.provide(AI.DirectoryWorkspaces("/tmp/sandboxes", { lasting: false })),
+ *     ),
+ *   ),
  * );
  * ```
  *
@@ -90,15 +86,29 @@ const failed = (operation: string) => (cause: { readonly message: string }) =>
  * @layer
  * @provides AI.Sandboxes
  */
-export const LocalSandboxes = (options: LocalSandboxesOptions = {}) =>
+export const LocalSandboxes = () =>
   Layer.effect(
     Sandboxes,
     Effect.gen(function* () {
       const spawner = Option.getOrUndefined(yield* Effect.serviceOption(ChildProcessSpawner));
-      const workspaces = Option.getOrUndefined(yield* Effect.serviceOption(Workspaces));
-      const root = options.directory ?? (yield* Effect.sync(() => process.cwd()));
-      const directoryOf =
-        workspaces?.directory ?? ((key: string) => `${root.replace(/\/+$/, "")}/${key}`);
+      // The sandbox is this machine: the workspaces mount on the program's own host.
+      const workspaces = yield* mountWorkspaces();
+      // With no directory of its own, a sandbox works beside the program.
+      const root = yield* Effect.sync(() => process.cwd());
+      const directoryOf = Effect.fn(function* (key: string) {
+        const workspace = yield* Effect.mapError(workspaces.open(key), (cause) =>
+          failed("open")({ message: messageOf(cause) }),
+        );
+        if ((workspace.mounts?.length ?? 0) > 0) {
+          return yield* Effect.die(
+            new WorkspaceUnsupported({
+              message:
+                "AI.LocalSandboxes creates no sandbox to mount on: provide a workspaces Layer that mounts on the program's host.",
+            }),
+          );
+        }
+        return workspace.directory ?? `${root}/${key}`;
+      });
 
       const spawn = (command: ChildProcess.Command) =>
         spawner === undefined
@@ -131,7 +141,7 @@ export const LocalSandboxes = (options: LocalSandboxesOptions = {}) =>
 
       /** The key's working directory, there before anything runs in it. */
       const made = Effect.fn(function* (key: string) {
-        const directory = directoryOf(key);
+        const directory = yield* directoryOf(key);
         const handle = yield* spawn(
           ChildProcess.make("mkdir", ["-p", directory], { stdin: "ignore" }),
         );
@@ -186,7 +196,7 @@ export const LocalSandboxes = (options: LocalSandboxesOptions = {}) =>
         suspend: () => Effect.void,
         remove: Effect.fn(function* (key) {
           const handle = yield* spawn(
-            ChildProcess.make("rm", ["-rf", directoryOf(key)], { stdin: "ignore" }),
+            ChildProcess.make("rm", ["-rf", yield* directoryOf(key)], { stdin: "ignore" }),
           );
           yield* Effect.mapError(handle.exitCode, failed("remove"));
         }, Effect.scoped),

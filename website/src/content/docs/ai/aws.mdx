@@ -100,13 +100,14 @@ See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-
 
 ## The Workspaces
 
-A workspaces Layer says where each session's files live, and mounts that storage on the Runtime:
+Every `Sandboxes` Layer takes a workspaces Layer, which says where each session's files live and mounts that storage on the Runtime the sandboxes run on:
 
 ```typescript
 AIAWS.AgentCoreWorkspaces(); // a disk of each session's own; a new version resets it
 AIAWS.EfsWorkspaces(Root); // EFS, kept across every deploy
 AIAWS.S3FilesWorkspaces(Root); // S3 Files, whose files are objects too
 AIAWS.BucketWorkspaces(Outputs); // a bucket folder per session, for what it produces
+AI.EphemeralWorkspaces; // the sandbox's own disk, gone when it stops
 ```
 
 See [Workspaces](/aws/bedrock/workspaces), and [Workspaces](/ai/workspaces) for the concept.

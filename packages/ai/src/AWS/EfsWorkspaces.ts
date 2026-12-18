@@ -14,9 +14,10 @@ import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOpt
  * until you delete it, so a session finds its checkout, its installs and
  * its transcript again after its machine stops and after every deploy.
  *
- * It mounts the access point on the host the program deploys to (an
- * AgentCore Runtime, a Lambda Function or an ECS Task) and grants the
- * host's role the mount. On AgentCore, a runtime in `PUBLIC` network mode
+ * It mounts the access point where the sandboxes run and grants that
+ * host's role the mount: the AgentCore Runtime, Lambda Function or ECS Task
+ * the program deploys to under `AI.LocalSandboxes`, the Runtime the
+ * sandboxes start from under `AIAWS.Sandboxes`. On AgentCore, a runtime in `PUBLIC` network mode
  * mounts it through EFS's regional endpoint, so it needs no VPC and no
  * mount target; that mode is in Preview. Lambda and ECS reach it through a
  * mount target in their VPC.
@@ -61,7 +62,7 @@ import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOpt
 export const EfsWorkspaces = <E, R>(
   accessPoint: Effect.Effect<EFS.AccessPoint, E, R>,
   options: WorkspacesOptions = {},
-): Layer.Layer<Workspaces, E, R> =>
+): Layer.Layer<Workspaces, never, R> =>
   MountedWorkspaces(
     Effect.flatMap(accessPoint, (target) =>
       EFS.Mount(target, { path: options.path ?? DEFAULT_WORKSPACES_PATH }),

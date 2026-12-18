@@ -69,8 +69,20 @@ export {
 export { MemorySessions, ObjectSessions } from "./Host.ts";
 export { scripted, type Turn } from "./Scripted.ts";
 export { isModel, Model, type AnyModel, type ModelClass, type ModelOptions } from "./Model.ts";
-export { LocalSandboxes, type LocalSandboxesOptions } from "./LocalSandboxes.ts";
-export { DirectoryWorkspaces, MountedWorkspaces, Workspaces } from "./Workspaces.ts";
+export { LocalSandboxes } from "./LocalSandboxes.ts";
+export {
+  DirectoryWorkspaces,
+  EphemeralWorkspaces,
+  MountedWorkspaces,
+  mountWorkspaces,
+  openWorkspace,
+  removeWorkspace,
+  Workspaces,
+  WorkspaceUnsupported,
+  type Workspace,
+  type WorkspaceMount,
+  type WorkspaceUse,
+} from "./Workspaces.ts";
 export {
   Sandbox,
   SandboxError,

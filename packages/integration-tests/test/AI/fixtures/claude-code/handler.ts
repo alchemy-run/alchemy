@@ -30,7 +30,6 @@ const main = path.resolve(import.meta.dirname, "handler.ts");
 const Base = Bedrock.ToolRunner("ClaudeCodeBase", {
   packages: ["nodejs", "npm", "git"],
   setup: ["npm install -g @anthropic-ai/claude-code"],
-  filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
   policyStatements: [
     {
       Effect: "Allow",
@@ -120,7 +119,10 @@ const Live = Layer.mergeAll(CoderLive, PlannerLive, TellerLive, PusherLive, Gitt
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          AIAWS.Sandboxes(Base, { persistent: true }),
+          // Session storage, mounted on the runtime the sandboxes are sessions of.
+          AIAWS.Sandboxes(Base).pipe(
+            Layer.provide(AIAWS.AgentCoreWorkspaces({ path: "/mnt/workspace" })),
+          ),
           AIAWS.Model(Fast, { model: "us.anthropic.claude-haiku-5-5" }),
           // The model's check and meter run where the model is provided.
           AIAWS.Model(Metered, { model: "us.anthropic.claude-haiku-5-5" }).pipe(

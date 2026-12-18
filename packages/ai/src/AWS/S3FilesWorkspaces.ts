@@ -14,8 +14,9 @@ import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOpt
  * files are also objects in its bucket, so what a session wrote can be
  * read with the S3 API too. It lasts until you delete it.
  *
- * It mounts the access point on the AgentCore Runtime the program deploys
- * to and grants the runtime's role the mount. A runtime in `PUBLIC`
+ * It mounts the access point on the AgentCore Runtime the sandboxes run on
+ * (the one the program deploys to under `AI.LocalSandboxes`, the one they
+ * start from under `AIAWS.Sandboxes`) and grants its role the mount. A runtime in `PUBLIC`
  * network mode mounts it through the regional endpoint, with no VPC and no
  * mount target; that mode is in Preview.
  *
@@ -42,7 +43,7 @@ import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOpt
 export const S3FilesWorkspaces = <E, R>(
   accessPoint: Effect.Effect<S3Files.AccessPoint, E, R>,
   options: WorkspacesOptions = {},
-): Layer.Layer<Workspaces, E, R> =>
+): Layer.Layer<Workspaces, never, R> =>
   MountedWorkspaces(
     Effect.flatMap(accessPoint, (target) =>
       S3Files.Mount(target, { path: options.path ?? DEFAULT_WORKSPACES_PATH }),

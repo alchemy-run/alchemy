@@ -7,15 +7,19 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-// The working directory is on session storage, so it outlives a container.
-const Base = Bedrock.ToolRunner("SandboxBase", {
-  filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
-});
+const Base = Bedrock.ToolRunner("SandboxBase", {});
+
+// Each sandbox works on session storage, mounted on the runtime it is a
+// session of, so its files outlive a container.
+const SandboxesLive = AIAWS.Sandboxes(Base).pipe(
+  Layer.provide(AIAWS.AgentCoreWorkspaces({ path: "/mnt/workspace" })),
+);
 
 export class AwsSandboxesFunction extends Lambda.Function<Lambda.Function>()(
   "AwsSandboxesFunction",
@@ -97,5 +101,5 @@ export default AwsSandboxesFunction.make(
         return HttpServerResponse.text("not found", { status: 404 });
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(AIAWS.Sandboxes(Base, { persistent: true }))),
+  }).pipe(Effect.provide(SandboxesLive)),
 );

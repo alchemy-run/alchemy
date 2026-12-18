@@ -12,6 +12,9 @@ import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
 import * as Stream from "effect/Stream";
 import { type SandboxHandle, Sandboxes as SandboxesService } from "../Sandbox.ts";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
+
+const USE = { platform: "AIAWS.Sandboxes" };
 
 /** What `AgentCore.InvokeAgentRuntimeCommand` gives for a runtime: it runs one command in a session. */
 export type RuntimeCommand = Effect.Success<
@@ -136,20 +139,6 @@ export const runtimeSessionSandbox = (
  */
 const sessionOf = (key: string) => `alchemy-sandbox-${key}-`.padEnd(33, "0");
 
-/** Options of {@link Sandboxes}. */
-export interface SandboxesOptions {
-  /**
-   * Whether the runtime keeps a session's working directory across its
-   * containers, which it does when it mounts session storage there
-   * (`filesystemConfigurations: [{ sessionStorage: { mountPath:
-   * "/mnt/workspace" } }]`). `suspend` then stops the session and keeps its
-   * files, and `remove` empties the directory first.
-   *
-   * @default false
-   */
-  readonly persistent?: boolean;
-}
-
 /**
  * Run a harness's sandboxes on an Amazon Bedrock AgentCore Runtime: each is
  * one session of the runtime, a microVM of its own started from the
@@ -161,66 +150,67 @@ export interface SandboxesOptions {
  * health check, as `AWS.Bedrock.ToolRunner`'s does. A command runs as the
  * container's user, with the permissions of the role the runtime runs as.
  *
- * A sandbox's files live in its container. One left idle is ended by the
- * runtime after its idle timeout, and the next `open` starts an empty one.
- * To keep them, mount session storage on the runtime's working directory
- * and say `persistent: true`: `suspend` then stops the session, which stops
- * paying for it, and its files are there when it is opened again. A started
- * command's output is followed over one request and takes no input, so it
- * suits a harness that only reads what its command prints.
+ * Where a sandbox's files live is the `AI.Workspaces` it is given, which
+ * mounts on the runtime. With `AI.EphemeralWorkspaces` they live in the
+ * session's container: one left idle is ended by the runtime after its idle
+ * timeout, and the next `open` starts an empty one. With one that lasts
+ * (`AIAWS.AgentCoreWorkspaces`, `AIAWS.EfsWorkspaces`), `suspend` stops the
+ * session, which stops paying for it, and its files are there when it is
+ * opened again. A started command's output is followed over one request and
+ * takes no input, so it suits a harness that only reads what its command
+ * prints.
  *
  * **Example:** Sandboxes on a runtime
  * ```typescript
+ * import * as AI from "@alchemy.run/ai";
  * import * as AIAWS from "@alchemy.run/ai/AWS";
  * import * as AWS from "@alchemy.run/aws";
+ * import * as Layer from "effect/Layer";
  *
  * const Base = AWS.Bedrock.ToolRunner("Base", { packages: ["git", "nodejs", "npm"] });
  *
- * export const Sandbox = AIAWS.Sandboxes(Base);
+ * export const Sandbox = AIAWS.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
  * ```
  *
  * **Example:** Sandboxes that keep their files while suspended
  * ```typescript
  * import * as AIAWS from "@alchemy.run/ai/AWS";
  * import * as AWS from "@alchemy.run/aws";
+ * import * as Layer from "effect/Layer";
  *
- * const Base = AWS.Bedrock.ToolRunner("Base", {
- *   filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
- * });
+ * const Base = AWS.Bedrock.ToolRunner("Base", {});
  *
- * export const Sandbox = AIAWS.Sandboxes(Base, { persistent: true });
+ * // Mounts session storage on Base, the runtime the sandboxes run on.
+ * export const Sandbox = AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces()));
  * ```
  *
  * @layer
  * @provides AI.Sandboxes
  * @peer @alchemy.run/aws
  */
-export const Sandboxes = <E, R>(
-  runtime: Effect.Effect<AgentCore.Runtime, E, R>,
-  options: SandboxesOptions = {},
-) =>
+export const Sandboxes = <E, R>(runtime: Effect.Effect<AgentCore.Runtime, E, R>) =>
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
       const resolved = yield* runtime;
+      // The sandboxes are the runtime's sessions: their workspaces mount on it.
+      const workspaces = yield* mountWorkspaces(resolved);
       const command = yield* AgentCore.InvokeAgentRuntimeCommand(resolved);
       const stop = yield* AgentCore.StopRuntimeSession(resolved);
+      const session = (key: string) => runtimeSessionSandbox(command, sessionOf(key));
       const end = (key: string) =>
         stop({ runtimeSessionId: sessionOf(key) }).pipe(
           // A session that never started, or already ended, is gone.
           Effect.catchTag("ResourceNotFoundException", () => Effect.void),
         );
       return {
-        open: (key) => Effect.succeed(runtimeSessionSandbox(command, sessionOf(key))),
-        // Without storage, stopping a session would take its files with it.
-        suspend: (key) => (options.persistent === true ? end(key) : Effect.void),
+        open: (key) => openWorkspace(workspaces, key, session(key), USE),
+        // Without a workspace that lasts, stopping a session would take its files with it.
+        suspend: (key) => (workspaces.lasting ? end(key) : Effect.void),
         remove: (key) =>
-          options.persistent === true
-            ? // The storage outlives the session: what is in it goes first.
-              runtimeSessionSandbox(command, sessionOf(key))
-                .exec("find . -mindepth 1 -delete")
-                .pipe(Effect.andThen(end(key)))
-            : end(key),
+          removeWorkspace(workspaces, key, Effect.succeed(session(key))).pipe(
+            Effect.andThen(end(key)),
+          ),
       };
     }),
   ).pipe(

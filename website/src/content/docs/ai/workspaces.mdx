@@ -5,9 +5,9 @@ description: AI.Workspaces says where each session's sandbox keeps its files, so
 
 import Tree from "../../../components/diagrams/Tree.astro";
 
-A session's sandbox works in a directory: it clones the repo there, installs packages, and a harness like Claude Code keeps the session's transcript there too. A **workspace** is that directory. By default it's on the sandbox's own disk, and it lasts only as long as that disk does.
+A session's sandbox works in a directory: it clones the repo there, installs packages, and a harness like Claude Code keeps the session's transcript there too. A **workspace** is that directory.
 
-`AI.Workspaces` puts each session's workspace somewhere that lasts. It's a Layer you give a `Sandboxes` Layer, and it says which directory each sandbox works in. A platform's workspaces Layer also mounts the storage on the host it deploys to, so you don't configure the mount yourself.
+`AI.Workspaces` says where each sandbox's workspace is. Every `Sandboxes` Layer needs one, and the two are chosen apart: the sandboxes Layer picks where commands run, the workspaces Layer picks where their files live. A workspaces Layer also mounts its storage where the sandboxes run, so you don't configure the mount yourself.
 
 Take a `Coder` process hosted on an AgentCore Runtime, with two sessions, `pr-142` and `pr-157`. Each runs in a microVM of its own, and both mount one EFS file system, where each works in its own directory.
 
@@ -56,7 +56,39 @@ const Root = Effect.gen(function* () {
 export const Sandboxes = AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
 ```
 
-`AI.LocalSandboxes` runs commands on the machine the program runs on, which on an AgentCore Runtime is the session's own microVM. With a workspace, the sandbox `key` works in `<path>/<key>`, `/mnt/workspaces/<key>` by default. `remove` deletes that directory.
+`AI.LocalSandboxes` runs commands on the machine the program runs on, which on an AgentCore Runtime is the session's own microVM. The sandbox `key` works in `<path>/<key>`, `/mnt/workspaces/<key>` by default. `remove` deletes that directory.
+
+## Use the same workspace with other sandboxes
+
+A workspaces Layer doesn't mount anything where you provide it. The `Sandboxes` Layer mounts it on whatever its sandboxes run on. Keep the program on a Lambda Function and run its sandboxes on a Runtime, and the same Layer mounts the file system on that Runtime:
+
+```diff lang="typescript" title="src/Sandboxes.ts"
+const Root = Effect.gen(function* () {
+  // ...
+});
+
++const Base = AWS.Bedrock.ToolRunner("MyBase", { packages: ["git", "nodejs", "npm"] });
++
+-export const Sandboxes = AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
++export const Sandboxes = AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
+```
+
+Storage a platform can't mount is refused when you deploy, with the hosts it does mount on. An S3 Bucket folder mounts on an AgentCore Runtime only, for example.
+
+## Keep files on the sandbox's own disk
+
+A sandbox that needs nothing kept takes `AI.EphemeralWorkspaces`. Its files live on the sandbox's own disk, in the directory its platform starts commands in, and go when the sandbox does:
+
+```typescript title="src/Sandboxes.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIE2B from "@alchemy.run/ai/E2B";
+import * as E2B from "@alchemy.run/e2b";
+import * as Layer from "effect/Layer";
+
+const Base = E2B.Template("MyBase", { image: "node:22-bookworm" });
+
+export const Sandboxes = AIE2B.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
+```
 
 ## Choose where files live
 
@@ -75,8 +107,11 @@ AIAWS.S3FilesWorkspaces(accessPoint)
 // a folder of a Bucket for each session, which only it sees; no renames, so no git
 AIAWS.BucketWorkspaces(bucket)
 
-// a directory on a disk that already lasts, like a volume the host mounts
+// a directory that is already in the sandbox, like a volume its image mounts
 AI.DirectoryWorkspaces("/data/workspaces")
+
+// the sandbox's own disk
+AI.EphemeralWorkspaces
 ```
 
 On a file system every session mounts, a command can read another session's directory, so keep one tenant's sessions on one file system. AgentCore's session storage and a per-session Bucket folder are isolated by AgentCore itself.
@@ -88,7 +123,7 @@ How each kind is mounted, what it grants and what it costs is in [Workspaces on 
 A microVM that stops when idle loses its own disk, and a deploy that changes your program makes a new Runtime version, which resets AgentCore's session storage. Pick by what must survive:
 
 ```typescript
-// survives the microVM stopping: every workspace Layer
+// survives the microVM stopping: every workspaces Layer but EphemeralWorkspaces
 // survives a deploy:              EfsWorkspaces, S3FilesWorkspaces, BucketWorkspaces
 // survives deleting the session:  nothing; AI.Sandboxes's remove deletes the directory
 ```
@@ -99,4 +134,24 @@ Claude Code keeps a session's transcript in its workspace, so on a workspace tha
 
 A workspace holds the files a sandbox works on. A harness that runs as a service, like Claude Managed Agents or an AgentCore Harness, keeps a session's transcript itself and remembers its sessions in a [harness storage](/aws/bedrock/managed-agents#keep-sessions-across-restarts) Layer instead, such as `AIAWS.TableStorage`.
 
-Workspaces Layers exist for AWS today. See [Alchemy AI on AWS](/ai/aws) to host sessions on AgentCore, and [Sandboxes](/ai/sandboxes) for the platforms a sandbox can run on.
+## Write a workspaces Layer
+
+A workspaces Layer is a mount binding and the path it mounts at. `AI.MountedWorkspaces` runs the binding as the host of the sandboxes and gives each sandbox a directory under the path. This is all of `AIAWS.EfsWorkspaces`:
+
+```typescript title="src/EfsWorkspaces.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export const EfsWorkspaces = <E, R>(accessPoint: Effect.Effect<AWS.EFS.AccessPoint, E, R>) =>
+  AI.MountedWorkspaces(
+    Effect.flatMap(accessPoint, (target) =>
+      AWS.EFS.Mount(target, { path: "/mnt/workspaces" }),
+    ),
+  ).pipe(Layer.provide(AWS.EFS.MountLive));
+```
+
+The binding decides which hosts it can mount on, as it does anywhere else you use it, so a workspaces Layer works with every sandbox its storage can be mounted in.
+
+The storage Layers that exist today are for AWS. See [Alchemy AI on AWS](/ai/aws) to host sessions on AgentCore, and [Sandboxes](/ai/sandboxes) for the platforms a sandbox can run on.

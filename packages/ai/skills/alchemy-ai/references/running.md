@@ -49,14 +49,14 @@ More: [Run the process on it](https://alchemy.run/aws/bedrock/managed-agents#run
 const Base = AWS.Bedrock.ToolRunner("MyBase", {
   packages: ["nodejs", "npm", "git"],
   setup: ["npm install -g @anthropic-ai/claude-code"],
-  filesystemConfigurations: [{ sessionStorage: { mountPath: "/mnt/workspace" } }],
   policyStatements: [/* bedrock:InvokeModel on the models */],
 });
 
 const HarnessLive = Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      AIAWS.Sandboxes(Base, { persistent: true }),
+      // every Sandboxes Layer takes an AI.Workspaces; this one mounts session storage on Base
+      AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
       AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
     ),
   ),
@@ -192,15 +192,17 @@ More: [Without a host](https://alchemy.run/ai/hosting#without-a-host).
 
 ```typescript
 // src/Sandbox.ts
+import * as AI from "@alchemy.run/ai";
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
+import * as Layer from "effect/Layer";
 
 export const SandboxLive = AIBoat.Sandboxes(
   Boat.Snapshot("Checkout", { run: ["git clone https://github.com/acme/widgets ~/repo"] }),
-);
+).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
-E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base)`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
+E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces))`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
 
 More: [Say where sandboxes run](https://alchemy.run/ai/sandboxes#say-where-sandboxes-run).
 

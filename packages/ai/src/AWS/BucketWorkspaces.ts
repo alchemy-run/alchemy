@@ -47,7 +47,7 @@ export const BucketWorkspaces = <E, R>(
      */
     readonly prefix?: string;
   } = {},
-): Layer.Layer<Workspaces, E, R> =>
+): Layer.Layer<Workspaces, never, R> =>
   MountedWorkspaces(
     Effect.flatMap(bucket, (target) =>
       S3.MountBucket(target, {

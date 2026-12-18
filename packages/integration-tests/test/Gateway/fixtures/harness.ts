@@ -135,7 +135,9 @@ const Harness = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(
       FastLive,
-      AIModal.Sandboxes(Base, { idleTimeout: "2 minutes" }),
+      AIModal.Sandboxes(Base, { idleTimeout: "2 minutes" }).pipe(
+        Layer.provide(AI.EphemeralWorkspaces),
+      ),
       OpenCodeCloudflare.DurableObjectStorage,
     ),
   ),

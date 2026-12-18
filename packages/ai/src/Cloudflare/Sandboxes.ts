@@ -31,6 +31,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { Sandboxes as SandboxesService, type SandboxHandle } from "../Sandbox.ts";
+import { mountWorkspaces, openWorkspace, removeWorkspace, type Workspaces } from "../Workspaces.ts";
+
+const USE = { platform: "AICloudflare.Sandboxes" };
 
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
@@ -405,7 +408,7 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
 export const Sandboxes = <Req = never>(
   base: Container.Decl<any, any, string, Req, any>,
   options: SandboxesOptions = {},
-): Layer.Layer<SandboxesService, never, Worker | Providers | Req> =>
+): Layer.Layer<SandboxesService, never, Worker | Providers | Workspaces | Req> =>
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
@@ -414,11 +417,18 @@ export const Sandboxes = <Req = never>(
         {},
         sandboxObject(base, options) as unknown as DurableObjectHostImpl,
       );
+      // A container has no host to mount on: its workspaces say where it works.
+      const workspaces = yield* mountWorkspaces();
       const object = (key: string) => namespace.getByName(key) as unknown as SandboxObject;
       return {
-        open: (key) => Effect.sync(() => handleOf(object(key))),
+        open: (key) => openWorkspace(workspaces, key, handleOf(object(key)), USE),
         suspend: (key) => object(key).suspend(),
-        remove: (key) => object(key).remove(),
+        remove: (key) =>
+          removeWorkspace(
+            workspaces,
+            key,
+            Effect.sync(() => handleOf(object(key))),
+          ).pipe(Effect.andThen(object(key).remove())),
       };
     }),
-  ) as Layer.Layer<SandboxesService, never, Worker | Providers | Req>;
+  ) as Layer.Layer<SandboxesService, never, Worker | Providers | Workspaces | Req>;
