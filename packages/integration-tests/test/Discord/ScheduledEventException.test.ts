@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId } from "./helpers.ts";
+import { dc, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -42,12 +42,15 @@ test.provider(
       );
 
       const exception = yield* stack.deploy(
-        Discord.ScheduledEventException("SkipNextWeek", {
-          guildId,
-          eventId: event.id,
-          originalStartTime: "2030-01-14T17:00:00.000Z",
-          canceled: true,
-        }),
+        withBot((bot) =>
+          Discord.ScheduledEventException("SkipNextWeek", {
+            bot,
+            guildId,
+            eventId: event.id,
+            originalStartTime: "2030-01-14T17:00:00.000Z",
+            canceled: true,
+          }),
+        ),
       );
       expect(exception.canceled).toBe(true);
       expect(exception.eventId).toBe(event.id);

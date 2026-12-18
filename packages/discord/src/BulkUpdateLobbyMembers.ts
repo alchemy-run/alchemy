@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type BulkUpdateLobbyMembersRequest = discord.BulkUpdateLobbyMembersRequest;
 
 /**
  * Add, update and remove lobby members in one call.
  *
- * Wraps `discord.bulkUpdateLobbyMembers`. Provide `Discord.BulkUpdateLobbyMembersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.bulkUpdateLobbyMembers`. Provide `Discord.BulkUpdateLobbyMembersHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using BulkUpdateLobbyMembers
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const bulkUpdateLobbyMembers = yield* Discord.BulkUpdateLobbyMembers(app);
+ * const bulkUpdateLobbyMembers = yield* Discord.BulkUpdateLobbyMembers(bot);
  * // per request
  * const result = yield* bulkUpdateLobbyMembers({ lobby_id, body: [{ id: userId }] });
  * ```
@@ -29,7 +29,7 @@ export interface BulkUpdateLobbyMembers extends Binding.Service<
   BulkUpdateLobbyMembers,
   "Discord.BulkUpdateLobbyMembers",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: BulkUpdateLobbyMembersRequest,

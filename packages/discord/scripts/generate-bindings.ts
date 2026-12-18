@@ -1203,8 +1203,16 @@ const INJECT: Record<Target, Record<string, string>> = {
 const TARGET_VAR: Record<Target, string> = {
   Channel: "channel",
   Guild: "guild",
-  Application: "app",
+  Application: "bot",
   Webhook: "webhook",
+};
+
+/** The resource type a binding takes: application bindings take the Bot. */
+const TARGET_TYPE: Record<Target, string> = {
+  Channel: "Channel",
+  Guild: "Guild",
+  Application: "Bot",
+  Webhook: "Webhook",
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -1261,29 +1269,31 @@ for (const row of BINDINGS) {
       : `{ ${remainingRequired.map((f) => f.name).join(", ")} }`);
   const declare =
     row.target === "Channel"
-      ? `const ${t} = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });`
+      ? `const ${t} = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });`
       : row.target === "Guild"
-        ? `const ${t} = yield* Discord.Guild("Community", { guildId });`
+        ? `const ${t} = yield* Discord.Guild("Community", { bot, guildId });`
         : row.target === "Webhook"
-          ? `const ${t} = yield* Discord.Webhook("Hook", { channelId });`
-          : `const ${t} = yield* Discord.Application("App", {});`;
+          ? `const ${t} = yield* Discord.Webhook("Hook", { bot, channelId });`
+          : `const ${t} = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });`;
   const authNote =
     row.target === "Webhook"
       ? " Only the webhook's own token is bound into the host, never the bot token."
-      : " The host calls with the application's bot token (see `DiscordBindings`).";
+      : row.target === "Application"
+        ? " The host calls with the bot's token (see `DiscordBindings`)."
+        : " The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).";
 
   const contract = `${HEADER}import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { ${row.target} } from "./${row.target}.ts";
+import type { ${TARGET_TYPE[row.target]} } from "./${TARGET_TYPE[row.target]}.ts";
 
 export type ${requestType} = ${omit};
 
 /**
  * ${row.doc}
  *
- * Wraps \`discord.${row.op}\`${injected.length > 0 ? `, with ${injected.map((w) => `\`${w}\``).join(" and ")} taken from the bound ${row.target.toLowerCase()}` : ""}. Provide \`Discord.${row.name}Http\` on the host.${authNote}
+ * Wraps \`discord.${row.op}\`${injected.length > 0 ? `, with ${injected.map((w) => `\`${w}\``).join(" and ")} taken from the bound ${TARGET_TYPE[row.target].toLowerCase()}` : ""}. Provide \`Discord.${row.name}Http\` on the host.${authNote}
  *
  * ### Using ${row.name}
  * **Example:** Call it from a Worker
@@ -1302,7 +1312,7 @@ export interface ${row.name} extends Binding.Service<
   ${row.name},
   "Discord.${row.name}",
   (
-    ${t}: ${row.target},
+    ${t}: ${TARGET_TYPE[row.target]},
   ) => Effect.Effect<
     (
       ${requestParam}: ${requestType},

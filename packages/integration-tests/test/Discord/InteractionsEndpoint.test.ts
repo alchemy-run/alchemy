@@ -2,7 +2,7 @@ import * as Discord from "@alchemy.run/discord";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
-import { tags, testGuildId } from "./helpers.ts";
+import { tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -20,9 +20,12 @@ test.provider(
       yield* stack.destroy();
       const error = yield* stack
         .deploy(
-          Discord.InteractionsEndpoint("Endpoint", {
-            url: "https://example.com/alchemy-discord-interactions",
-          }),
+          withBot((bot) =>
+            Discord.InteractionsEndpoint("Endpoint", {
+              bot,
+              url: "https://example.com/alchemy-discord-interactions",
+            }),
+          ),
         )
         .pipe(Effect.flip);
       expect(JSON.stringify(error)).toContain("InteractionsEndpointUnverified");

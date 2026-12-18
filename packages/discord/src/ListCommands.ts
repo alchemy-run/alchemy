@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type ListCommandsRequest = Omit<discord.ListApplicationCommandsRequest, "application_id">;
 
 /**
  * List the bound application's global commands.
  *
- * Wraps `discord.listApplicationCommands`, with `application_id` taken from the bound application. Provide `Discord.ListCommandsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listApplicationCommands`, with `application_id` taken from the bound bot. Provide `Discord.ListCommandsHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using ListCommands
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const listCommands = yield* Discord.ListCommands(app);
+ * const listCommands = yield* Discord.ListCommands(bot);
  * // per request
  * const result = yield* listCommands({});
  * ```
@@ -29,7 +29,7 @@ export interface ListCommands extends Binding.Service<
   ListCommands,
   "Discord.ListCommands",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request?: ListCommandsRequest,

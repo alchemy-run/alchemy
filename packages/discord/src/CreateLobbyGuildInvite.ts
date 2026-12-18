@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type CreateLobbyGuildInviteRequest = discord.CreateLinkedLobbyGuildInviteForUserRequest;
 
 /**
  * Create a guild invite for a user from a lobby's linked channel.
  *
- * Wraps `discord.createLinkedLobbyGuildInviteForUser`. Provide `Discord.CreateLobbyGuildInviteHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.createLinkedLobbyGuildInviteForUser`. Provide `Discord.CreateLobbyGuildInviteHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using CreateLobbyGuildInvite
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const createLobbyGuildInvite = yield* Discord.CreateLobbyGuildInvite(app);
+ * const createLobbyGuildInvite = yield* Discord.CreateLobbyGuildInvite(bot);
  * // per request
  * const result = yield* createLobbyGuildInvite({ lobby_id, user_id });
  * ```
@@ -29,7 +29,7 @@ export interface CreateLobbyGuildInvite extends Binding.Service<
   CreateLobbyGuildInvite,
   "Discord.CreateLobbyGuildInvite",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: CreateLobbyGuildInviteRequest,

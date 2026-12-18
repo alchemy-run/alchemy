@@ -10,12 +10,12 @@ export type PreviewPruneRequest = Omit<discord.PreviewPruneGuildRequest, "guild_
 /**
  * Count the members of the bound guild a prune would kick.
  *
- * Wraps `discord.previewPruneGuild`, with `guild_id` taken from the bound guild. Provide `Discord.PreviewPruneHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.previewPruneGuild`, with `guild_id` taken from the bound guild. Provide `Discord.PreviewPruneHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using PreviewPrune
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const previewPrune = yield* Discord.PreviewPrune(guild);
  * // per request

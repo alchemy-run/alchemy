@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type ListDefaultSoundboardSoundsRequest = discord.GetSoundboardDefaultSoundsRequest;
 
 /**
  * List Discord's default soundboard sounds.
  *
- * Wraps `discord.getSoundboardDefaultSounds`. Provide `Discord.ListDefaultSoundboardSoundsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getSoundboardDefaultSounds`. Provide `Discord.ListDefaultSoundboardSoundsHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using ListDefaultSoundboardSounds
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const listDefaultSoundboardSounds = yield* Discord.ListDefaultSoundboardSounds(app);
+ * const listDefaultSoundboardSounds = yield* Discord.ListDefaultSoundboardSounds(bot);
  * // per request
  * const result = yield* listDefaultSoundboardSounds({});
  * ```
@@ -29,7 +29,7 @@ export interface ListDefaultSoundboardSounds extends Binding.Service<
   ListDefaultSoundboardSounds,
   "Discord.ListDefaultSoundboardSounds",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request?: ListDefaultSoundboardSoundsRequest,

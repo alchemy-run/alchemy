@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { cases, ctx } from "./bindings-cases.ts";
 import { MP3_BEEP, mp3DataUri } from "./fixtures.ts";
-import DiscordBindingsWorker, { Channel, Guild, Hook } from "./fixtures/bindings-worker.ts";
+import DiscordBindingsWorker, { Bot, Channel, Guild, Hook } from "./fixtures/bindings-worker.ts";
 import { dc, testGuildId } from "./helpers.ts";
 
 const providers = Layer.mergeAll(Cloudflare.providers(), Discord.providers());
@@ -24,17 +24,18 @@ const tags = [
   "live",
 ];
 
-// Every binding runs inside a deployed Worker, with the bot token the
-// binding bound into it (webhook bindings: only the webhook token).
+// Every binding runs inside a deployed Worker, with the token of the bot that
+// manages the bound resource (webhook bindings: only the webhook token).
 const Stack = Alchemy.Stack(
   "DiscordBindingsStack",
   { providers, state: Alchemy.localState() },
   Effect.gen(function* () {
+    const bot = yield* Bot;
     const guild = yield* Guild;
     const channel = yield* Channel;
     const hook = yield* Hook;
     // GetWidget and GetWidgetImage read the guild's widget, which is off by default.
-    yield* Discord.Widget("Widget", { guildId: guild.guildId, enabled: true });
+    yield* Discord.Widget("Widget", { bot, guildId: guild.guildId, enabled: true });
     const worker = yield* DiscordBindingsWorker;
     return {
       url: worker.url.as<string>(),

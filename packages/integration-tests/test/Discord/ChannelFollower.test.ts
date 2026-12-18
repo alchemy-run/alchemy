@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, expectGone, tags, testGuildId } from "./helpers.ts";
+import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -23,19 +23,27 @@ test.provider(
       const guildId = yield* testGuildId;
 
       const out = yield* stack.deploy(
-        Effect.gen(function* () {
-          const source = yield* Discord.Channel("Source", {
-            guildId,
-            name: "alchemy-releases",
-            type: "announcement",
-          });
-          const target = yield* Discord.Channel("Target", { guildId, name: "alchemy-mirror" });
-          const follower = yield* Discord.ChannelFollower("Follow", {
-            sourceChannelId: source.channelId,
-            targetChannelId: target.channelId,
-          });
-          return { source, target, follower };
-        }),
+        withBot((bot) =>
+          Effect.gen(function* () {
+            const source = yield* Discord.Channel("Source", {
+              bot,
+              guildId,
+              name: "alchemy-releases",
+              type: "announcement",
+            });
+            const target = yield* Discord.Channel("Target", {
+              bot,
+              guildId,
+              name: "alchemy-mirror",
+            });
+            const follower = yield* Discord.ChannelFollower("Follow", {
+              bot,
+              sourceChannelId: source.channelId,
+              targetChannelId: target.channelId,
+            });
+            return { source, target, follower };
+          }),
+        ),
       );
       const hook = yield* dc(discord.getWebhook({ webhook_id: out.follower.webhookId }));
       expect(hook.type).toBe(2);

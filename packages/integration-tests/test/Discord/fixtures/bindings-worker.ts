@@ -2,6 +2,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Discord from "@alchemy.run/discord";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -10,18 +11,26 @@ import * as Layer from "effect/Layer";
 /** The test guild (see helpers.ts `testGuildId`). */
 export const TEST_GUILD = "alchemy-test";
 
-export const Guild = Discord.Guild("BindingsGuild", { name: TEST_GUILD });
-export const App = Discord.Application("BindingsApp", {});
+/** The suites' bot: `DISCORD_BOT_TOKEN` at deploy. */
+export const Bot = Discord.Bot("BindingsBot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+export const Guild = Effect.gen(function* () {
+  const bot = yield* Bot;
+  return yield* Discord.Guild("BindingsGuild", { bot, name: TEST_GUILD });
+});
 export const Channel = Effect.gen(function* () {
+  const bot = yield* Bot;
   const guild = yield* Guild;
   return yield* Discord.Channel("BindingsChannel", {
+    bot,
     guildId: guild.guildId,
     name: "alchemy-bindings",
   });
 });
 export const Hook = Effect.gen(function* () {
+  const bot = yield* Bot;
   const channel = yield* Channel;
   return yield* Discord.Webhook("BindingsHook", {
+    bot,
     channelId: channel.channelId,
     name: "alchemy bindings",
   });
@@ -32,7 +41,7 @@ type Client = (request?: any) => Effect.Effect<unknown, { _tag: string }, Runtim
 /** Every Discord binding, keyed by name. */
 export const bindAll = Effect.gen(function* () {
   const guild = yield* Guild;
-  const app = yield* App;
+  const app = yield* Bot;
   const channel = yield* Channel;
   const webhook = yield* Hook;
   const bindings: Record<string, Client> = {

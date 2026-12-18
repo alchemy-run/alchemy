@@ -13,12 +13,12 @@ export type ListCommandPermissionsRequest = Omit<
 /**
  * Read the permission overrides of every command in the bound guild.
  *
- * Wraps `discord.listGuildApplicationCommandPermissions`, with `guild_id` taken from the bound guild. Provide `Discord.ListCommandPermissionsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listGuildApplicationCommandPermissions`, with `guild_id` taken from the bound guild. Provide `Discord.ListCommandPermissionsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListCommandPermissions
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const listCommandPermissions = yield* Discord.ListCommandPermissions(guild);
  * // per request

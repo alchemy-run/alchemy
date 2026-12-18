@@ -4,7 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { dc, expectGone, tags, testGuildId } from "./helpers.ts";
+import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -23,15 +23,18 @@ test.provider(
 
       const deploy = (name: string | undefined, which: "A" | "B") =>
         stack.deploy(
-          Effect.gen(function* () {
-            const a = yield* Discord.Channel("A", { guildId, name: "alchemy-hook-a" });
-            const b = yield* Discord.Channel("B", { guildId, name: "alchemy-hook-b" });
-            const hook = yield* Discord.Webhook("Hook", {
-              channelId: which === "A" ? a.channelId : b.channelId,
-              name,
-            });
-            return { a, b, hook };
-          }),
+          withBot((bot) =>
+            Effect.gen(function* () {
+              const a = yield* Discord.Channel("A", { bot, guildId, name: "alchemy-hook-a" });
+              const b = yield* Discord.Channel("B", { bot, guildId, name: "alchemy-hook-b" });
+              const hook = yield* Discord.Webhook("Hook", {
+                bot,
+                channelId: which === "A" ? a.channelId : b.channelId,
+                name,
+              });
+              return { a, b, hook };
+            }),
+          ),
         );
 
       const v1 = yield* deploy(undefined, "A");

@@ -3,10 +3,12 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { sameJson } from "./internal/Discord.ts";
+import { type BotCredentials, sameJson, withBots } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface GuildSettingsProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /** Guild whose settings are managed. Changing it replaces the resource. */
   guildId: string;
   /** Server name, 2-100 characters. */
@@ -96,6 +98,7 @@ export interface GuildSettingsAttributes {
  * **Example:** Moderation defaults
  * ```typescript
  * yield* Discord.GuildSettings("Settings", {
+ *   bot,
  *   guildId,
  *   verificationLevel: "medium",
  *   explicitContentFilter: "allMembers",
@@ -106,9 +109,10 @@ export interface GuildSettingsAttributes {
  *
  * **Example:** Turn the guild into a Community
  * ```typescript
- * const rules = yield* Discord.Channel("Rules", { guildId, name: "rules" });
- * const updates = yield* Discord.Channel("ModUpdates", { guildId, name: "mod-updates" });
+ * const rules = yield* Discord.Channel("Rules", { bot, guildId, name: "rules" });
+ * const updates = yield* Discord.Channel("ModUpdates", { bot, guildId, name: "mod-updates" });
  * yield* Discord.GuildSettings("Community", {
+ *   bot,
  *   guildId,
  *   features: ["COMMUNITY"],
  *   verificationLevel: "low",
@@ -224,74 +228,80 @@ const getGuild = (guildId: string) =>
   discord.getGuild({ guild_id: guildId }).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 export const GuildSettingsProvider = () =>
-  Provider.succeed(GuildSettings, {
-    nuke: { singleton: true },
-    stables: ["guildId"],
+  Provider.succeed(
+    GuildSettings,
+    withBots(
+      {
+        stables: ["guildId"],
 
-    diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news) || olds === undefined) return;
-      if (news.guildId !== olds.guildId) return { action: "replace" } as const;
-    }),
+        diff: Effect.fn(function* ({ news, olds }) {
+          if (!isResolved(news) || olds === undefined) return;
+          if (news.guildId !== olds.guildId) return { action: "replace" } as const;
+        }),
 
-    // Settings always exist; nothing to own, so a cold read adopts.
-    read: Effect.fn(function* ({ olds, output }) {
-      const guildId = output?.guildId ?? olds?.guildId;
-      if (guildId === undefined) return undefined;
-      const guild = yield* getGuild(guildId);
-      return guild ? toAttributes(guild, output?.initial ?? {}) : undefined;
-    }),
+        // Settings always exist; nothing to own, so a cold read adopts.
+        read: Effect.fn(function* ({ olds, output }) {
+          const guildId = output?.guildId ?? olds?.guildId;
+          if (guildId === undefined) return undefined;
+          const guild = yield* getGuild(guildId);
+          return guild ? toAttributes(guild, output?.initial ?? {}) : undefined;
+        }),
 
-    reconcile: Effect.fn(function* ({ news, olds, output }) {
-      // Observe
-      const guild = yield* discord.getGuild({ guild_id: news.guildId });
+        reconcile: Effect.fn(function* ({ news, olds, output }) {
+          // Observe
+          const guild = yield* discord.getGuild({ guild_id: news.guildId });
 
-      // Capture the original value of every setting managed for the first time.
-      const want = desired(news);
-      const initial = { ...output?.initial };
-      for (const wire of Object.keys(want)) {
-        if (!(wire in initial)) initial[wire] = observedValue(guild, wire);
-      }
-      const features = desiredFeatures(guild, news);
-      if (features !== undefined && !("features" in initial)) {
-        initial.features = guild.features.filter((f) => TOGGLEABLE.includes(f));
-      }
+          // Capture the original value of every setting managed for the first time.
+          const want = desired(news);
+          const initial = { ...output?.initial };
+          for (const wire of Object.keys(want)) {
+            if (!(wire in initial)) initial[wire] = observedValue(guild, wire);
+          }
+          const features = desiredFeatures(guild, news);
+          if (features !== undefined && !("features" in initial)) {
+            initial.features = guild.features.filter((f) => TOGGLEABLE.includes(f));
+          }
 
-      // Sync the delta.
-      const patch: Record<string, unknown> = {};
-      for (const [wire, value] of Object.entries(want)) {
-        if (!sameJson(observedValue(guild, wire), value)) patch[wire] = value;
-      }
-      if (features !== undefined && !sameJson([...guild.features].sort(), [...features].sort())) {
-        patch.features = features;
-      }
-      if (news.icon !== undefined && news.icon !== olds?.icon) patch.icon = news.icon;
-      if (Object.keys(patch).length === 0) return toAttributes(guild, initial);
-      const updated = yield* discord.updateGuild({
-        guild_id: news.guildId,
-        ...(patch as Omit<discord.UpdateGuildRequest, "guild_id">),
-      });
-      return toAttributes({ ...guild, ...updated }, initial);
-    }),
+          // Sync the delta.
+          const patch: Record<string, unknown> = {};
+          for (const [wire, value] of Object.entries(want)) {
+            if (!sameJson(observedValue(guild, wire), value)) patch[wire] = value;
+          }
+          if (
+            features !== undefined &&
+            !sameJson([...guild.features].sort(), [...features].sort())
+          ) {
+            patch.features = features;
+          }
+          if (news.icon !== undefined && news.icon !== olds?.icon) patch.icon = news.icon;
+          if (Object.keys(patch).length === 0) return toAttributes(guild, initial);
+          const updated = yield* discord.updateGuild({
+            guild_id: news.guildId,
+            ...(patch as Omit<discord.UpdateGuildRequest, "guild_id">),
+          });
+          return toAttributes({ ...guild, ...updated }, initial);
+        }),
 
-    // Restore what the stack changed.
-    delete: Effect.fn(function* ({ output }) {
-      const guild = yield* getGuild(output.guildId);
-      if (guild === undefined || Object.keys(output.initial).length === 0) return;
-      const { features: initialFeatures, ...rest } = output.initial;
-      const patch: Record<string, unknown> = { ...rest };
-      if (Array.isArray(initialFeatures)) {
-        patch.features = [
-          ...guild.features.filter((f) => !TOGGLEABLE.includes(f)),
-          ...(initialFeatures as string[]),
-        ];
-      }
-      yield* discord
-        .updateGuild({
-          guild_id: output.guildId,
-          ...(patch as Omit<discord.UpdateGuildRequest, "guild_id">),
-        })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-    }),
-
-    list: () => Effect.succeed([]),
-  });
+        // Restore what the stack changed.
+        delete: Effect.fn(function* ({ output }) {
+          const guild = yield* getGuild(output.guildId);
+          if (guild === undefined || Object.keys(output.initial).length === 0) return;
+          const { features: initialFeatures, ...rest } = output.initial;
+          const patch: Record<string, unknown> = { ...rest };
+          if (Array.isArray(initialFeatures)) {
+            patch.features = [
+              ...guild.features.filter((f) => !TOGGLEABLE.includes(f)),
+              ...(initialFeatures as string[]),
+            ];
+          }
+          yield* discord
+            .updateGuild({
+              guild_id: output.guildId,
+              ...(patch as Omit<discord.UpdateGuildRequest, "guild_id">),
+            })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+        }),
+      },
+      (props: GuildSettingsProps) => props.bot,
+    ),
+  );

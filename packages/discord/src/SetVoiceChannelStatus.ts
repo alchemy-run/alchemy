@@ -13,12 +13,12 @@ export type SetVoiceChannelStatusRequest = Omit<
 /**
  * Set the status text of the bound voice channel.
  *
- * Wraps `discord.updateVoiceChannelStatus`, with `channel_id` taken from the bound channel. Provide `Discord.SetVoiceChannelStatusHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.updateVoiceChannelStatus`, with `channel_id` taken from the bound channel. Provide `Discord.SetVoiceChannelStatusHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using SetVoiceChannelStatus
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const setVoiceChannelStatus = yield* Discord.SetVoiceChannelStatus(channel);
  * // per request

@@ -7,9 +7,9 @@
 import type { DiscordOpContext } from "@distilled.cloud/discord";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import type { Application } from "../Application.ts";
+import type { Bot } from "../Bot.ts";
 import type { Channel } from "../Channel.ts";
-import { BotAccess, WebhookAccess } from "../DiscordBindings.ts";
+import { botAccess, WebhookAccess } from "../DiscordBindings.ts";
 import type { Guild } from "../Guild.ts";
 import type { Webhook } from "../Webhook.ts";
 
@@ -18,9 +18,8 @@ type Call<Ids, Req, A, E> = (ids: Ids, request: Req) => Effect.Effect<A, E, Disc
 /** A binding on a {@link Channel}: injects `channel_id`. */
 export const channel = <Req, A, E>(name: string, call: Call<string, Req, A, E>) =>
   Effect.gen(function* () {
-    const access = yield* BotAccess;
     return Effect.fn(function* (target: Channel) {
-      const authorize = yield* access();
+      const authorize = yield* botAccess(target);
       const channelId = yield* target.channelId;
       return Effect.fn(`Discord.${name}`)(function* (request?: Req) {
         return yield* authorize(call(yield* channelId, request ?? ({} as Req)));
@@ -31,9 +30,8 @@ export const channel = <Req, A, E>(name: string, call: Call<string, Req, A, E>) 
 /** A binding on a {@link Guild}: injects `guild_id`. */
 export const guild = <Req, A, E>(name: string, call: Call<string, Req, A, E>) =>
   Effect.gen(function* () {
-    const access = yield* BotAccess;
     return Effect.fn(function* (target: Guild) {
-      const authorize = yield* access();
+      const authorize = yield* botAccess(target);
       const guildId = yield* target.guildId;
       return Effect.fn(`Discord.${name}`)(function* (request?: Req) {
         return yield* authorize(call(yield* guildId, request ?? ({} as Req)));
@@ -41,12 +39,11 @@ export const guild = <Req, A, E>(name: string, call: Call<string, Req, A, E>) =>
     });
   });
 
-/** A binding on the {@link Application}: injects `application_id`. */
+/** A binding on a {@link Bot}'s application: injects `application_id`. */
 export const application = <Req, A, E>(name: string, call: Call<string, Req, A, E>) =>
   Effect.gen(function* () {
-    const access = yield* BotAccess;
-    return Effect.fn(function* (target: Application) {
-      const authorize = yield* access();
+    return Effect.fn(function* (target: Bot) {
+      const authorize = yield* botAccess({ botToken: target.token, apiBaseUrl: target.apiBaseUrl });
       const applicationId = yield* target.applicationId;
       return Effect.fn(`Discord.${name}`)(function* (request?: Req) {
         return yield* authorize(call(yield* applicationId, request ?? ({} as Req)));

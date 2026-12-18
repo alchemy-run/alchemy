@@ -10,12 +10,12 @@ export type ListStickersRequest = Omit<discord.ListGuildStickersRequest, "guild_
 /**
  * List the custom stickers of the bound guild.
  *
- * Wraps `discord.listGuildStickers`, with `guild_id` taken from the bound guild. Provide `Discord.ListStickersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listGuildStickers`, with `guild_id` taken from the bound guild. Provide `Discord.ListStickersHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListStickers
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const listStickers = yield* Discord.ListStickers(guild);
  * // per request

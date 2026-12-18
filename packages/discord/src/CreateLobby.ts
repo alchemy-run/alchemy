@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type CreateLobbyRequest = discord.CreateLobbyRequest;
 
 /**
  * Create a Social SDK lobby.
  *
- * Wraps `discord.createLobby`. Provide `Discord.CreateLobbyHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.createLobby`. Provide `Discord.CreateLobbyHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using CreateLobby
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const createLobby = yield* Discord.CreateLobby(app);
+ * const createLobby = yield* Discord.CreateLobby(bot);
  * // per request
  * const result = yield* createLobby({ members: [{ id: userId }], idle_timeout_seconds: 300 });
  * ```
@@ -29,7 +29,7 @@ export interface CreateLobby extends Binding.Service<
   CreateLobby,
   "Discord.CreateLobby",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request?: CreateLobbyRequest,

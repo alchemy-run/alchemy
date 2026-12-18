@@ -13,12 +13,12 @@ export type GetChannelRolePermissionsRequest = Omit<
 /**
  * Compute a role's permissions in the bound channel.
  *
- * Wraps `discord.getChannelRolePermissions`, with `channel_id` taken from the bound channel. Provide `Discord.GetChannelRolePermissionsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getChannelRolePermissions`, with `channel_id` taken from the bound channel. Provide `Discord.GetChannelRolePermissionsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using GetChannelRolePermissions
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const getChannelRolePermissions = yield* Discord.GetChannelRolePermissions(channel);
  * // per request

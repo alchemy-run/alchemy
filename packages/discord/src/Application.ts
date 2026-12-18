@@ -2,7 +2,12 @@ import * as discord from "@distilled.cloud/discord/discord";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { sameJson, withApplicationWrite } from "./internal/Discord.ts";
+import {
+  type BotCredentials,
+  sameJson,
+  withApplicationWrite,
+  withBots,
+} from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Default install link settings for one way of installing the app. */
@@ -14,6 +19,8 @@ export interface InstallParams {
 }
 
 export interface ApplicationProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /** Description on the app's profile, up to 400 characters. */
   description?: string;
   /** Up to 5 tags describing the app (20 characters each). */
@@ -76,6 +83,7 @@ export interface ApplicationAttributes {
  * **Example:** Profile and install link
  * ```typescript
  * const app = yield* Discord.Application("App", {
+ *   bot,
  *   description: "Deploy notifications and slash commands for Alchemy",
  *   tags: ["devops", "deploys"],
  *   installParams: {
@@ -183,43 +191,46 @@ const toAttributes = (app: App, initial: Record<string, unknown>): ApplicationAt
 });
 
 export const ApplicationProvider = () =>
-  Provider.succeed(Application, {
-    nuke: { singleton: true },
-    stables: ["applicationId", "publicKey", "botUserId", "installUrl"],
+  Provider.succeed(
+    Application,
+    withBots(
+      {
+        stables: ["applicationId", "publicKey", "botUserId", "installUrl"],
 
-    read: Effect.fn(function* ({ output }) {
-      const app = yield* discord.getMyApplication({});
-      return toAttributes(app, output?.initial ?? {});
-    }),
+        read: Effect.fn(function* ({ output }) {
+          const app = yield* discord.getMyApplication({});
+          return toAttributes(app, output?.initial ?? {});
+        }),
 
-    reconcile: Effect.fn(function* ({ news, olds, output }) {
-      const app = yield* discord.getMyApplication({});
-      const want = desired(news);
-      const initial = { ...output?.initial };
-      for (const wire of Object.keys(want)) {
-        if (!(wire in initial)) initial[wire] = observedValue(app, wire);
-      }
-      const patch: Record<string, unknown> = {};
-      for (const [wire, value] of Object.entries(want)) {
-        if (!sameJson(observedValue(app, wire), value)) patch[wire] = value;
-      }
-      if (news.icon !== undefined && news.icon !== olds?.icon) patch.icon = news.icon;
-      if (news.coverImage !== undefined && news.coverImage !== olds?.coverImage) {
-        patch.cover_image = news.coverImage;
-      }
-      if (Object.keys(patch).length === 0) return toAttributes(app, initial);
-      const updated = yield* discord
-        .updateMyApplication(patch as discord.UpdateMyApplicationRequest)
-        .pipe(withApplicationWrite);
-      return toAttributes(updated, initial);
-    }),
+        reconcile: Effect.fn(function* ({ news, olds, output }) {
+          const app = yield* discord.getMyApplication({});
+          const want = desired(news);
+          const initial = { ...output?.initial };
+          for (const wire of Object.keys(want)) {
+            if (!(wire in initial)) initial[wire] = observedValue(app, wire);
+          }
+          const patch: Record<string, unknown> = {};
+          for (const [wire, value] of Object.entries(want)) {
+            if (!sameJson(observedValue(app, wire), value)) patch[wire] = value;
+          }
+          if (news.icon !== undefined && news.icon !== olds?.icon) patch.icon = news.icon;
+          if (news.coverImage !== undefined && news.coverImage !== olds?.coverImage) {
+            patch.cover_image = news.coverImage;
+          }
+          if (Object.keys(patch).length === 0) return toAttributes(app, initial);
+          const updated = yield* discord
+            .updateMyApplication(patch as discord.UpdateMyApplicationRequest)
+            .pipe(withApplicationWrite);
+          return toAttributes(updated, initial);
+        }),
 
-    delete: Effect.fn(function* ({ output }) {
-      if (Object.keys(output.initial).length === 0) return;
-      yield* discord
-        .updateMyApplication(output.initial as discord.UpdateMyApplicationRequest)
-        .pipe(withApplicationWrite);
-    }),
-
-    list: () => Effect.succeed([]),
-  });
+        delete: Effect.fn(function* ({ output }) {
+          if (Object.keys(output.initial).length === 0) return;
+          yield* discord
+            .updateMyApplication(output.initial as discord.UpdateMyApplicationRequest)
+            .pipe(withApplicationWrite);
+        }),
+      },
+      (props: ApplicationProps) => props.bot,
+    ),
+  );

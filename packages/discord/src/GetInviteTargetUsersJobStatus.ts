@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type GetInviteTargetUsersJobStatusRequest = discord.GetInviteTargetUsersJobStatusRequest;
 
 /**
  * Read the status of a bulk invite-target job.
  *
- * Wraps `discord.getInviteTargetUsersJobStatus`. Provide `Discord.GetInviteTargetUsersJobStatusHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getInviteTargetUsersJobStatus`. Provide `Discord.GetInviteTargetUsersJobStatusHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using GetInviteTargetUsersJobStatus
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const getInviteTargetUsersJobStatus = yield* Discord.GetInviteTargetUsersJobStatus(app);
+ * const getInviteTargetUsersJobStatus = yield* Discord.GetInviteTargetUsersJobStatus(bot);
  * // per request
  * const result = yield* getInviteTargetUsersJobStatus({ code });
  * ```
@@ -29,7 +29,7 @@ export interface GetInviteTargetUsersJobStatus extends Binding.Service<
   GetInviteTargetUsersJobStatus,
   "Discord.GetInviteTargetUsersJobStatus",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: GetInviteTargetUsersJobStatusRequest,

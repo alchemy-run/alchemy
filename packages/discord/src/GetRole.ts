@@ -10,12 +10,12 @@ export type GetRoleRequest = Omit<discord.GetGuildRoleRequest, "guild_id">;
 /**
  * Read one role of the bound guild.
  *
- * Wraps `discord.getGuildRole`, with `guild_id` taken from the bound guild. Provide `Discord.GetRoleHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getGuildRole`, with `guild_id` taken from the bound guild. Provide `Discord.GetRoleHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using GetRole
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const getRole = yield* Discord.GetRole(guild);
  * // per request

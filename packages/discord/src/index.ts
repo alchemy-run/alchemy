@@ -15,7 +15,6 @@ export * from "./AddThreadMemberHttp.ts";
 export * from "./Application.ts";
 export * from "./ApplicationCommand.ts";
 export * from "./ApplicationEmoji.ts";
-export * from "./AuthProvider.ts";
 export * from "./AutoModerationRule.ts";
 export * from "./BanMember.ts";
 export * from "./BanMemberHttp.ts";

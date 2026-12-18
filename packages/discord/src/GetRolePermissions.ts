@@ -10,12 +10,12 @@ export type GetRolePermissionsRequest = Omit<discord.GetGuildRolePermissionsRequ
 /**
  * Read a role's permissions in the bound guild.
  *
- * Wraps `discord.getGuildRolePermissions`, with `guild_id` taken from the bound guild. Provide `Discord.GetRolePermissionsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getGuildRolePermissions`, with `guild_id` taken from the bound guild. Provide `Discord.GetRolePermissionsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using GetRolePermissions
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const getRolePermissions = yield* Discord.GetRolePermissions(guild);
  * // per request

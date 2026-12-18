@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type GetBotGatewayRequest = discord.GetBotGatewayRequest;
 
 /**
  * Read the Gateway URL with the bot's shard count and session limits.
  *
- * Wraps `discord.getBotGateway`. Provide `Discord.GetBotGatewayHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getBotGateway`. Provide `Discord.GetBotGatewayHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using GetBotGateway
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const getBotGateway = yield* Discord.GetBotGateway(app);
+ * const getBotGateway = yield* Discord.GetBotGateway(bot);
  * // per request
  * const result = yield* getBotGateway({});
  * ```
@@ -29,7 +29,7 @@ export interface GetBotGateway extends Binding.Service<
   GetBotGateway,
   "Discord.GetBotGateway",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request?: GetBotGatewayRequest,

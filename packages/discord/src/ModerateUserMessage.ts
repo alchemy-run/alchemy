@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type ModerateUserMessageRequest = discord.UpdateUserMessageExternalModerationMetadataRequest;
 
 /**
  * Attach external moderation results to a game DM.
  *
- * Wraps `discord.updateUserMessageExternalModerationMetadata`. Provide `Discord.ModerateUserMessageHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.updateUserMessageExternalModerationMetadata`. Provide `Discord.ModerateUserMessageHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using ModerateUserMessage
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const moderateUserMessage = yield* Discord.ModerateUserMessage(app);
+ * const moderateUserMessage = yield* Discord.ModerateUserMessage(bot);
  * // per request
  * const result = yield* moderateUserMessage({ user_id_1, user_id_2, message_id, body });
  * ```
@@ -29,7 +29,7 @@ export interface ModerateUserMessage extends Binding.Service<
   ModerateUserMessage,
   "Discord.ModerateUserMessage",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: ModerateUserMessageRequest,

@@ -45,15 +45,16 @@ declare const OptionsType: unique symbol;
  */
 export type CommandDefinition<
   Os extends ReadonlyArray<CommandOption> = ReadonlyArray<CommandOption>,
-> = ApplicationCommandProps & { readonly [OptionsType]?: Os };
+> = Omit<ApplicationCommandProps, "bot"> & { readonly [OptionsType]?: Os };
 
 /**
  * Define a command once, for both its `ApplicationCommand` and its handler.
- * The definition is the command's props; {@link handle} reads its option
- * types from it.
+ * The definition is the command's props without the bot
+ * (`Discord.ApplicationCommand("Ping", { bot, ...ping })`); {@link handle}
+ * reads its option types from it.
  */
 export const command = <const Os extends ReadonlyArray<CommandOption> = []>(
-  props: Omit<ApplicationCommandProps, "options"> & { readonly options?: Os },
+  props: Omit<ApplicationCommandProps, "options" | "bot"> & { readonly options?: Os },
 ): CommandDefinition<Os> => props as unknown as CommandDefinition<Os>;
 
 /** What a command handler receives. */

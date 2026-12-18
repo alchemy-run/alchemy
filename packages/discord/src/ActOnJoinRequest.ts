@@ -10,12 +10,12 @@ export type ActOnJoinRequestRequest = Omit<discord.JoinActionGuildRequestRequest
 /**
  * Approve or reject a membership application to the bound guild.
  *
- * Wraps `discord.joinActionGuildRequest`, with `guild_id` taken from the bound guild. Provide `Discord.ActOnJoinRequestHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.joinActionGuildRequest`, with `guild_id` taken from the bound guild. Provide `Discord.ActOnJoinRequestHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ActOnJoinRequest
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const actOnJoinRequest = yield* Discord.ActOnJoinRequest(guild);
  * // per request

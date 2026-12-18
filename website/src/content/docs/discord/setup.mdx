@@ -1,6 +1,6 @@
 ---
 title: Setup
-description: Create a Discord application and bot, invite it to a server, and connect its token to alchemy.
+description: Create a Discord application and bot, invite it to a server, and pass its token to alchemy.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -25,16 +25,22 @@ providers: Layer.mergeAll(Cloudflare.providers(), Discord.providers()),
 4. Under **Installation**, add the `bot` and `applications.commands` scopes and the permissions your stack needs (Administrator is simplest for a test server).
 5. Open the install link and add the bot to your server.
 
-## Connect the token
+## Pass the token
 
-```sh
-alchemy profile edit --add Discord
+A `Discord.Bot` holds the token. Every resource and binding takes that bot, so the token never comes from a profile or an ambient credential:
+
+```typescript title="alchemy.run.ts"
+const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+yield* Discord.Role("Moderator", { bot, guildId, name: "Moderator" });
 ```
 
-Paste the bot token when asked. It's stored under `~/.alchemy/credentials/<profile>/`.
+Set `DISCORD_BOT_TOKEN` in a `.env` file or your CI secrets. Stages can read different variables, and one stack can declare several bots:
 
-In CI, profiles are bypassed and Alchemy reads `DISCORD_BOT_TOKEN` (or `DISCORD_TOKEN`).
+```typescript
+const support = yield* Discord.Bot("Support", { token: Config.Redacted("SUPPORT_BOT_TOKEN") });
+const alerts = yield* Discord.Bot("Alerts", { token: Config.Redacted("ALERTS_BOT_TOKEN") });
+```
 
 ## How hosts call Discord
 
-Discord issues no workload identity and can't mint a second token for a bot. A Worker or Lambda that uses a bot binding (`Discord.SendMessage`, `Discord.GetMember`, ...) gets the deploy's bot token as a secret. Webhook bindings (`Discord.ExecuteWebhook`) bind only the webhook's own token; prefer them for hosts that only post messages.
+Discord issues no workload identity and can't mint a second token for a bot. A Worker or Lambda that uses a bot binding (`Discord.SendMessage`, `Discord.GetMember`, ...) gets the token of the bot that manages the bound resource, as a secret. Webhook bindings (`Discord.ExecuteWebhook`) bind only the webhook's own token; prefer them for hosts that only post messages.

@@ -16,9 +16,11 @@ Alchemy manages a guild's structure as Stack resources, and gives a runtime type
 A channel and a role that can see it:
 
 ```typescript title="alchemy.run.ts"
-const guild = yield* Discord.Guild("Community", { name: "Alchemy" });
-const staff = yield* Discord.Role("Staff", { guildId: guild.guildId, name: "Staff" });
+const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
+const guild = yield* Discord.Guild("Community", { bot, name: "Alchemy" });
+const staff = yield* Discord.Role("Staff", { bot, guildId: guild.guildId, name: "Staff" });
 const room = yield* Discord.Channel("StaffRoom", {
+  bot,
   guildId: guild.guildId,
   name: "staff-room",
   permissionOverwrites: [
@@ -35,9 +37,11 @@ export default class Bot extends Cloudflare.Worker<Bot>()(
   "Bot",
   { main: import.meta.url },
   Effect.gen(function* () {
+    const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
     const ping = Discord.command({ name: "ping", description: "Pong!" });
-    yield* Discord.ApplicationCommand("Ping", ping);
+    yield* Discord.ApplicationCommand("Ping", { bot, ...ping });
     yield* Discord.consumeInteractions(
+      { bot },
       Discord.commands([Discord.handle(ping, () => Effect.succeed(Discord.reply("pong")))]),
     );
     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
@@ -47,14 +51,14 @@ export default class Bot extends Cloudflare.Worker<Bot>()(
 
 ## Where to start
 
-**Want to build?** Create a bot and connect its token in [Setup](/discord/setup).
+**Want to build?** Create a bot and pass its token to `Discord.Bot` in [Setup](/discord/setup).
 
 **Looking for something specific?** Every resource and binding is in the generated [API reference](/providers).
 
 ## Out of scope
 
 - **Creating guilds.** Bots can't create servers; `Discord.Guild` references one the bot was invited to.
-- **Creating applications.** The Developer Portal creates an application and its bot token; `Discord.Application` manages the settings of the one the token belongs to.
+- **Creating applications.** The Developer Portal creates an application and its bot token; `Discord.Bot` takes its token and `Discord.Application` manages its settings.
 - **End-user OAuth2 APIs** (`/users/@me/connections`, `/oauth2/@me`, a user's role connection, group DMs): they need a user's access token, not a bot token.
 - **The Gateway.** Bindings use the HTTP API; the Gateway WebSocket needs a long-lived process. `Discord.GetBotGateway` returns its URL for one.
 - **Deprecated pin routes** (`/channels/{id}/pins/{message_id}`): superseded by `PinMessage` / `ListPins`.

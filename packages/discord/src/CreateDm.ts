@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type CreateDmRequest = discord.CreateDmRequest;
 
 /**
  * Open (or get) the DM channel with a user; send to it with its id.
  *
- * Wraps `discord.createDm`. Provide `Discord.CreateDmHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.createDm`. Provide `Discord.CreateDmHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using CreateDm
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const createDm = yield* Discord.CreateDm(app);
+ * const createDm = yield* Discord.CreateDm(bot);
  * // per request
  * const result = yield* createDm({ recipient_id: userId });
  * ```
@@ -29,7 +29,7 @@ export interface CreateDm extends Binding.Service<
   CreateDm,
   "Discord.CreateDm",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request?: CreateDmRequest,

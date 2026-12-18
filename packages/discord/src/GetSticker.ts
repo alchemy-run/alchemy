@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type GetStickerRequest = discord.GetStickerRequest;
 
 /**
  * Read any sticker by id.
  *
- * Wraps `discord.getSticker`. Provide `Discord.GetStickerHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getSticker`. Provide `Discord.GetStickerHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using GetSticker
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const getSticker = yield* Discord.GetSticker(app);
+ * const getSticker = yield* Discord.GetSticker(bot);
  * // per request
  * const result = yield* getSticker({ sticker_id });
  * ```
@@ -29,7 +29,7 @@ export interface GetSticker extends Binding.Service<
   GetSticker,
   "Discord.GetSticker",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: GetStickerRequest,

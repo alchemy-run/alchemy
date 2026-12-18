@@ -4,10 +4,10 @@
  * Discord issues no workload identity and can't mint a scoped or second
  * token for a bot: an application has exactly one bot token, reset only in
  * the Developer Portal. So a host that calls the bot API (a Cloudflare
- * Worker, a Lambda, a container) gets the token the stack deploys with,
- * recorded per host as a `Discord.DeployerToken` and bound into the host's
- * env as a secret (`Redacted`). Inside the deployed host the binding reads
- * it back through `RuntimeContext`; nothing reads `process.env`.
+ * Worker, a Lambda, a container) gets the token of the bot that manages the
+ * bound resource (`Discord.Bot`), bound into the host's env as a secret
+ * (`Redacted`). Inside the deployed host the binding reads it back through
+ * `RuntimeContext`; nothing reads `process.env`.
  *
  * Webhook bindings (`ExecuteWebhook` and the webhook message bindings) don't
  * need the bot token at all: they bind only the webhook's own token, and the
@@ -15,7 +15,7 @@
  * that only post messages.
  */
 import { Credentials } from "@distilled.cloud/discord/Credentials";
-import * as Binding from "alchemy/Binding";
+import type { Output } from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -24,7 +24,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { DEFAULT_API_BASE_URL } from "./Credentials.ts";
-import { DeployerToken } from "./internal/DeployerToken.ts";
 
 /** Runs distilled Discord calls with a host's credentials. */
 export type Authorize = <A, E>(
@@ -32,33 +31,31 @@ export type Authorize = <A, E>(
 ) => Effect.Effect<A, E, RuntimeContext>;
 
 /**
- * Record (at deploy) and read back (at run time) the bot token a host's
- * Discord bindings call with. Every bot-token binding on one host shares one
- * record (the engine de-duplicates the declaration).
+ * Bind the token of the bot that manages `target` into the host, and return
+ * the runtime authorizer that reads it back. `target` is the bound resource
+ * (a Channel, a Guild) or the Bot itself.
  */
-export const BotAccess = Effect.gen(function* () {
-  const Token = yield* DeployerToken;
-  return Effect.fn(function* () {
-    const host = yield* Binding.Host;
-    const token = yield* Token(`${host?.LogicalId ?? "Script"}DiscordBotToken`, {});
-    const botToken = yield* token.botToken;
-    const apiBaseUrl = yield* token.apiBaseUrl;
-    const layer = Layer.mergeAll(
-      Layer.succeed(
-        Credentials,
-        Effect.all([botToken, apiBaseUrl]).pipe(
-          Effect.map(([t, url]) => ({
-            token: t,
-            tokenType: "Bot" as const,
-            apiBaseUrl: url || DEFAULT_API_BASE_URL,
-          })),
-        ),
+export const botAccess = Effect.fn(function* (target: {
+  readonly botToken: Output<Redacted.Redacted<string>, never>;
+  readonly apiBaseUrl: Output<string, never>;
+}) {
+  const botToken = yield* target.botToken;
+  const apiBaseUrl = yield* target.apiBaseUrl;
+  const layer = Layer.mergeAll(
+    Layer.succeed(
+      Credentials,
+      Effect.all([botToken, apiBaseUrl]).pipe(
+        Effect.map(([token, url]) => ({
+          token,
+          tokenType: "Bot" as const,
+          apiBaseUrl: url || DEFAULT_API_BASE_URL,
+        })),
       ),
-      FetchHttpClient.layer,
-    );
-    const authorize: Authorize = (effect) => effect.pipe(Effect.provide(layer));
-    return authorize;
-  });
+    ),
+    FetchHttpClient.layer,
+  );
+  const authorize: Authorize = (effect) => effect.pipe(Effect.provide(layer));
+  return authorize;
 });
 
 /**

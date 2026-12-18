@@ -10,12 +10,12 @@ export type GetVoiceStateRequest = Omit<discord.GetVoiceStateRequest, "guild_id"
 /**
  * Read a member's voice state in the bound guild.
  *
- * Wraps `discord.getVoiceState`, with `guild_id` taken from the bound guild. Provide `Discord.GetVoiceStateHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getVoiceState`, with `guild_id` taken from the bound guild. Provide `Discord.GetVoiceStateHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using GetVoiceState
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const getVoiceState = yield* Discord.GetVoiceState(guild);
  * // per request

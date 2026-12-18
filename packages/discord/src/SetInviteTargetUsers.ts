@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type SetInviteTargetUsersRequest = discord.UpdateInviteTargetUsersRequest;
 
 /**
  * Replace an invite's target users from a CSV file.
  *
- * Wraps `discord.updateInviteTargetUsers`. Provide `Discord.SetInviteTargetUsersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.updateInviteTargetUsers`. Provide `Discord.SetInviteTargetUsersHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using SetInviteTargetUsers
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const setInviteTargetUsers = yield* Discord.SetInviteTargetUsers(app);
+ * const setInviteTargetUsers = yield* Discord.SetInviteTargetUsers(bot);
  * // per request
  * const result = yield* setInviteTargetUsers({ code, target_users_file });
  * ```
@@ -29,7 +29,7 @@ export interface SetInviteTargetUsers extends Binding.Service<
   SetInviteTargetUsers,
   "Discord.SetInviteTargetUsers",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: SetInviteTargetUsersRequest,

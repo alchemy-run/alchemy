@@ -10,12 +10,12 @@ export type RemoveMemberRoleRequest = Omit<discord.DeleteGuildMemberRoleRequest,
 /**
  * Take a role from a member of the bound guild.
  *
- * Wraps `discord.deleteGuildMemberRole`, with `guild_id` taken from the bound guild. Provide `Discord.RemoveMemberRoleHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.deleteGuildMemberRole`, with `guild_id` taken from the bound guild. Provide `Discord.RemoveMemberRoleHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using RemoveMemberRole
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const removeMemberRole = yield* Discord.RemoveMemberRole(guild);
  * // per request

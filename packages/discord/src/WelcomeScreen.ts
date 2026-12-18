@@ -3,7 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { sameJson } from "./internal/Discord.ts";
+import { type BotCredentials, sameJson, withBots } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 /** A channel suggested on the welcome screen. */
@@ -19,6 +19,8 @@ export interface WelcomeChannel {
 }
 
 export interface WelcomeScreenProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /** Community guild whose welcome screen is managed. */
   guildId: string;
   /** Whether new members see the welcome screen. @default true */
@@ -60,6 +62,7 @@ export interface WelcomeScreenAttributes {
  * **Example:** Point new members at the rules and introductions
  * ```typescript
  * yield* Discord.WelcomeScreen("Welcome", {
+ *   bot,
  *   guildId,
  *   description: "The home of the Alchemy community",
  *   channels: [
@@ -117,52 +120,59 @@ const getScreen = (guildId: string) =>
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 export const WelcomeScreenProvider = () =>
-  Provider.succeed(WelcomeScreen, {
-    nuke: { singleton: true },
-    stables: ["guildId"],
+  Provider.succeed(
+    WelcomeScreen,
+    withBots(
+      {
+        stables: ["guildId"],
 
-    diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news) || olds === undefined) return;
-      if (news.guildId !== olds.guildId) return { action: "replace" } as const;
-    }),
+        diff: Effect.fn(function* ({ news, olds }) {
+          if (!isResolved(news) || olds === undefined) return;
+          if (news.guildId !== olds.guildId) return { action: "replace" } as const;
+        }),
 
-    read: Effect.fn(function* ({ olds, output }) {
-      const guildId = output?.guildId ?? olds?.guildId;
-      if (guildId === undefined) return undefined;
-      const s = yield* getScreen(guildId);
-      return s ? toAttributes(guildId, s, output?.initial ?? snapshot(s)) : undefined;
-    }),
+        read: Effect.fn(function* ({ olds, output }) {
+          const guildId = output?.guildId ?? olds?.guildId;
+          if (guildId === undefined) return undefined;
+          const s = yield* getScreen(guildId);
+          return s ? toAttributes(guildId, s, output?.initial ?? snapshot(s)) : undefined;
+        }),
 
-    reconcile: Effect.fn(function* ({ news, output }) {
-      // A guild that never had a welcome screen answers 404 until one is set.
-      const observed = yield* getScreen(news.guildId);
-      const initial =
-        output?.initial ??
-        (observed ? snapshot(observed) : { description: null, welcome_channels: [] });
-      const want = {
-        description: news.description ?? null,
-        welcome_channels: wireChannels(news.channels ?? []),
-      };
-      if (observed !== undefined && sameJson(snapshot(observed), want) && news.enabled !== false) {
-        return toAttributes(news.guildId, observed, initial);
-      }
-      const updated = yield* discord.updateGuildWelcomeScreen({
-        guild_id: news.guildId,
-        enabled: news.enabled ?? true,
-        ...want,
-      });
-      return toAttributes(news.guildId, updated, initial);
-    }),
+        reconcile: Effect.fn(function* ({ news, output }) {
+          // A guild that never had a welcome screen answers 404 until one is set.
+          const observed = yield* getScreen(news.guildId);
+          const initial =
+            output?.initial ??
+            (observed ? snapshot(observed) : { description: null, welcome_channels: [] });
+          const want = {
+            description: news.description ?? null,
+            welcome_channels: wireChannels(news.channels ?? []),
+          };
+          if (
+            observed !== undefined &&
+            sameJson(snapshot(observed), want) &&
+            news.enabled !== false
+          ) {
+            return toAttributes(news.guildId, observed, initial);
+          }
+          const updated = yield* discord.updateGuildWelcomeScreen({
+            guild_id: news.guildId,
+            enabled: news.enabled ?? true,
+            ...want,
+          });
+          return toAttributes(news.guildId, updated, initial);
+        }),
 
-    delete: Effect.fn(function* ({ output }) {
-      yield* discord
-        .updateGuildWelcomeScreen({
-          guild_id: output.guildId,
-          enabled: output.initial.welcome_channels.length > 0,
-          ...output.initial,
-        })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-    }),
-
-    list: () => Effect.succeed([]),
-  });
+        delete: Effect.fn(function* ({ output }) {
+          yield* discord
+            .updateGuildWelcomeScreen({
+              guild_id: output.guildId,
+              enabled: output.initial.welcome_channels.length > 0,
+              ...output.initial,
+            })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+        }),
+      },
+      (props: WelcomeScreenProps) => props.bot,
+    ),
+  );

@@ -1,6 +1,4 @@
 import { Retry as DiscordRetry } from "@distilled.cloud/discord/Retry";
-import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
-import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -8,20 +6,17 @@ import * as Layer from "effect/Layer";
 import { Application, ApplicationProvider } from "./Application.ts";
 import { ApplicationCommand, ApplicationCommandProvider } from "./ApplicationCommand.ts";
 import { ApplicationEmoji, ApplicationEmojiProvider } from "./ApplicationEmoji.ts";
-import { DiscordAuth } from "./AuthProvider.ts";
 import { AutoModerationRule, AutoModerationRuleProvider } from "./AutoModerationRule.ts";
 import { Bot, BotProvider } from "./Bot.ts";
 import { Channel, ChannelProvider } from "./Channel.ts";
 import { ChannelFollower, ChannelFollowerProvider } from "./ChannelFollower.ts";
-import * as Credentials from "./Credentials.ts";
 import { Emoji, EmojiProvider } from "./Emoji.ts";
 import { EventWebhook, EventWebhookProvider } from "./EventWebhook.ts";
 import { Guild, GuildProvider } from "./Guild.ts";
 import { GuildSettings, GuildSettingsProvider } from "./GuildSettings.ts";
 import { GuildTemplate, GuildTemplateProvider } from "./GuildTemplate.ts";
 import { InteractionsEndpoint, InteractionsEndpointProvider } from "./InteractionsEndpoint.ts";
-import { DeployerToken, DeployerTokenProvider } from "./internal/DeployerToken.ts";
-import { PublicKey, PublicKeyProvider } from "./internal/PublicKey.ts";
+import { noAmbientCredentials } from "./internal/Discord.ts";
 import { Invite, InviteProvider } from "./Invite.ts";
 import { MemberRole, MemberRoleProvider } from "./MemberRole.ts";
 import { Onboarding, OnboardingProvider } from "./Onboarding.ts";
@@ -82,8 +77,6 @@ const make = () =>
       WelcomeScreen,
       Widget,
       Guild,
-      DeployerToken,
-      PublicKey,
     ]),
   ).pipe(
     Layer.provide(
@@ -115,22 +108,18 @@ const make = () =>
         WelcomeScreenProvider(),
         WidgetProvider(),
         GuildProvider(),
-        DeployerTokenProvider(),
-        PublicKeyProvider(),
       ),
     ),
     Layer.provideMerge(Layer.succeed(DiscordRetry, DeployRetry.policy)),
-    Layer.provideMerge(Credentials.fromAuthProvider()),
+    // No ambient credentials: each call runs with the credentials of the bot
+    // its resource names (`bot`).
+    Layer.provideMerge(noAmbientCredentials),
     Layer.provideMerge(FetchHttpClient.layer),
-    Layer.provideMerge(DiscordAuth),
-    Layer.provideMerge(ProfileStoreLive),
-    Layer.provideMerge(CredentialsStoreLive),
     Layer.orDie,
   );
 
 /**
- * Discord providers and credentials. Wires up every Discord resource and
- * registers the Discord AuthProvider so `alchemy profile edit --add Discord`
- * can configure the bot token.
+ * Discord providers. There are no Discord credentials to configure: every
+ * resource takes a `bot` (`Discord.Bot`), and calls Discord with its token.
  */
 export const providers = () => (cached ??= make());

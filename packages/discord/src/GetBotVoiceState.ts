@@ -10,12 +10,12 @@ export type GetBotVoiceStateRequest = Omit<discord.GetSelfVoiceStateRequest, "gu
 /**
  * Read the bot's voice state in the bound guild.
  *
- * Wraps `discord.getSelfVoiceState`, with `guild_id` taken from the bound guild. Provide `Discord.GetBotVoiceStateHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getSelfVoiceState`, with `guild_id` taken from the bound guild. Provide `Discord.GetBotVoiceStateHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using GetBotVoiceState
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const getBotVoiceState = yield* Discord.GetBotVoiceState(guild);
  * // per request

@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId } from "./helpers.ts";
+import { dc, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -20,14 +20,23 @@ test.provider(
       const before = yield* screen;
 
       yield* stack.deploy(
-        Effect.gen(function* () {
-          const rules = yield* Discord.Channel("Rules", { guildId, name: "alchemy-welcome" });
-          return yield* Discord.WelcomeScreen("Welcome", {
-            guildId,
-            description: "alchemy welcome",
-            channels: [{ channelId: rules.channelId, description: "Start here", emojiName: "👋" }],
-          });
-        }),
+        withBot((bot) =>
+          Effect.gen(function* () {
+            const rules = yield* Discord.Channel("Rules", {
+              bot,
+              guildId,
+              name: "alchemy-welcome",
+            });
+            return yield* Discord.WelcomeScreen("Welcome", {
+              bot,
+              guildId,
+              description: "alchemy welcome",
+              channels: [
+                { channelId: rules.channelId, description: "Start here", emojiName: "👋" },
+              ],
+            });
+          }),
+        ),
       );
       const during = yield* screen;
       expect(during?.description).toBe("alchemy welcome");

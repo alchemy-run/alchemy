@@ -10,12 +10,12 @@ export type LeaveGuildRequest = Omit<discord.LeaveGuildRequest, "guild_id">;
 /**
  * Make the bot leave the bound guild.
  *
- * Wraps `discord.leaveGuild`, with `guild_id` taken from the bound guild. Provide `Discord.LeaveGuildHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.leaveGuild`, with `guild_id` taken from the bound guild. Provide `Discord.LeaveGuildHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using LeaveGuild
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const leaveGuild = yield* Discord.LeaveGuild(guild);
  * // per request

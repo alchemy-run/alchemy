@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type AddInviteTargetUserRequest = discord.AddInviteTargetUserRequest;
 
 /**
  * Restrict an invite to one more user.
  *
- * Wraps `discord.addInviteTargetUser`. Provide `Discord.AddInviteTargetUserHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.addInviteTargetUser`. Provide `Discord.AddInviteTargetUserHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using AddInviteTargetUser
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const addInviteTargetUser = yield* Discord.AddInviteTargetUser(app);
+ * const addInviteTargetUser = yield* Discord.AddInviteTargetUser(bot);
  * // per request
  * const result = yield* addInviteTargetUser({ code, user_id });
  * ```
@@ -29,7 +29,7 @@ export interface AddInviteTargetUser extends Binding.Service<
   AddInviteTargetUser,
   "Discord.AddInviteTargetUser",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: AddInviteTargetUserRequest,

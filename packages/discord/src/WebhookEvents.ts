@@ -1,6 +1,7 @@
 import type * as discord from "@distilled.cloud/discord/discord";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type { Bot } from "./Bot.ts";
 import type { WebhookEventType } from "./EventWebhook.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -61,6 +62,8 @@ export type WebhookEvent<T extends WebhookEventType = WebhookEventType> = {
 }[T];
 
 export interface WebhookEventsProps<T extends WebhookEventType = WebhookEventType> {
+  /** The bot whose application receives the events: a `Discord.Bot`. */
+  bot: Bot;
   /** Events to subscribe to. */
   types: ReadonlyArray<T>;
   /**
@@ -84,7 +87,7 @@ export interface WebhookEventsProps<T extends WebhookEventType = WebhookEventTyp
  * **Example:** Log installs and removals
  * ```typescript
  * yield* Discord.consumeWebhookEvents(
- *   { types: ["APPLICATION_AUTHORIZED", "APPLICATION_DEAUTHORIZED"] },
+ *   { bot, types: ["APPLICATION_AUTHORIZED", "APPLICATION_DEAUTHORIZED"] },
  *   (event) =>
  *     event.type === "APPLICATION_AUTHORIZED"
  *       ? Effect.log(`installed by ${event.data.user.username} in ${event.data.guild?.name ?? "a DM"}`)

@@ -3,13 +3,16 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
+import { DEFAULT_API_BASE_URL } from "./Credentials.ts";
 import {
   AuditLogAction,
+  type BotCredentials,
   isCreatedByBot,
-  ownedPerGuild,
   ownership,
   physicalName,
   sameJson,
+  withBots,
 } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -61,6 +64,8 @@ export interface ForumTag {
 }
 
 export interface ChannelProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /** Guild the channel belongs to. Changing it replaces the channel. */
   guildId: string;
   /**
@@ -107,6 +112,10 @@ export interface ChannelProps {
 }
 
 export interface ChannelAttributes {
+  /** The managing bot's token, for bindings to bind into their host. */
+  botToken: Redacted.Redacted<string>;
+  /** Discord API base URL the bot calls. */
+  apiBaseUrl: string;
   /** Channel id (a snowflake). */
   channelId: string;
   /** Guild the channel belongs to. */
@@ -143,6 +152,7 @@ export interface ChannelAttributes {
  * **Example:** Text channel
  * ```typescript
  * const general = yield* Discord.Channel("General", {
+ *   bot,
  *   guildId,
  *   name: "general",
  *   topic: "Talk about anything",
@@ -152,11 +162,13 @@ export interface ChannelAttributes {
  * **Example:** Category with a voice channel
  * ```typescript
  * const lounge = yield* Discord.Channel("Lounge", {
+ *   bot,
  *   guildId,
  *   name: "Lounge",
  *   type: "category",
  * });
  * yield* Discord.Channel("Voice", {
+ *   bot,
  *   guildId,
  *   name: "Hangout",
  *   type: "voice",
@@ -168,6 +180,7 @@ export interface ChannelAttributes {
  * **Example:** Forum with tags
  * ```typescript
  * yield* Discord.Channel("Support", {
+ *   bot,
  *   guildId,
  *   name: "support",
  *   type: "forum",
@@ -179,6 +192,7 @@ export interface ChannelAttributes {
  * **Example:** Read-only announcements channel
  * ```typescript
  * yield* Discord.Channel("Announcements", {
+ *   bot,
  *   guildId,
  *   name: "announcements",
  *   permissionOverwrites: [
@@ -253,7 +267,12 @@ const isGuildChannel = (channel: unknown): channel is discord.GuildChannelRespon
   "position" in channel &&
   !("thread_metadata" in channel);
 
-const toAttributes = (channel: discord.GuildChannelResponse): ChannelAttributes => ({
+const toAttributes = (
+  bot: BotCredentials,
+  channel: discord.GuildChannelResponse,
+): ChannelAttributes => ({
+  botToken: bot.token,
+  apiBaseUrl: bot.apiBaseUrl || DEFAULT_API_BASE_URL,
   channelId: channel.id,
   guildId: channel.guild_id,
   name: channel.name,
@@ -358,104 +377,93 @@ const delta = (news: ChannelProps, name: string, observed: discord.GuildChannelR
 };
 
 export const ChannelProvider = () =>
-  Provider.succeed(Channel, {
-    stables: ["channelId", "guildId"],
+  Provider.succeed(
+    Channel,
+    withBots(
+      {
+        stables: ["channelId", "guildId"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news)) return;
-      const guildId = output?.guildId ?? olds?.guildId;
-      if (guildId !== undefined && news.guildId !== guildId) return { action: "replace" } as const;
-      const oldType = output?.type ?? olds?.type ?? "text";
-      const newType = news.type ?? "text";
-      if (oldType !== newType && !isConvertible(oldType, newType)) {
-        // Same scope: delete the old one first, or the new generation's lookup by
-        // name finds it (names repeat across a replacement) and adopts it.
-        return { action: "replace", deleteFirst: true } as const;
-      }
-    }),
+        diff: Effect.fn(function* ({ news, olds, output }) {
+          if (!isResolved(news)) return;
+          const guildId = output?.guildId ?? olds?.guildId;
+          if (guildId !== undefined && news.guildId !== guildId)
+            return { action: "replace" } as const;
+          const oldType = output?.type ?? olds?.type ?? "text";
+          const newType = news.type ?? "text";
+          if (oldType !== newType && !isConvertible(oldType, newType)) {
+            // Same scope: delete the old one first, or the new generation's lookup by
+            // name finds it (names repeat across a replacement) and adopts it.
+            return { action: "replace", deleteFirst: true } as const;
+          }
+        }),
 
-    read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-      if (output !== undefined) {
-        const channel = yield* getChannel(output.channelId);
-        return channel ? toAttributes(channel) : undefined;
-      }
-      if (olds?.guildId === undefined) return undefined;
-      // Cold read (state lost after a create): find the channel by name and
-      // claim it only if this bot created it.
-      const name = yield* nameFor(id, instanceId, olds);
-      const channels = (yield* discord.listGuildChannels({ guild_id: olds.guildId })) ?? [];
-      const match = channels.filter(isGuildChannel).find((c) => c.name === name);
-      if (match === undefined) return undefined;
-      const owned = yield* isCreatedByBot(olds.guildId, AuditLogAction.ChannelCreate, match.id);
-      return ownership(toAttributes(match), owned);
-    }),
+        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+          if (output !== undefined) {
+            const channel = yield* getChannel(output.channelId);
+            return channel ? toAttributes(olds.bot, channel) : undefined;
+          }
+          if (olds?.guildId === undefined) return undefined;
+          // Cold read (state lost after a create): find the channel by name and
+          // claim it only if this bot created it.
+          const name = yield* nameFor(id, instanceId, olds);
+          const channels = (yield* discord.listGuildChannels({ guild_id: olds.guildId })) ?? [];
+          const match = channels.filter(isGuildChannel).find((c) => c.name === name);
+          if (match === undefined) return undefined;
+          const owned = yield* isCreatedByBot(olds.guildId, AuditLogAction.ChannelCreate, match.id);
+          return ownership(toAttributes(olds.bot, match), owned);
+        }),
 
-    reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
-      const name =
-        output?.name !== undefined && news.name === undefined
-          ? output.name
-          : yield* nameFor(id, instanceId, news);
+        reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
+          const name =
+            output?.name !== undefined && news.name === undefined
+              ? output.name
+              : yield* nameFor(id, instanceId, news);
 
-      // Observe
-      let channel = output ? yield* getChannel(output.channelId) : undefined;
+          // Observe
+          let channel = output ? yield* getChannel(output.channelId) : undefined;
 
-      // Ensure
-      if (channel === undefined) {
-        const created = yield* discord.createGuildChannel({
-          guild_id: news.guildId,
-          name,
-          type: CHANNEL_TYPES[news.type ?? "text"],
-          parent_id: news.parentId,
-          position: news.position,
-          topic: news.topic,
-          nsfw: news.nsfw,
-          rate_limit_per_user: news.rateLimitPerUser,
-          bitrate: news.bitrate,
-          user_limit: news.userLimit,
-          rtc_region: news.rtcRegion,
-          default_auto_archive_duration: news.defaultAutoArchiveDuration,
-          default_thread_rate_limit_per_user: news.defaultThreadRateLimitPerUser,
-          available_tags: news.availableTags ? desiredTags(news.availableTags) : undefined,
-          permission_overwrites: news.permissionOverwrites
-            ? desiredOverwrites(news.permissionOverwrites).map((o) => ({
-                ...o,
-                allow: Number(o.allow),
-                deny: Number(o.deny),
-              }))
-            : undefined,
-        });
-        return toAttributes(created);
-      }
+          // Ensure
+          if (channel === undefined) {
+            const created = yield* discord.createGuildChannel({
+              guild_id: news.guildId,
+              name,
+              type: CHANNEL_TYPES[news.type ?? "text"],
+              parent_id: news.parentId,
+              position: news.position,
+              topic: news.topic,
+              nsfw: news.nsfw,
+              rate_limit_per_user: news.rateLimitPerUser,
+              bitrate: news.bitrate,
+              user_limit: news.userLimit,
+              rtc_region: news.rtcRegion,
+              default_auto_archive_duration: news.defaultAutoArchiveDuration,
+              default_thread_rate_limit_per_user: news.defaultThreadRateLimitPerUser,
+              available_tags: news.availableTags ? desiredTags(news.availableTags) : undefined,
+              permission_overwrites: news.permissionOverwrites
+                ? desiredOverwrites(news.permissionOverwrites).map((o) => ({
+                    ...o,
+                    allow: Number(o.allow),
+                    deny: Number(o.deny),
+                  }))
+                : undefined,
+            });
+            return toAttributes(news.bot, created);
+          }
 
-      // Sync — patch only the fields that drifted from the observed channel.
-      const body = delta(news, name, channel);
-      if (Object.keys(body).length === 0) return toAttributes(channel);
-      const updated = yield* discord.updateChannel({ channel_id: channel.id, body });
-      if (isGuildChannel(updated)) channel = updated;
-      return toAttributes(channel);
-    }),
+          // Sync — patch only the fields that drifted from the observed channel.
+          const body = delta(news, name, channel);
+          if (Object.keys(body).length === 0) return toAttributes(news.bot, channel);
+          const updated = yield* discord.updateChannel({ channel_id: channel.id, body });
+          if (isGuildChannel(updated)) channel = updated;
+          return toAttributes(news.bot, channel);
+        }),
 
-    delete: Effect.fn(function* ({ output }) {
-      yield* discord
-        .deleteChannel({ channel_id: output.channelId })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-    }),
-
-    list: Effect.fn(function* () {
-      const owned = yield* ownedPerGuild(AuditLogAction.ChannelCreate);
-      const rows = yield* Effect.forEach(
-        owned.filter(({ ids }) => ids.size > 0),
-        ({ guildId, ids }) =>
-          discord.listGuildChannels({ guild_id: guildId }).pipe(
-            Effect.map((channels) =>
-              (channels ?? [])
-                .filter(isGuildChannel)
-                .filter((c) => ids.has(c.id))
-                .map(toAttributes),
-            ),
-          ),
-        { concurrency: 4 },
-      );
-      return rows.flat();
-    }),
-  });
+        delete: Effect.fn(function* ({ output }) {
+          yield* discord
+            .deleteChannel({ channel_id: output.channelId })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+        }),
+      },
+      (props: ChannelProps) => props.bot,
+    ),
+  );

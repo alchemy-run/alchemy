@@ -5,6 +5,7 @@
  *
  * ```typescript
  * yield* Discord.Role("Moderator", {
+ *   bot,
  *   guildId,
  *   permissions: Discord.combinePermissions(
  *     Discord.Permissions.KickMembers,

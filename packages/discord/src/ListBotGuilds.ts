@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type ListBotGuildsRequest = discord.ListMyGuildsRequest;
 
 /**
  * List the guilds the bot is in.
  *
- * Wraps `discord.listMyGuilds`. Provide `Discord.ListBotGuildsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listMyGuilds`. Provide `Discord.ListBotGuildsHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using ListBotGuilds
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const listBotGuilds = yield* Discord.ListBotGuilds(app);
+ * const listBotGuilds = yield* Discord.ListBotGuilds(bot);
  * // per request
  * const result = yield* listBotGuilds({ limit: 200 });
  * ```
@@ -29,7 +29,7 @@ export interface ListBotGuilds extends Binding.Service<
   ListBotGuilds,
   "Discord.ListBotGuilds",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request?: ListBotGuildsRequest,

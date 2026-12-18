@@ -13,12 +13,12 @@ export type RemoveEmojiReactionsRequest = Omit<
 /**
  * Remove every reaction of one emoji from a message in the bound channel.
  *
- * Wraps `discord.deleteAllMessageReactionsByEmoji`, with `channel_id` taken from the bound channel. Provide `Discord.RemoveEmojiReactionsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.deleteAllMessageReactionsByEmoji`, with `channel_id` taken from the bound channel. Provide `Discord.RemoveEmojiReactionsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using RemoveEmojiReactions
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const removeEmojiReactions = yield* Discord.RemoveEmojiReactions(channel);
  * // per request

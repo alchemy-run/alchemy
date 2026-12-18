@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testBotUserId, testGuildId } from "./helpers.ts";
+import { dc, tags, testBotUserId, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -23,16 +23,19 @@ test.provider(
 
       const deploy = (which: "A" | "B") =>
         stack.deploy(
-          Effect.gen(function* () {
-            const a = yield* Discord.Role("A", { guildId, name: "alchemy-member-a" });
-            const b = yield* Discord.Role("B", { guildId, name: "alchemy-member-b" });
-            yield* Discord.MemberRole("Assignment", {
-              guildId,
-              userId,
-              roleId: which === "A" ? a.roleId : b.roleId,
-            });
-            return { a, b };
-          }),
+          withBot((bot) =>
+            Effect.gen(function* () {
+              const a = yield* Discord.Role("A", { bot, guildId, name: "alchemy-member-a" });
+              const b = yield* Discord.Role("B", { bot, guildId, name: "alchemy-member-b" });
+              yield* Discord.MemberRole("Assignment", {
+                bot,
+                guildId,
+                userId,
+                roleId: which === "A" ? a.roleId : b.roleId,
+              });
+              return { a, b };
+            }),
+          ),
         );
 
       const { a, b } = yield* deploy("A");

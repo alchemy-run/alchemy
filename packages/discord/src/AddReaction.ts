@@ -10,12 +10,12 @@ export type AddReactionRequest = Omit<discord.AddMyMessageReactionRequest, "chan
 /**
  * React to a message in the bound channel as the bot.
  *
- * Wraps `discord.addMyMessageReaction`, with `channel_id` taken from the bound channel. Provide `Discord.AddReactionHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.addMyMessageReaction`, with `channel_id` taken from the bound channel. Provide `Discord.AddReactionHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using AddReaction
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const addReaction = yield* Discord.AddReaction(channel);
  * // per request

@@ -12,7 +12,6 @@ import {
   type InteractionsService,
 } from "./Interactions.ts";
 import { InteractionsEndpoint } from "./InteractionsEndpoint.ts";
-import { PublicKey } from "./internal/PublicKey.ts";
 import { verifyDiscordSignature } from "./internal/Signature.ts";
 
 /**
@@ -35,7 +34,6 @@ export const InteractionsLive = Layer.effect(
   Interactions,
   Effect.gen(function* () {
     const host = yield* WebhookHost;
-    const makeKey = yield* PublicKey;
     const makeEndpoint = yield* InteractionsEndpoint;
 
     return Effect.fn(function* (
@@ -43,18 +41,18 @@ export const InteractionsLive = Layer.effect(
       handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, never>,
     ) {
       const path = interactionsPath(props);
-      const key = yield* Namespace.push(host.LogicalId, makeKey("DiscordPublicKey", {}));
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* Namespace.push(
           host.LogicalId,
           Effect.asVoid(
             makeEndpoint("DiscordInteractionsEndpoint", {
+              bot: props.bot,
               url: Output.interpolate`${host.url}${path}`,
             }),
           ),
         );
       }
-      const publicKey = yield* Output.named(key.publicKey, "DISCORD_PUBLIC_KEY");
+      const publicKey = yield* Output.named(props.bot.publicKey, "DISCORD_PUBLIC_KEY");
       yield* host.route(path, (request) => handleInteraction(request, publicKey, handler));
     }) as InteractionsService;
   }),

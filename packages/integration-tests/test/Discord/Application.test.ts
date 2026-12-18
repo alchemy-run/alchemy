@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId } from "./helpers.ts";
+import { dc, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -17,12 +17,15 @@ test.provider(
       const before = yield* app;
 
       const out = yield* stack.deploy(
-        Discord.Application("App", {
-          description: `alchemy ${stack.stage}`,
-          tags: ["alchemy", "test"],
-          // the suites read messages and members; keep both, drop presence
-          privilegedIntents: ["guildMembers", "messageContent"],
-        }),
+        withBot((bot) =>
+          Discord.Application("App", {
+            bot,
+            description: `alchemy ${stack.stage}`,
+            tags: ["alchemy", "test"],
+            // the suites read messages and members; keep both, drop presence
+            privilegedIntents: ["guildMembers", "messageContent"],
+          }),
+        ),
       );
       expect(out.applicationId).toBe(before.id);
       expect(out.publicKey).toMatch(/^[0-9a-f]{64}$/);

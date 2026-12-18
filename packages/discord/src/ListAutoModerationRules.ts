@@ -13,12 +13,12 @@ export type ListAutoModerationRulesRequest = Omit<
 /**
  * List the AutoMod rules of the bound guild.
  *
- * Wraps `discord.listAutoModerationRules`, with `guild_id` taken from the bound guild. Provide `Discord.ListAutoModerationRulesHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listAutoModerationRules`, with `guild_id` taken from the bound guild. Provide `Discord.ListAutoModerationRulesHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListAutoModerationRules
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const listAutoModerationRules = yield* Discord.ListAutoModerationRules(guild);
  * // per request

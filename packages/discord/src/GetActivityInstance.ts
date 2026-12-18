@@ -3,7 +3,7 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type GetActivityInstanceRequest = Omit<
   discord.GetApplicationActivityInstanceRequest,
@@ -13,14 +13,14 @@ export type GetActivityInstanceRequest = Omit<
 /**
  * Read a running instance of the bound application's Activity.
  *
- * Wraps `discord.getApplicationActivityInstance`, with `application_id` taken from the bound application. Provide `Discord.GetActivityInstanceHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getApplicationActivityInstance`, with `application_id` taken from the bound bot. Provide `Discord.GetActivityInstanceHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using GetActivityInstance
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const getActivityInstance = yield* Discord.GetActivityInstance(app);
+ * const getActivityInstance = yield* Discord.GetActivityInstance(bot);
  * // per request
  * const result = yield* getActivityInstance({ instance_id });
  * ```
@@ -32,7 +32,7 @@ export interface GetActivityInstance extends Binding.Service<
   GetActivityInstance,
   "Discord.GetActivityInstance",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: GetActivityInstanceRequest,

@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId } from "./helpers.ts";
+import { dc, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -25,17 +25,28 @@ test.provider(
 
       const deploy = (allow: string) =>
         stack.deploy(
-          Effect.gen(function* () {
-            const role = yield* Discord.Role("Staff", { guildId, name: "alchemy-overwrite" });
-            const channel = yield* Discord.Channel("Room", { guildId, name: "alchemy-overwrite" });
-            yield* Discord.PermissionOverwrite("StaffCanSee", {
-              channelId: channel.channelId,
-              targetId: role.roleId,
-              type: "role",
-              allow,
-            });
-            return { role, channel };
-          }),
+          withBot((bot) =>
+            Effect.gen(function* () {
+              const role = yield* Discord.Role("Staff", {
+                bot,
+                guildId,
+                name: "alchemy-overwrite",
+              });
+              const channel = yield* Discord.Channel("Room", {
+                bot,
+                guildId,
+                name: "alchemy-overwrite",
+              });
+              yield* Discord.PermissionOverwrite("StaffCanSee", {
+                bot,
+                channelId: channel.channelId,
+                targetId: role.roleId,
+                type: "role",
+                allow,
+              });
+              return { role, channel };
+            }),
+          ),
         );
 
       const { role, channel } = yield* deploy(Discord.Permissions.ViewChannel);
@@ -52,10 +63,12 @@ test.provider(
 
       // Drop only the overwrite; the channel stays.
       yield* stack.deploy(
-        Effect.gen(function* () {
-          yield* Discord.Role("Staff", { guildId, name: "alchemy-overwrite" });
-          return yield* Discord.Channel("Room", { guildId, name: "alchemy-overwrite" });
-        }),
+        withBot((bot) =>
+          Effect.gen(function* () {
+            yield* Discord.Role("Staff", { bot, guildId, name: "alchemy-overwrite" });
+            return yield* Discord.Channel("Room", { bot, guildId, name: "alchemy-overwrite" });
+          }),
+        ),
       );
       expect(yield* overwriteOf(channel.channelId, role.roleId)).toBeUndefined();
 

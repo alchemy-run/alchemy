@@ -2,8 +2,6 @@ import * as Discord from "@alchemy.run/discord";
 import { expect } from "@alchemy.run/test";
 import * as discord from "@distilled.cloud/discord/discord";
 import { Retry as DiscordRetry } from "@distilled.cloud/discord/Retry";
-import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
-import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as DeployRetry from "alchemy/DeployRetry";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
@@ -14,18 +12,32 @@ import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 
 /**
- * Run distilled Discord calls with the testing profile's bot token, outside a
- * provider (out-of-band setup and verification).
+ * The suites' bot token: `DISCORD_BOT_TOKEN` (a `.env` file next to the
+ * suites, or the CI environment). Discord has no ambient credentials; every
+ * resource takes the bot this token belongs to.
+ */
+export const botToken = Config.Redacted("DISCORD_BOT_TOKEN");
+
+/** The suites' bot, declared in each deployed program. */
+export const TestBot = Discord.Bot("TestBot", { token: botToken });
+
+/** Deploy `f`'s resources with the suites' bot. */
+export const withBot = <A, E, R>(f: (bot: Discord.Bot) => Effect.Effect<A, E, R>) =>
+  Effect.flatMap(TestBot, f);
+
+/**
+ * Run distilled Discord calls with the suites' bot token, outside a provider
+ * (out-of-band setup and verification).
  */
 const credentials = Layer.mergeAll(
-  Discord.fromAuthProvider(),
+  Layer.unwrap(
+    Effect.gen(function* () {
+      return Discord.fromBotToken(yield* botToken);
+    }),
+  ),
   FetchHttpClient.layer,
   // Wait out Discord's 429s like the providers do; suites share one bot's buckets.
   Layer.succeed(DiscordRetry, DeployRetry.policy),
-).pipe(
-  Layer.provideMerge(Discord.DiscordAuth),
-  Layer.provideMerge(ProfileStoreLive),
-  Layer.provideMerge(CredentialsStoreLive),
 );
 
 export const dc = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

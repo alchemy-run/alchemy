@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type GetInviteTargetUsersRequest = discord.GetInviteTargetUsersRequest;
 
 /**
  * List the users an invite is restricted to.
  *
- * Wraps `discord.getInviteTargetUsers`. Provide `Discord.GetInviteTargetUsersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getInviteTargetUsers`. Provide `Discord.GetInviteTargetUsersHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using GetInviteTargetUsers
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const getInviteTargetUsers = yield* Discord.GetInviteTargetUsers(app);
+ * const getInviteTargetUsers = yield* Discord.GetInviteTargetUsers(bot);
  * // per request
  * const result = yield* getInviteTargetUsers({ code });
  * ```
@@ -29,7 +29,7 @@ export interface GetInviteTargetUsers extends Binding.Service<
   GetInviteTargetUsers,
   "Discord.GetInviteTargetUsers",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: GetInviteTargetUsersRequest,

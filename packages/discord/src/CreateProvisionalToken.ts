@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type CreateProvisionalTokenRequest = discord.BotPartnerSdkTokenRequest;
 
 /**
  * Mint a Social SDK token for a provisional account keyed by your game's user id.
  *
- * Wraps `discord.botPartnerSdkToken`. Provide `Discord.CreateProvisionalTokenHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.botPartnerSdkToken`. Provide `Discord.CreateProvisionalTokenHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using CreateProvisionalToken
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const createProvisionalToken = yield* Discord.CreateProvisionalToken(app);
+ * const createProvisionalToken = yield* Discord.CreateProvisionalToken(bot);
  * // per request
  * const result = yield* createProvisionalToken({ external_user_id: playerId });
  * ```
@@ -29,7 +29,7 @@ export interface CreateProvisionalToken extends Binding.Service<
   CreateProvisionalToken,
   "Discord.CreateProvisionalToken",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: CreateProvisionalTokenRequest,

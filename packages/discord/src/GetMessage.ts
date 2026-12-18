@@ -10,12 +10,12 @@ export type GetMessageRequest = Omit<discord.GetMessageRequest, "channel_id">;
 /**
  * Read one message in the bound channel.
  *
- * Wraps `discord.getMessage`, with `channel_id` taken from the bound channel. Provide `Discord.GetMessageHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getMessage`, with `channel_id` taken from the bound channel. Provide `Discord.GetMessageHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using GetMessage
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const getMessage = yield* Discord.GetMessage(channel);
  * // per request

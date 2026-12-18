@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type ListStickerPacksRequest = discord.ListStickerPacksRequest;
 
 /**
  * List Discord's Nitro sticker packs.
  *
- * Wraps `discord.listStickerPacks`. Provide `Discord.ListStickerPacksHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listStickerPacks`. Provide `Discord.ListStickerPacksHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using ListStickerPacks
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const listStickerPacks = yield* Discord.ListStickerPacks(app);
+ * const listStickerPacks = yield* Discord.ListStickerPacks(bot);
  * // per request
  * const result = yield* listStickerPacks({});
  * ```
@@ -29,7 +29,7 @@ export interface ListStickerPacks extends Binding.Service<
   ListStickerPacks,
   "Discord.ListStickerPacks",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request?: ListStickerPacksRequest,

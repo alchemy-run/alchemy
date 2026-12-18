@@ -4,8 +4,7 @@ import * as Discord from "@alchemy.run/discord";
 import * as Test from "@alchemy.run/test/Bun";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Alchemy from "alchemy";
-import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
-import { ProfileStoreLive } from "alchemy/Auth/Profile";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -17,11 +16,14 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   state: Alchemy.localState(),
 });
 
-// Out-of-band calls use the same stored bot token as the deploy.
-const DiscordHttp = Layer.mergeAll(Discord.fromAuthProvider(), FetchHttpClient.layer).pipe(
-  Layer.provideMerge(Discord.DiscordAuth),
-  Layer.provideMerge(ProfileStoreLive),
-  Layer.provideMerge(CredentialsStoreLive),
+// Out-of-band calls use the same bot token as the deploy.
+const DiscordHttp = Layer.mergeAll(
+  Layer.unwrap(
+    Effect.gen(function* () {
+      return Discord.fromBotToken(yield* Config.Redacted("DISCORD_BOT_TOKEN"));
+    }),
+  ),
+  FetchHttpClient.layer,
 );
 
 const stack = beforeAll(deploy(Stack), { timeout: 300_000 });

@@ -4,7 +4,6 @@ import { WebhookHost } from "alchemy/WebhookHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { EventWebhook } from "./EventWebhook.ts";
-import { PublicKey } from "./internal/PublicKey.ts";
 import { verifyDiscordSignature } from "./internal/Signature.ts";
 import {
   WebhookEvents,
@@ -31,7 +30,6 @@ export const WebhookEventsLive = Layer.effect(
   WebhookEvents,
   Effect.gen(function* () {
     const host = yield* WebhookHost;
-    const makeKey = yield* PublicKey;
     const makeWebhook = yield* EventWebhook;
 
     return Effect.fn(function* (
@@ -39,19 +37,19 @@ export const WebhookEventsLive = Layer.effect(
       handler: (event: WebhookEvent) => Effect.Effect<void, never, never>,
     ) {
       const path = webhookEventsPath(props);
-      const key = yield* Namespace.push(host.LogicalId, makeKey("DiscordPublicKey", {}));
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* Namespace.push(
           host.LogicalId,
           Effect.asVoid(
             makeWebhook("DiscordEventWebhook", {
+              bot: props.bot,
               url: Output.interpolate`${host.url}${path}`,
               types: [...props.types],
             }),
           ),
         );
       }
-      const publicKey = yield* Output.named(key.publicKey, "DISCORD_PUBLIC_KEY");
+      const publicKey = yield* Output.named(props.bot.publicKey, "DISCORD_PUBLIC_KEY");
       yield* host.route(path, (request) =>
         Effect.gen(function* () {
           if (request.method !== "POST") {

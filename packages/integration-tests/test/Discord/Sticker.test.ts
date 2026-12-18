@@ -4,7 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
 import { PNG_320 } from "./fixtures.ts";
-import { dc, expectGone, tags, testGuildId } from "./helpers.ts";
+import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -21,16 +21,27 @@ test.provider(
         );
 
       const v1 = yield* stack.deploy(
-        Discord.Sticker("Wave", { guildId, name: "alchemy-wave", tags: "wave", file: PNG_320 }),
+        withBot((bot) =>
+          Discord.Sticker("Wave", {
+            bot,
+            guildId,
+            name: "alchemy-wave",
+            tags: "wave",
+            file: PNG_320,
+          }),
+        ),
       );
       const v2 = yield* stack.deploy(
-        Discord.Sticker("Wave", {
-          guildId,
-          name: "alchemy-wave",
-          tags: "smile",
-          description: "Hello from alchemy",
-          file: PNG_320,
-        }),
+        withBot((bot) =>
+          Discord.Sticker("Wave", {
+            bot,
+            guildId,
+            name: "alchemy-wave",
+            tags: "smile",
+            description: "Hello from alchemy",
+            file: PNG_320,
+          }),
+        ),
       );
       expect(v2.stickerId).toBe(v1.stickerId);
       const observed = yield* dc(

@@ -18,7 +18,7 @@ export type GetWebhookMessageRequest = Omit<
  * ### Using GetWebhookMessage
  * **Example:** Call it from a Worker
  * ```typescript
- * const webhook = yield* Discord.Webhook("Hook", { channelId });
+ * const webhook = yield* Discord.Webhook("Hook", { bot, channelId });
  * // construction phase
  * const getWebhookMessage = yield* Discord.GetWebhookMessage(webhook);
  * // per request

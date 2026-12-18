@@ -4,10 +4,14 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { listBotGuilds } from "./internal/Discord.ts";
+import type * as Redacted from "effect/Redacted";
+import { DEFAULT_API_BASE_URL } from "./Credentials.ts";
+import { type BotCredentials, listBotGuilds, withBots } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface GuildProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /** Guild id. Give this or `name`. */
   guildId?: string;
   /** Exact guild name, among the guilds the bot is in. Give this or `guildId`. */
@@ -15,6 +19,10 @@ export interface GuildProps {
 }
 
 export interface GuildAttributes {
+  /** The managing bot's token, for bindings to bind into their host. */
+  botToken: Redacted.Redacted<string>;
+  /** Discord API base URL the bot calls. */
+  apiBaseUrl: string;
   /** Guild id (a snowflake). */
   guildId: string;
   /** Guild name. */
@@ -44,13 +52,13 @@ export class GuildNotFound extends Data.TaggedError("Discord.GuildNotFound")<{
  * ### Referencing a Guild
  * **Example:** By name
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { name: "Alchemy" });
- * yield* Discord.Channel("General", { guildId: guild.guildId, name: "general" });
+ * const guild = yield* Discord.Guild("Community", { bot, name: "Alchemy" });
+ * yield* Discord.Channel("General", { bot, guildId: guild.guildId, name: "general" });
  * ```
  *
  * **Example:** By id, for bindings
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId: "123456789012345678" });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId: "123456789012345678" });
  * // in a Worker's construction phase
  * const getMember = yield* Discord.GetMember(guild);
  * ```
@@ -69,7 +77,12 @@ export interface Guild extends Resource<
 
 export const Guild = Resource<Guild>("Discord.Guild");
 
-const toAttributes = (g: discord.GuildWithCountsResponse): GuildAttributes => ({
+const toAttributes = (
+  bot: BotCredentials,
+  g: discord.GuildWithCountsResponse,
+): GuildAttributes => ({
+  botToken: bot.token,
+  apiBaseUrl: bot.apiBaseUrl || DEFAULT_API_BASE_URL,
   guildId: g.id,
   name: g.name,
   ownerId: g.owner_id,
@@ -84,43 +97,46 @@ const find = Effect.fn("Discord.Guild.find")(function* (props: GuildProps) {
   }
   if (guildId === undefined) return undefined;
   return yield* discord.getGuild({ guild_id: guildId }).pipe(
-    Effect.map(toAttributes),
+    Effect.map((g) => toAttributes(props.bot, g)),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 });
 
 export const GuildProvider = () =>
-  Provider.succeed(Guild, {
-    nuke: { skip: true },
-    stables: ["guildId", "everyoneRoleId"],
+  Provider.succeed(
+    Guild,
+    withBots(
+      {
+        stables: ["guildId", "everyoneRoleId"],
 
-    diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news) || olds === undefined) return;
-      if (news.guildId !== olds.guildId || news.name !== olds.name) {
-        return { action: "replace" } as const;
-      }
-    }),
+        diff: Effect.fn(function* ({ news, olds }) {
+          if (!isResolved(news) || olds === undefined) return;
+          if (news.guildId !== olds.guildId || news.name !== olds.name) {
+            return { action: "replace" } as const;
+          }
+        }),
 
-    lookup: Effect.fn(function* (props) {
-      return yield* find(props);
-    }),
+        lookup: Effect.fn(function* (props) {
+          return yield* find(props);
+        }),
 
-    read: Effect.fn(function* ({ olds, output }) {
-      return yield* find(output ? { guildId: output.guildId } : (olds ?? {}));
-    }),
+        read: Effect.fn(function* ({ olds, output }) {
+          return yield* find(output ? { bot: olds.bot, guildId: output.guildId } : olds);
+        }),
 
-    reconcile: Effect.fn(function* ({ news }) {
-      const guild = yield* find(news);
-      if (guild === undefined) {
-        return yield* new GuildNotFound({
-          message: `The bot is not in a guild with ${news.guildId ? `id ${news.guildId}` : `name '${news.name}'`}. Invite it with the application's install link.`,
-        });
-      }
-      return guild;
-    }),
+        reconcile: Effect.fn(function* ({ news }) {
+          const guild = yield* find(news);
+          if (guild === undefined) {
+            return yield* new GuildNotFound({
+              message: `The bot is not in a guild with ${news.guildId ? `id ${news.guildId}` : `name '${news.name}'`}. Invite it with the application's install link.`,
+            });
+          }
+          return guild;
+        }),
 
-    // A reference: destroying it leaves the guild alone.
-    delete: () => Effect.void,
-
-    list: () => Effect.succeed([]),
-  });
+        // A reference: destroying it leaves the guild alone.
+        delete: () => Effect.void,
+      },
+      (props: GuildProps) => props.bot,
+    ),
+  );

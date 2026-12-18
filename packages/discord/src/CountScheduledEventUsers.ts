@@ -13,12 +13,12 @@ export type CountScheduledEventUsersRequest = Omit<
 /**
  * Count users interested in a scheduled event of the bound guild.
  *
- * Wraps `discord.countGuildScheduledEventUsers`, with `guild_id` taken from the bound guild. Provide `Discord.CountScheduledEventUsersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.countGuildScheduledEventUsers`, with `guild_id` taken from the bound guild. Provide `Discord.CountScheduledEventUsersHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using CountScheduledEventUsers
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const countScheduledEventUsers = yield* Discord.CountScheduledEventUsers(guild);
  * // per request

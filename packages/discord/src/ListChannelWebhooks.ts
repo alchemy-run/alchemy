@@ -10,12 +10,12 @@ export type ListChannelWebhooksRequest = Omit<discord.ListChannelWebhooksRequest
 /**
  * List the webhooks of the bound channel.
  *
- * Wraps `discord.listChannelWebhooks`, with `channel_id` taken from the bound channel. Provide `Discord.ListChannelWebhooksHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listChannelWebhooks`, with `channel_id` taken from the bound channel. Provide `Discord.ListChannelWebhooksHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListChannelWebhooks
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const listChannelWebhooks = yield* Discord.ListChannelWebhooks(channel);
  * // per request

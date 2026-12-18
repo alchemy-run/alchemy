@@ -13,12 +13,12 @@ export type ListPrivateArchivedThreadsRequest = Omit<
 /**
  * List archived private threads of the bound channel.
  *
- * Wraps `discord.listPrivateArchivedThreads`, with `channel_id` taken from the bound channel. Provide `Discord.ListPrivateArchivedThreadsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listPrivateArchivedThreads`, with `channel_id` taken from the bound channel. Provide `Discord.ListPrivateArchivedThreadsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListPrivateArchivedThreads
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const listPrivateArchivedThreads = yield* Discord.ListPrivateArchivedThreads(channel);
  * // per request

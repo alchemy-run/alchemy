@@ -10,12 +10,12 @@ export type GetVanityUrlRequest = Omit<discord.GetGuildVanityUrlRequest, "guild_
 /**
  * Read the vanity invite of the bound guild.
  *
- * Wraps `discord.getGuildVanityUrl`, with `guild_id` taken from the bound guild. Provide `Discord.GetVanityUrlHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getGuildVanityUrl`, with `guild_id` taken from the bound guild. Provide `Discord.GetVanityUrlHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using GetVanityUrl
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const getVanityUrl = yield* Discord.GetVanityUrl(guild);
  * // per request

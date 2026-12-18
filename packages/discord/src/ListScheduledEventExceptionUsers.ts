@@ -13,12 +13,12 @@ export type ListScheduledEventExceptionUsersRequest = Omit<
 /**
  * List users interested in one occurrence of a recurring event.
  *
- * Wraps `discord.listGuildScheduledEventExceptionUsers`, with `guild_id` taken from the bound guild. Provide `Discord.ListScheduledEventExceptionUsersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listGuildScheduledEventExceptionUsers`, with `guild_id` taken from the bound guild. Provide `Discord.ListScheduledEventExceptionUsersHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListScheduledEventExceptionUsers
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const listScheduledEventExceptionUsers = yield* Discord.ListScheduledEventExceptionUsers(guild);
  * // per request

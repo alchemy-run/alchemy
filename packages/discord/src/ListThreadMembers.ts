@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type ListThreadMembersRequest = discord.ListThreadMembersRequest;
 
 /**
  * List the members of a thread.
  *
- * Wraps `discord.listThreadMembers`. Provide `Discord.ListThreadMembersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listThreadMembers`. Provide `Discord.ListThreadMembersHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using ListThreadMembers
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const listThreadMembers = yield* Discord.ListThreadMembers(app);
+ * const listThreadMembers = yield* Discord.ListThreadMembers(bot);
  * // per request
  * const result = yield* listThreadMembers({ channel_id: threadId });
  * ```
@@ -29,7 +29,7 @@ export interface ListThreadMembers extends Binding.Service<
   ListThreadMembers,
   "Discord.ListThreadMembers",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: ListThreadMembersRequest,

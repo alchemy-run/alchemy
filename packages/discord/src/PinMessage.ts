@@ -10,12 +10,12 @@ export type PinMessageRequest = Omit<discord.CreatePinRequest, "channel_id">;
 /**
  * Pin a message in the bound channel.
  *
- * Wraps `discord.createPin`, with `channel_id` taken from the bound channel. Provide `Discord.PinMessageHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.createPin`, with `channel_id` taken from the bound channel. Provide `Discord.PinMessageHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using PinMessage
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const pinMessage = yield* Discord.PinMessage(channel);
  * // per request

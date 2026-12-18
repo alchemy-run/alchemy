@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type LeaveThreadRequest = discord.LeaveThreadRequest;
 
 /**
  * Remove the bot from a thread.
  *
- * Wraps `discord.leaveThread`. Provide `Discord.LeaveThreadHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.leaveThread`. Provide `Discord.LeaveThreadHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using LeaveThread
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const leaveThread = yield* Discord.LeaveThread(app);
+ * const leaveThread = yield* Discord.LeaveThread(bot);
  * // per request
  * const result = yield* leaveThread({ channel_id: threadId });
  * ```
@@ -29,7 +29,7 @@ export interface LeaveThread extends Binding.Service<
   LeaveThread,
   "Discord.LeaveThread",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: LeaveThreadRequest,

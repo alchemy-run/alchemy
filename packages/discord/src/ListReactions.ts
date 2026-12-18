@@ -10,12 +10,12 @@ export type ListReactionsRequest = Omit<discord.ListMessageReactionsByEmojiReque
 /**
  * List users who reacted with one emoji to a message in the bound channel.
  *
- * Wraps `discord.listMessageReactionsByEmoji`, with `channel_id` taken from the bound channel. Provide `Discord.ListReactionsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listMessageReactionsByEmoji`, with `channel_id` taken from the bound channel. Provide `Discord.ListReactionsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListReactions
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const listReactions = yield* Discord.ListReactions(channel);
  * // per request

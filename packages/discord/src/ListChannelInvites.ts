@@ -10,12 +10,12 @@ export type ListChannelInvitesRequest = Omit<discord.ListChannelInvitesRequest, 
 /**
  * List the invites of the bound channel.
  *
- * Wraps `discord.listChannelInvites`, with `channel_id` taken from the bound channel. Provide `Discord.ListChannelInvitesHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listChannelInvites`, with `channel_id` taken from the bound channel. Provide `Discord.ListChannelInvitesHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListChannelInvites
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const listChannelInvites = yield* Discord.ListChannelInvites(channel);
  * // per request

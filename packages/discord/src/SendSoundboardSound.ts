@@ -10,12 +10,12 @@ export type SendSoundboardSoundRequest = Omit<discord.SendSoundboardSoundRequest
 /**
  * Play a soundboard sound in the bound voice channel (the bot must be connected).
  *
- * Wraps `discord.sendSoundboardSound`, with `channel_id` taken from the bound channel. Provide `Discord.SendSoundboardSoundHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.sendSoundboardSound`, with `channel_id` taken from the bound channel. Provide `Discord.SendSoundboardSoundHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using SendSoundboardSound
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const sendSoundboardSound = yield* Discord.SendSoundboardSound(channel);
  * // per request

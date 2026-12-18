@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type EditLobbyRequest = discord.EditLobbyRequest;
 
 /**
  * Change a lobby's metadata, members or idle timeout.
  *
- * Wraps `discord.editLobby`. Provide `Discord.EditLobbyHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.editLobby`. Provide `Discord.EditLobbyHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using EditLobby
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const editLobby = yield* Discord.EditLobby(app);
+ * const editLobby = yield* Discord.EditLobby(bot);
  * // per request
  * const result = yield* editLobby({ lobby_id, metadata: { map: "dust" } });
  * ```
@@ -29,7 +29,7 @@ export interface EditLobby extends Binding.Service<
   EditLobby,
   "Discord.EditLobby",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: EditLobbyRequest,

@@ -5,15 +5,18 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import {
   AuditLogAction,
+  type BotCredentials,
   colorToInt,
   isCreatedByBot,
-  ownedPerGuild,
   ownership,
   physicalName,
+  withBots,
 } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface RoleProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /** Guild the role belongs to. Changing it replaces the role. */
   guildId: string;
   /**
@@ -78,6 +81,7 @@ export interface RoleAttributes {
  * **Example:** Moderator role
  * ```typescript
  * const moderator = yield* Discord.Role("Moderator", {
+ *   bot,
  *   guildId,
  *   name: "Moderator",
  *   color: "#5865F2",
@@ -94,6 +98,7 @@ export interface RoleAttributes {
  * **Example:** Give the role access to a private channel
  * ```typescript
  * yield* Discord.Channel("Staff", {
+ *   bot,
  *   guildId,
  *   name: "staff",
  *   permissionOverwrites: [
@@ -106,6 +111,7 @@ export interface RoleAttributes {
  * **Example:** Assign the role to a member
  * ```typescript
  * yield* Discord.MemberRole("SamIsModerator", {
+ *   bot,
  *   guildId,
  *   userId: "123456789012345678",
  *   roleId: moderator.roleId,
@@ -148,105 +154,98 @@ const nameFor = (id: string, instanceId: string, props: { name?: string }) =>
     : physicalName(id, { instanceId, maxLength: 100 });
 
 export const RoleProvider = () =>
-  Provider.succeed(Role, {
-    stables: ["roleId", "guildId"],
+  Provider.succeed(
+    Role,
+    withBots(
+      {
+        stables: ["roleId", "guildId"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news)) return;
-      const guildId = output?.guildId ?? olds?.guildId;
-      if (guildId !== undefined && news.guildId !== guildId) return { action: "replace" } as const;
-    }),
+        diff: Effect.fn(function* ({ news, olds, output }) {
+          if (!isResolved(news)) return;
+          const guildId = output?.guildId ?? olds?.guildId;
+          if (guildId !== undefined && news.guildId !== guildId)
+            return { action: "replace" } as const;
+        }),
 
-    read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-      if (output !== undefined) {
-        const role = yield* getRole(output.guildId, output.roleId);
-        return role ? toAttributes(output.guildId, role) : undefined;
-      }
-      if (olds?.guildId === undefined) return undefined;
-      const name = yield* nameFor(id, instanceId, olds);
-      const roles = (yield* discord.listGuildRoles({ guild_id: olds.guildId })) ?? [];
-      const match = roles.find((r) => r.name === name && !r.managed);
-      if (match === undefined) return undefined;
-      const owned = yield* isCreatedByBot(olds.guildId, AuditLogAction.RoleCreate, match.id);
-      return ownership(toAttributes(olds.guildId, match), owned);
-    }),
+        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+          if (output !== undefined) {
+            const role = yield* getRole(output.guildId, output.roleId);
+            return role ? toAttributes(output.guildId, role) : undefined;
+          }
+          if (olds?.guildId === undefined) return undefined;
+          const name = yield* nameFor(id, instanceId, olds);
+          const roles = (yield* discord.listGuildRoles({ guild_id: olds.guildId })) ?? [];
+          const match = roles.find((r) => r.name === name && !r.managed);
+          if (match === undefined) return undefined;
+          const owned = yield* isCreatedByBot(olds.guildId, AuditLogAction.RoleCreate, match.id);
+          return ownership(toAttributes(olds.guildId, match), owned);
+        }),
 
-    reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
-      const name =
-        news.name === undefined && output?.name !== undefined
-          ? output.name
-          : yield* nameFor(id, instanceId, news);
-      const desired = {
-        name,
-        permissions: news.permissions === undefined ? undefined : Number(news.permissions),
-        color: colorToInt(news.color) ?? 0,
-        hoist: news.hoist ?? false,
-        mentionable: news.mentionable ?? false,
-        unicode_emoji: news.unicodeEmoji,
-      };
+        reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
+          const name =
+            news.name === undefined && output?.name !== undefined
+              ? output.name
+              : yield* nameFor(id, instanceId, news);
+          const desired = {
+            name,
+            permissions: news.permissions === undefined ? undefined : Number(news.permissions),
+            color: colorToInt(news.color) ?? 0,
+            hoist: news.hoist ?? false,
+            mentionable: news.mentionable ?? false,
+            unicode_emoji: news.unicodeEmoji,
+          };
 
-      // Observe
-      let role = output ? yield* getRole(news.guildId, output.roleId) : undefined;
+          // Observe
+          let role = output ? yield* getRole(news.guildId, output.roleId) : undefined;
 
-      // Ensure
-      if (role === undefined) {
-        role = yield* discord.createGuildRole({ guild_id: news.guildId, ...desired });
-      } else {
-        // Sync — only the fields that drifted.
-        const body: Omit<discord.UpdateGuildRoleRequest, "guild_id" | "role_id"> = {};
-        if (role.name !== desired.name) body.name = desired.name;
-        if (desired.permissions !== undefined && role.permissions !== String(news.permissions)) {
-          body.permissions = desired.permissions;
-        }
-        if (role.color !== desired.color) body.color = desired.color;
-        if (role.hoist !== desired.hoist) body.hoist = desired.hoist;
-        if (role.mentionable !== desired.mentionable) body.mentionable = desired.mentionable;
-        if (
-          desired.unicode_emoji !== undefined &&
-          (role.unicode_emoji ?? undefined) !== desired.unicode_emoji
-        ) {
-          body.unicode_emoji = desired.unicode_emoji;
-        }
-        if (Object.keys(body).length > 0) {
-          role = yield* discord.updateGuildRole({
-            guild_id: news.guildId,
-            role_id: role.id,
-            ...body,
-          });
-        }
-      }
+          // Ensure
+          if (role === undefined) {
+            role = yield* discord.createGuildRole({ guild_id: news.guildId, ...desired });
+          } else {
+            // Sync — only the fields that drifted.
+            const body: Omit<discord.UpdateGuildRoleRequest, "guild_id" | "role_id"> = {};
+            if (role.name !== desired.name) body.name = desired.name;
+            if (
+              desired.permissions !== undefined &&
+              role.permissions !== String(news.permissions)
+            ) {
+              body.permissions = desired.permissions;
+            }
+            if (role.color !== desired.color) body.color = desired.color;
+            if (role.hoist !== desired.hoist) body.hoist = desired.hoist;
+            if (role.mentionable !== desired.mentionable) body.mentionable = desired.mentionable;
+            if (
+              desired.unicode_emoji !== undefined &&
+              (role.unicode_emoji ?? undefined) !== desired.unicode_emoji
+            ) {
+              body.unicode_emoji = desired.unicode_emoji;
+            }
+            if (Object.keys(body).length > 0) {
+              role = yield* discord.updateGuildRole({
+                guild_id: news.guildId,
+                role_id: role.id,
+                ...body,
+              });
+            }
+          }
 
-      // Position is a separate bulk call.
-      if (news.position !== undefined && role.position !== news.position) {
-        const roles = yield* discord.bulkUpdateGuildRoles({
-          guild_id: news.guildId,
-          body: [{ id: role.id, position: news.position }],
-        });
-        role = (roles ?? []).find((r) => r.id === role!.id) ?? role;
-      }
-      return toAttributes(news.guildId, role);
-    }),
+          // Position is a separate bulk call.
+          if (news.position !== undefined && role.position !== news.position) {
+            const roles = yield* discord.bulkUpdateGuildRoles({
+              guild_id: news.guildId,
+              body: [{ id: role.id, position: news.position }],
+            });
+            role = (roles ?? []).find((r) => r.id === role!.id) ?? role;
+          }
+          return toAttributes(news.guildId, role);
+        }),
 
-    delete: Effect.fn(function* ({ output }) {
-      yield* discord
-        .deleteGuildRole({ guild_id: output.guildId, role_id: output.roleId })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-    }),
-
-    list: Effect.fn(function* () {
-      const owned = yield* ownedPerGuild(AuditLogAction.RoleCreate);
-      const rows = yield* Effect.forEach(
-        owned.filter(({ ids }) => ids.size > 0),
-        ({ guildId, ids }) =>
-          discord
-            .listGuildRoles({ guild_id: guildId })
-            .pipe(
-              Effect.map((roles) =>
-                (roles ?? []).filter((r) => ids.has(r.id)).map((r) => toAttributes(guildId, r)),
-              ),
-            ),
-        { concurrency: 4 },
-      );
-      return rows.flat();
-    }),
-  });
+        delete: Effect.fn(function* ({ output }) {
+          yield* discord
+            .deleteGuildRole({ guild_id: output.guildId, role_id: output.roleId })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+        }),
+      },
+      (props: RoleProps) => props.bot,
+    ),
+  );

@@ -2,7 +2,12 @@ import * as discord from "@distilled.cloud/discord/discord";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { updateEndpoint, withApplicationWrite } from "./internal/Discord.ts";
+import {
+  type BotCredentials,
+  updateEndpoint,
+  withApplicationWrite,
+  withBots,
+} from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 /**
@@ -24,6 +29,8 @@ export type WebhookEventType =
   | "GAME_DIRECT_MESSAGE_DELETE";
 
 export interface EventWebhookProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /**
    * HTTPS URL Discord POSTs webhook events to. Discord sends a signed PING
    * when it is set and refuses a URL that doesn't answer it.
@@ -58,6 +65,7 @@ export interface EventWebhookAttributes {
  * **Example:** Install and purchase events to your own endpoint
  * ```typescript
  * yield* Discord.EventWebhook("Events", {
+ *   bot,
  *   url: Output.interpolate`${worker.url}/discord-events`,
  *   types: ["APPLICATION_AUTHORIZED", "ENTITLEMENT_CREATE"],
  * });
@@ -88,49 +96,53 @@ const ENABLED = 2;
 const DISABLED = 1;
 
 export const EventWebhookProvider = () =>
-  Provider.succeed(EventWebhook, {
-    nuke: { singleton: true },
-    stables: ["applicationId", "publicKey"],
+  Provider.succeed(
+    EventWebhook,
+    withBots(
+      {
+        stables: ["applicationId", "publicKey"],
 
-    read: Effect.fn(function* () {
-      const app = yield* discord.getMyApplication({});
-      return app.event_webhooks_url ? toAttributes(app) : undefined;
-    }),
-
-    reconcile: Effect.fn(function* ({ news }) {
-      const app = yield* discord.getMyApplication({});
-      const status = (news.enabled ?? true) ? ENABLED : DISABLED;
-      const types = [...news.types].sort();
-      if (
-        app.event_webhooks_url === news.url &&
-        Number(app.event_webhooks_status) === status &&
-        [...(app.event_webhooks_types ?? [])].sort().join() === types.join()
-      ) {
-        return toAttributes(app);
-      }
-      const updated = yield* updateEndpoint(
-        news.url,
-        ["EventWebhooksUnverified"],
-        discord.updateMyApplication({
-          event_webhooks_url: news.url,
-          event_webhooks_status: status,
-          event_webhooks_types: types as discord.UpdateMyApplicationRequest["event_webhooks_types"],
+        read: Effect.fn(function* () {
+          const app = yield* discord.getMyApplication({});
+          return app.event_webhooks_url ? toAttributes(app) : undefined;
         }),
-      );
-      return toAttributes(updated);
-    }),
 
-    delete: Effect.fn(function* ({ output }) {
-      const app = yield* discord.getMyApplication({});
-      if (app.event_webhooks_url !== output.url) return;
-      yield* discord
-        .updateMyApplication({
-          event_webhooks_status: DISABLED,
-          event_webhooks_url: null,
-          event_webhooks_types: [],
-        })
-        .pipe(withApplicationWrite);
-    }),
+        reconcile: Effect.fn(function* ({ news }) {
+          const app = yield* discord.getMyApplication({});
+          const status = (news.enabled ?? true) ? ENABLED : DISABLED;
+          const types = [...news.types].sort();
+          if (
+            app.event_webhooks_url === news.url &&
+            Number(app.event_webhooks_status) === status &&
+            [...(app.event_webhooks_types ?? [])].sort().join() === types.join()
+          ) {
+            return toAttributes(app);
+          }
+          const updated = yield* updateEndpoint(
+            news.url,
+            ["EventWebhooksUnverified"],
+            discord.updateMyApplication({
+              event_webhooks_url: news.url,
+              event_webhooks_status: status,
+              event_webhooks_types:
+                types as discord.UpdateMyApplicationRequest["event_webhooks_types"],
+            }),
+          );
+          return toAttributes(updated);
+        }),
 
-    list: () => Effect.succeed([]),
-  });
+        delete: Effect.fn(function* ({ output }) {
+          const app = yield* discord.getMyApplication({});
+          if (app.event_webhooks_url !== output.url) return;
+          yield* discord
+            .updateMyApplication({
+              event_webhooks_status: DISABLED,
+              event_webhooks_url: null,
+              event_webhooks_types: [],
+            })
+            .pipe(withApplicationWrite);
+        }),
+      },
+      (props: EventWebhookProps) => props.bot,
+    ),
+  );

@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, expectGone, tags, testGuildId } from "./helpers.ts";
+import { dc, expectGone, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -24,11 +24,14 @@ test.provider(
       const guildId = yield* testGuildId;
 
       const v1 = yield* stack.deploy(
-        Discord.Role("Moderator", {
-          guildId,
-          color: "#5865F2",
-          permissions: Discord.Permissions.ManageMessages,
-        }),
+        withBot((bot) =>
+          Discord.Role("Moderator", {
+            bot,
+            guildId,
+            color: "#5865F2",
+            permissions: Discord.Permissions.ManageMessages,
+          }),
+        ),
       );
       expect(v1.mention).toBe(`<@&${v1.roleId}>`);
       const observed1 = yield* getRole(guildId, v1.roleId);
@@ -41,14 +44,17 @@ test.provider(
         Discord.Permissions.KickMembers,
       );
       const v2 = yield* stack.deploy(
-        Discord.Role("Moderator", {
-          guildId,
-          name: "alchemy-moderator",
-          color: 0xeb459e,
-          hoist: true,
-          mentionable: true,
-          permissions: both,
-        }),
+        withBot((bot) =>
+          Discord.Role("Moderator", {
+            bot,
+            guildId,
+            name: "alchemy-moderator",
+            color: 0xeb459e,
+            hoist: true,
+            mentionable: true,
+            permissions: both,
+          }),
+        ),
       );
       expect(v2.roleId).toBe(v1.roleId);
       const observed2 = yield* getRole(guildId, v1.roleId);
@@ -71,13 +77,23 @@ test.provider(
       yield* stack.destroy();
       const guildId = yield* testGuildId;
       const role = yield* stack.deploy(
-        Discord.Role("Drift", { guildId, name: "alchemy-drift", hoist: true }),
+        withBot((bot) =>
+          Discord.Role("Drift", { bot, guildId, name: "alchemy-drift", hoist: true }),
+        ),
       );
       yield* dc(discord.updateGuildRole({ guild_id: guildId, role_id: role.roleId, hoist: false }));
       // Unchanged props plan a no-op, so change another prop: reconcile must
       // then also restore `hoist` from the observed role, not from `olds`.
       yield* stack.deploy(
-        Discord.Role("Drift", { guildId, name: "alchemy-drift", hoist: true, mentionable: true }),
+        withBot((bot) =>
+          Discord.Role("Drift", {
+            bot,
+            guildId,
+            name: "alchemy-drift",
+            hoist: true,
+            mentionable: true,
+          }),
+        ),
       );
       const healed = yield* getRole(guildId, role.roleId);
       expect(healed.hoist).toBe(true);

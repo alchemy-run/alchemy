@@ -13,12 +13,12 @@ export type RemoveUserReactionRequest = Omit<
 /**
  * Remove another user's reaction from a message in the bound channel.
  *
- * Wraps `discord.deleteUserMessageReaction`, with `channel_id` taken from the bound channel. Provide `Discord.RemoveUserReactionHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.deleteUserMessageReaction`, with `channel_id` taken from the bound channel. Provide `Discord.RemoveUserReactionHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using RemoveUserReaction
  * **Example:** Call it from a Worker
  * ```typescript
- * const channel = yield* Discord.Channel("Alerts", { guildId, name: "alerts" });
+ * const channel = yield* Discord.Channel("Alerts", { bot, guildId, name: "alerts" });
  * // construction phase
  * const removeUserReaction = yield* Discord.RemoveUserReaction(channel);
  * // per request

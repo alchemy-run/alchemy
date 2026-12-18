@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type GetEntitlementRequest = Omit<discord.GetEntitlementRequest, "application_id">;
 
 /**
  * Read one entitlement of the bound application.
  *
- * Wraps `discord.getEntitlement`, with `application_id` taken from the bound application. Provide `Discord.GetEntitlementHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getEntitlement`, with `application_id` taken from the bound bot. Provide `Discord.GetEntitlementHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using GetEntitlement
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const getEntitlement = yield* Discord.GetEntitlement(app);
+ * const getEntitlement = yield* Discord.GetEntitlement(bot);
  * // per request
  * const result = yield* getEntitlement({ entitlement_id });
  * ```
@@ -29,7 +29,7 @@ export interface GetEntitlement extends Binding.Service<
   GetEntitlement,
   "Discord.GetEntitlement",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: GetEntitlementRequest,

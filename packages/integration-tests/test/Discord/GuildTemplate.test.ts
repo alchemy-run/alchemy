@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId } from "./helpers.ts";
+import { dc, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -18,15 +18,20 @@ test.provider(
         Effect.map((t) => t ?? []),
       );
 
-      const v1 = yield* stack.deploy(Discord.GuildTemplate("Template", { guildId }));
+      const v1 = yield* stack.deploy(
+        withBot((bot) => Discord.GuildTemplate("Template", { bot, guildId })),
+      );
       expect(v1.url).toBe(`https://discord.new/${v1.code}`);
 
       const v2 = yield* stack.deploy(
-        Discord.GuildTemplate("Template", {
-          guildId,
-          name: "alchemy template",
-          description: "made by alchemy",
-        }),
+        withBot((bot) =>
+          Discord.GuildTemplate("Template", {
+            bot,
+            guildId,
+            name: "alchemy template",
+            description: "made by alchemy",
+          }),
+        ),
       );
       expect(v2.code).toBe(v1.code);
       const observed = (yield* templates).find((t) => t.code === v1.code);

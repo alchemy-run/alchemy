@@ -3,10 +3,12 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { botUserId, listBotGuilds } from "./internal/Discord.ts";
+import { type BotCredentials, withBots } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface ChannelFollowerProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /** Announcement channel to follow (any guild the bot can see). */
   sourceChannelId: string;
   /** Channel in a guild the bot manages that receives the crossposts. */
@@ -34,15 +36,18 @@ export interface ChannelFollowerAttributes {
  * **Example:** Mirror release notes into another server
  * ```typescript
  * const releases = yield* Discord.Channel("Releases", {
+ *   bot,
  *   guildId: hubGuildId,
  *   name: "releases",
  *   type: "announcement",
  * });
  * const mirror = yield* Discord.Channel("ReleasesMirror", {
+ *   bot,
  *   guildId: communityGuildId,
  *   name: "releases",
  * });
  * yield* Discord.ChannelFollower("FollowReleases", {
+ *   bot,
  *   sourceChannelId: releases.channelId,
  *   targetChannelId: mirror.channelId,
  * });
@@ -73,82 +78,57 @@ const findFollower = (sourceChannelId: string, targetChannelId: string) =>
   );
 
 export const ChannelFollowerProvider = () =>
-  Provider.succeed(ChannelFollower, {
-    stables: ["webhookId", "sourceChannelId", "targetChannelId"],
+  Provider.succeed(
+    ChannelFollower,
+    withBots(
+      {
+        stables: ["webhookId", "sourceChannelId", "targetChannelId"],
 
-    diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news) || olds === undefined) return;
-      if (
-        news.sourceChannelId !== olds.sourceChannelId ||
-        news.targetChannelId !== olds.targetChannelId
-      ) {
-        return { action: "replace" } as const;
-      }
-    }),
-
-    read: Effect.fn(function* ({ olds, output }) {
-      const props = output ?? olds;
-      if (props?.targetChannelId === undefined) return undefined;
-      const hook = yield* findFollower(props.sourceChannelId, props.targetChannelId);
-      return hook
-        ? {
-            webhookId: hook.id,
-            sourceChannelId: props.sourceChannelId,
-            targetChannelId: props.targetChannelId,
+        diff: Effect.fn(function* ({ news, olds }) {
+          if (!isResolved(news) || olds === undefined) return;
+          if (
+            news.sourceChannelId !== olds.sourceChannelId ||
+            news.targetChannelId !== olds.targetChannelId
+          ) {
+            return { action: "replace" } as const;
           }
-        : undefined;
-    }),
+        }),
 
-    reconcile: Effect.fn(function* ({ news }) {
-      // Observe → ensure. Following twice is idempotent on Discord's side too.
-      const existing = yield* findFollower(news.sourceChannelId, news.targetChannelId);
-      const webhookId =
-        existing?.id ??
-        (yield* discord.followChannel({
-          channel_id: news.sourceChannelId,
-          webhook_channel_id: news.targetChannelId,
-        })).webhook_id;
-      return {
-        webhookId,
-        sourceChannelId: news.sourceChannelId,
-        targetChannelId: news.targetChannelId,
-      };
-    }),
+        read: Effect.fn(function* ({ olds, output }) {
+          const props = output ?? olds;
+          if (props?.targetChannelId === undefined) return undefined;
+          const hook = yield* findFollower(props.sourceChannelId, props.targetChannelId);
+          return hook
+            ? {
+                webhookId: hook.id,
+                sourceChannelId: props.sourceChannelId,
+                targetChannelId: props.targetChannelId,
+              }
+            : undefined;
+        }),
 
-    delete: Effect.fn(function* ({ output }) {
-      yield* discord
-        .deleteWebhook({ webhook_id: output.webhookId })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-    }),
+        reconcile: Effect.fn(function* ({ news }) {
+          // Observe → ensure. Following twice is idempotent on Discord's side too.
+          const existing = yield* findFollower(news.sourceChannelId, news.targetChannelId);
+          const webhookId =
+            existing?.id ??
+            (yield* discord.followChannel({
+              channel_id: news.sourceChannelId,
+              webhook_channel_id: news.targetChannelId,
+            })).webhook_id;
+          return {
+            webhookId,
+            sourceChannelId: news.sourceChannelId,
+            targetChannelId: news.targetChannelId,
+          };
+        }),
 
-    list: Effect.fn(function* () {
-      const botId = yield* botUserId();
-      const guilds = yield* listBotGuilds();
-      const rows = yield* Effect.forEach(
-        guilds,
-        (guild) =>
-          discord.getGuildWebhooks({ guild_id: guild.id }).pipe(
-            Effect.map((hooks) =>
-              (hooks ?? []).flatMap((h) =>
-                h.type === 2 &&
-                "source_channel" in h &&
-                h.source_channel?.id !== undefined &&
-                h.channel_id !== null &&
-                h.user?.id === botId
-                  ? [
-                      {
-                        webhookId: h.id,
-                        sourceChannelId: h.source_channel.id,
-                        targetChannelId: h.channel_id,
-                      },
-                    ]
-                  : [],
-              ),
-            ),
-            Effect.catchTag("NotFound", () => Effect.succeed([])),
-          ),
-        { concurrency: 4 },
-      );
-      return rows.flat();
-    }),
-  });
+        delete: Effect.fn(function* ({ output }) {
+          yield* discord
+            .deleteWebhook({ webhook_id: output.webhookId })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+        }),
+      },
+      (props: ChannelFollowerProps) => props.bot,
+    ),
+  );

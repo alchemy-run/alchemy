@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type BulkRemoveInviteTargetUsersRequest = discord.BulkRemoveInviteTargetUsersRequest;
 
 /**
  * Remove users from an invite's targets at once.
  *
- * Wraps `discord.bulkRemoveInviteTargetUsers`. Provide `Discord.BulkRemoveInviteTargetUsersHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.bulkRemoveInviteTargetUsers`. Provide `Discord.BulkRemoveInviteTargetUsersHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using BulkRemoveInviteTargetUsers
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const bulkRemoveInviteTargetUsers = yield* Discord.BulkRemoveInviteTargetUsers(app);
+ * const bulkRemoveInviteTargetUsers = yield* Discord.BulkRemoveInviteTargetUsers(bot);
  * // per request
  * const result = yield* bulkRemoveInviteTargetUsers({ code, user_ids });
  * ```
@@ -29,7 +29,7 @@ export interface BulkRemoveInviteTargetUsers extends Binding.Service<
   BulkRemoveInviteTargetUsers,
   "Discord.BulkRemoveInviteTargetUsers",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: BulkRemoveInviteTargetUsersRequest,

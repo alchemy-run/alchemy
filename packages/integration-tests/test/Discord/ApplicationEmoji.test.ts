@@ -4,7 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
 import { PNG_32, pngDataUri } from "./fixtures.ts";
-import { dc, expectGone, tags, testApplicationId } from "./helpers.ts";
+import { dc, expectGone, tags, testApplicationId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -20,11 +20,19 @@ test.provider(
           Effect.catchTag("NotFound", () => Effect.succeed(false)),
         );
 
-      const v1 = yield* stack.deploy(Discord.ApplicationEmoji("Ok", { image: pngDataUri(PNG_32) }));
+      const v1 = yield* stack.deploy(
+        withBot((bot) => Discord.ApplicationEmoji("Ok", { bot, image: pngDataUri(PNG_32) })),
+      );
       expect(v1.applicationId).toBe(applicationId);
 
       const v2 = yield* stack.deploy(
-        Discord.ApplicationEmoji("Ok", { name: "alchemy_status_ok", image: pngDataUri(PNG_32) }),
+        withBot((bot) =>
+          Discord.ApplicationEmoji("Ok", {
+            bot,
+            name: "alchemy_status_ok",
+            image: pngDataUri(PNG_32),
+          }),
+        ),
       );
       expect(v2.emojiId).toBe(v1.emojiId);
       expect(v2.name).toBe("alchemy_status_ok");

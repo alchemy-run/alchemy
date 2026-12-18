@@ -10,12 +10,12 @@ export type GetGuildPreviewRequest = Omit<discord.GetGuildPreviewRequest, "guild
 /**
  * Read the public preview of the bound guild.
  *
- * Wraps `discord.getGuildPreview`, with `guild_id` taken from the bound guild. Provide `Discord.GetGuildPreviewHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.getGuildPreview`, with `guild_id` taken from the bound guild. Provide `Discord.GetGuildPreviewHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using GetGuildPreview
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const getGuildPreview = yield* Discord.GetGuildPreview(guild);
  * // per request

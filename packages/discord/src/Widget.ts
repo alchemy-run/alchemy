@@ -3,9 +3,12 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import { type BotCredentials, withBots } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface WidgetProps {
+  /** The bot that manages it: a `Discord.Bot`. */
+  bot: BotCredentials;
   /** Guild whose widget is managed. */
   guildId: string;
   /** Whether the widget is on. @default true */
@@ -40,6 +43,7 @@ export interface WidgetAttributes {
  * **Example:** Widget that invites to #welcome
  * ```typescript
  * const widget = yield* Discord.Widget("Widget", {
+ *   bot,
  *   guildId,
  *   channelId: welcome.channelId,
  * });
@@ -78,56 +82,59 @@ const getSettings = (guildId: string) =>
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 export const WidgetProvider = () =>
-  Provider.succeed(Widget, {
-    nuke: { singleton: true },
-    stables: ["guildId", "jsonUrl", "embedUrl"],
+  Provider.succeed(
+    Widget,
+    withBots(
+      {
+        stables: ["guildId", "jsonUrl", "embedUrl"],
 
-    diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news) || olds === undefined) return;
-      if (news.guildId !== olds.guildId) return { action: "replace" } as const;
-    }),
+        diff: Effect.fn(function* ({ news, olds }) {
+          if (!isResolved(news) || olds === undefined) return;
+          if (news.guildId !== olds.guildId) return { action: "replace" } as const;
+        }),
 
-    read: Effect.fn(function* ({ olds, output }) {
-      const guildId = output?.guildId ?? olds?.guildId;
-      if (guildId === undefined) return undefined;
-      const s = yield* getSettings(guildId);
-      return s
-        ? toAttributes(
-            guildId,
-            s,
-            output?.initial ?? { enabled: s.enabled, channelId: s.channel_id },
-          )
-        : undefined;
-    }),
+        read: Effect.fn(function* ({ olds, output }) {
+          const guildId = output?.guildId ?? olds?.guildId;
+          if (guildId === undefined) return undefined;
+          const s = yield* getSettings(guildId);
+          return s
+            ? toAttributes(
+                guildId,
+                s,
+                output?.initial ?? { enabled: s.enabled, channelId: s.channel_id },
+              )
+            : undefined;
+        }),
 
-    reconcile: Effect.fn(function* ({ news, output }) {
-      const observed = yield* discord.getGuildWidgetSettings({ guild_id: news.guildId });
-      const initial = output?.initial ?? {
-        enabled: observed.enabled,
-        channelId: observed.channel_id,
-      };
-      const enabled = news.enabled ?? true;
-      const channelId = news.channelId ?? observed.channel_id;
-      if (observed.enabled === enabled && observed.channel_id === channelId) {
-        return toAttributes(news.guildId, observed, initial);
-      }
-      const updated = yield* discord.updateGuildWidgetSettings({
-        guild_id: news.guildId,
-        enabled,
-        channel_id: channelId,
-      });
-      return toAttributes(news.guildId, updated, initial);
-    }),
+        reconcile: Effect.fn(function* ({ news, output }) {
+          const observed = yield* discord.getGuildWidgetSettings({ guild_id: news.guildId });
+          const initial = output?.initial ?? {
+            enabled: observed.enabled,
+            channelId: observed.channel_id,
+          };
+          const enabled = news.enabled ?? true;
+          const channelId = news.channelId ?? observed.channel_id;
+          if (observed.enabled === enabled && observed.channel_id === channelId) {
+            return toAttributes(news.guildId, observed, initial);
+          }
+          const updated = yield* discord.updateGuildWidgetSettings({
+            guild_id: news.guildId,
+            enabled,
+            channel_id: channelId,
+          });
+          return toAttributes(news.guildId, updated, initial);
+        }),
 
-    delete: Effect.fn(function* ({ output }) {
-      yield* discord
-        .updateGuildWidgetSettings({
-          guild_id: output.guildId,
-          enabled: output.initial.enabled,
-          channel_id: output.initial.channelId,
-        })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-    }),
-
-    list: () => Effect.succeed([]),
-  });
+        delete: Effect.fn(function* ({ output }) {
+          yield* discord
+            .updateGuildWidgetSettings({
+              guild_id: output.guildId,
+              enabled: output.initial.enabled,
+              channel_id: output.initial.channelId,
+            })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void));
+        }),
+      },
+      (props: WidgetProps) => props.bot,
+    ),
+  );

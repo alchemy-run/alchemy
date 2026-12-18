@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type ConsumeEntitlementRequest = Omit<discord.ConsumeEntitlementRequest, "application_id">;
 
 /**
  * Mark a consumable entitlement as used.
  *
- * Wraps `discord.consumeEntitlement`, with `application_id` taken from the bound application. Provide `Discord.ConsumeEntitlementHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.consumeEntitlement`, with `application_id` taken from the bound bot. Provide `Discord.ConsumeEntitlementHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using ConsumeEntitlement
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const consumeEntitlement = yield* Discord.ConsumeEntitlement(app);
+ * const consumeEntitlement = yield* Discord.ConsumeEntitlement(bot);
  * // per request
  * const result = yield* consumeEntitlement({ entitlement_id });
  * ```
@@ -29,7 +29,7 @@ export interface ConsumeEntitlement extends Binding.Service<
   ConsumeEntitlement,
   "Discord.ConsumeEntitlement",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: ConsumeEntitlementRequest,

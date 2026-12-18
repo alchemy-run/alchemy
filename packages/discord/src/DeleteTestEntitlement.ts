@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type DeleteTestEntitlementRequest = Omit<discord.DeleteEntitlementRequest, "application_id">;
 
 /**
  * Delete a test entitlement.
  *
- * Wraps `discord.deleteEntitlement`, with `application_id` taken from the bound application. Provide `Discord.DeleteTestEntitlementHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.deleteEntitlement`, with `application_id` taken from the bound bot. Provide `Discord.DeleteTestEntitlementHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using DeleteTestEntitlement
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const deleteTestEntitlement = yield* Discord.DeleteTestEntitlement(app);
+ * const deleteTestEntitlement = yield* Discord.DeleteTestEntitlement(bot);
  * // per request
  * const result = yield* deleteTestEntitlement({ entitlement_id });
  * ```
@@ -29,7 +29,7 @@ export interface DeleteTestEntitlement extends Binding.Service<
   DeleteTestEntitlement,
   "Discord.DeleteTestEntitlement",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: DeleteTestEntitlementRequest,

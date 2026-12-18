@@ -10,12 +10,12 @@ export type ListChannelsRequest = Omit<discord.ListGuildChannelsRequest, "guild_
 /**
  * List the channels of the bound guild.
  *
- * Wraps `discord.listGuildChannels`, with `guild_id` taken from the bound guild. Provide `Discord.ListChannelsHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.listGuildChannels`, with `guild_id` taken from the bound guild. Provide `Discord.ListChannelsHttp` on the host. The host calls with the token of the bot that manages the bound resource (see `DiscordBindings`).
  *
  * ### Using ListChannels
  * **Example:** Call it from a Worker
  * ```typescript
- * const guild = yield* Discord.Guild("Community", { guildId });
+ * const guild = yield* Discord.Guild("Community", { bot, guildId });
  * // construction phase
  * const listChannels = yield* Discord.ListChannels(guild);
  * // per request

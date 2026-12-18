@@ -3,21 +3,21 @@ import type * as discord from "@distilled.cloud/discord/discord";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { Application } from "./Application.ts";
+import type { Bot } from "./Bot.ts";
 
 export type RemoveLobbyMemberRequest = discord.DeleteLobbyMemberRequest;
 
 /**
  * Remove a member from a lobby.
  *
- * Wraps `discord.deleteLobbyMember`. Provide `Discord.RemoveLobbyMemberHttp` on the host. The host calls with the application's bot token (see `DiscordBindings`).
+ * Wraps `discord.deleteLobbyMember`. Provide `Discord.RemoveLobbyMemberHttp` on the host. The host calls with the bot's token (see `DiscordBindings`).
  *
  * ### Using RemoveLobbyMember
  * **Example:** Call it from a Worker
  * ```typescript
- * const app = yield* Discord.Application("App", {});
+ * const bot = yield* Discord.Bot("Bot", { token: Config.Redacted("DISCORD_BOT_TOKEN") });
  * // construction phase
- * const removeLobbyMember = yield* Discord.RemoveLobbyMember(app);
+ * const removeLobbyMember = yield* Discord.RemoveLobbyMember(bot);
  * // per request
  * const result = yield* removeLobbyMember({ lobby_id, user_id });
  * ```
@@ -29,7 +29,7 @@ export interface RemoveLobbyMember extends Binding.Service<
   RemoveLobbyMember,
   "Discord.RemoveLobbyMember",
   (
-    app: Application,
+    bot: Bot,
   ) => Effect.Effect<
     (
       request: RemoveLobbyMemberRequest,

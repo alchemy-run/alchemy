@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId } from "./helpers.ts";
+import { dc, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -17,14 +17,21 @@ test.provider(
       const before = yield* settings;
 
       const widget = yield* stack.deploy(
-        Effect.gen(function* () {
-          const channel = yield* Discord.Channel("Lobby", { guildId, name: "alchemy-widget" });
-          return yield* Discord.Widget("Widget", {
-            guildId,
-            enabled: !before.enabled,
-            channelId: channel.channelId,
-          });
-        }),
+        withBot((bot) =>
+          Effect.gen(function* () {
+            const channel = yield* Discord.Channel("Lobby", {
+              bot,
+              guildId,
+              name: "alchemy-widget",
+            });
+            return yield* Discord.Widget("Widget", {
+              bot,
+              guildId,
+              enabled: !before.enabled,
+              channelId: channel.channelId,
+            });
+          }),
+        ),
       );
       expect(widget.embedUrl).toBe(`https://discord.com/widget?id=${guildId}`);
       const during = yield* settings;

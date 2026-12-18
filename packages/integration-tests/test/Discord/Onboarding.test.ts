@@ -3,7 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as discord from "@distilled.cloud/discord/discord";
 import * as Effect from "effect/Effect";
-import { dc, tags, testGuildId } from "./helpers.ts";
+import { dc, tags, testGuildId, withBot } from "./helpers.ts";
 
 const { test } = Test.make({ providers: Discord.providers() });
 
@@ -19,24 +19,35 @@ test.provider(
       const before = yield* onboarding;
 
       yield* stack.deploy(
-        Effect.gen(function* () {
-          const builders = yield* Discord.Role("Builders", { guildId, name: "alchemy-builders" });
-          const general = yield* Discord.Channel("General", { guildId, name: "alchemy-onboard" });
-          return yield* Discord.Onboarding("Onboarding", {
-            guildId,
-            enabled: false,
-            defaultChannelIds: [general.channelId],
-            prompts: [
-              {
-                title: "What brings you here?",
-                options: [
-                  { title: "Building", roleIds: [builders.roleId] },
-                  { title: "Learning", channelIds: [general.channelId] },
-                ],
-              },
-            ],
-          });
-        }),
+        withBot((bot) =>
+          Effect.gen(function* () {
+            const builders = yield* Discord.Role("Builders", {
+              bot,
+              guildId,
+              name: "alchemy-builders",
+            });
+            const general = yield* Discord.Channel("General", {
+              bot,
+              guildId,
+              name: "alchemy-onboard",
+            });
+            return yield* Discord.Onboarding("Onboarding", {
+              bot,
+              guildId,
+              enabled: false,
+              defaultChannelIds: [general.channelId],
+              prompts: [
+                {
+                  title: "What brings you here?",
+                  options: [
+                    { title: "Building", roleIds: [builders.roleId] },
+                    { title: "Learning", channelIds: [general.channelId] },
+                  ],
+                },
+              ],
+            });
+          }),
+        ),
       );
       const during = yield* onboarding;
       expect(during.prompts.map((p) => p.title)).toEqual(["What brings you here?"]);
