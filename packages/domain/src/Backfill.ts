@@ -2,13 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
-import {
-  type ReplayInput,
-  type ReplayResult,
-  type Routed,
-  routeLive,
-  targetId,
-} from "./CatchUp.ts";
+import { type ReplayInput, type ReplayResult, type Routed, routeLive } from "./CatchUp.ts";
 import * as FanOut from "./FanOut.ts";
 import type { Delivery } from "./Platform.ts";
 
