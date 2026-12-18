@@ -8,6 +8,7 @@ import { bindAnthropic, bindOwnerTags } from "./AnthropicBindings.ts";
 import {
   CreateSession,
   type CreateSessionProps,
+  type Declaration,
   type SessionMemoryStore,
   type SessionsClient,
 } from "./CreateSession.ts";
@@ -20,14 +21,15 @@ import type { MemoryStore } from "./MemoryStore.ts";
  * yielding it gave. A binding's own arguments are resolved for it; resources
  * inside its props are resolved here, the same way.
  */
-const declaration = <R>(resource: R): Effect.Effect<R> =>
+const declaration = <R>(resource: Declaration<R>): Effect.Effect<R> =>
   // A declaration resolves in the binding's own context, as its arguments do.
-  // `isEffect` narrows to `Effect<unknown, unknown, unknown>`: what it yields is the
-  // resource's own attributes, which only the caller's `R` names.
-  Effect.isEffect(resource) ? (resource as unknown as Effect.Effect<R>) : Effect.succeed(resource);
+  // A yielded resource is an Effect too, and yields itself.
+  Effect.isEffect(resource) ? (resource as Effect.Effect<R>) : Effect.succeed(resource);
 
 /** `{ store, access }` rather than a store alone. A store is an Effect too, so `in` cannot tell. */
-const isMount = (entry: MemoryStore | SessionMemoryStore): entry is SessionMemoryStore =>
+const isMount = (
+  entry: Declaration<MemoryStore> | SessionMemoryStore,
+): entry is SessionMemoryStore =>
   !Effect.isEffect(entry) && "store" in entry && !("memoryStoreId" in entry);
 
 /**

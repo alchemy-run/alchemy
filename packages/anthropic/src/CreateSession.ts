@@ -9,10 +9,16 @@ import type { Environment } from "./Environment.ts";
 import type { MemoryStore } from "./MemoryStore.ts";
 import type { Vault } from "./Vault.ts";
 
+/**
+ * A resource, or its declaration still to be yielded: `Notes` as well as
+ * `yield* Notes`. The binding yields a declaration itself.
+ */
+export type Declaration<R> = R | Effect.Effect<R, never, any>;
+
 /** A memory store every session the binding starts has mounted. */
 export interface SessionMemoryStore {
   /** The store to mount. */
-  store: MemoryStore;
+  store: Declaration<MemoryStore>;
   /**
    * Whether sessions may write to it.
    * @default "read_write"
@@ -28,12 +34,12 @@ export interface CreateSessionProps {
    * Vaults whose credentials every session may use. Vaults you pass to
    * `create` as `vault_ids` are added to these.
    */
-  vaults?: Vault[];
+  vaults?: Array<Declaration<Vault>>;
   /**
    * Memory stores mounted into every session's container. Resources you
    * pass to `create` are added to these.
    */
-  memoryStores?: Array<MemoryStore | SessionMemoryStore>;
+  memoryStores?: Array<Declaration<MemoryStore> | SessionMemoryStore>;
 }
 
 /** A session as the API reports it. */
