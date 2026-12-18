@@ -2,7 +2,6 @@ import type * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as Binding from "alchemy/Binding";
 import type { Input } from "alchemy/Input";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { reveal } from "alchemy/Util/Redaction";
 import type * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { connectEnvPrefix as makeConnectEnvPrefix } from "../Connection/internal.ts";
@@ -161,7 +160,7 @@ export interface MongoConnectionUrlOptions {
   port?: number;
   database?: string;
   username?: string;
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /** Appends the DocumentDB TLS options when `true`. */
   tls?: boolean;
   /** Extra query parameters to append verbatim. */
@@ -179,7 +178,7 @@ export interface MongoConnectionUrlOptions {
 export const formatMongoConnectionUrl = (
   options: MongoConnectionUrlOptions,
 ): Redacted.Redacted<string> => {
-  const password = reveal(options.password);
+  const password = options.password === undefined ? undefined : Redacted.value(options.password);
   const auth =
     options.username !== undefined
       ? password !== undefined

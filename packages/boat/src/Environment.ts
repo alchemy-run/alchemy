@@ -15,7 +15,7 @@ import type { Providers } from "./Providers.ts";
 export interface EnvironmentSecretFile {
   /** Where it goes, under the home directory: `.npmrc`, `~/.npmrc` or `/home/user/.npmrc`. */
   path: string;
-  contents: string | Redacted.Redacted<string>;
+  contents: Redacted.Redacted<string>;
 }
 
 /** A credential profile, by id. Accepts a `Boat.CredentialProfile`. */
@@ -250,7 +250,7 @@ const relativePath = (path: string) => path.replace(/^~\//, "").replace(/^\/home
 const secretFilesOf = (files: EnvironmentProps["secretFiles"]) =>
   (files ?? []).map((file) => ({
     path: relativePath(file.path),
-    contents: reveal(file.contents),
+    contents: Redacted.value(file.contents),
   }));
 
 const listEnvironments = Effect.fn(function* (org: string | undefined) {

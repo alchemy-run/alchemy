@@ -242,10 +242,10 @@ export const policyInSync = (
 export const serviceEntityId = (subscriptionId: string, key: EntityKey, path: string) =>
   `/subscriptions/${subscriptionId}/resourceGroups/${key.resourceGroup}/providers/Microsoft.ApiManagement/service/${key.serviceName}/${path}`;
 
-/** Whether two maps of (possibly redacted) secrets hold the same values. */
+/** Whether two maps of secrets hold the same values. */
 export const sameSecrets = (
-  a: Record<string, string | Redacted.Redacted<string>> | undefined,
-  b: Record<string, string | Redacted.Redacted<string>> | undefined,
+  a: Record<string, Redacted.Redacted<string>> | undefined,
+  b: Record<string, Redacted.Redacted<string>> | undefined,
 ) => {
   const left = Object.entries(a ?? {});
   return (

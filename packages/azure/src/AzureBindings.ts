@@ -640,14 +640,12 @@ export const withCredentials: <Op>(operation: Effect.Effect<Op, never, any>) => 
       return yield* operation as Effect.Effect<Op>;
     }
     const tenantId = yield* runtime.get<string>(IDENTITY_ENV.tenantId);
-    const secret = yield* runtime.get<string | Redacted.Redacted<string>>(
-      IDENTITY_ENV.clientSecret,
-    );
+    const secret = yield* runtime.get<Redacted.Redacted<string>>(IDENTITY_ENV.clientSecret);
     const credentials = yield* credentialsOf(
       fromClientSecret({
         tenantId: tenantId ?? "",
         clientId,
-        clientSecret: Redacted.isRedacted(secret) ? secret : Redacted.make(secret ?? ""),
+        clientSecret: secret ?? Redacted.make(""),
         // Data-plane operations take no subscription.
         subscriptionId: "",
       }),

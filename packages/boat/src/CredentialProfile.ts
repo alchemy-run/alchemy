@@ -4,13 +4,13 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { BoatUnexpectedResponse } from "./Errors.ts";
 import { inOrg, isOrgAccount, sameOrg, stackOrg } from "./internal/Org.ts";
 import { boatName, isGeneratedName } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
-type Secret = string | Redacted.Redacted<string>;
+type Secret = Redacted.Redacted<string>;
 
 /** A secret for any HTTPS API, and the base URL it is sent to. */
 export interface CredentialProfileApi {
