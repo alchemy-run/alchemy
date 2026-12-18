@@ -53,12 +53,11 @@ export function workspaceForTool(
   const sandbox = binding && (env[binding + "_SANDBOX"] as Service | undefined);
   if (!binding || !name || !sandbox) return;
   const namespace = env[binding] as App.Env["SESSIONS"];
-  const object = namespace.idFromName(JSON.stringify([account, name])).toString();
   const cwd = (env[binding + "_CWD"] as string | undefined) ?? "/workspace";
   const stub = sessionObject(namespace, account, name);
   return Effect.gen(function* () {
     const epoch = yield* workspaceRequest(() => stub.alchemyWorkspace(key));
-    const call: Call = { object, account, scope: "owner", epoch, cwd };
+    const call: Call = { object: stub.id.toString(), account, scope: "owner", epoch, cwd };
     const handle: SandboxHandle = {
       files: {
         read: (path) => workspaceRequest(() => sandbox.readBytes(call, path)),

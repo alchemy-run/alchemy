@@ -2,6 +2,7 @@ import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { App } from "nanocode-ts/cloudflare";
+import type { AgentSession } from "../Cloudflare/SessionObjects.ts";
 
 export type Operation =
   | { op: "get"; name: string }
@@ -11,22 +12,17 @@ export type Operation =
   | { op: "model" };
 
 type Result = string | boolean | undefined;
-export type Execute = (operation: Operation) => Promise<Result>;
+
+export interface SessionStart {
+  actor: Record<string, unknown>;
+  model: string;
+  check?: boolean;
+}
 
 export function sessionObject(namespace: App.Env["SESSIONS"], account: string, name: string) {
   // Same object identity as App.sessionObject in nanocode-ts.
-  return namespace.get(
-    namespace.idFromName(JSON.stringify([account, name])),
-  ) as unknown as import("../Cloudflare/SessionObjects.ts").AgentSession;
-}
-
-export function sessionState(
-  namespace: App.Env["SESSIONS"],
-  account: string,
-  name: string,
-): Execute {
-  const stub = sessionObject(namespace, account, name);
-  return (operation) => stub.alchemyState(operation);
+  const sessions = namespace as DurableObjectNamespace<AgentSession>;
+  return sessions.getByName(JSON.stringify([account, name]));
 }
 
 export const stateStore = (

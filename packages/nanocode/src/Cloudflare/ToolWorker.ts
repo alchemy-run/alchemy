@@ -36,7 +36,7 @@ import { effectModel } from "../internal/effectModel.ts";
 import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import { describe, hostTools, mixedTools, resolveHostTool } from "../internal/hostTools.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
-import { sessionObject, sessionState, stateStore } from "../internal/sessionState.ts";
+import { sessionObject, stateStore } from "../internal/sessionState.ts";
 import {
   CurrentWorkspace,
   sessionSandboxes,
@@ -288,8 +288,9 @@ export function makeToolService<R>(
             Effect.promise(async () => {
               if (!call.stateBinding || !session_name)
                 throw new Error("Missing Nanocode session binding");
-              const namespace = (env as Record<string, App.Env["SESSIONS"]>)[call.stateBinding];
-              return sessionState(namespace, account_id, session_name)(action);
+              return sessionObject(env[call.stateBinding], account_id, session_name).alchemyState(
+                action,
+              );
             }),
           );
           if (path === "/recover") {

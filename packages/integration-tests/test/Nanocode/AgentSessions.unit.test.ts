@@ -147,7 +147,7 @@ test.effect(
       Effect.provideService(WorkerEnvironment, {
         [declaration.binding]: {
           idFromName: (name: string) => name,
-          get: () => ({
+          getByName: () => ({
             alchemyWorkspace: async (id: string) => {
               leases++;
               if (id === "expired") throw new Error("Inactive Nanocode workspace");
@@ -184,11 +184,12 @@ test.effect(
     const turns: unknown[] = [];
     const env = {
       [declaration.binding]: {
-        idFromName: (name: string) => name,
-        get: () => ({ alchemyActor: async () => actor }),
+        getByName: () => ({ alchemyActor: async () => actor }),
       },
       NotesNanocodeRunnerStart: {
         fetch: async (request: globalThis.Request) => {
+          expect(new URL(request.url).pathname).toBe("/sessions/Notes%2Fchild/alchemy");
+          expect(request.redirect).toBe("manual");
           const body = (await request.json()) as { check?: boolean };
           starts.push(body);
           return new globalThis.Response(null, { status: body.check ? 403 : 204 });
@@ -301,6 +302,7 @@ test.effect(
         ]);
       }),
     );
+    const reads: string[] = [];
     const reject = async () => {
       throw new Error("sandbox unavailable");
     };
@@ -319,6 +321,7 @@ test.effect(
       expect(yield* Effect.promise(() => active.json())).toEqual(
         ["readFile", "writeFile", "writeFile", "exec"].map((op) => op + " sandbox unavailable"),
       );
+      expect(reads).toEqual(['id:["account","test"]']);
       const expired = yield* invoke("expired");
       expect(expired.status).toBe(200);
       expect(yield* Effect.promise(() => expired.json())).toEqual(
@@ -327,12 +330,20 @@ test.effect(
     }).pipe(
       Effect.provideService(WorkerEnvironment, {
         STATE: {
-          idFromName: (name: string) => name,
-          get: () => ({
+          getByName: (name: string) => ({
+            id: "id:" + name,
             alchemyWorkspace: async (id: string) => (id === "active" ? 1 : reject()),
           }),
         },
-        STATE_SANDBOX: { readBytes: reject, write: reject, writeBytes: reject, run: reject },
+        STATE_SANDBOX: {
+          readBytes: ({ object }: { object: string }) => {
+            reads.push(object);
+            return reject();
+          },
+          write: reject,
+          writeBytes: reject,
+          run: reject,
+        },
       }),
       Effect.provide(RuntimeContext.phantom),
     );

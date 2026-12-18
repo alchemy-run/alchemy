@@ -9,7 +9,11 @@ import { denyNetwork } from "../internal/denyNetwork.ts";
 import { authorize, bedrockEndpoint, geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
-import { sessionObject, sessionState, validOperation } from "../internal/sessionState.ts";
+import {
+  sessionObject,
+  type SessionStart as StartRequest,
+  validOperation,
+} from "../internal/sessionState.ts";
 import { childSequence } from "../internal/splitLog.ts";
 import type { AgentSettings } from "./Agent.ts";
 
@@ -100,11 +104,7 @@ export class SessionStart extends WorkerEntrypoint<Env> {
     const name = processSession(request);
     const principal = await authenticate(request, this.env);
     if (!name || !principal || principal.read_only) return new Response(null, { status: 403 });
-    const { actor, model, check } = (await request.json()) as {
-      check?: boolean;
-      actor: Record<string, unknown>;
-      model: string;
-    };
+    const { actor, model, check } = (await request.json()) as StartRequest;
     if (!settings.models.includes(model) || !actor || keys.some((k) => !Object.hasOwn(actor, k)))
       return new Response(null, { status: 400 });
     const stub = sessionObject(this.env.SESSIONS, principal.account, name);
@@ -277,14 +277,9 @@ export default {
       return new Response(null, { status: 412 });
     if (state) {
       const url = new URL(request.url);
-      if (readModel && url.searchParams.has("exists")) {
-        const session = await sessionObject(
-          bindings.SESSIONS,
-          principal.account,
-          name,
-        ).alchemySessionId();
-        return Response.json({ exists: !!session });
-      }
+      const stub = sessionObject(bindings.SESSIONS, principal.account, name);
+      if (readModel && url.searchParams.has("exists"))
+        return Response.json({ exists: !!(await stub.alchemySessionId()) });
       if (readModel && url.searchParams.has("history")) {
         const take = Number(url.searchParams.get("take") ?? 50);
         const after = url.searchParams.has("after")
@@ -297,7 +292,6 @@ export default {
         )
           return new Response(null, { status: 400 });
         const order = url.searchParams.get("order") === "desc" ? "desc" : "asc";
-        const stub = sessionObject(bindings.SESSIONS, principal.account, name);
         let { head } = await stub.alchemyIndex();
         url.pathname = path.slice(0, -"alchemy".length) + "events";
         for (;;) {
@@ -336,7 +330,7 @@ export default {
         !settings.models.includes(action.model)
       )
         return new Response(null, { status: 422 });
-      const result = await sessionState(bindings.SESSIONS, principal.account, name)(action);
+      const result = await stub.alchemyState(action);
       return Response.json({ result });
     }
     if (settings.process && !name.startsWith(settings.process.name + "/"))

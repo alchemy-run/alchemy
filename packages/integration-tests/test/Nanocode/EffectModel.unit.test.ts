@@ -20,8 +20,7 @@ class Gpt extends AI.Model<Gpt>()("gpt-5") {}
 const options = { main: import.meta.url, token: Redacted.make("test") };
 const actor = { [Owner.key]: "ada" };
 const namespace = {
-  idFromName: (name: string) => name,
-  get: () => ({ alchemyActor: async () => actor }),
+  getByName: () => ({ alchemyActor: async () => actor }),
 };
 const dispatch = (
   path: string,

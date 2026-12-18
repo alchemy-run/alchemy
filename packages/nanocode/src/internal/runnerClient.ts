@@ -1,7 +1,6 @@
 import { HarnessError } from "@alchemy.run/ai/Harness";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Remote from "@distilled.cloud/nanocode";
-import type * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -9,7 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import type { App } from "nanocode-ts/cloudflare";
 import { AuthorizationError, harnessError } from "../Errors.ts";
-import type { Operation } from "./sessionState.ts";
+import type { Operation, SessionStart } from "./sessionState.ts";
 
 export const refused = (status: number, text: string) =>
   status === 401 || status === 403
@@ -27,8 +26,6 @@ export function remoteFailure(cause: unknown) {
     ? new HarnessError({ message: cause.message, cause })
     : unreadable(cause);
 }
-
-type SessionStart = { actor: RequestContext.Json; model: string; check?: boolean };
 
 export const runnerClient = Effect.fn(function* (
   binding: string,
