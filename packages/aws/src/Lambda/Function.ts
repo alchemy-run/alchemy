@@ -2183,119 +2183,6 @@ export const FunctionProvider = () =>
         yield* syncLogGroupRetention({ logGroupName, retention });
       });
 
-      /**
-       * Strip the execution role of everything but the log-group guard, which
-       * must stay until the function can no longer write logs. The role may
-       * already be gone, so every step is idempotent.
-       */
-      const stripExecutionRole = Effect.fn(function* (roleName: string) {
-        const inline = yield* iam
-          .listRolePolicies({ RoleName: roleName })
-          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
-        yield* Effect.forEach(
-          (inline?.PolicyNames ?? []).filter(
-            (policyName) => policyName !== logGroupGuardPolicyName,
-          ),
-          (policyName) =>
-            iam
-              .deleteRolePolicy({ RoleName: roleName, PolicyName: policyName })
-              .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
-          { discard: true },
-        );
-
-        const attached = yield* iam
-          .listAttachedRolePolicies({ RoleName: roleName })
-          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
-        yield* Effect.forEach(
-          attached?.AttachedPolicies ?? [],
-          (policy) =>
-            iam
-              .detachRolePolicy({ RoleName: roleName, PolicyArn: policy.PolicyArn! })
-              .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
-          { discard: true },
-        );
-      });
-
-      /**
-       * Delete a stripped execution role. Call it once no function uses the
-       * role: with the managed policies detached the role cannot create a log
-       * group, so the guard can go with it.
-       */
-      const deleteExecutionRole = Effect.fn(function* (roleName: string) {
-        yield* iam
-          .deleteRolePolicy({ RoleName: roleName, PolicyName: logGroupGuardPolicyName })
-          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-        // IAM can briefly report a just-detached role as still in use.
-        yield* iam.deleteRole({ RoleName: roleName }).pipe(
-          Effect.catchTag("NoSuchEntityException", () => Effect.void),
-          Effect.retry({
-            while: (error) =>
-              error._tag === "DeleteConflictException" ||
-              error._tag === "ConcurrentModificationException",
-            schedule: Schedule.spaced("2 seconds"),
-            times: 10,
-          }),
-        );
-      });
-
-      /**
-       * Release the execution role and log group a failed precreate created.
-       *
-       * A failed precreate records no Attributes, so a later destroy reads no
-       * function and drops the row, stranding both. They are removed only
-       * while no function exists (a create that did land still needs its
-       * role) and only when the role carries this resource's ownership tags.
-       */
-      const releaseFailedPrecreate = Effect.fn(
-        function* ({
-          id,
-          roleName,
-          functionName,
-        }: {
-          id: string;
-          roleName: string;
-          functionName: string;
-        }) {
-          const existing = yield* Lambda.getFunction({ FunctionName: functionName }).pipe(
-            Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
-          );
-          if (existing !== undefined) return;
-
-          const role = yield* iam
-            .getRole({ RoleName: roleName })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
-          if (role === undefined || !(yield* hasAlchemyTags(id, role.Role.Tags))) return;
-
-          yield* stripExecutionRole(roleName);
-          yield* deleteExecutionRole(roleName);
-
-          // An explicit `functionName` can name a log group that was already
-          // there: delete only the one this resource tagged.
-          const logGroupName = `/aws/lambda/${functionName}`;
-          const { accountId, region } = yield* AWSEnvironment.current;
-          const logGroupTags = yield* logs
-            .listTagsForResource({
-              resourceArn: `arn:${partitionOf(region)}:logs:${region}:${accountId}:log-group:${logGroupName}`,
-            })
-            .pipe(
-              Effect.map((response) => response.tags),
-              Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
-            );
-          if (logGroupTags === undefined || !(yield* hasAlchemyTags(id, logGroupTags))) return;
-          yield* logs
-            .deleteLogGroup({ logGroupName })
-            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
-        },
-        // Cleanup must never replace the failure that triggered it.
-        (effect, { roleName }) =>
-          effect.pipe(
-            Effect.ignoreCause({
-              log: "Warn",
-              message: `Failed to release the execution role ${roleName} of a failed precreate`,
-            }),
-          ),
-      );
-
       const withNodeSourceMaps = (
         env: Record<string, string> | undefined,
         props: FunctionZipProps,
@@ -3516,7 +3403,30 @@ export const FunctionProvider = () =>
           }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
           const fn = result?.Configuration;
           if (!fn?.FunctionArn || !fn.FunctionName || !fn.Role) {
-            return undefined;
+            if (output !== undefined) return undefined;
+            // A create makes the execution role and log group before the
+            // function. If it failed in between, nothing was recorded and no
+            // function exists, so report the role this instance owns: a
+            // retried deploy finishes the create, and a destroy deletes the
+            // role and log group instead of stranding them.
+            const names = yield* createNames(id, functionName);
+            const role = yield* iam
+              .getRole({ RoleName: names.roleName })
+              .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+            if (role === undefined || !(yield* hasAlchemyTags(id, role.Role.Tags))) {
+              return undefined;
+            }
+            return {
+              functionArn: names.functionArn,
+              functionName,
+              qualifiedArn: names.functionArn,
+              aliasName: undefined,
+              version: undefined,
+              functionUrl: undefined,
+              roleArn: role.Role.Arn,
+              roleName: names.roleName,
+              code: { hash: "" },
+            } satisfies Function["Attributes"];
           }
           const tagsResult = yield* Lambda.listTags({
             Resource: fn.FunctionArn,
@@ -3685,41 +3595,38 @@ export const FunctionProvider = () =>
           const { accountId, region } = yield* AWSEnvironment.current;
           const { roleName, functionName, roleArn } = yield* createNames(id, news.functionName);
 
-          const prepared = yield* Effect.gen(function* () {
-            const role = yield* createRoleIfNotExists({
-              id,
-              roleName,
-              vpc: news.vpc,
-              // A boundary from a resource in the cycle is not known yet;
-              // reconcile puts it on the role once it resolves.
-              permissionsBoundary: isResolved(news.permissionsBoundary)
-                ? news.permissionsBoundary
-                : undefined,
-            });
-            yield* syncLogGroupGuard({ roleName, functionName });
-            yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
+          const role = yield* createRoleIfNotExists({
+            id,
+            roleName,
+            vpc: news.vpc,
+            // A boundary from a resource in the cycle is not known yet;
+            // reconcile puts it on the role once it resolves.
+            permissionsBoundary: isResolved(news.permissionsBoundary)
+              ? news.permissionsBoundary
+              : undefined,
+          });
+          yield* syncLogGroupGuard({ roleName, functionName });
+          yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
 
-            const prepared = yield* preparePrecreatedFunctionCode({
-              id,
-              props: news,
-              session,
-            });
+          const prepared = yield* preparePrecreatedFunctionCode({
+            id,
+            props: news,
+            session,
+          });
 
-            // A layer ARN from this dependency cycle may still be unresolved.
-            // Reconcile attaches the resolved layers after the stub exists.
-            yield* createOrUpdateFunction({
-              id,
-              news,
-              roleArn: role.Role.Arn,
-              code: prepared.deployment,
-              functionName,
-              env: alchemyEnv,
-              session,
-              // `observe` (or `read`) has already admitted an existing function.
-              preferUpdate: true,
-            });
-            return prepared;
-          }).pipe(Effect.onError(() => releaseFailedPrecreate({ id, roleName, functionName })));
+          // A layer ARN from this dependency cycle may still be unresolved.
+          // Reconcile attaches the resolved layers after the stub exists.
+          yield* createOrUpdateFunction({
+            id,
+            news,
+            roleArn: role.Role.Arn,
+            code: prepared.deployment,
+            functionName,
+            env: alchemyEnv,
+            session,
+            // `observe` (or `read`) has already admitted an existing function.
+            preferUpdate: true,
+          });
 
           const functionArn = `arn:${partitionOf(region)}:lambda:${region}:${accountId}:function:${functionName}`;
           // Consumers in a cycle with this Function wire the alias before
@@ -4047,9 +3954,48 @@ export const FunctionProvider = () =>
           };
         }),
         delete: Effect.fn(function* ({ output }) {
-          // The managed policies go before the function, so it can no longer
-          // create a log group once it is deleted.
-          yield* stripExecutionRole(output.roleName);
+          // The role may already be gone (e.g. deleted out-of-band or by a
+          // previous partial delete) — treat every step as idempotent.
+          yield* iam
+            .listRolePolicies({
+              RoleName: output.roleName,
+            })
+            .pipe(
+              Effect.flatMap((policies) =>
+                Effect.forEach(
+                  // The log-group guard stays until the function is deleted.
+                  (policies.PolicyNames ?? []).filter(
+                    (policyName) => policyName !== logGroupGuardPolicyName,
+                  ),
+                  (policyName) =>
+                    iam
+                      .deleteRolePolicy({
+                        RoleName: output.roleName,
+                        PolicyName: policyName,
+                      })
+                      .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
+                ),
+              ),
+              Effect.catchTag("NoSuchEntityException", () => Effect.void),
+            );
+
+          yield* iam
+            .listAttachedRolePolicies({
+              RoleName: output.roleName,
+            })
+            .pipe(
+              Effect.flatMap((policies) =>
+                Effect.forEach(policies.AttachedPolicies ?? [], (policy) =>
+                  iam
+                    .detachRolePolicy({
+                      RoleName: output.roleName,
+                      PolicyArn: policy.PolicyArn!,
+                    })
+                    .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
+                ),
+              ),
+              Effect.catchTag("NoSuchEntityException", () => Effect.void),
+            );
 
           yield* Lambda.deleteFunction({
             FunctionName: output.functionName,
@@ -4063,7 +4009,23 @@ export const FunctionProvider = () =>
             yield* functionImage.deleteRepository(output.code.image.repositoryName);
           }
 
-          yield* deleteExecutionRole(output.roleName);
+          // The managed policies were detached before deleteFunction, so the
+          // role no longer allows logs:CreateLogGroup and the guard can go with
+          // it. IAM can briefly report a just-detached role as still in use, so
+          // retry those eventual-consistency conflicts on a bounded schedule.
+          yield* iam
+            .deleteRolePolicy({ RoleName: output.roleName, PolicyName: logGroupGuardPolicyName })
+            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+          yield* iam.deleteRole({ RoleName: output.roleName }).pipe(
+            Effect.catchTag("NoSuchEntityException", () => Effect.void),
+            Effect.retry({
+              while: (error) =>
+                error._tag === "DeleteConflictException" ||
+                error._tag === "ConcurrentModificationException",
+              schedule: Schedule.spaced("2 seconds"),
+              times: 10,
+            }),
+          );
 
           // Alchemy created /aws/lambda/<name> and the role could never
           // create it (see `syncLogGroupGuard`), so a late log flush after

@@ -1636,61 +1636,83 @@ test.provider(
   },
 );
 
-const precreateCleanupFunction = (functionName: string) =>
+// CreateFunction rejects a DurableConfig with no ExecutionTimeout. By then the
+// create has made the execution role and the log group, and recorded nothing.
+const failedCreateFunction = (options: { cyclic: boolean; valid: boolean }) =>
   Effect.gen(function* () {
-    const queue = yield* AWS.SQS.Queue("PrecreateCleanupQueue");
-    const fn = yield* AWS.Lambda.Function("PrecreateCleanup", {
+    const fn = yield* AWS.Lambda.Function("FailedCreate", {
       main: asyncHandlerPath,
-      functionName,
       functionUrl: false,
-      // CreateFunction rejects DurableConfig with no ExecutionTimeout, after
-      // the role and log group exist.
-      durableConfig: { RetentionPeriodInDays: 14 },
-      env: { QUEUE_URL: queue.queueUrl },
+      durableConfig: options.valid
+        ? { RetentionPeriodInDays: 14, ExecutionTimeout: 60 }
+        : { RetentionPeriodInDays: 14 },
     });
-    yield* fn.bind`Self`({ env: { SELF_NAME: fn.functionName } });
+    // A function that binds itself is precreated.
+    if (options.cyclic) yield* fn.bind`Self`({ env: { SELF_NAME: fn.functionName } });
     return fn;
   });
 
-test.provider(
-  "a failed precreate releases the execution role and log group it created",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const functionName = yield* createPhysicalName({
-        id: "PrecreateCleanup",
-        instanceId: "00000000000000000000000000000000",
-        maxLength: 64,
-      });
-      const error = yield* stack.deploy(precreateCleanupFunction(functionName)).pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "InvalidParameterValueException" });
-      expect(String(error)).toContain("executionTimeout");
-      yield* assertFunctionDeleted(functionName);
-      const row = yield* Effect.gen(function* () {
-        const state = yield* yield* State;
-        return yield* state.get({
-          stack: stack.name,
-          stage: stack.stage,
-          fqn: "PrecreateCleanup",
+for (const cyclic of [false, true]) {
+  test.provider(
+    `a failed ${cyclic ? "precreate" : "create"} leaves a role and log group that destroy deletes and a retry reuses`,
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        // The role and the function share the name the engine generates.
+        const failDeploy = Effect.gen(function* () {
+          const error = yield* stack
+            .deploy(failedCreateFunction({ cyclic, valid: false }))
+            .pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "InvalidParameterValueException" });
+          const row = yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            return yield* state.get({
+              stack: stack.name,
+              stage: stack.stage,
+              fqn: "FailedCreate",
+            });
+          }).pipe(Effect.provide(stack.state));
+          if (row === undefined || !("instanceId" in row)) {
+            return yield* Effect.die("Missing the failed create's checkpoint");
+          }
+          const name = yield* createPhysicalName({
+            id: "FailedCreate",
+            instanceId: row.instanceId,
+            maxLength: 64,
+          });
+          yield* assertFunctionDeleted(name);
+          const role = yield* iam.getRole({ RoleName: name });
+          expect(role.Role.RoleName).toBe(name);
+          return name;
         });
-      }).pipe(Effect.provide(stack.state));
-      if (row === undefined || !("instanceId" in row)) {
-        return yield* Effect.die("Missing precreate resource checkpoint");
-      }
-      const roleName = yield* createPhysicalName({
-        id: "PrecreateCleanup",
-        instanceId: row.instanceId,
-        maxLength: 64,
-      });
-      yield* assertRoleDeleted(roleName);
-      yield* assertLogGroupDeleted(functionName);
-      yield* stack.destroy();
-    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
-  {
-    tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "provider:aws:sqs", "live"],
-    timeout: 180_000,
-  },
-);
+
+        const abandoned = yield* failDeploy;
+        yield* stack.destroy();
+        yield* assertRoleDeleted(abandoned);
+        yield* assertLogGroupDeleted(abandoned);
+
+        const retried = yield* failDeploy;
+        const fn = yield* stack.deploy(failedCreateFunction({ cyclic, valid: true }));
+        expect(fn.functionName).toBe(retried);
+        expect(fn.roleName).toBe(retried);
+        const configuration = yield* Lambda.getFunctionConfiguration({
+          FunctionName: fn.functionName,
+        });
+        expect(configuration.Role).toBe(fn.roleArn);
+        expect(configuration.DurableConfig?.ExecutionTimeout).toBe(60);
+
+        yield* stack.destroy();
+        yield* assertFunctionDeleted(retried);
+        yield* assertRoleDeleted(retried);
+        yield* assertLogGroupDeleted(retried);
+      }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+    {
+      tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
+      timeout: 300_000,
+    },
+  );
+}
 
 // The peer keeps one layer ARN unresolved during precreate. PENDING_LAYER
 // declares the dependency hidden inside flatMap, so reconcile can resolve it.
