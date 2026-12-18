@@ -1,0 +1,72 @@
+---
+title: Knowledge bases
+description: Give a model your documents with a Bedrock knowledge base, fed from S3 and queried from a Function with Retrieve or RetrieveAndGenerate.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A **knowledge base** is Bedrock's retrieval index. Bedrock reads documents from a **data source**, such as an S3 Bucket, splits them into passages, embeds each one with an embedding model, and stores the vectors in a vector store you own. A query is embedded the same way, and the closest passages come back, alone or as the context of a model's answer.
+
+<Tree
+  nodes={[
+    { id: "region", label: "us-west-2", type: "region", dashed: true, icon: "map-pin", areas: ["docs kb", "api kb"], colGap: 5 },
+    { id: "docs", label: "Docs", type: "S3 Bucket · data source", parent: "region", icon: "archive" },
+    { id: "kb", label: "MyKnowledgeBase", type: "knowledge base", parent: "region", tone: "accent", icon: "database", specs: [["embeds with", "Titan Text Embeddings"], ["stores in", "OpenSearch Serverless"]] },
+    { id: "api", label: "Api", type: "Lambda Function", parent: "region", icon: "square-function" },
+  ]}
+  links={[
+    { from: "docs", to: "kb", label: "ingests", dashed: true },
+    { from: "api", to: "kb", label: "retrieves" },
+  ]}
+  caption="An ingestion job reads the Bucket into the knowledge base. Api queries it as its own role, and gets back the closest passages."
+/>
+
+## Declare a knowledge base
+
+The knowledge base names its embedding model and its vector store, which must already exist, and a role Bedrock uses to read both:
+
+```typescript
+const kb = yield* AWS.Bedrock.KnowledgeBase("MyKnowledgeBase", {
+  roleArn: role.roleArn,
+  knowledgeBaseConfiguration: {
+    type: "VECTOR",
+    vectorKnowledgeBaseConfiguration: {
+      embeddingModelArn: "arn:aws:bedrock:us-west-2::foundation-model/amazon.titan-embed-text-v2:0",
+    },
+  },
+  storageConfiguration: {
+    type: "OPENSEARCH_SERVERLESS",
+    opensearchServerlessConfiguration: {
+      collectionArn: collection.arn,
+      vectorIndexName: "bedrock-index",
+      fieldMapping: {
+        vectorField: "bedrock-vector",
+        textField: "bedrock-text",
+        metadataField: "bedrock-metadata",
+      },
+    },
+  },
+});
+```
+
+An `AWS.Bedrock.DataSource` attaches a Bucket to it, and `AWS.Bedrock.StartIngestionJob` reads the Bucket in again after its documents change.
+
+## Query it from a Function
+
+`AWS.Bedrock.Retrieve` returns the passages closest to a query, and grants the Function's role `bedrock:Retrieve` on this knowledge base only:
+
+```typescript
+// init
+const retrieve = yield* AWS.Bedrock.Retrieve(kb);
+
+// runtime
+const result = yield* retrieve({
+  retrievalQuery: { text: "How do I rotate credentials?" },
+  retrievalConfiguration: { vectorSearchConfiguration: { numberOfResults: 5 } },
+});
+const passages = result.retrievalResults.map((r) => r.content?.text);
+```
+
+`AWS.Bedrock.RetrieveAndGenerate` does the retrieval and the model's answer in one call, and `RetrieveAndGenerateStream` streams the answer.
+
+See the [API reference](/providers/aws/bedrock#knowledgebase) for every option, and [Models](/aws/bedrock/models) to answer with the passages yourself.

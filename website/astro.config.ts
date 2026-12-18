@@ -972,8 +972,24 @@ export default defineConfig({
               ],
             },
             {
-              label: "AI",
-              items: [{ label: "Bedrock & Effect AI", link: "/aws/ai/bedrock" }],
+              label: "Bedrock",
+              items: [
+                { label: "What is Bedrock?", link: "/aws/bedrock/what-is-bedrock" },
+                { label: "Models", link: "/aws/bedrock/models" },
+                { label: "Knowledge bases", link: "/aws/bedrock/knowledge-bases" },
+                { label: "Claude Managed Agents", link: "/aws/bedrock/managed-agents" },
+                { label: "AgentCore Runtime", link: "/aws/bedrock/agentcore-runtime" },
+                { label: "Session storage", link: "/aws/bedrock/session-storage" },
+                { label: "AgentCore harness", link: "/aws/bedrock/agentcore-harness" },
+                { label: "Gateway & policies", link: "/aws/bedrock/gateway" },
+                { label: "Identity & credentials", link: "/aws/bedrock/identity" },
+                { label: "Memory", link: "/aws/bedrock/memory" },
+                { label: "Evaluations", link: "/aws/bedrock/evaluations" },
+                {
+                  label: "Code Interpreter & Browser",
+                  link: "/aws/bedrock/code-interpreter-and-browser",
+                },
+              ],
             },
             {
               label: "Email",
@@ -2919,6 +2935,7 @@ export default defineConfig({
                 { label: "Harness", link: "/ai/harnesses" },
                 { label: "Session host", link: "/ai/hosting" },
                 { label: "Sandbox", link: "/ai/sandboxes" },
+                { label: "Workspace", link: "/ai/workspaces" },
               ],
             },
             {

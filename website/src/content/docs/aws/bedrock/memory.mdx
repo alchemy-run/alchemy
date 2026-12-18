@@ -1,0 +1,67 @@
+---
+title: Memory
+description: Keep an agent's conversations and the facts extracted from them in AgentCore Memory, written and searched from a Function.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**AgentCore Memory** keeps what an agent should remember. Its **short-term** memory holds the raw **events** of each session, turn by turn, for as long as you say. **Strategies** read those events in the background and extract **long-term records**, such as facts, summaries and preferences, into **namespaces** you search by meaning.
+
+<Tree
+  nodes={[
+    { id: "memory", label: "MyMemory", type: "AgentCore Memory", icon: "brain", tone: "accent", areas: ["events records"], phoneAreas: ["events", "records"], colGap: 7 },
+    { id: "events", label: "events", type: "short-term · 90 days", parent: "memory", icon: "scroll-text", specs: [["user-1 / session-1", "My favorite color is teal."]] },
+    { id: "records", label: "facts/user-1", type: "long-term namespace", parent: "memory", icon: "database", specs: [["record", "Favorite color: teal"]] },
+  ]}
+  links={[{ from: "events", to: "records", label: "facts strategy", dashed: true }]}
+  caption="A session's events are kept as they were said. The facts strategy extracts what lasts into user-1's namespace, which later sessions search."
+/>
+
+## Declare a memory
+
+```typescript
+const memory = yield* AWS.BedrockAgentCore.Memory("MyMemory", {
+  eventExpiryDuration: "90 days",
+  memoryStrategies: [
+    { semanticMemoryStrategy: { name: "facts", namespaces: ["facts/{actorId}"] } },
+  ],
+});
+```
+
+A memory takes two or three minutes to become active. Its strategies are fixed when it's created: changing them replaces it.
+
+## Record events
+
+`AWS.BedrockAgentCore.CreateEvent` writes a turn to a session's short-term memory, under the actor (a person) it's about:
+
+```typescript
+// init
+const createEvent = yield* AWS.BedrockAgentCore.CreateEvent(memory);
+
+// runtime
+yield* createEvent({
+  actorId: "user-1",
+  sessionId: "session-1",
+  eventTimestamp: new Date(),
+  payload: [{ conversational: { role: "USER", content: { text: "My favorite color is teal." } } }],
+});
+```
+
+## Search what was learned
+
+`AWS.BedrockAgentCore.RetrieveMemoryRecords` searches a namespace by meaning:
+
+```typescript
+// init
+const retrieve = yield* AWS.BedrockAgentCore.RetrieveMemoryRecords(memory);
+
+// runtime
+const result = yield* retrieve({
+  namespace: "facts/user-1",
+  searchCriteria: { searchQuery: "what is the user's favorite color?", topK: 3 },
+});
+```
+
+Each binding grants the caller's role that one action on this memory. `ListEvents`, `GetEvent`, `ListMemoryRecords` and the batch record bindings cover the rest.
+
+Memory is for what an agent knows about people across sessions. A session's working files belong in [session storage](/aws/bedrock/session-storage).

@@ -1,0 +1,66 @@
+---
+title: Claude Managed Agents
+description: Run Claude's own agent loop as a Bedrock service, with its commands running in a tool runner on an AgentCore Runtime you own.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Claude Managed Agents** runs Claude's agent loop for you. You create an **agent**: a model, instructions and the tools it may use. Each conversation with it is a **session**: you send a message, and the service asks the model, runs the tools it chooses, and streams back each step as an **event** until the turn ends.
+
+When Claude runs a command or edits a file, the service runs it in a container of a **tool runner**: an AgentCore Runtime in your account, with one container per session. The container runs as a role you control, so a command can reach exactly what you grant.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["api service", "runner service"], colGap: 6 },
+    { id: "api", label: "Api", type: "Lambda Function · your app", parent: "account", icon: "square-function" },
+    { id: "service", label: "Claude Managed Agents", type: "Bedrock · runs the loop", parent: "account", tone: "accent", icon: "bot" },
+    { id: "runner", label: "MyTools", type: "tool runner · AgentCore Runtime", parent: "account", icon: "layers", areas: ["s1 s2"] },
+    { id: "s1", label: "session 1", type: "container", parent: "runner", dashed: true, icon: "box" },
+    { id: "s2", label: "session 2", type: "container", parent: "runner", dashed: true, icon: "box" },
+  ]}
+  links={[
+    { from: "api", to: "service", label: "sends messages" },
+    { from: "service", to: "runner", label: "runs tools", dashed: true },
+  ]}
+  caption="Api sends a session's messages to the service. The service runs the loop, and each command the model asks for in that session's container of your tool runner."
+/>
+
+## Declare a tool runner
+
+A tool runner builds its image from the bundle AWS publishes, with the packages you list, and creates the role its containers run as:
+
+```typescript title="src/Tools.ts"
+import * as AWS from "@alchemy.run/aws";
+
+export const MyTools = AWS.Bedrock.ToolRunner("MyTools", {
+  packages: ["git", "ripgrep", "curl"],
+});
+```
+
+The role may pull the image, write logs and connect the tool runner to its sessions, and nothing else. Add what the agent's commands need with `policyStatements`. A command runs with no sandbox around it, so in the default public network mode it can reach any host on the internet; use VPC mode, with egress you control, for agents that read content you don't trust.
+
+A container is replaced after `idleTimeout` seconds without use (900 by default), and its files go with it. Mount [session storage](/aws/bedrock/session-storage) to keep a session's working directory across its containers.
+
+## Start sessions from a Function
+
+`AWS.Bedrock.CreateAgentSession` binds the tool runner and returns a client for agents and sessions:
+
+```typescript
+// init
+const sessions = yield* AWS.Bedrock.CreateAgentSession(runtime);
+
+// runtime
+const agent = yield* sessions.agent({
+  name: "inspector",
+  model: "us.anthropic.claude-sonnet-5-5",
+  tools: [{ type: "agent_toolset_20260401", default_config: { permission_policy: { type: "always_allow" } } }],
+});
+const session = yield* sessions.create({ agent });
+yield* sessions.send(session, [
+  { type: "user.message", content: [{ type: "text", text: "Run uname -a." }] },
+]);
+```
+
+`sessions.follow(session)` streams the session's events as they happen, and a call that fails returns the API's own typed error (`NotFound`, `TooManyRequests`, …).
+
+To run an `AI.Process` on Claude Managed Agents, with your own tools called back in your program, use `AIAWS.ClaudeHarness`. See [Alchemy AI on AWS](/ai/aws#run-processes-on-claude-managed-agents).

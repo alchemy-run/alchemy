@@ -1,0 +1,55 @@
+---
+title: AgentCore harness
+description: Declare an agent as configuration with an AgentCore harness, and run its turns from a Function with InvokeHarness.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+An **AgentCore harness** is an agent declared as configuration: which model, what instructions, which tools, skills and memory. AWS runs the agent loop, each session in a microVM of its own with a file system and a shell. There's no agent code and no image to build.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["api harness"], phoneAreas: ["api", "harness"], colGap: 7 },
+    { id: "api", label: "Api", type: "Lambda Function · your app", parent: "account", icon: "square-function" },
+    { id: "harness", label: "Support", type: "AgentCore harness", parent: "account", tone: "accent", icon: "bot", specs: [["model", "us.anthropic.claude-sonnet-5-5"], ["prompt", "Answer billing questions."]], areas: ["s1 s2"] },
+    { id: "s1", label: "support-ana…", type: "microVM", parent: "harness", dashed: true, icon: "cpu" },
+    { id: "s2", label: "support-sam…", type: "microVM", parent: "harness", dashed: true, icon: "cpu" },
+  ]}
+  links={[{ from: "api", to: "harness", label: "invokes a turn" }]}
+  caption="The harness holds its configuration. Each session id Api invokes gets a microVM of its own, where AWS's loop runs the turn."
+/>
+
+## Declare a harness
+
+A harness runs as an execution role you give it, which needs what its model and tools call:
+
+```typescript
+const support = yield* AWS.BedrockAgentCore.Harness("Support", {
+  executionRoleArn: role.roleArn,
+  model: { bedrockModelConfig: { modelId: "us.anthropic.claude-sonnet-5-5" } },
+  systemPrompt: "Answer billing questions. Never issue refunds.",
+});
+```
+
+## Run a turn
+
+`AWS.BedrockAgentCore.InvokeHarness` grants the caller's role the invocation, and streams what the agent says and does:
+
+```typescript
+// init
+const invoke = yield* AWS.BedrockAgentCore.InvokeHarness(support);
+
+// runtime
+const response = yield* invoke({
+  runtimeSessionId: `support-${customerId}`.padEnd(33, "0"),
+  messages: [{ role: "user", content: [{ text: "Why was I charged twice?" }] }],
+});
+const text = yield* response.stream.pipe(
+  Stream.map((event) => event.contentBlockDelta?.delta.text ?? ""),
+  Stream.mkString,
+);
+```
+
+A session's id is at least 33 characters, and a session runs like any [AgentCore Runtime](/aws/bedrock/agentcore-runtime) session: it stops when idle and resumes on the next call. `AWS.BedrockAgentCore.HarnessEndpoint` keeps callers on one version of the harness.
+
+The loop is AWS's own. To run an `AI.Process` with your tools on it, see `AIAWS.AgentCoreHarness` in [Alchemy AI on AWS](/ai/aws#run-processes-on-an-agentcore-harness).

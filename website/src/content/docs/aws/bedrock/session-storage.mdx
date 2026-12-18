@@ -1,0 +1,92 @@
+---
+title: Session storage
+description: Where an AgentCore session's files live, from session storage that a new version resets to EFS, S3 Files and S3 buckets that outlive every deploy.
+---
+
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+A session's microVM has a disk, and it goes when the microVM stops. To keep files longer, a Runtime **mounts** storage at a path under `/mnt/` in every session. AgentCore offers four kinds, and they differ in how long the files last and who else sees them.
+
+**Session storage** is a disk of each session's own, kept while its microVM stops and resumes. AgentCore resets it when the Runtime gets a new version, and after 14 days without a call. **EFS** and **S3 Files** are file systems you own, mounted in every session, that keep their files until you delete them. An **S3 bucket mount** shows a folder of a Bucket, which can be a folder per session.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "ss", label: "session storage" },
+    { id: "efs", label: "EFS directory" },
+    { id: "s3", label: "bucket folder" },
+  ]}
+  bars={[
+    { lane: "ss", start: 0, end: 6, label: "repo · node_modules" },
+    { lane: "ss", start: 6, end: 6.6, tone: "warn" },
+    { lane: "ss", start: 6.6, end: 10, label: "starts empty" },
+    { lane: "efs", start: 0, end: 10, label: "repo · node_modules" },
+    { lane: "s3", start: 0, end: 10, label: "report.pdf" },
+  ]}
+  marks={[{ at: 3, label: "idle: microVM stops" }, { at: 6, label: "deploy: version 2" }]}
+  legend={[{ tone: "accent", label: "files kept" }, { tone: "warn", label: "reset" }]}
+  caption="One session's files over two events. All three survive its microVM stopping. Only EFS and the bucket folder survive the deploy that makes version 2."
+/>
+
+Each mount is declared by a binding on the Runtime's program, which adds the mount to the Runtime and grants its role what the mount needs. The Runtime switches to platform version `V2`, which mounts need, unless you set another.
+
+## Session storage
+
+Scratch space that's cheap to rebuild: a checkout, installed packages, build output. Nothing else sees it, and it needs no grant:
+
+```typescript
+const { path } = yield* AWS.BedrockAgentCore.MountSessionStorage({ path: "/mnt/workspace" });
+```
+
+A new version is made by any deploy that changes the program, its bindings or the Runtime's settings, so in practice most deploys empty every session's disk.
+
+## EFS
+
+A POSIX file system that lasts until you delete it, so a session finds its files after every deploy. The Runtime mounts an EFS **access point**:
+
+```typescript
+const fileSystem = yield* AWS.EFS.FileSystem("MyFiles", {});
+const root = yield* AWS.EFS.AccessPoint("MyRoot", {
+  fileSystemId: fileSystem.fileSystemId,
+  posixUser: { uid: 1000, gid: 1000 },
+  rootDirectory: { path: "/sessions", creationInfo: { ownerUid: 1000, ownerGid: 1000, permissions: "755" } },
+});
+
+// in the Runtime's program
+const durable = yield* AWS.EFS.Mount(root, { path: "/mnt/durable" });
+```
+
+In the default `PUBLIC` network mode, AgentCore mounts it through EFS's regional endpoint, so there's no VPC and no mount target; that mode is in Preview. The binding grants the role the mount, both through the endpoint and in a VPC, and write access unless `readOnly` is set.
+
+Every file operation runs as the access point's user, whoever the program runs as. Give it a user that isn't root: root on EFS needs `elasticfilesystem:ClientRootAccess`, which the mount doesn't grant, and without it a write fails with `EACCES`.
+
+Every session mounts the same file system, so give each session a directory of its own and keep one tenant's sessions on one file system. EFS bills for the storage used.
+
+## S3 Files
+
+A POSIX file system whose files are also objects in its Bucket, so what a session writes can be read with the S3 API too:
+
+```typescript
+const shared = yield* AWS.S3Files.Mount(accessPoint, { path: "/mnt/shared" });
+```
+
+Like EFS, it mounts through the regional endpoint in `PUBLIC` mode, and every session sees the same file system.
+
+## S3 bucket mounts
+
+A folder of a Bucket, mounted with Mountpoint for Amazon S3. `{runtimeSessionId}` in the prefix becomes the session's id, so each session sees only its own folder:
+
+```typescript
+const outputs = yield* AWS.S3.MountBucket(Outputs, {
+  path: "/mnt/outputs",
+  prefix: "sessions/{runtimeSessionId}/",
+});
+```
+
+A Bucket isn't a disk. A file can be written whole, replaced and deleted, but not edited in place, appended to or renamed, so git and package managers fail on it. Use it for what a session produces. The binding grants `s3:ListBucket` on the Bucket and the object actions under the prefix only.
+
+## When a mount fails
+
+A mount that fails makes every call to the session fail with HTTP 424 within about 30 seconds, and AgentCore mounts everything before your program runs. Missing grants, a root access point user and a deleted access point are the usual causes; the Runtime's logs in CloudWatch say which.
+
+For an `AI.Process`'s sandboxes, each of these is a workspace Layer (`AIAWS.EfsWorkspaces`, `AIAWS.AgentCoreWorkspaces`, …) that mounts it and gives each session a directory. See [Workspaces](/ai/workspaces).

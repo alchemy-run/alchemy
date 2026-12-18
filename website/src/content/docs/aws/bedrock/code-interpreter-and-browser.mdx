@@ -1,0 +1,71 @@
+---
+title: Code Interpreter and Browser
+description: Run an agent's code in an AgentCore Code Interpreter sandbox, and give it a cloud browser that can keep a signed-in profile.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+An agent that writes code needs somewhere safe to run it, and one that uses websites needs a browser. AgentCore has both as services. A **Code Interpreter** starts an isolated **session** that runs Python, JavaScript or TypeScript, and a **Browser** starts a browser in the cloud that an agent drives. Each session lives until you stop it or it sits idle past its timeout.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["api code", "api browser"], phoneAreas: ["api api", "code browser"], colGap: 8 },
+    { id: "api", label: "Api", type: "Lambda Function · your app", parent: "account", icon: "square-function" },
+    { id: "code", label: "MySandbox", type: "Code Interpreter", parent: "account", icon: "square-terminal", areas: ["c1"] },
+    { id: "c1", label: "session", type: "runs print(212)", parent: "code", dashed: true, icon: "cpu" },
+    { id: "browser", label: "MyBrowser", type: "Browser", parent: "account", icon: "app-window", areas: ["b1"] },
+    { id: "b1", label: "session", type: "profile: Support", parent: "browser", dashed: true, icon: "cpu" },
+  ]}
+  links={[
+    { from: "api", to: "code", label: "starts, runs code" },
+    { from: "api", to: "browser", label: "starts" },
+  ]}
+  caption="Api starts a session on each service as its own role. The browser session begins from the Support profile, so it starts signed in."
+/>
+
+## Run code
+
+```typescript
+const interpreter = yield* AWS.BedrockAgentCore.CodeInterpreter("MySandbox", {});
+
+// init
+const start = yield* AWS.BedrockAgentCore.StartCodeInterpreterSession(interpreter);
+const invoke = yield* AWS.BedrockAgentCore.InvokeCodeInterpreter(interpreter);
+const stop = yield* AWS.BedrockAgentCore.StopCodeInterpreterSession(interpreter);
+
+// runtime
+const session = yield* start({ sessionTimeout: "5 minutes" });
+const result = yield* invoke({
+  sessionId: session.sessionId,
+  name: "executeCode",
+  arguments: { language: "python", code: "print(212)" },
+});
+const chunks = yield* Stream.runCollect(result.stream);
+yield* stop({ sessionId: session.sessionId });
+```
+
+A custom interpreter sets its network mode and execution role. Its settings are fixed when it's created: changing them replaces it.
+
+## Drive a browser
+
+```typescript
+const browser = yield* AWS.BedrockAgentCore.BrowserCustom("MyBrowser", {});
+
+// init
+const startBrowser = yield* AWS.BedrockAgentCore.StartBrowserSession(browser);
+const stopBrowser = yield* AWS.BedrockAgentCore.StopBrowserSession(browser);
+
+// runtime
+const session = yield* startBrowser({ sessionTimeout: "5 minutes" });
+yield* stopBrowser({ sessionId: session.sessionId });
+```
+
+A **browser profile** keeps a session's cookies and local storage. `AWS.BedrockAgentCore.SaveBrowserSessionProfile` saves into one, and a session started with it begins signed in:
+
+```typescript
+const profile = yield* AWS.BedrockAgentCore.BrowserProfile("Support", {
+  description: "Signed in to the support console.",
+});
+```
+
+These are sandboxes for one call's code or browsing. For a coding agent's whole working environment, with a shell and files that last, see [AgentCore Runtime](/aws/bedrock/agentcore-runtime) and [Session storage](/aws/bedrock/session-storage).

@@ -1,0 +1,80 @@
+---
+title: Identity and credentials
+description: Keep the API keys and OAuth clients an agent's tools need in AgentCore Identity, read them as a workload identity, and name agents in IAM.
+---
+
+import Sequence from "../../../../components/diagrams/Sequence.astro";
+
+An agent's tools often call another company's API, and that API wants a key. **AgentCore Identity** keeps it. You store the key once, at deploy, in a **credential provider**. Code that needs it asks as a **workload identity**: a name AgentCore issues tokens for, which your code's IAM role may act as. The key comes back for that call only, so it's in no environment variable, no deploy artifact and no sandbox.
+
+<Sequence
+  actors={[
+    { id: "tool", label: "Tickets tool", type: "your Function's role" },
+    { id: "identity", label: "AgentCore Identity", tone: "accent" },
+    { id: "linear", label: "Linear API" },
+  ]}
+  steps={[
+    { from: "tool", to: "identity", label: "token for Tickets" },
+    { from: "identity", to: "tool", label: "workload token", dashed: true },
+    { from: "tool", to: "identity", label: "key of LinearKey" },
+    { from: "identity", to: "tool", label: "API key · Redacted", dashed: true },
+    { from: "tool", to: "linear", label: "Bearer <key>" },
+  ]}
+  caption="The tool's role may act as the Tickets identity, and Tickets may read LinearKey. The key is fetched for the call and never stored with the code."
+/>
+
+## Keep an API key
+
+```typescript
+const key = yield* AWS.BedrockAgentCore.ApiKeyCredentialProvider("LinearKey", {
+  apiKey: yield* Config.Redacted("LINEAR_API_KEY"),
+});
+```
+
+The value comes from the deploy's configuration, so it can come from `.env` or a [secret provider](/environments/secret-providers).
+
+## Read it as a workload identity
+
+`AWS.BedrockAgentCore.GetResourceApiKey` grants the caller's role the identity's token and that one provider's key, and nothing else:
+
+```typescript
+// init
+const identity = yield* AWS.BedrockAgentCore.WorkloadIdentity("Tickets");
+const readKey = yield* AWS.BedrockAgentCore.GetResourceApiKey(key, { as: identity });
+
+// runtime
+const apiKey = yield* readKey(); // Redacted<string>
+```
+
+Read it in a tool that runs in your program, so a model's sandbox calls the API through the tool and never holds the key.
+
+## OAuth2 clients
+
+An OAuth2 credential provider keeps a client id and secret. AgentCore does the token exchange, so your code gets a short-lived token for the scopes it asks for, and never the client secret:
+
+```typescript
+const getToken = yield* AWS.BedrockAgentCore.GetResourceOauth2Token(tickets, {
+  as: identity,
+  scopes: ["tickets/read"],
+});
+```
+
+A [Gateway](/aws/bedrock/gateway) target can name either kind of provider, and the gateway adds the credential to every request it forwards.
+
+## Name agents in IAM
+
+An **IAM workload identity provider** and **template** name a Runtime, or each of its sessions, in IAM. The AWS calls a session makes with the Runtime's role then carry that name, so a policy can admit one agent, or one session, instead of everything on the role:
+
+```typescript
+const identities = yield* AWS.IAM.WorkloadIdentityProvider("MyIdentities", {
+  trustDomain: "agents.example.com",
+});
+const perSession = yield* AWS.IAM.WorkloadIdentityTemplate("MyTemplate", {
+  workloadIdentityProviderArn: identities.workloadIdentityProviderArn,
+  definition: "bedrock-agentcore.amazonaws.com/runtime/account-provider-session:1",
+});
+```
+
+Pass `workloadIdentityTemplateArn: perSession.workloadIdentityTemplateArn` to a Runtime, a Gateway or a tool runner. An account's providers each need a trust domain of their own, and the feature is in preview.
+
+See [IAM and bindings](/aws/iam) for how bindings grant roles.

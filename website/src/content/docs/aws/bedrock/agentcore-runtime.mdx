@@ -1,0 +1,102 @@
+---
+title: AgentCore Runtime
+description: Host your own program on AgentCore Runtime, with a microVM for each session, versions on every deploy, and endpoints that stay on one version.
+---
+
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+An **AgentCore Runtime** hosts a program in a container image and runs it in a microVM for each **session**. A caller names the session with an id of at least 33 characters. The first call with a new id starts a microVM, later calls with the same id reach the same one, and nothing in one session can see another's memory, disk or processes.
+
+## How a session runs
+
+A session is **active** while it answers a call, and **idle** between calls. After 15 minutes idle, or 8 hours in all, AgentCore stops its microVM. The session isn't gone: the next call with its id starts a fresh microVM and carries on. What the old microVM held in memory or on its own disk is lost.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "ana", label: "session-ana" },
+    { id: "sam", label: "session-sam" },
+  ]}
+  bars={[
+    { lane: "ana", start: 0, end: 0.6, tone: "warn" },
+    { lane: "ana", start: 0.6, end: 1.8, label: "call" },
+    { lane: "ana", start: 2.4, end: 3.4, label: "call" },
+    { lane: "ana", start: 3.4, end: 5.4, tone: "muted", label: "idle" },
+    { lane: "ana", start: 7.2, end: 7.8, tone: "warn" },
+    { lane: "ana", start: 7.8, end: 9.2, label: "call" },
+    { lane: "sam", start: 1.2, end: 1.8, tone: "warn" },
+    { lane: "sam", start: 1.8, end: 3.2, label: "call" },
+    { lane: "sam", start: 3.8, end: 4.9, label: "call" },
+  ]}
+  marks={[{ at: 5.4, label: "idle timeout: microVM stops" }]}
+  legend={[{ tone: "accent", label: "call" }, { tone: "warn", label: "microVM starts" }]}
+  caption="Each session id gets a microVM of its own. session-ana sits idle past the timeout, so its microVM stops, and its next call starts a new one."
+/>
+
+To keep files across microVMs, mount storage. See [Session storage](/aws/bedrock/session-storage).
+
+## Host a program
+
+A Runtime with a `main` bundles your program into an image, pushes it to a repository of its own, and creates the role its sessions run as. Each invocation reaches the program's `fetch` as `POST /invocations`:
+
+```typescript title="src/MyAgent.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Notes = AWS.S3.Bucket("Notes", {});
+
+export class MyAgent extends AWS.BedrockAgentCore.Runtime<MyAgent>()("MyAgent") {}
+
+export default MyAgent.make(
+  { main: import.meta.filename },
+  Effect.gen(function* () {
+    const putObject = yield* AWS.S3.PutObject(Notes);
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { note } = (yield* request.json) as { note: string };
+        yield* putObject({ Key: `notes/${note}.txt`, Body: note });
+        return yield* HttpServerResponse.json({ wrote: note });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(AWS.S3.PutObjectHttp)),
+);
+```
+
+What the program binds lands on the Runtime's role, like a Lambda Function's: here, `s3:PutObject` on `Notes`. The image is built for ARM64, so the machine that deploys needs Docker's emulation (Docker Desktop has it). `docker: { base, setup }` builds on another base image and runs commands while it builds, such as installing a CLI the program starts.
+
+## Invoke a session
+
+`AWS.BedrockAgentCore.InvokeAgentRuntime` grants the caller's role `bedrock-agentcore:InvokeAgentRuntime` on this Runtime, and sends a payload to one session:
+
+```typescript
+// init
+const invoke = yield* AWS.BedrockAgentCore.InvokeAgentRuntime(MyAgent);
+
+// runtime
+const response = yield* invoke({
+  runtimeSessionId: `user-${userId}-conversation-${conversationId}`,
+  payload: JSON.stringify({ note: "hello" }),
+});
+```
+
+Keep the mapping from your users to their session ids in your app. On platform version `V2`, a session created with a user's identity is pinned to that user. `AWS.BedrockAgentCore.StopRuntimeSession` stops a session's microVM before its idle timeout.
+
+## Versions and endpoints
+
+A Runtime is immutable once deployed. Each deploy that changes the program, its bindings or a setting makes a new **version**, and new sessions start on it. A **Runtime endpoint** stays on the version it names, for callers you move by hand:
+
+```typescript
+const stable = yield* AWS.BedrockAgentCore.RuntimeEndpoint("Stable", {
+  agentRuntimeId: agent.agentRuntimeId,
+  agentRuntimeVersion: "1",
+});
+```
+
+## Settings
+
+`lifecycleConfiguration` changes the idle timeout and the maximum lifetime, in seconds. `networkConfiguration` is `PUBLIC` by default, which lets a session reach the internet; `VPC` mode puts sessions in your subnets. `platformVersion: "V2"` starts each microVM from a snapshot, and is what mounts need; a Runtime with mounts uses it unless told otherwise.
+
+To host an `AI.Process` on a Runtime, a session per conversation, see `AIAWS.AgentCoreSessions` in [Alchemy AI on AWS](/ai/aws#host-the-processes-on-the-runtime).

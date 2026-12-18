@@ -1,9 +1,9 @@
 ---
-title: Bedrock & Effect AI
-description: Drive Effect's LanguageModel service with Amazon Bedrock models from a Lambda Function — IAM-scoped bindings, streaming, and tool calling over the Converse API.
-sidebar:
-  order: 1
+title: Models
+description: Call a Bedrock model from a Lambda Function through Effect's LanguageModel, signed with the Function's IAM role, with streaming and tool calls over the Converse API.
 ---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
 
 Effect's AI surface gives you a single `LanguageModel` service that
 every model provider ships as a `Layer`. Once that layer is in scope,
@@ -18,6 +18,21 @@ foundation models (Amazon Nova, Anthropic Claude, Meta Llama,
 Mistral, …) — so one binding covers every model on Bedrock. Requests
 are signed with the Function's IAM role: there is no API key to
 provision, store, or rotate.
+
+## Models and inference profiles
+
+A **foundation model** is a model Bedrock serves, like Anthropic's Claude, Amazon Nova or Meta Llama. Most are called through an **inference profile**, whose id starts with a geography: `us.anthropic.claude-sonnet-5-5` sends each request to a US region with capacity.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["region"] },
+    { id: "region", label: "us-west-2", type: "region", parent: "account", dashed: true, icon: "map-pin", areas: ["api profile"], colGap: 8 },
+    { id: "api", label: "Api", type: "Lambda Function", parent: "region", tone: "accent", icon: "square-function" },
+    { id: "profile", label: "us.anthropic…", type: "inference profile", parent: "region", icon: "sparkles", specs: [["routes to", "us-east-1 · us-east-2 · us-west-2"]] },
+  ]}
+  links={[{ from: "api", to: "profile", label: "calls as its role" }]}
+  caption="Api calls the inference profile as its own role. The profile sends each request to a US region with capacity, so one id serves the whole geography."
+/>
 
 ## Bind a model
 
@@ -198,11 +213,11 @@ secret material at all.
 The `LanguageModel` binding is built on the raw Converse bindings,
 which remain available when you want the wire-level API:
 
-- [`AWS.Bedrock.Converse`](/providers/aws/bedrock/converse) — single-shot
+- [`AWS.Bedrock.Converse`](/providers/aws/bedrock#converse) — single-shot
   messages API
-- [`AWS.Bedrock.ConverseStream`](/providers/aws/bedrock/conversestream) —
+- [`AWS.Bedrock.ConverseStream`](/providers/aws/bedrock#conversestream) —
   streaming event API
-- [`AWS.Bedrock.InvokeModel`](/providers/aws/bedrock/invokemodel) — raw
+- [`AWS.Bedrock.InvokeModel`](/providers/aws/bedrock#invokemodel) — raw
   model-native payloads
 
 ## Where to go next
@@ -212,5 +227,9 @@ which remain available when you want the wire-level API:
   structured outputs).
 - [Lambda](/aws/compute/lambda) — the Function runtime this binding
   attaches to.
+- [What is Bedrock?](/aws/bedrock/what-is-bedrock) — agents, AgentCore and the
+  rest of Bedrock.
+- [Models in Alchemy AI](/ai/models) — the same models behind an `AI.Process`,
+  with `AIAWS.Model`.
 - [Effect AI on Cloudflare](/cloudflare/ai/effect-ai) — the same
   `LanguageModel` programs running on Workers AI.
