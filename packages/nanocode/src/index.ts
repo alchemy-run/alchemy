@@ -15,6 +15,13 @@ export {
 } from "nanocode-ts";
 export { CodingTools } from "./CodingTools.ts";
 export { HarnessLive, harness, type HarnessOptions } from "./Harness.ts";
-export { currentSession, nativeModel, type NativeOptions, type SessionIdentity } from "./Native.ts";
+export {
+  currentSession,
+  configuredModel,
+  type ConfiguredModelOptions,
+  nativeModel,
+  type NativeOptions,
+  type SessionIdentity,
+} from "./Native.ts";
 export type { SessionMetric } from "./internal/telemetry.ts";
 export { mcpHttp } from "./McpHttp.ts";

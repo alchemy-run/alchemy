@@ -1,8 +1,15 @@
 import * as AI from "@alchemy.run/ai";
-import { HarnessLive, harness, nativeModel, type SessionMetric } from "@alchemy.run/nanocode";
+import {
+  HarnessLive,
+  harness,
+  configuredModel,
+  nativeModel,
+  type SessionMetric,
+} from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -101,6 +108,47 @@ const gemini = [
 ];
 
 describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("Bedrock uses the regional Messages endpoint and only its configured key", () => {
+    const requests: Request[] = [];
+    const model = "us.anthropic.claude-sonnet-5-5";
+    const live = configuredModel(Direct, {
+      provider: "claude",
+      model,
+      bedrockRegion: "us-east-1",
+      fetch: async (request) => {
+        requests.push(request);
+        return stream(claude);
+      },
+    });
+    return Effect.gen(function* () {
+      const session = (yield* Agent).get("bedrock");
+      expect((yield* session.prompt("hello")).text).toBe("Hello");
+      expect(requests).toHaveLength(1);
+      const request = requests[0]!;
+      expect(request.url).toBe(
+        "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic/v1/messages",
+      );
+      expect(request.headers.get("x-api-key")).toBe("bedrock-key");
+      expect(request.headers.has("authorization")).toBe(false);
+      expect(request.headers.get("anthropic-version")).toBe("2023-06-01");
+      expect(request.redirect).toBe("manual");
+      expect(yield* Effect.promise(() => request.json())).toMatchObject({ model, stream: true });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom).pipe(
+          Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:"))),
+        ),
+      ),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({
+            AWS_BEARER_TOKEN_BEDROCK: "bedrock-key",
+            ANTHROPIC_API_KEY: "unrelated",
+          }),
+        ),
+      ),
+    );
+  });
   for (const [provider, model, origin, header, frames] of [
     ["claude", "claude-sonnet-4-6", "https://api.anthropic.com", "x-api-key", claude],
     ["pi", "claude-haiku-5-5", "https://api.anthropic.com", "x-api-key", claude],
