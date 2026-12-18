@@ -24,9 +24,16 @@ export const props = Effect.gen(function* () {
 
 // Props that yield Effects themselves still take them, with the stack's
 // services and whole unions (#4542 review).
-const _declared: DeclaredProps<{ flag?: boolean; name: string }, never> = {
+const _declared: DeclaredProps<
+  { flag?: boolean; name: string; network?: { open?: boolean; tags: string[] } },
+  never
+> = {
   flag: Effect.sync(() => Math.random() > 0.5),
   name: Stack.useSync((s) => s.stage),
+  network: {
+    open: Stack.useSync((s) => s.stage !== "prod"),
+    tags: Stack.useSync((s) => [s.stage]),
+  },
 };
 const _otlp: OtlpOptions = {
   url: Stack.useSync((s) => `https://${s.stage}.example.com`),

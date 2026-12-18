@@ -23,26 +23,24 @@ type Leaf =
  * A prop value, or an Effect that produces it: the declaration of a resource
  * (`template: Node` instead of `template: yield* Node`) or any plan-time
  * Effect (`name: Stack.useSync((s) => s.stage)`), at any depth. Each is
- * yielded with the resource. `Providers` is the provider package's own
- * services, which a resource declaration needs.
+ * yielded with the resource, where the stack's services are available, so
+ * the Effect may require any of them. `Providers` is kept for compatibility.
  */
-export type Declared<T, Providers> = T extends Leaf
-  ? // A scalar Effect yields where the stack's services are available.
-    T | Effect.Effect<T, never, any>
+// The Effect sits outside the distributive `DeclaredShape`, so it keeps a
+// union whole: `Effect<boolean>` fits a `boolean` field at any depth.
+export type Declared<T, Providers> = DeclaredShape<T, Providers> | Effect.Effect<T, never, any>;
+
+type DeclaredShape<T, Providers> = T extends Leaf
+  ? T
   : T extends Output.Output<any>
     ? T
     : T extends ReadonlyArray<infer U>
-      ? Declared<U, Providers>[] | Effect.Effect<T, never, Providers>
-      : { [K in keyof T]: Declared<T[K], Providers> } | Effect.Effect<T, never, Providers>;
+      ? Declared<U, Providers>[]
+      : { [K in keyof T]: Declared<T[K], Providers> };
 
-/** Props where any value may be a resource declaration. */
+/** Props where any value may be a resource declaration or a plan-time Effect. */
 export type DeclaredProps<P, Providers> = {
-  // The whole-field Effect keeps a union (`boolean`, `string | undefined`)
-  // whole: `Declared` distributes, so it alone takes `Effect<true>` but not
-  // `Effect<boolean>`.
-  [K in keyof PropsInput<P>]:
-    | Declared<PropsInput<P>[K], Providers>
-    | Effect.Effect<PropsInput<P>[K], never, any>;
+  [K in keyof PropsInput<P>]: Declared<PropsInput<P>[K], Providers>;
 };
 
 const isPlain = (value: unknown): value is Record<string, unknown> =>
