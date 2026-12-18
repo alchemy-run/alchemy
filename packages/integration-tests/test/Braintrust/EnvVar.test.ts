@@ -188,7 +188,7 @@ test.provider(
 );
 
 test.provider(
-  "a variable outlives its deleted project and is still deleted",
+  "a variable whose project was deleted elsewhere is still destroyed",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -197,10 +197,9 @@ test.provider(
         inProject({ name: "ALCHEMY_TEST_ORPHAN", value: Redacted.make(first) }),
       );
       yield* braintrust.deleteProject({ project_id: envVar.objectId });
-      // Braintrust keeps the variable of a deleted project.
-      yield* eventually(getEnvVar(envVar.envVarId), (observed) => {
-        expect(observed.id).toBe(envVar.envVarId);
-      });
+      // Once its project is gone, every call on the variable answers 403, the
+      // delete included, so destroy can only confirm it is unreachable.
+      yield* expectEnvVarGone(envVar.envVarId);
 
       yield* stack.destroy();
       yield* expectEnvVarGone(envVar.envVarId);
