@@ -40,7 +40,7 @@ test.provider.skipIf(!runEmulated)(
         name: domain,
         forceDestroy: true,
       });
-      const { id: hostedZoneId } = yield* stack.deploy(hostedZone);
+      const { hostedZoneId } = yield* stack.deploy(hostedZone);
       const program = (custom: boolean) =>
         Effect.gen(function* () {
           yield* hostedZone;

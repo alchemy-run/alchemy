@@ -59,7 +59,7 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV !== "1")(
           const certificate = yield* AWS.ACM.Certificate("Certificate", {
             domainName: domain,
             region: "us-east-1",
-            hostedZoneId: zone.id,
+            hostedZoneId: zone.hostedZoneId,
           });
           const distribution = yield* Distribution("CertificateDistribution", {
             origins: [{ id: "site", domainName: "example.com" }],
