@@ -52,8 +52,10 @@ const sign = (secret: string, timestamp: number, body: string) =>
     return `v0=${Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")}`;
   });
 
+// A fresh workers.dev URL answers Cloudflare's own 404 page from some edges
+// for a few seconds, so every request retries through that window.
 const post = (url: string, body: string, headers: Record<string, string>) =>
-  HttpClient.execute(
+  Test.executeWhenReady(
     HttpClientRequest.post(url).pipe(
       HttpClientRequest.setHeaders({ "content-type": "application/json", ...headers }),
       HttpClientRequest.bodyText(body, "application/json"),

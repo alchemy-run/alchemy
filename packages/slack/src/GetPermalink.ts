@@ -9,7 +9,7 @@ export type GetPermalinkRequest = Omit<Chat.GetPermalinkRequest, "channel">;
 /**
  * Get a permanent link to a message in the bound channel (`chat.getPermalink`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.GetPermalinkHttp` on the Worker or Function.
  *
  * ### Calling it at runtime

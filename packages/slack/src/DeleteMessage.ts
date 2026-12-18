@@ -9,7 +9,7 @@ export type DeleteMessageRequest = Omit<Chat.DeleteChatRequest, "channel">;
 /**
  * Delete a message from the bound channel (`chat.delete`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.DeleteMessageHttp` on the Worker or Function.
  *
  * Needs the bot scope `chat:write`.

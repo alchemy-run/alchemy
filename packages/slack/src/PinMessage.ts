@@ -9,7 +9,7 @@ export type PinMessageRequest = Omit<Pins.AddPinRequest, "channel">;
 /**
  * Pin a message in the bound channel (`pins.add`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.PinMessageHttp` on the Worker or Function.
  *
  * Needs the bot scope `pins:write`.

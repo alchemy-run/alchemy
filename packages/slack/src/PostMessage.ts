@@ -9,7 +9,7 @@ export type PostMessageRequest = Omit<Chat.PostMessageRequest, "channel">;
 /**
  * Post a message to the bound channel (`chat.postMessage`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.PostMessageHttp` on the Worker or Function.
  *
  * Needs the bot scope `chat:write`.

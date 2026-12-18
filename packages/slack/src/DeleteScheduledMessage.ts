@@ -9,7 +9,7 @@ export type DeleteScheduledMessageRequest = Omit<Chat.DeleteScheduledMessageRequ
 /**
  * Cancel a scheduled message in the bound channel (`chat.deleteScheduledMessage`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.DeleteScheduledMessageHttp` on the Worker or Function.
  *
  * Needs the bot scope `chat:write`.

@@ -45,6 +45,7 @@ export type Bookmark = Resource<
  * **Example:** Link the runbook from the incidents channel
  * ```typescript
  * yield* Slack.Bookmark("Runbook", {
+ *   app,
  *   channelId: incidents.channelId,
  *   title: "Runbook",
  *   link: "https://wiki.example.com/runbooks/incidents",
@@ -100,6 +101,15 @@ export const BookmarkProvider = () =>
 
       // Ensure
       if (observed === undefined) {
+        // A bookmark can't move between channels. When the channel changed
+        // while its ID was still unknown at plan time, the change arrives
+        // here as an update: remove the bookmark from the channel it was in.
+        if (output !== undefined && output.channelId !== news.channelId) {
+          yield* Bookmarks.removeBookmark({
+            channel_id: output.channelId,
+            bookmark_id: output.bookmarkId,
+          }).pipe(Effect.catchTag(["NotFound", "ChannelNotFound"], () => Effect.void));
+        }
         const created = yield* Bookmarks.addBookmark({
           channel_id: news.channelId,
           title: news.title,

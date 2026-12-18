@@ -6,7 +6,7 @@
 npm install alchemy @alchemy.run/slack @alchemy.run/cloudflare effect
 ```
 
-A channel, and a Worker that posts to it and answers when the bot is mentioned:
+An app, a channel it owns, and a Worker that posts to the channel as the app's bot:
 
 ```typescript
 // alchemy.run.ts
@@ -16,30 +16,30 @@ import * as Slack from "@alchemy.run/slack";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-const Alerts = Slack.Channel("Alerts", { topic: "Production alerts" });
+const Alerts = Effect.gen(function* () {
+  // Created and installed on deploy: nobody opens a consent screen.
+  const app = yield* Slack.App("AlertsBot", {
+    manifest: {
+      features: { bot_user: { display_name: "alerts-bot" } },
+      oauth_config: { scopes: { bot: ["channels:manage", "channels:read", "chat:write"] } },
+    },
+  });
+  return yield* Slack.Channel("Alerts", { app, topic: "Production alerts" });
+});
 
 class Bot extends Cloudflare.Worker<Bot>()(
   "Bot",
   { main: import.meta.url },
   Effect.gen(function* () {
+    // Runs as the channel's app: its bot token is bound into the Worker.
     const post = yield* Slack.PostMessage(yield* Alerts);
-
-    yield* Slack.consumeEvents(
-      "BotApp",
-      {
-        manifest: {
-          features: { bot_user: { display_name: "alerts-bot" } },
-          oauth_config: { scopes: { bot: ["app_mentions:read", "chat:write"] } },
-        },
-        events: ["app_mention"],
-      },
-      Effect.fn(function* (delivery) {
-        yield* post({ text: `<@${delivery.event.user}> on it.` }).pipe(Effect.orDie);
+    return {
+      fetch: Effect.gen(function* () {
+        yield* post({ text: "Deploy finished :rocket:" }).pipe(Effect.orDie);
+        return new Response("posted");
       }),
-    );
-
-    return {};
-  }).pipe(Effect.provide(Layer.mergeAll(Slack.PostMessageHttp, Slack.ConsumeEventsLive))),
+    };
+  }).pipe(Effect.provide(Slack.PostMessageHttp)),
 ) {}
 
 export default Alchemy.Stack(
@@ -49,11 +49,12 @@ export default Alchemy.Stack(
     state: Cloudflare.state(),
   },
   Effect.gen(function* () {
-    yield* Alerts;
     const bot = yield* Bot;
     return { url: bot.url };
   }),
 );
 ```
 
-Run `alchemy profile edit --add Slack` to store your app's bot token and an app configuration token. See [Setup](https://alchemy.run/slack/setup) and the [reference](https://alchemy.run/providers/slack/).
+To act as an app you installed by hand, pass `Slack.App.lookup({ token })` as `app`.
+
+Run `alchemy profile edit --add Slack` and choose **Sign in** so Alchemy can create and install apps. See [Setup](https://alchemy.run/slack/setup) and the [reference](https://alchemy.run/providers/slack/).

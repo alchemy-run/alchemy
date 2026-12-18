@@ -5,18 +5,30 @@ description: Slack apps, channels, user groups and canvases as Stack resources, 
 
 `@alchemy.run/slack` manages a Slack workspace's configuration from your stack and gives your runtimes typed access to Slack's Web API.
 
-A channel is a resource. The bot of your Slack app creates it, joins it, and archives it when the stack is destroyed:
+An app is a resource. Alchemy creates it, installs it, and keeps its bot token:
 
 ```typescript
 import * as Slack from "@alchemy.run/slack";
 
+const app = yield* Slack.App("AlertsBot", {
+  manifest: {
+    features: { bot_user: { display_name: "alerts-bot" } },
+    oauth_config: { scopes: { bot: ["channels:manage", "channels:read", "chat:write"] } },
+  },
+});
+```
+
+A channel is a resource too. The app's bot creates it, joins it, and archives it when the stack is destroyed:
+
+```typescript
 const alerts = yield* Slack.Channel("Alerts", {
+  app,
   topic: "Production alerts",
   purpose: "Pages from the on-call rotation land here.",
 });
 ```
 
-A Worker posts to it through a binding. Each binding targets one channel and runs as your app's bot:
+A Worker posts to it through a binding. Each binding targets one channel and runs as that channel's app:
 
 ```typescript
 const post = yield* Slack.PostMessage(alerts);
@@ -43,7 +55,7 @@ yield* Slack.consumeEvents(
 
 ## Resources
 
-`Slack.App` manages an app from its manifest. `Slack.Channel`, `Slack.ChannelMember`, `Slack.Bookmark`, `Slack.Canvas` and `Slack.ChannelCanvas` shape a channel. `Slack.UserGroup` manages a mentionable group such as `@oncall`. `Slack.BotToken` captures the bot token a runtime calls Slack with.
+`Slack.App` manages an app from its manifest. `Slack.Channel`, `Slack.ChannelMember`, `Slack.Bookmark`, `Slack.Canvas` and `Slack.ChannelCanvas` shape a channel. `Slack.UserGroup` manages a mentionable group such as `@oncall`.
 
 ## Out of scope
 

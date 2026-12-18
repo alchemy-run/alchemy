@@ -12,8 +12,10 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
-import SlackBindingsWorker, { BindingsChannel } from "./fixtures/bindings-worker.ts";
-import { aHuman, slack } from "./helpers.ts";
+import type * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import SlackBindingsWorker, { BindingsBot, BindingsChannel } from "./fixtures/bindings-worker.ts";
+import { aHuman, asBot, workspace } from "./helpers.ts";
 
 const providers = Layer.mergeAll(Cloudflare.providers(), Slack.providers());
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
@@ -30,14 +32,26 @@ const Stack = Alchemy.Stack(
   "SlackBindingsStack",
   { providers, state: Alchemy.localState() },
   Effect.gen(function* () {
+    const app = yield* BindingsBot;
     const channel = yield* BindingsChannel;
     const worker = yield* SlackBindingsWorker;
-    return { url: worker.url.as<string>(), channelId: channel.channelId };
+    return {
+      url: worker.url.as<string>(),
+      channelId: channel.channelId,
+      token: app.botToken.as<Redacted.Redacted<string>>(),
+    };
   }),
 );
 
 const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 300_000 });
+
+/** Read Slack as the stack's bot (out-of-band verification). */
+const slack = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const { token } = yield* stack;
+    return yield* effect.pipe(asBot(token));
+  });
 
 type Answer = { data?: any; error?: { _tag: string } };
 
@@ -363,7 +377,15 @@ describe.sequential("Slack bindings", () => {
           initialComment: "today's numbers",
         });
         const fileId = files[0].id as string;
-        const { file } = yield* slack(Files.filesInfo({ file: fileId }));
+        // Slack shares the file into the channel shortly after the upload
+        // completes, so the channel shows up on the file a moment later.
+        const { file } = yield* slack(Files.filesInfo({ file: fileId })).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("500 millis"),
+            until: (info) => JSON.stringify(info.file).includes(channelId),
+            times: 20,
+          }),
+        );
         expect((file as { name?: string }).name).toBe("report.csv");
         expect(JSON.stringify(file)).toContain(channelId);
       }),
@@ -378,7 +400,9 @@ describe.sequential("Slack bindings", () => {
         const { channelId } = yield* stack;
         yield* ok("DeleteMessage", { ts });
         const messages = yield* history(channelId);
-        expect(messages.find((m) => m.ts === ts)).toBeUndefined();
+        // The message has replies, so Slack leaves a tombstone in its place.
+        const left = messages.find((m) => m.ts === ts) as { subtype?: string } | undefined;
+        expect(left === undefined || left.subtype === "tombstone").toBe(true);
       }),
       { tags, timeout: 60_000 },
     );
@@ -413,7 +437,11 @@ describe.sequential("Slack bindings", () => {
     test(
       "lists the member",
       Effect.gen(function* () {
-        const { members } = yield* ok("ListUsers", { limit: 200 });
+        // An app installed to an Enterprise org has to name the workspace.
+        const { members } = yield* ok("ListUsers", {
+          limit: 200,
+          team_id: yield* slack(workspace),
+        });
         expect(members.map((m: { id: string }) => m.id)).toContain(human);
       }),
       { tags, timeout: 60_000 },
@@ -447,10 +475,16 @@ describe.sequential("Slack bindings", () => {
       "includes the bound channel",
       Effect.gen(function* () {
         const { channelId } = yield* stack;
+        const team_id = yield* slack(workspace);
         const ids: string[] = [];
         let cursor: string | undefined;
         do {
-          const page = yield* ok("ListChannels", { types: "public_channel", limit: 200, cursor });
+          const page = yield* ok("ListChannels", {
+            types: "public_channel",
+            limit: 200,
+            cursor,
+            team_id,
+          });
           ids.push(...page.channels.map((c: { id: string }) => c.id));
           cursor = page.response_metadata?.next_cursor || undefined;
         } while (cursor !== undefined && !ids.includes(channelId));

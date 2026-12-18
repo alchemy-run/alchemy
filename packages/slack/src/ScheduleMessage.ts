@@ -9,7 +9,7 @@ export type ScheduleMessageRequest = Omit<Chat.ScheduleMessageRequest, "channel"
 /**
  * Schedule a message for the bound channel (`chat.scheduleMessage`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.ScheduleMessageHttp` on the Worker or Function.
  *
  * Needs the bot scope `chat:write`.

@@ -9,7 +9,7 @@ export type InviteToChannelRequest = Omit<Conversations.InviteConversationReques
 /**
  * Invite members to the bound channel (`conversations.invite`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.InviteToChannelHttp` on the Worker or Function.
  *
  * Needs one of the bot scopes `channels:write.invites`, `groups:write.invites`, `channels:manage`, `groups:write`, `im:write`, `mpim:write`.

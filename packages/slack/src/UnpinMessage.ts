@@ -9,7 +9,7 @@ export type UnpinMessageRequest = Omit<Pins.RemovePinRequest, "channel">;
 /**
  * Unpin a message in the bound channel (`pins.remove`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.UnpinMessageHttp` on the Worker or Function.
  *
  * Needs the bot scope `pins:write`.

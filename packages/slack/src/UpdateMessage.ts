@@ -9,7 +9,7 @@ export type UpdateMessageRequest = Omit<Chat.UpdateChatRequest, "channel">;
 /**
  * Edit a message the bot posted in the bound channel (`chat.update`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.UpdateMessageHttp` on the Worker or Function.
  *
  * Needs the bot scope `chat:write`.

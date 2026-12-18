@@ -9,7 +9,7 @@ export type ListScheduledMessagesRequest = Omit<Chat.ListScheduledMessagesReques
 /**
  * List the messages scheduled in the bound channel (`chat.scheduledMessages.list`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.ListScheduledMessagesHttp` on the Worker or Function.
  *
  * ### Calling it at runtime

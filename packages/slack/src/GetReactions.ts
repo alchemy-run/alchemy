@@ -9,7 +9,7 @@ export type GetReactionsRequest = Omit<Reactions.GetReactionRequest, "channel">;
 /**
  * Read the reactions on a message in the bound channel (`reactions.get`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.GetReactionsHttp` on the Worker or Function.
  *
  * Needs the bot scope `reactions:read`.

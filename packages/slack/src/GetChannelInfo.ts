@@ -9,7 +9,7 @@ export type GetChannelInfoRequest = Omit<Conversations.ConversationsInfoRequest,
 /**
  * Read the bound channel's details (`conversations.info`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.GetChannelInfoHttp` on the Worker or Function.
  *
  * Needs one of the bot scopes `groups:read`, `im:read`, `mpim:read`, `channels:read`.

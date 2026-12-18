@@ -24,7 +24,7 @@ const Bot = Alchemy.Stack(
       "bookmarks:write",
       "bookmarks:read",
     ]);
-    const standing = yield* Slack.Channel("Standing", { token: app.botToken });
+    const standing = yield* Slack.Channel("Standing", { app });
     return {
       token: app.botToken.as<Redacted.Redacted<string>>(),
       standing: { channelId: standing.channelId.as<string>(), name: standing.name.as<string>() },
@@ -49,10 +49,11 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       const { token } = yield* bot;
+      const app = Slack.App.lookup({ token });
       yield* stack.destroy();
 
       const created = yield* stack.deploy(
-        Slack.Channel("Alerts", { token, topic: "first topic", purpose: "first purpose" }),
+        Slack.Channel("Alerts", { app, topic: "first topic", purpose: "first purpose" }),
       );
       expect(created.channelId).toMatch(/^C/);
       expect(created.isPrivate).toBe(false);
@@ -65,7 +66,7 @@ test.provider(
       // A deterministic explicit name per user/worktree: renames in place.
       const name = fixedName(stack.stage, "pager");
       const updated = yield* stack.deploy(
-        Slack.Channel("Alerts", { token, name, topic: "second topic", purpose: "second purpose" }),
+        Slack.Channel("Alerts", { app, name, topic: "second topic", purpose: "second purpose" }),
       );
       expect(updated.channelId).toBe(created.channelId);
       observed = yield* info(token, created.channelId);
@@ -75,7 +76,7 @@ test.provider(
 
       // Unchanged props plan no update.
       const plan = yield* stack.plan(
-        Slack.Channel("Alerts", { token, name, topic: "second topic", purpose: "second purpose" }),
+        Slack.Channel("Alerts", { app, name, topic: "second topic", purpose: "second purpose" }),
       );
       expect(plan.resources.Alerts?.action).toEqual("noop");
 
@@ -91,10 +92,11 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       const { token } = yield* bot;
+      const app = Slack.App.lookup({ token });
       yield* stack.destroy();
       const name = fixedName(stack.stage, "freed");
 
-      const first = yield* stack.deploy(Slack.Channel("Reuse", { token, name }));
+      const first = yield* stack.deploy(Slack.Channel("Reuse", { app, name }));
       expect(first.name).toBe(name);
       yield* stack.destroy();
       // Archived, and parked under a name that says so.
@@ -102,7 +104,7 @@ test.provider(
       expect(old.is_archived).toBe(true);
       expect(old.name).toBe(`${name}-archived-${first.channelId.toLowerCase()}`);
 
-      const second = yield* stack.deploy(Slack.Channel("Reuse", { token, name }));
+      const second = yield* stack.deploy(Slack.Channel("Reuse", { app, name }));
       expect(second.channelId).not.toBe(first.channelId);
       expect((yield* info(token, second.channelId)).name).toBe(name);
 
@@ -118,10 +120,11 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       const { token } = yield* bot;
+      const app = Slack.App.lookup({ token });
       yield* stack.destroy();
 
-      const open = yield* stack.deploy(Slack.Channel("Secret", { token, isPrivate: false }));
-      const closed = yield* stack.deploy(Slack.Channel("Secret", { token, isPrivate: true }));
+      const open = yield* stack.deploy(Slack.Channel("Secret", { app, isPrivate: false }));
+      const closed = yield* stack.deploy(Slack.Channel("Secret", { app, isPrivate: true }));
       expect(closed.channelId).not.toBe(open.channelId);
       expect(closed.isPrivate).toBe(true);
       expect((yield* info(token, closed.channelId)).is_private).toBe(true);
@@ -139,18 +142,19 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       const { token, standing: channel } = yield* bot;
+      const app = Slack.App.lookup({ token });
       yield* stack.destroy();
 
       const program = Effect.gen(function* () {
         const byName = yield* Slack.Bookmark("ByName", {
-          token,
-          channelId: Slack.Channel.lookup({ name: channel.name, token }).channelId,
+          app,
+          channelId: Slack.Channel.lookup({ name: channel.name, app }).channelId,
           title: "by name",
           link: "https://alchemy.run",
         });
         const byId = yield* Slack.Bookmark("ById", {
-          token,
-          channelId: Slack.Channel.lookup({ channelId: channel.channelId, token }).channelId,
+          app,
+          channelId: Slack.Channel.lookup({ channelId: channel.channelId, app }).channelId,
           title: "by id",
           link: "https://alchemy.run/docs",
         });

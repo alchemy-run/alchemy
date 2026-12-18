@@ -5,14 +5,15 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import { Credentials, tokenConfig } from "./Credentials.ts";
+import { MissingToken } from "./internal/Actor.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface BotTokenProps {
   /**
-   * The bot token (`xoxb-…`) to capture. Defaults to the bot token of the
-   * Slack profile, the same bot that creates the stack's channels.
+   * The bot token (`xoxb-…`) to capture: an app's `botToken`. `undefined`
+   * (an app that is not installed) fails the deploy.
    */
-  token?: Redacted.Redacted<string>;
+  token: Redacted.Redacted<string> | undefined;
 }
 
 export interface BotTokenAttributes {
@@ -39,28 +40,19 @@ export type BotToken = Resource<
 >;
 
 /**
- * A Slack bot token captured as a resource, so a Worker or Function can call
+ * An app's bot token captured for one host, so a Worker or Function can call
  * the Web API at runtime.
  *
- * Slack has no API to mint a token: a bot token exists only once a person
- * installs the app to the workspace through OAuth, and it carries the app's
- * scopes, not a narrower set. So this resource creates nothing. It captures a
- * token (the `token` prop, or the profile's bot token by default), checks it
- * with `auth.test`, and keeps it in state. The `Slack.*Http` binding layers
- * capture one per host and bind its `value` into the host as a secret.
- * Deleting the resource only forgets the token.
+ * You rarely declare one: the `Slack.*Http` binding layers capture the token
+ * of the app they run as (the bound channel's app) and bind its `value` into
+ * the host as a secret. Slack has no API to mint a narrower token, so this
+ * resource creates nothing. It checks the token with `auth.test` and keeps it
+ * in state; deleting the resource only forgets the token.
  *
  * ### Capturing a Token
- * **Example:** The profile's bot token
+ * **Example:** The token of an app in the stack
  * ```typescript
- * const bot = yield* Slack.BotToken("Bot");
- * ```
- *
- * **Example:** Another app's bot token from config
- * ```typescript
- * const bot = yield* Slack.BotToken("Bot", {
- *   token: yield* Config.redacted("SUPPORT_BOT_TOKEN"),
- * });
+ * const bot = yield* Slack.BotToken("Bot", { token: app.botToken });
  * ```
  *
  * @resource
@@ -92,7 +84,13 @@ export const BotTokenProvider = () =>
     }),
     reconcile: Effect.fn(function* ({ news }) {
       const credentials = yield* yield* Credentials;
-      const value = news?.token ?? credentials.token;
+      const value = news.token;
+      if (value === undefined) {
+        return yield* new MissingToken({
+          message:
+            "The Slack app has no bot token to bind: it is not installed. A `Slack.App` installs itself with a signed-in profile.",
+        });
+      }
       const identity = yield* identify(value, credentials.apiBaseUrl);
       return { value, apiBaseUrl: credentials.apiBaseUrl, ...identity };
     }),

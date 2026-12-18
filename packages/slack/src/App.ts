@@ -111,7 +111,7 @@ export interface AppProps {
 }
 
 export interface AppAttributes {
-  /** App ID (`A…`). */
+  /** App ID (`A…`). Empty for a looked-up app whose token doesn't reveal it. */
   appId: string;
   /** Workspace the app was created in. */
   teamId: string;
@@ -155,7 +155,16 @@ export interface AppAttributes {
   installedScopes: { bot: string[]; user: string[] } | undefined;
 }
 
-export type App = Resource<"Slack.App", AppProps, AppAttributes, never, Providers>;
+/**
+ * Props for {@link App.lookup}: an app this stack doesn't manage, by the bot
+ * token of its install.
+ */
+export interface AppLookup {
+  /** The app's bot token (`xoxb-`), for example `Config.redacted("SLACK_BOT_TOKEN")`. */
+  token: Redacted.Redacted<string>;
+}
+
+export type App = Resource<"Slack.App", AppProps, AppAttributes, never, Providers, AppLookup>;
 
 /**
  * A Slack app, managed through the App Manifest API: its name, bot user,
@@ -220,6 +229,17 @@ export type App = Resource<"Slack.App", AppProps, AppAttributes, never, Provider
  *     oauth_config: { scopes: { bot: ["commands"] } },
  *   },
  * });
+ * ```
+ *
+ * ### Using an App Installed by Hand
+ * `Slack.App.lookup` finds an app this stack doesn't manage by its bot token,
+ * so channels and bindings can act as it. Only what the token reveals is
+ * known: the app, its bot and its workspace, not its secrets or manifest.
+ *
+ * **Example:** Act as an existing bot
+ * ```typescript
+ * const app = Slack.App.lookup({ token: yield* Config.redacted("SLACK_BOT_TOKEN") });
+ * const alerts = yield* Slack.Channel("Alerts", { app });
  * ```
  *
  * ### Receiving Events
@@ -419,6 +439,36 @@ export const AppProvider = () =>
 
     // Apps can't be listed through the Web API.
     list: () => Effect.succeed([]),
+
+    lookup: Effect.fn(function* ({ token }) {
+      const ambient = yield* yield* Credentials;
+      const identity = yield* Auth.testAuth({}).pipe(
+        Effect.provideService(Credentials, Effect.succeed(tokenConfig(token, ambient.apiBaseUrl))),
+        // A token Slack rejects names no app.
+        Effect.catchTag("Unauthorized", () => Effect.undefined),
+      );
+      if (identity === undefined) return undefined;
+      return {
+        // `auth.test` names the app only for some token kinds; a bot token
+        // from an org install comes back without one.
+        appId: identity.app_id ?? "",
+        teamId: identity.team_id ?? "",
+        // A token says who it is, not the app's configuration or secrets.
+        clientId: "",
+        clientSecret: undefined,
+        signingSecret: undefined,
+        verificationToken: undefined,
+        oauthAuthorizeUrl: "",
+        manifest: {},
+        botToken: token,
+        userToken: undefined,
+        appToken: undefined,
+        botUserId: identity.user_id ?? undefined,
+        botId: identity.bot_id ?? undefined,
+        installedTeamId: identity.team_id ?? undefined,
+        installedScopes: undefined,
+      } satisfies AppAttributes;
+    }),
 
     read: Effect.fn(function* ({ output }) {
       if (output?.appId === undefined) return undefined;

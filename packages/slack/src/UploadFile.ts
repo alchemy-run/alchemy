@@ -31,7 +31,7 @@ export class FileUploadFailed extends Data.TaggedError("Slack.FileUploadFailed")
  * upload flow: `files.getUploadURLExternal`, a POST of the bytes to the URL it
  * returns, then `files.completeUploadExternal` with the channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.UploadFileHttp` on the Worker or Function.
  *
  * Needs the bot scope `files:write`.

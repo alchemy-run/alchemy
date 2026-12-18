@@ -9,7 +9,7 @@ export type PostEphemeralRequest = Omit<Chat.PostEphemeralRequest, "channel">;
 /**
  * Post a message only one member of the bound channel can see (`chat.postEphemeral`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.PostEphemeralHttp` on the Worker or Function.
  *
  * Needs the bot scope `chat:write`.

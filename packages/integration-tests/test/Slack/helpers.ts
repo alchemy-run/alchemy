@@ -1,4 +1,5 @@
 import * as Slack from "@alchemy.run/slack";
+import * as Auth from "@distilled.cloud/slack/auth";
 import { Credentials } from "@distilled.cloud/slack/Credentials";
 import * as Users from "@distilled.cloud/slack/users";
 import * as Alchemy from "alchemy";
@@ -10,31 +11,39 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { SCOPES } from "./fixtures/scopes.ts";
 
 export class NoHumanMember extends Data.TaggedError("NoHumanMember")<{ message: string }> {}
 
 /**
- * The ID of a real (non-bot, active) member of the test workspace — the
- * person a membership or user-group test adds. Read only; it never creates
- * a user.
+ * The workspace a bot reaches. A bot installed to an Enterprise org has to
+ * name it on calls that list things. Run it as a bot (`asBot`).
  */
-export const aHuman = Users.listUsers.items({ limit: 200 }).pipe(
-  Stream.filter(
-    (member) =>
-      member.is_bot !== true &&
-      member.deleted !== true &&
-      member.id !== "USLACKBOT" &&
-      member.is_restricted !== true,
-  ),
+export const workspace = Auth.listTeams.items({ limit: 1 }).pipe(
   Stream.runHead,
-  Effect.flatMap((found) =>
-    found._tag === "Some"
-      ? Effect.succeed(found.value.id)
-      : Effect.fail(
-          new NoHumanMember({ message: "The test workspace has no active human member." }),
-        ),
-  ),
+  Effect.map((team) => (team._tag === "Some" ? team.value.id : undefined)),
 );
+
+/**
+ * The ID of a real (non-bot, active) member of the test workspace: the
+ * person a membership or user-group test adds. Read only; it never creates
+ * a user. Run it as a bot (`asBot`).
+ */
+export const aHuman = Effect.gen(function* () {
+  const found = yield* Users.listUsers.items({ limit: 200, team_id: yield* workspace }).pipe(
+    Stream.filter(
+      (member) =>
+        member.is_bot !== true &&
+        member.deleted !== true &&
+        member.id !== "USLACKBOT" &&
+        member.is_restricted !== true,
+    ),
+    Stream.runHead,
+  );
+  return found._tag === "Some"
+    ? found.value.id
+    : yield* new NoHumanMember({ message: "The test workspace has no active human member." });
+});
 
 /**
  * Run distilled Slack calls with the profile's credentials, outside a
@@ -88,3 +97,15 @@ export const asBot =
         Effect.succeed({ token, apiBaseUrl: "https://slack.com/api" }),
       ),
     );
+
+/**
+ * The one app the Slack suites share. Slack rate-limits creating apps
+ * (a 429 with a minute's wait after about a dozen), so the suites don't each
+ * create one: every file deploys this stack in `beforeAll` under
+ * {@link SHARED_BOT_LOCK}, the first creates the app and the rest find it
+ * unchanged. It is left standing between runs for the same reason.
+ */
+export const SharedBot = BotStack("SlackTestBot", SCOPES);
+
+/** Serializes the suites' deploys of {@link SharedBot}. */
+export const SHARED_BOT_LOCK = "slack:test-bot";

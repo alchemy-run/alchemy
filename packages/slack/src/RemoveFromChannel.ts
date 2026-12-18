@@ -9,7 +9,7 @@ export type RemoveFromChannelRequest = Omit<Conversations.ConversationsKickReque
 /**
  * Remove a member from the bound channel (`conversations.kick`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.RemoveFromChannelHttp` on the Worker or Function.
  *
  * Needs one of the bot scopes `groups:write`, `channels:manage`.

@@ -1,6 +1,8 @@
 export * from "./AddReaction.ts";
 export * from "./AddReactionHttp.ts";
 export * from "./App.ts";
+export type { ActorProps, AppReference } from "./internal/Actor.ts";
+export { AmbiguousWorkspace, MissingToken } from "./internal/Actor.ts";
 export * from "./AuthProvider.ts";
 export * from "./Bookmark.ts";
 export * from "./BotToken.ts";

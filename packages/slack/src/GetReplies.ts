@@ -9,7 +9,7 @@ export type GetRepliesRequest = Omit<Conversations.ConversationsRepliesRequest, 
 /**
  * Read a thread in the bound channel (`conversations.replies`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.GetRepliesHttp` on the Worker or Function.
  *
  * Needs one of the bot scopes `groups:history`, `im:history`, `mpim:history`, `channels:history`.

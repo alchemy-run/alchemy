@@ -5,7 +5,7 @@ import { GetHistory } from "./GetHistory.ts";
 
 /**
  * Bot-token implementation of {@link GetHistory}. Provide it on a Worker or
- * Function: it captures the host's `Slack.BotToken` and binds it into the host.
+ * Function: it binds the app's bot token into the host as a secret.
  *
  * @layer
  * @product Channel

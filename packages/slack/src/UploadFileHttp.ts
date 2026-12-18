@@ -10,7 +10,7 @@ import { FileUploadFailed, UploadFile, type UploadFileRequest } from "./UploadFi
 
 /**
  * Bot-token implementation of {@link UploadFile}. Provide it on a Worker or
- * Function: it captures the host's `Slack.BotToken` and binds it into the host.
+ * Function: it binds the app's bot token into the host as a secret.
  *
  * @layer
  * @product File
@@ -19,8 +19,9 @@ import { FileUploadFailed, UploadFile, type UploadFileRequest } from "./UploadFi
 export const UploadFileHttp = Layer.effect(
   UploadFile,
   Effect.gen(function* () {
-    const call = yield* makeAuthorizedCaller;
+    const authorized = yield* makeAuthorizedCaller;
     return Effect.fn(function* (channel: Channel) {
+      const call = yield* authorized(channel);
       const channelId = yield* channel.channelId;
       return Effect.fn(`Slack.UploadFile(${channel.LogicalId})`)(function* (
         request: UploadFileRequest,

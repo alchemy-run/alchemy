@@ -9,7 +9,7 @@ export type RemoveReactionRequest = Omit<Reactions.RemoveReactionRequest, "chann
 /**
  * Remove the bot's emoji reaction from a message in the bound channel (`reactions.remove`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.RemoveReactionHttp` on the Worker or Function.
  *
  * Needs the bot scope `reactions:write`.

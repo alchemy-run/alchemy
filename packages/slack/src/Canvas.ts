@@ -48,6 +48,7 @@ export type Canvas = Resource<"Slack.Canvas", CanvasProps, CanvasAttributes, nev
  * **Example:** An on-call handbook tabbed into a channel
  * ```typescript
  * yield* Slack.Canvas("Handbook", {
+ *   app,
  *   title: "On-call handbook",
  *   channelId: incidents.channelId,
  *   markdown: "# Paging\n\nAcknowledge within 5 minutes.",
@@ -90,6 +91,7 @@ export type ChannelCanvas = Resource<
  * **Example:** Pin the channel's working agreement
  * ```typescript
  * yield* Slack.ChannelCanvas("Agreement", {
+ *   app,
  *   channelId: team.channelId,
  *   markdown: "## How we work\n\n- Threads for discussion\n- :eyes: means on it",
  * });

@@ -9,7 +9,7 @@ export type ListChannelMembersRequest = Omit<Conversations.ConversationsMembersR
 /**
  * List the members of the bound channel (`conversations.members`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.ListChannelMembersHttp` on the Worker or Function.
  *
  * Needs one of the bot scopes `groups:read`, `im:read`, `mpim:read`, `channels:read`.

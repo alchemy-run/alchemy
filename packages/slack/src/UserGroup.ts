@@ -89,6 +89,7 @@ export class UserGroupNotFound extends Data.TaggedError("Slack.UserGroupNotFound
  * **Example:** An on-call group with a default channel
  * ```typescript
  * const oncall = yield* Slack.UserGroup("OnCall", {
+ *   app,
  *   name: "On-call",
  *   handle: "oncall",
  *   description: "Whoever holds the pager this week",

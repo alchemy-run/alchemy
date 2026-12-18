@@ -100,9 +100,8 @@ export type Channel = Resource<
 >;
 
 /**
- * A Slack channel, created and managed by an app's bot. Pass the bot's
- * `token` (`app.botToken` of a {@link App}); without one, the bot token of
- * the Slack profile is used. The bot joins the channel it creates, so the
+ * A Slack channel, created and managed by the bot of an `app` (a
+ * {@link App}). The bot joins the channel it creates, so the
  * messaging bindings can post there without an invite.
  *
  * Slack's Web API can't delete a channel, so destroying the resource
@@ -122,7 +121,7 @@ export type Channel = Resource<
  * **Example:** A public channel with a generated name
  * ```typescript
  * const alerts = yield* Slack.Channel("Alerts", {
- *   token: app.botToken,
+ *   app,
  *   topic: "Production alerts",
  *   purpose: "Pages from the on-call rotation land here.",
  * });
@@ -131,7 +130,7 @@ export type Channel = Resource<
  * **Example:** A private channel with a fixed name
  * ```typescript
  * const incidents = yield* Slack.Channel("Incidents", {
- *   token: app.botToken,
+ *   app,
  *   name: "incidents",
  *   isPrivate: true,
  * });
@@ -149,7 +148,7 @@ export type Channel = Resource<
  * ### Looking up an existing channel
  * **Example:** Reference #general by name
  * ```typescript
- * const general = Slack.Channel.lookup({ name: "general", token: app.botToken });
+ * const general = Slack.Channel.lookup({ name: "general", app });
  * ```
  *
  * @resource

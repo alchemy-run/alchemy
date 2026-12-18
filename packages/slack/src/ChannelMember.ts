@@ -41,6 +41,7 @@ export type ChannelMember = Resource<
  * **Example:** Put the on-call lead in the incidents channel
  * ```typescript
  * yield* Slack.ChannelMember("Lead", {
+ *   app,
  *   channelId: incidents.channelId,
  *   userId: "U0123456789",
  * });

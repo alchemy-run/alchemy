@@ -9,7 +9,7 @@ export type SetChannelPurposeRequest = Omit<Conversations.SetPurposeRequest, "ch
 /**
  * Set the bound channel's description (`conversations.setPurpose`). Bind it to a {@link Channel}; every call targets that channel.
  *
- * Calls run as the host's bot (see {@link BotToken}). Provide
+ * Calls run as the bot of the channel's `app`. Provide
  * `Slack.SetChannelPurposeHttp` on the Worker or Function.
  *
  * Needs one of the bot scopes `channels:write.topic`, `groups:write.topic`, `mpim:write.topic`, `im:write.topic`, `channels:manage`, `groups:write`, `im:write`, `mpim:write`.
