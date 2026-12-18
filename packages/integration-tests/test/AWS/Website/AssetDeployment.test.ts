@@ -1,14 +1,21 @@
 import * as AWS from "@alchemy.run/aws";
 import { Bucket } from "@alchemy.run/aws/S3";
-import { AssetDeployment, type AssetFileOption } from "@alchemy.run/aws/Website/AssetDeployment";
-import { expect } from "@alchemy.run/test";
+import {
+  AssetDeployment,
+  AssetObjectsNotDeleted,
+  type AssetFileOption,
+} from "@alchemy.run/aws/Website/AssetDeployment";
+import { assert, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as s3 from "@distilled.cloud/aws/s3";
+import { DestroyError } from "alchemy/Apply";
 import * as Provider from "alchemy/Provider";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { driftOf, repairDrift, waitForDrift } from "../drift.ts";
 
@@ -322,6 +329,143 @@ test.provider(
 
       yield* stack.destroy();
       yield* assertBucketDeleted(bucket.bucketName);
+    }),
+  { tags: ["provider:aws", "provider:aws:s3", "provider:aws:website", "live"], timeout: 120_000 },
+);
+
+const policyProbeKey = "__policy-probe__";
+
+const waitForDeletePolicy = (bucketName: string, denied: boolean) =>
+  s3
+    .deleteObjects({
+      Bucket: bucketName,
+      Delete: { Objects: [{ Key: policyProbeKey }], Quiet: true },
+    })
+    .pipe(
+      Effect.map(({ Errors = [] }) =>
+        denied ? Errors.some((error) => error.Code === "AccessDenied") : Errors.length === 0,
+      ),
+      Effect.repeat({
+        until: Boolean,
+        schedule: Schedule.spaced("500 millis"),
+        times: 10,
+      }),
+    );
+
+const denyDeleteKey = (bucket: { bucketName: string; bucketArn: string }, key: string) =>
+  s3
+    .putBucketPolicy({
+      Bucket: bucket.bucketName,
+      Policy: JSON.stringify({
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Sid: "DenyDeleteObject",
+            Effect: "Deny",
+            Principal: "*",
+            Action: "s3:DeleteObject",
+            Resource: [`${bucket.bucketArn}/${key}`, `${bucket.bucketArn}/${policyProbeKey}`],
+          },
+        ],
+      }),
+    })
+    .pipe(
+      Effect.andThen(waitForDeletePolicy(bucket.bucketName, true)),
+      Effect.map((active) => expect(active).toBe(true)),
+    );
+
+const clearDeletePolicy = (bucketName: string) =>
+  s3.deleteBucketPolicy({ Bucket: bucketName }).pipe(
+    Effect.andThen(waitForDeletePolicy(bucketName, false)),
+    Effect.map((cleared) => expect(cleared).toBe(true)),
+  );
+
+const expectRefusedKey = (error: unknown, bucketName: string, key: string) => {
+  assert(error instanceof AssetObjectsNotDeleted);
+  expect(error._tag).toBe("AWS.Website.AssetObjectsNotDeleted");
+  expect(error.bucketName).toBe(bucketName);
+  expect(error.refused).toHaveLength(1);
+  expect(error.refused[0]?.Key).toBe(key);
+  expect(error.refused[0]?.Code).toBe("AccessDenied");
+  expect(error.message).toContain(bucketName);
+  expect(error.message).toContain(key);
+  expect(error.message).toContain("AccessDenied");
+};
+
+test.provider(
+  "fails when S3 refuses to delete keys during purge or destroy",
+  (stack) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const v1 = path.join(import.meta.dirname, "fixtures", "asset-deployment-v1");
+      const v2 = path.join(import.meta.dirname, "fixtures", "asset-deployment-v2");
+
+      yield* stack.destroy();
+
+      const deploy = (sourcePath?: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const bucket = yield* Bucket("RefusedDeleteBucket", { forceDestroy: true });
+            if (sourcePath !== undefined) {
+              yield* AssetDeployment("RefusedDeleteFiles", {
+                bucket,
+                sourcePath,
+                prefix: "site",
+                purge: true,
+              });
+            }
+            return { bucket };
+          }),
+        );
+
+      const { bucket } = yield* deploy(v1);
+      const bucketName = bucket.bucketName;
+
+      yield* Effect.gen(function* () {
+        yield* denyDeleteKey(bucket, "site/about.html");
+        const updateError = yield* Effect.flip(deploy(v2));
+        expectRefusedKey(updateError, bucketName, "site/about.html");
+        yield* assertObjectKeys(bucketName, [
+          "site/about.html",
+          "site/extra.css",
+          "site/index.html",
+          "site/robots.txt",
+        ]);
+
+        yield* clearDeletePolicy(bucketName);
+        yield* deploy(v2);
+        yield* assertObjectKeys(bucketName, [
+          "site/extra.css",
+          "site/index.html",
+          "site/robots.txt",
+        ]);
+
+        yield* denyDeleteKey(bucket, "site/index.html");
+        const deleteError = yield* Effect.flip(deploy(undefined));
+        assert(deleteError instanceof DestroyError);
+        expect(deleteError.failures).toHaveLength(1);
+        const [failure] = deleteError.failures;
+        assert(failure !== undefined);
+        expect(failure.logicalId).toBe("RefusedDeleteFiles");
+        expect(failure.resourceType).toBe("AWS.Website.AssetDeployment");
+        const cause = Cause.findError(failure.cause);
+        assert(Result.isSuccess(cause));
+        expectRefusedKey(cause.success, bucketName, "site/index.html");
+        yield* assertObjectKeys(bucketName, ["site/index.html"]);
+
+        yield* clearDeletePolicy(bucketName);
+        yield* deploy(undefined);
+        yield* assertObjectKeys(bucketName, []);
+      }).pipe(
+        Effect.ensuring(
+          s3
+            .deleteBucketPolicy({ Bucket: bucketName })
+            .pipe(Effect.andThen(waitForDeletePolicy(bucketName, false)), Effect.ignore),
+        ),
+      );
+
+      yield* stack.destroy();
+      yield* assertBucketDeleted(bucketName);
     }),
   { tags: ["provider:aws", "provider:aws:s3", "provider:aws:website", "live"], timeout: 120_000 },
 );
