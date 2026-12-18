@@ -2855,7 +2855,7 @@ test.provider(
       yield* stack.destroy();
       const replica = (props: Partial<DBInstanceProps>) =>
         DBInstance("ProbeReplica", {
-          sourceDBInstanceIdentifier: stageIdentifier(stack.stage, "rds-missing-source"),
+          source: stageIdentifier(stack.stage, "rds-missing-source"),
           engine: "postgres",
           dbInstanceClass: "db.t4g.micro",
           ...props,
@@ -2911,9 +2911,7 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
             return { source, replica: undefined, adopted: undefined };
           }
           const replica = yield* DBInstance("Replica", {
-            ...(replicas.withSource === false
-              ? {}
-              : { sourceDBInstanceIdentifier: source.dbInstanceIdentifier }),
+            ...(replicas.withSource === false ? {} : { source }),
             engine: "postgres",
             dbInstanceClass: replicas.replicaClass ?? "db.t4g.micro",
             vpcSecurityGroupIds: [group.groupId],
@@ -2922,7 +2920,7 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
           // accepted the create.
           const adopted = yield* DBInstance("AdoptedReplica", {
             dbInstanceIdentifier: adoptedId,
-            sourceDBInstanceIdentifier: source.dbInstanceIdentifier,
+            source: source.dbInstanceIdentifier,
             engine: "postgres",
             dbInstanceClass: "db.t4g.micro",
             vpcSecurityGroupIds: [group.groupId],

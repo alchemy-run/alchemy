@@ -31,6 +31,23 @@ import { reapLogGroupsByPrefix } from "../Logs/reapLogGroups.ts";
 import type { Providers } from "../Providers.ts";
 import { runDBInstanceMigrations, type MigrationsTransport } from "./Migrations.ts";
 
+/**
+ * The source of a read replica: a `DBInstance`, or anything carrying its
+ * identifier, such as `DBInstance.lookup` or `DBInstance.ref`.
+ */
+export interface DBInstanceSource {
+  /**
+   * Identifier of the source instance.
+   */
+  dbInstanceIdentifier: string;
+}
+
+/**
+ * The source identifier (or ARN) a read replica's props declare.
+ */
+const sourceIdentifierOf = (props: Pick<DBInstanceProps, "source">) =>
+  typeof props.source === "string" ? props.source : props.source?.dbInstanceIdentifier;
+
 export interface DBInstanceProps {
   /**
    * Instance identifier. If omitted, Alchemy generates one.
@@ -43,8 +60,10 @@ export interface DBInstanceProps {
    */
   dbClusterIdentifier?: string;
   /**
-   * Source instance of a read replica in the same region, by identifier or
-   * ARN. When set, the instance is created with `CreateDBInstanceReadReplica`
+   * Source instance of a read replica in the same region: a `DBInstance`
+   * declared in the stack, one found with `DBInstance.lookup` or
+   * `DBInstance.ref`, or its identifier or ARN as a string. When set, the
+   * instance is created with `CreateDBInstanceReadReplica`
    * and inherits the source's engine version, credentials, database name,
    * encryption and subnet group, so the props that set those are rejected.
    * The source itself is never modified.
@@ -56,7 +75,7 @@ export interface DBInstanceProps {
    * replica and create an empty standalone database. Deleting a replica never
    * takes a final snapshot.
    */
-  sourceDBInstanceIdentifier?: string;
+  source?: string | DBInstanceSource;
   /**
    * Instance class such as `db.serverless` or `db.t3.micro`.
    */
@@ -615,7 +634,7 @@ export interface DBInstanceLookup {
  * `modifyDBInstance`. Mutable fields are reconciled in place against the
  * observed cloud state; immutable fields (`engine`, `dbName`,
  * `masterUsername`, `availabilityZone`, `storageEncrypted`, `kmsKeyId`,
- * `dbSubnetGroupName`, `sourceDBInstanceIdentifier`) force a replacement.
+ * `dbSubnetGroupName`, `source`) force a replacement.
  * ### Standalone Instance
  * **Example:** A gp3 MySQL instance
  * ```typescript
@@ -731,10 +750,8 @@ export interface DBInstanceLookup {
  * ```
  *
  * ### Read Replica
- * `sourceDBInstanceIdentifier` adds a read replica of an existing standalone
- * instance, declared in the same stack or found with `DBInstance.lookup`. The
- * source keeps running unchanged; only the replica is created, updated and
- * deleted.
+ * `source` adds a read replica of an existing standalone instance. The source
+ * keeps running unchanged; only the replica is created, updated and deleted.
  *
  * **Example:** Serve reads from a replica of the application database
  * ```typescript
@@ -747,10 +764,19 @@ export interface DBInstanceLookup {
  *   dbSubnetGroupName: subnetGroup.dbSubnetGroupName,
  * });
  * const reader = yield* DBInstance("Reader", {
- *   sourceDBInstanceIdentifier: db.dbInstanceIdentifier,
+ *   source: db,
  *   engine: "postgres",
  *   dbInstanceClass: "db.t4g.medium",
  *   vpcSecurityGroupIds: [readers.groupId],
+ * });
+ * ```
+ *
+ * **Example:** Replicate an instance another stack owns
+ * ```typescript
+ * const reader = yield* DBInstance("Reader", {
+ *   source: DBInstance.lookup({ dbInstanceIdentifier: "orders-db" }),
+ *   engine: "postgres",
+ *   dbInstanceClass: "db.t4g.medium",
  * });
  * ```
  *
@@ -1665,7 +1691,7 @@ const inheritedReplicaProps = [
 ] as const satisfies ReadonlyArray<keyof DBInstanceProps>;
 
 const validateReadReplica = Effect.fn(function* (props: DBInstanceProps) {
-  if (props.sourceDBInstanceIdentifier === undefined) return;
+  if (sourceIdentifierOf(props) === undefined) return;
   if (props.engine.startsWith("aurora") || props.engine.startsWith("custom-")) {
     return yield* new InvalidDBInstanceReadReplica({
       message: `Read replicas of '${props.engine}' instances are not supported; Aurora readers are DBInstances with dbClusterIdentifier`,
@@ -2123,15 +2149,12 @@ export const DBInstanceProvider = () =>
           ) {
             return { action: "replace" } as const;
           }
-          if (
-            olds !== undefined &&
-            olds.sourceDBInstanceIdentifier !== news.sourceDBInstanceIdentifier
-          ) {
+          if (olds !== undefined && sourceIdentifierOf(olds) !== sourceIdentifierOf(news)) {
             // A replacement would delete the replica and create an empty
             // standalone database in its place.
-            if (news.sourceDBInstanceIdentifier === undefined) {
+            if (sourceIdentifierOf(news) === undefined) {
               return yield* new InvalidDBInstanceReadReplica({
-                message: `Removing sourceDBInstanceIdentifier from read replica '${id}' would replace it with an empty database; remove the instance instead`,
+                message: `Removing source from read replica '${id}' would replace it with an empty database; remove the instance instead`,
               });
             }
             return { action: "replace" } as const;
@@ -2166,10 +2189,8 @@ export const DBInstanceProvider = () =>
               return { action: "update" } as const;
             }
             // E.g. a replica promoted outside the stack: reconcile reports it.
-            if (
-              news.sourceDBInstanceIdentifier !== undefined &&
-              !isReplicaOf(instance, news.sourceDBInstanceIdentifier)
-            ) {
+            const replicaSource = sourceIdentifierOf(news);
+            if (replicaSource !== undefined && !isReplicaOf(instance, replicaSource)) {
               return { action: "update" } as const;
             }
             const port = yield* desiredInstancePort(news, instance);
@@ -2265,7 +2286,7 @@ export const DBInstanceProvider = () =>
           let observed = yield* observeReadiness(identifier);
           if (observed?.DBInstanceArn) {
             observed = yield* waitForInstance(identifier);
-            yield* validateReplicaIdentity(identifier, news.sourceDBInstanceIdentifier, observed);
+            yield* validateReplicaIdentity(identifier, sourceIdentifierOf(news), observed);
           }
           if (
             news.masterUserSecretResourcePolicy !== undefined &&
@@ -2280,7 +2301,7 @@ export const DBInstanceProvider = () =>
                 "A master secret resource policy requires an instance-managed secret; enable manageMasterUserPassword on a standalone DBInstance",
             });
           }
-          const sourceId = news.sourceDBInstanceIdentifier;
+          const sourceId = sourceIdentifierOf(news);
           // A replica yet to be created runs its source's engine version in
           // its source's network, and needs at least its source's storage.
           const source =
