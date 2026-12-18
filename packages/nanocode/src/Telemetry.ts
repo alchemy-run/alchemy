@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Metric from "effect/Metric";
-import type { SessionMetric } from "./internal/telemetry.ts";
+import type { SessionMetric, TurnMetric } from "./internal/telemetry.ts";
 
 const boundaries = Metric.exponentialBoundaries({ start: 1, factor: 2, count: 20 });
 export const turns = Metric.counter("nanocode.turns");
@@ -16,21 +16,30 @@ export const firstText = Metric.histogram("nanocode.turn.first_text_ms", { bound
 export const toolDuration = Metric.histogram("nanocode.tool.duration_ms", { boundaries });
 export const modelDuration = Metric.histogram("nanocode.model.duration_ms", { boundaries });
 
+export type { TurnMetric } from "./internal/telemetry.ts";
+const recordTokens = (usage: { inputTokens: number; cachedTokens: number; outputTokens: number }) =>
+  Effect.gen(function* () {
+    yield* Metric.update(inputTokens, usage.inputTokens);
+    yield* Metric.update(cachedTokens, usage.cachedTokens);
+    yield* Metric.update(outputTokens, usage.outputTokens);
+  });
+
 /** Record committed usage without attaching session IDs, prompts or tool arguments. */
-export const record = (event: SessionMetric) =>
+export const record = (event: SessionMetric | TurnMetric) =>
   Effect.gen(function* () {
     switch (event.type) {
       case "turn":
         yield* Metric.update(Metric.withAttributes(turns, { status: event.status }), 1);
-        if (event.durationMs !== undefined) yield* Metric.update(turnDuration, event.durationMs);
-        if (event.firstTextMs !== undefined) yield* Metric.update(firstText, event.firstTextMs);
+        if ("usage" in event && event.usage) yield* recordTokens(event.usage);
+        if ("durationMs" in event && event.durationMs !== undefined)
+          yield* Metric.update(turnDuration, event.durationMs);
+        if ("firstTextMs" in event && event.firstTextMs !== undefined)
+          yield* Metric.update(firstText, event.firstTextMs);
         break;
       case "model":
         if (event.replayed) return;
         yield* Metric.update(modelCalls, 1);
-        yield* Metric.update(inputTokens, event.inputTokens);
-        yield* Metric.update(cachedTokens, event.cachedTokens);
-        yield* Metric.update(outputTokens, event.outputTokens);
+        yield* recordTokens(event);
         if (event.durationMs !== undefined) yield* Metric.update(modelDuration, event.durationMs);
         break;
       case "tool":

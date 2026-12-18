@@ -178,3 +178,17 @@ test(
   }).pipe(Effect.scoped),
   { timeout: 30000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
+
+test(
+  "Agent sessions resolve request identity, persist model selection and atomically update state",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const result = yield* requestWorker(HttpClientRequest.get(client + "/state"));
+    expect(yield* result.json).toEqual({
+      count: 2,
+      size: 200000,
+      tags: ["AuthorizationError", "AuthorizationError", "ModelUnavailable"],
+    });
+  }),
+  { timeout: 30000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);

@@ -3,10 +3,11 @@ import type { Gateway } from "@alchemy.run/cloudflare/AI/Gateway";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import type { Bucket } from "@alchemy.run/cloudflare/R2/Bucket";
 import { AI } from "@alchemy.run/cloudflare/Workers/AI";
-import { DurableObject } from "@alchemy.run/cloudflare/Workers/DurableObject";
+import { DurableObject, hostNamespaceOf } from "@alchemy.run/cloudflare/Workers/DurableObject";
 import { Worker, type WorkerBindingProps } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
 import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
+import { sanitizeKey } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -38,11 +39,16 @@ type Shell = Pick<
 >;
 export type AgentProps = Selection &
   Omit<SplitProps, "main" | "env" | "authority"> &
-  ({ token: Redacted.Redacted<string>; authority?: never } | { authority: Worker; token?: never }) &
+  (
+    | { token: Redacted.Redacted<string>; authority?: never }
+    | { authority: Worker | Effect.Effect<Worker>; token?: never }
+  ) &
   (
     | { gateway: Gateway | Effect.Effect<Gateway, never, Providers>; egress?: never }
     | { gateway?: never; egress?: AgentEgress }
   ) & {
+    /** Additional allowed model IDs on the same backend and credential. */
+    models?: readonly (string | CatalogModel)[];
     /** Compact the context once this many tokens are in use. */
     autoCompactWindowTokens?: number;
     /** Default reasoning level for bound AI.Process sessions. */
@@ -79,6 +85,7 @@ export type AgentSettings = Pick<
 > & {
   provider: Contracts.ModelProvider;
   model: string;
+  models: string[];
   workspace?: Shell;
   region?: string;
   tools?: Contracts.HostTool[];
@@ -106,14 +113,30 @@ export const Agent = (id: string, props: AgentProps) => {
     typeof props.model === "string"
       ? { provider: props.provider!, model: props.model }
       : props.model;
+  const models = [
+    ...new Set([
+      model,
+      ...(props.models ?? []).map((entry) => {
+        const name = typeof entry === "string" ? entry : entry.model;
+        if (
+          !name.trim() ||
+          (typeof entry !== "string" && entry.provider !== provider) ||
+          Contracts.wireProvider(provider, name) !== Contracts.wireProvider(provider, model)
+        )
+          throw new Error("Nanocode models must share a backend and wire provider");
+        return name;
+      }),
+    ]),
+  ];
   const deploy = Effect.gen(function* () {
     const {
       token,
-      authority,
+      authority: auth,
       mcp,
       turnEvents,
       provider: _provider,
       model: _model,
+      models: _models,
       thinking: _thinking,
       gateway: declaredGateway,
       autoCompactWindowTokens,
@@ -127,6 +150,7 @@ export const Agent = (id: string, props: AgentProps) => {
       egress: supplied,
       ...worker
     } = props;
+    const authority = Effect.isEffect(auth) ? yield* auth : auth;
     const gateway = Effect.isEffect(declaredGateway) ? yield* declaredGateway : declaredGateway;
     const egress: AgentEgress =
       supplied ?? (gateway ? { type: "gateway", id: gateway.gatewayId } : { type: "direct" });
@@ -142,7 +166,7 @@ export const Agent = (id: string, props: AgentProps) => {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < 1))
         throw new Error("Invalid " + key);
     }
-    if ((!authority && !Redacted.value(token).trim()) || !model.trim())
+    if ((!auth && !Redacted.value(token).trim()) || !model.trim())
       throw new Error("Nanocode requires a nonempty token and model");
     if (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 1))
       throw new Error("Invalid maxTokens");
@@ -155,8 +179,29 @@ export const Agent = (id: string, props: AgentProps) => {
     )
       throw new Error("Invalid subagent concurrency");
     const tools = Effect.isEffect(declaredTools)
-      ? { worker: yield* declaredTools, definitions: declaredTools.definitions, recover: false }
+      ? {
+          worker: yield* declaredTools,
+          definitions: declaredTools.definitions,
+          recover: declaredTools.recover,
+        }
       : declaredTools;
+    const stateBinding = Effect.isEffect(declaredTools)
+      ? sanitizeKey("NANOCODE_STATE_" + id)
+      : undefined;
+    if (tools && stateBinding) {
+      const scriptName = (yield* Worker.ref(id + "Objects")).workerName;
+      yield* tools.worker.bind`${stateBinding}`({
+        bindings: [
+          {
+            type: "durable_object_namespace",
+            name: stateBinding,
+            className: "AgentSession",
+            scriptName,
+            hostNamespace: hostNamespaceOf(scriptName, "AgentSession"),
+          },
+        ],
+      });
+    }
     const servers = Object.entries(mcp ?? {});
     const region = egress.type === "bedrock" ? egress.region : undefined;
     if (region !== undefined) {
@@ -167,6 +212,7 @@ export const Agent = (id: string, props: AgentProps) => {
     const settings: AgentSettings = {
       provider,
       model,
+      models,
       instructions,
       maxTokens,
       workspace: workspace ? shell : undefined,
@@ -178,7 +224,7 @@ export const Agent = (id: string, props: AgentProps) => {
       recover: tools?.recover,
       mcp: servers.map(([name]) => name),
     };
-    const workersAI = model.startsWith("@cf/") || model === "glm-5.3";
+    const workersAI = models.some((name) => name.startsWith("@cf/") || name === "glm-5.3");
     if (workersAI && (provider !== "codex" || egress.type !== "gateway"))
       throw new Error("Workers AI requires the codex provider and a gateway");
     if (egress.type === "gateway" && typeof egress.id === "string" && !egress.id.trim())
@@ -235,7 +281,7 @@ export const Agent = (id: string, props: AgentProps) => {
       authority,
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/AgentRunner"),
       env: {
-        ...(authority ? { AUTH: authority } : { TOKEN: token }),
+        ...(auth ? { AUTH: authority! } : { TOKEN: token }),
         ...(turnEvents ? { TURN_EVENTS: turnEvents } : {}),
         ...Object.fromEntries(servers.map(([, server], i) => ["MCP_" + i, server])),
         ...storage,
@@ -243,6 +289,7 @@ export const Agent = (id: string, props: AgentProps) => {
         SETTINGS: JSON.stringify(settings),
         ...inference,
         ...(sandbox ? { SANDBOX: WorkerEntrypoint(sandbox, "SandboxRunner") } : {}),
+        ...(stateBinding ? { TOOL_STATE: stateBinding } : {}),
         ...(tools ? { TOOLS: tools.worker } : {}),
       },
     });
@@ -251,18 +298,19 @@ export const Agent = (id: string, props: AgentProps) => {
   return Object.assign(deploy, {
     sessions<Service, Name extends string>(
       process: ProcessTag<Service, Name, never>,
-      options: Pick<SplitSessionsOptions<never>, "turn" | "timeout" | "token"> = {},
+      options: Pick<SplitSessionsOptions<never>, "turn" | "timeout" | "token" | "credential"> = {},
     ) {
-      if (props.authority && !options.token)
+      if (props.authority && !options.token && !options.credential)
         throw new Error("Provide a caller token for the Nanocode authority");
       return SplitSessions(process, {
         ...options,
         runner: Worker.ref(id),
         provider,
         model,
+        models,
         deleteSessions: props.deleteSessions,
         turn: { thinking: props.thinking, ...options.turn },
-        ...(options.token ? {} : { bindToken: props.token }),
+        ...(options.token || options.credential ? {} : { bindToken: props.token }),
       });
     },
   });

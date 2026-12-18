@@ -8,6 +8,7 @@ import { denyNetwork } from "../internal/denyNetwork.ts";
 import { authorize, bedrockEndpoint } from "../internal/endpoints.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
+import { sessionState, validOperation } from "../internal/sessionState.ts";
 import type { AgentSettings } from "./Agent.ts";
 
 type Env = App.Env &
@@ -101,7 +102,7 @@ const runner: Runner = Split.create<Env>({
       }
     : undefined,
   limits({ provider, model }) {
-    if (provider !== settings.provider || model !== settings.model)
+    if (provider !== settings.provider || !model || !settings.models.includes(model))
       throw new Error("Model unavailable on this runner");
     return {
       auto_compact_window_tokens: settings.autoCompactWindowTokens,
@@ -113,7 +114,12 @@ const runner: Runner = Split.create<Env>({
 export const SessionRunner: Runner["SessionRunner"] = runner.SessionRunner;
 export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
-    if (request.method !== "DELETE" || !settings.deleteSessions) {
+    const path = new URL(request.url).pathname;
+    const state =
+      (request.method === "POST" || request.method === "GET") &&
+      /^\/sessions\/[^/]+\/alchemy$/.test(path);
+    const readModel = state && request.method === "GET";
+    if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
       try {
         if (!bindings.AUTH) return await runner.fetch(request, bindings, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.
@@ -128,8 +134,9 @@ export default {
       }
     }
     const principal = await authenticate(request, bindings);
-    if (!principal || principal.read_only) return new Response(null, { status: 401 });
-    const match = /^\/sessions\/([^/]+)$/.exec(new URL(request.url).pathname);
+    if (!principal || (principal.read_only && !readModel))
+      return new Response(null, { status: 401 });
+    const match = /^\/sessions\/([^/]+)$/.exec(state ? path.slice(0, -"/alchemy".length) : path);
     if (!match) return new Response(null, { status: 404 });
     let name: string;
     try {
@@ -138,6 +145,17 @@ export default {
       return new Response(null, { status: 400 });
     }
     if (!name || name.includes("\0")) return new Response(null, { status: 400 });
+    if (state) {
+      const action = readModel ? { op: "model" } : await request.json().catch(() => undefined);
+      if (!validOperation(action)) return new Response(null, { status: 400 });
+      if (
+        (action.op === "select" || action.op === "change") &&
+        !settings.models.includes(action.model)
+      )
+        return new Response(null, { status: 422 });
+      const result = await sessionState(bindings.SESSIONS, principal.account, name)(action);
+      return Response.json({ result });
+    }
     const deleted = await runner.deleteSession(bindings, { account: principal.account, name });
     return new Response(null, { status: deleted ? 204 : 503 });
   },

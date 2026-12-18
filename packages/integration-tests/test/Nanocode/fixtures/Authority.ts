@@ -5,11 +5,18 @@ export default {
   ) {
     const path = new URL(request.url).pathname;
     if (path === "/turn") {
-      const { account, request_id, status } = (await request.json()) as {
+      const { account, request_id, status, metric } = (await request.json()) as {
         account: string;
         request_id: string;
         status: string;
+        metric: { type: string; status: string; usage?: { outputTokens: number } };
       };
+      if (
+        metric.type !== "turn" ||
+        metric.status !== status ||
+        (status === "completed" && !metric.usage?.outputTokens)
+      )
+        return new Response(null, { status: 400 });
       await env.FILES.put(status + "/" + account + "/" + request_id, "done");
       return new Response(null, { status: 204 });
     }

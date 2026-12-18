@@ -2,7 +2,9 @@ import * as AI from "@alchemy.run/ai";
 import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import { Agent } from "@alchemy.run/nanocode/Cloudflare/Agent";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
+import { AuthorizationError } from "@alchemy.run/nanocode/Errors";
 import { Models } from "@alchemy.run/nanocode/Models";
+import * as RequestContext from "alchemy/RequestContext";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -10,21 +12,36 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 export const token = Redacted.make(globalThis.__ALCHEMY_RUNTIME__ ? "" : crypto.randomUUID());
 
 class Notes extends AI.Process<Notes>()("SplitNotes", {}) {}
 
+class Access extends RequestContext.make<Access>()("Test/Access", Schema.String) {}
+class Dynamic extends AI.Process<Dynamic>()("Dynamic", {}) {}
+class Other extends AI.Model<Other>()("claude-sonnet-4-6") {}
+class Denied extends AI.Model<Denied>()("unlisted") {}
+class Count extends AI.ThreadState("count", { schema: Schema.Number, initial: 0 }) {}
 class Chat extends AI.Process<Chat>()("Chat", {}) {}
 export const assistant = Agent("Assistant", {
   token,
   model: Models.claude["claude-haiku-5-5"],
   thinking: "low",
+  models: [Models.claude["claude-sonnet-4-6"]],
   egress: { type: "service", worker: Worker.ref("Model") },
 });
 const ChatLive = assistant.sessions(Chat, { turn: { claude_orchestration: "direct" } });
 
+const DynamicLive = assistant.sessions(Dynamic, {
+  credential: Effect.flatMap(Effect.serviceOption(Access), (access) =>
+    access._tag === "Some"
+      ? Effect.succeed(Redacted.make(access.value))
+      : Effect.fail(new AuthorizationError({ message: "Missing access" })),
+  ),
+  turn: { claude_orchestration: "direct" },
+});
 const Sessions = SplitSessions(Notes, {
   runner: Worker.ref("Agent"),
   provider: "claude",
@@ -41,6 +58,7 @@ export default class SplitProcess extends Worker<SplitProcess>()(
   Effect.gen(function* () {
     const notes = yield* Notes;
     const chat = yield* Chat;
+    const dynamic = yield* Dynamic;
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
@@ -50,6 +68,28 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             allow: path === "/socket" ? ["send"] : [],
             origins: ["https://example.com"],
           });
+        if (path === "/state") {
+          const bearer = yield* Config.Redacted("SPLIT_PROCESS_TOKEN");
+          const key = crypto.randomUUID();
+          const session = dynamic.get(key);
+          const count = session.state(Count);
+          const authorized = Effect.provideService(Access, Redacted.value(bearer));
+          const denied = yield* count.pipe(Effect.provideService(Access, "wrong"), Effect.flip);
+          const missing = yield* count.pipe(Effect.flip);
+          const model = yield* dynamic.start(key, { model: Denied }).pipe(authorized, Effect.flip);
+          yield* dynamic.start(key, { model: Other }).pipe(authorized);
+          yield* dynamic.start(key).pipe(authorized);
+          yield* Effect.all([count.update((n) => n + 1), count.update((n) => n + 1)], {
+            concurrency: 2,
+          }).pipe(authorized);
+          yield* session.prompt("hello").pipe(authorized);
+          const status = yield* session.status.pipe(authorized);
+          return yield* HttpServerResponse.json({
+            count: yield* count.pipe(authorized),
+            size: status.usage?.size,
+            tags: [denied, missing, model].map((error) => (error.cause as { _tag: string })._tag),
+          });
+        }
         if (path === "/control") {
           const session = notes.get("control");
           const stream = yield* session.events().pipe(
@@ -88,5 +128,5 @@ export default class SplitProcess extends Worker<SplitProcess>()(
         return yield* HttpServerResponse.json({ text: reply.text, items });
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide([Sessions, ChatLive])),
+  }).pipe(Effect.provide([Sessions, ChatLive, DynamicLive])),
 ) {}

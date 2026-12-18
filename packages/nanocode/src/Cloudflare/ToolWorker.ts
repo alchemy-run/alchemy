@@ -1,7 +1,12 @@
-import { needsAs } from "@alchemy.run/ai/Middleware";
+import { around, needsAs } from "@alchemy.run/ai/Middleware";
 import { resolveTool } from "@alchemy.run/ai/Process";
+import { Sandbox, SandboxError } from "@alchemy.run/ai/Sandbox";
+import { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import {
   callTool,
+  isToolGroup,
+  isTool,
+  type ToolGroup,
   parametersJsonSchema,
   ToolCall,
   type AnyTool,
@@ -9,10 +14,9 @@ import {
   type InlineTool,
   type ToolHandler,
   type ToolSpec,
-  type ToolServices,
 } from "@alchemy.run/ai/Tool";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
-import { Worker, type WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { PlatformServices } from "alchemy/Platform";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
@@ -20,18 +24,41 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
+import { RecoveryError } from "../Errors.ts";
+import { sessionState, stateStore } from "../internal/sessionState.ts";
 
 export type ToolWorker = Effect.Effect<Worker, never, Providers> & {
+  readonly recover: boolean;
   readonly definitions: Contracts.HostTool[];
 };
 
+const noSandbox = Sandbox.of({
+  exec: () => unavailable("exec"),
+  readFile: () => unavailable("readFile"),
+  readTextFile: () => unavailable("readTextFile"),
+  writeFile: () => unavailable("writeFile"),
+});
+const unavailable = (operation: string) =>
+  Effect.fail(
+    new SandboxError({
+      operation,
+      code: "unavailable",
+      message: "AI.Sandbox tools require a harness with AI.Sandboxes",
+    }),
+  );
+
+type Member<T> = T extends ToolGroup<infer Nested> ? Member<Nested[number]> : T;
 type Needs<T> = T extends { readonly "~requires": infer R }
   ? R
   : T extends InlineTool<string, infer S, any>
     ? ChecksOf<S>
     : never;
+type Receipt<T> = T extends { readonly spec: infer Spec extends ToolSpec }
+  ? Spec["success"]["Type"]
+  : never;
 type Call = Pick<App.HostToolCall, "authority" | "grant" | "context">;
 class Caller extends Context.Service<Caller, Call>()("Nanocode.HostToolCaller") {}
 
@@ -47,12 +74,30 @@ export const currentToolCall = Effect.flatMap(Effect.serviceOption(Caller), (val
  * Every middleware must have a layer here. The runner supplies the authenticated
  * grant through currentToolCall. The Worker has no public URL.
  */
-export function ToolWorker<const T extends readonly AnyTool[]>(
+export function ToolWorker<const T extends readonly (AnyTool | ToolGroup)[]>(
   id: string,
-  options: { main: string; tools: T },
-  live: Layer.Layer<Needs<T[number]>, never, Worker | WorkerEnvironment | PlatformServices>,
+  options: {
+    main: string;
+    tools: T;
+    /** Look up the original external receipt by account, session and call ID. Never dispatch the write again. */
+    recover?: (
+      call: Omit<App.HostToolCall, "input">,
+    ) => Effect.Effect<
+      | { status: "running" | "unknown" }
+      | { status: "confirmed"; receipt: Receipt<Member<T[number]>> },
+      RecoveryError,
+      RuntimeContext | ThreadStateStore | ToolCall
+    >;
+  },
+  live: Layer.Layer<Needs<Member<T[number]>>, never, Worker | WorkerEnvironment | PlatformServices>,
 ): ToolWorker {
-  const definitions = options.tools.map((tool): Contracts.HostTool => ({
+  const flatten = (tool: unknown): AnyTool[] => {
+    if (isToolGroup(tool)) return tool.tools.flatMap(flatten);
+    if (!isTool(tool)) throw new Error("Expected an AI.Tool in Nanocode ToolWorker");
+    return [tool];
+  };
+  const tools = options.tools.flatMap(flatten);
+  const definitions = tools.map((tool): Contracts.HostTool => ({
     name: tool.toolName,
     description: tool.spec.description,
     parameters: { ...parametersJsonSchema(tool.spec) },
@@ -60,43 +105,80 @@ export function ToolWorker<const T extends readonly AnyTool[]>(
   }));
   if (new Set(definitions.map((d) => d.name)).size !== definitions.length)
     throw new Error("Duplicate Nanocode tool name");
-  const implementation = Effect.gen(function* () {
-    const context = yield* Effect.context<never>();
-    const handlers = new Map<string, { spec: ToolSpec; handler: ToolHandler<ToolSpec> }>();
-    for (const tool of options.tools) {
-      const spec: ToolSpec = tool.spec;
-      if (needsAs(spec.middleware, context))
-        throw new Error("Provide middleware for Nanocode tool " + tool.toolName);
-      handlers.set(tool.toolName, yield* resolveTool(tool, context, Effect.succeed(undefined)));
-    }
-    return {
-      fetch: Effect.gen(function* () {
-        const request = yield* HttpServerRequest;
-        if (request.method !== "POST" || new URL(request.url, "http://tools").pathname !== "/call")
-          return Response.empty({ status: 404 });
-        const call = (yield* request.json) as App.HostToolCall;
-        const tool = handlers.get(call.name);
-        if (!tool) return Response.empty({ status: 404 });
-        const services = yield* Effect.context<RuntimeContext>();
-        const result = yield* callTool(tool.spec, tool.handler, call.input).pipe(
-          Effect.provideService(ToolCall, {
-            conversationId: call.authority.session_id,
-            callId: call.context.call_id,
-          }),
-          Effect.provideService(Caller, call),
-          Effect.provideContext(services as Context.Context<ToolServices>),
-        );
-        return yield* Response.json(
-          result.isError
-            ? { error: result.text }
-            : "structured" in result
-              ? result.structured
-              : result.text,
-        );
-      }).pipe(Effect.catchCause(() => Effect.succeed(Response.empty({ status: 500 })))),
-    };
-  }).pipe(Effect.provide(live));
+  const implementation = Effect.flatMap(WorkerEnvironment, (env) =>
+    Effect.gen(function* () {
+      const context = yield* Effect.context<never>();
+      const handlers = new Map<string, { spec: ToolSpec; handler: ToolHandler<ToolSpec> }>();
+      for (const tool of tools) {
+        const spec: ToolSpec = tool.spec;
+        if (needsAs(spec.middleware, context))
+          throw new Error("Provide middleware for Nanocode tool " + tool.toolName);
+        handlers.set(tool.toolName, yield* resolveTool(tool, context, Effect.succeed(undefined)));
+      }
+      return {
+        fetch: Effect.gen(function* () {
+          const request = yield* HttpServerRequest;
+          const path = new URL(request.url, "http://tools").pathname;
+          if (request.method !== "POST" || (path !== "/call" && path !== "/recover"))
+            return Response.empty({ status: 404 });
+          const call = (yield* request.json) as App.HostToolCall & { stateBinding?: string };
+          const tool = handlers.get(call.name);
+          if (!tool) return Response.empty({ status: 404 });
+          const { account_id, session_id, session_name } = call.authority;
+          const service = { conversationId: session_id, callId: call.context.call_id };
+          const store = stateStore((action) =>
+            Effect.promise(async () => {
+              if (!call.stateBinding || !session_name)
+                throw new Error("Missing Nanocode session binding");
+              const namespace = (env as Record<string, App.Env["SESSIONS"]>)[call.stateBinding];
+              return sessionState(namespace, account_id, session_name)(action);
+            }),
+          );
+          if (path === "/recover") {
+            if (!options.recover) return Response.empty({ status: 404 });
+            const found = yield* options.recover(call).pipe(
+              around(tool.spec.middleware, context, { name: call.name, as: undefined }),
+              Effect.mapError((cause) =>
+                cause instanceof RecoveryError
+                  ? cause
+                  : new RecoveryError({ message: "Receipt lookup denied", cause }),
+              ),
+              Effect.provideService(ToolCall, service),
+              Effect.provideService(ThreadStateStore, store),
+              Effect.provideService(Caller, call),
+            );
+            if (found.status === "confirmed") {
+              const success = tool.spec.success;
+              const receipt =
+                success.ast._tag === "Void"
+                  ? "done"
+                  : yield* Schema.encodeUnknownEffect(success as Schema.Codec<unknown, unknown>)(
+                      found.receipt,
+                    );
+              return yield* Response.json(receipt ?? null);
+            }
+            return Response.empty({ status: found.status === "running" ? 202 : 204 });
+          }
+
+          const result = yield* callTool(tool.spec, tool.handler, call.input).pipe(
+            Effect.provideService(ToolCall, service),
+            Effect.provideService(ThreadStateStore, store),
+            Effect.provideService(Caller, call),
+            Effect.provideService(Sandbox, noSandbox),
+          );
+          return yield* Response.json(
+            result.isError
+              ? { error: result.text }
+              : "structured" in result
+                ? result.structured
+                : result.text,
+          );
+        }).pipe(Effect.catchCause(() => Effect.succeed(Response.empty({ status: 500 })))),
+      };
+    }).pipe(Effect.provide(live)),
+  );
   return Object.assign(Worker(id, { main: options.main, workersDev: false }, implementation), {
     definitions,
+    recover: !!options.recover,
   });
 }

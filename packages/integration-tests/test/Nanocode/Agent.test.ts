@@ -51,6 +51,10 @@ const stack = Alchemy.Stack(
       deleteSessions: true,
       egress: { type: "service", worker },
     });
+    const probe = yield* Cloudflare.Worker("RecoveryProbe", {
+      main: new URL("./fixtures/RecoveryProbe.ts", import.meta.url).href,
+      env: { TOKEN: token, TOOLS: yield* Cloudflare.Worker.ref("ConfirmTools") },
+    });
     const gatewayAgent = yield* Agent("GatewayAgent", {
       token,
       provider: "codex",
@@ -59,6 +63,7 @@ const stack = Alchemy.Stack(
     });
     const gateway = yield* Cloudflare.AI.Gateway.ref("Gateway");
     return {
+      probe: probe.url.as<string>(),
       gatewayId: gateway.gatewayId,
       gatewayRunner: gatewayAgent.runner.workerName,
       url: runner.url.as<string>(),
@@ -93,7 +98,7 @@ test(
 test(
   "native agent authenticates sockets and deletes only authorized sessions",
   Effect.gen(function* () {
-    const { url, accountId, bucketName } = yield* deployed;
+    const { url, accountId, bucketName, probe } = yield* deployed;
     const session = new URL("/sessions/one%2Ftwo", url).href;
     const remove = HttpClientRequest.delete(session);
     const read = HttpClientRequest.bearerToken(
@@ -188,6 +193,48 @@ test(
     expect(files.result?.some((file) => file.key?.startsWith("nanocode/test/"))).toBe(true);
     expect(files.result?.some((file) => file.key === "completed/test/first")).toBe(true);
     const credential = (role: string) => Redacted.make(Redacted.value(token) + "." + role);
+    const getReceipt = (bearer: Redacted.Redacted<string>) =>
+      requestWorker(
+        HttpClientRequest.post(session + "/alchemy").pipe(
+          HttpClientRequest.bearerToken(bearer),
+          HttpClientRequest.bodyJsonUnsafe({ op: "get", name: "receipt" }),
+        ),
+      );
+    expect((yield* getReceipt(credential("reader"))).status).toBe(401);
+    expect(
+      (yield* requestWorker(
+        HttpClientRequest.post(session + "/alchemy").pipe(
+          HttpClientRequest.bearerToken(token),
+          HttpClientRequest.bodyJsonUnsafe({ op: "put", name: "receipt", value: "invalid" }),
+        ),
+      )).status,
+    ).toBe(400);
+    expect(
+      (yield* requestWorker(
+        HttpClientRequest.bearerToken(
+          HttpClientRequest.get(session + "/alchemy"),
+          credential("reader"),
+        ),
+      )).status,
+    ).toBe(200);
+    expect(yield* (yield* getReceipt(credential("other"))).json).toEqual({});
+    const receipt = (yield* (yield* getReceipt(token)).json) as { result: string };
+    const report = (yield* (yield* requestWorker(read)).json) as { ok: { session_id: string } };
+    const recovered = yield* requestWorker(
+      HttpClientRequest.post(probe).pipe(
+        HttpClientRequest.bearerToken(token),
+        HttpClientRequest.bodyJsonUnsafe({
+          id: JSON.parse(receipt.result),
+          session: report.ok.session_id,
+        }),
+      ),
+    );
+    expect(yield* recovered.json).toEqual({
+      receipt: "confirmed-record",
+      missing: 204,
+      pending: 202,
+      rejected: 500,
+    });
     expect((yield* requestWorker(remove)).status).toBe(401);
     for (const role of ["expired", "reader", "revoked"])
       expect(

@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 
+class Receipt extends AI.ThreadState("receipt", { schema: Schema.String, initial: "" }) {}
 class Permit extends RpcMiddleware.Service<Permit>()("Permit") {}
 class Confirm extends AI.Tool<Confirm>()("confirm", {
   description: "Confirm a lookup",
@@ -15,7 +16,18 @@ class Confirm extends AI.Tool<Confirm>()("confirm", {
 
 export default ToolWorker(
   "ConfirmTools",
-  { main: import.meta.url, tools: [Confirm] },
+  {
+    main: import.meta.url,
+    tools: [AI.ToolGroup(AI.ToolGroup(Confirm))],
+    recover: ({ context }) =>
+      Effect.map(Receipt, (id) =>
+        context.call_id === "pending"
+          ? { status: "running" as const }
+          : id === context.call_id
+            ? { status: "confirmed" as const, receipt: "confirmed-record" }
+            : { status: "unknown" as const },
+      ),
+  },
   Layer.merge(
     Layer.succeed(Permit, (effect) =>
       Effect.flatMap(currentToolCall, ({ grant }) =>
@@ -26,6 +38,7 @@ export default ToolWorker(
       Effect.fn(function* () {
         const { authority, grant, context } = yield* currentToolCall;
         const call = yield* AI.ToolCall;
+        yield* Receipt.set(call.callId);
         return authority.account_id === "test" &&
           grant === "writer" &&
           call.callId === context.call_id &&

@@ -135,3 +135,28 @@ export function timings(emit: (event: Metric) => void) {
     },
   };
 }
+
+/** A Split completion has aggregate usage, without per-call timings or WASM size. */
+export interface TurnMetric {
+  readonly type: "turn";
+  readonly status: string;
+  readonly usage?: Usage;
+}
+
+export function turnMetric(report: Contracts.TurnReport): TurnMetric {
+  const ok = report.ok as { usage?: Record<string, unknown> } | undefined;
+  const usage = ok?.usage;
+  const tokens = (n: unknown) =>
+    typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  return {
+    type: "turn",
+    status: report.status,
+    ...(usage && {
+      usage: {
+        inputTokens: tokens(usage.input_tokens),
+        cachedTokens: tokens(usage.cached_input_tokens),
+        outputTokens: tokens(usage.output_tokens),
+      },
+    }),
+  };
+}

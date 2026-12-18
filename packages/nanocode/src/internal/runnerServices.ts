@@ -1,11 +1,14 @@
 import { Contracts, Remote } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
+import { RecoveryError } from "../Errors.ts";
 import { active, post } from "./authority.ts";
+import { turnMetric } from "./telemetry.ts";
 
 type Services = {
   TOKEN?: string;
   AUTH?: App.PrivateBinding;
   TOOLS?: App.PrivateBinding;
+  TOOL_STATE?: string;
   TURN_EVENTS?: App.PrivateBinding;
 };
 
@@ -39,7 +42,7 @@ export async function authenticate(request: Request, env: Services): Promise<App
     if (
       request.method !== "GET" ||
       request.headers.has("upgrade") ||
-      !/^\/sessions\/[^/]+\/(turns\/[^/]+|events|files(?:\/.*)?|metrics|subagents|hands|blobs\/[^/]+)$/.test(
+      !/^\/sessions\/[^/]+\/(turns\/[^/]+|events|files(?:\/.*)?|metrics|subagents|alchemy|hands|blobs\/[^/]+)$/.test(
         path,
       )
     )
@@ -56,9 +59,16 @@ export async function hostTool(
   signal: AbortSignal,
 ) {
   if (!env.TOOLS) throw new Error("Missing tools binding");
-  const response = await post(env.TOOLS, action, call, signal);
+  const response = await post(
+    env.TOOLS,
+    action,
+    env.TOOL_STATE ? { ...call, stateBinding: env.TOOL_STATE } : call,
+    signal,
+  );
   if (action === "recover" && response.status === 202) return Contracts.running;
   if (action === "recover" && response.status === 204) return undefined;
+  if (action === "recover" && !response.ok)
+    throw new RecoveryError({ message: "Receipt lookup failed", cause: response.status });
   if (!response.ok) throw new Error(`Tool Worker answered ${response.status}`);
   return response.json();
 }
@@ -66,9 +76,13 @@ export async function hostTool(
 export async function onTurnComplete(event: App.TurnComplete, env: Services) {
   if (!env.TURN_EVENTS) return;
   const { account, session_id, request_id, status } = event;
-  await post(env.TURN_EVENTS, "turn", { account, session_id, request_id, status }).catch(
-    () => undefined,
-  );
+  await post(env.TURN_EVENTS, "turn", {
+    account,
+    session_id,
+    request_id,
+    status,
+    metric: turnMetric(event.report),
+  }).catch(() => undefined);
 }
 
 export function mcpServers(names: string[]) {

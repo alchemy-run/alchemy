@@ -4,11 +4,12 @@ import {
   type Reply,
   type SendOptions,
 } from "@alchemy.run/ai/Harness";
+import type { AnyModel } from "@alchemy.run/ai/Model";
 import type { ProcessService, ProcessTag, Session } from "@alchemy.run/ai/Process";
 import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
-import { sanitizeKey } from "alchemy/RuntimeContext";
+import { sanitizeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
@@ -20,6 +21,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
+import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
+import { stateStore, type Operation } from "../internal/sessionState.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
 import { serveSession } from "../internal/splitSocket.ts";
 import { contextWindow } from "../Models.ts";
@@ -36,6 +39,14 @@ export interface SplitSessionsOptions<R> {
   readonly provider: "antigravity" | "claude" | "codex" | "pi";
   /** The model ID the runner sends to the provider. */
   readonly model: string;
+  /** Agent allowlist. Enables persistent selection and shared AI.ThreadState. */
+  readonly models?: readonly string[];
+  /** Resolve the bearer from the current request on each operation. */
+  readonly credential?: Effect.Effect<
+    Redacted.Redacted<string>,
+    AuthorizationError,
+    RuntimeContext
+  >;
   /**
    * The process's instructions, sent as each turn's `project_instructions`.
    * At most 32768 characters.
@@ -82,7 +93,8 @@ const unsupported = (what: string) =>
  * service binding, using Nanocode's native HTTP protocol. The native API
  * stores the session, so a native client reads the same turns by key.
  *
- * Supports `send`, `prompt`, `history`, `events`, `status`, `interrupt` and `start` without options.
+ * Supports `send`, `prompt`, `history`, `events`, `status`, `interrupt` and `start`.
+ * Agent.sessions also binds thread state and the agent's allowed models.
  * Status reflects the native log. Messages waiting in the runner before admission
  * appear only after Nanocode logs them. Deletion requires `deleteSessions`.
  * `steer` delivers to a running turn, or starts one when none accepts steering.
@@ -143,6 +155,11 @@ export const SplitSessions = <Service, Name extends string, R>(
         globalThis.__ALCHEMY_RUNTIME__ && (options.token || options.bindToken)
           ? yield* options.token ?? Config.Redacted(secret)
           : undefined;
+      if (options.credential && (options.token || options.bindToken))
+        throw new Error("Choose one Nanocode credential source");
+      const credential = options.credential
+        ? Effect.mapError(options.credential, harnessError)
+        : Effect.succeed(token);
       const timeout = options.timeout ?? "5 minutes";
       const turn = {
         provider: options.provider,
@@ -154,6 +171,7 @@ export const SplitSessions = <Service, Name extends string, R>(
       };
 
       const open = async (
+        token: Redacted.Redacted<string> | undefined,
         key: string,
         method: "GET" | "POST" | "DELETE",
         path: string,
@@ -180,7 +198,9 @@ export const SplitSessions = <Service, Name extends string, R>(
       };
 
       const refused = (status: number, text: string) =>
-        new HarnessError({ message: `The Nanocode runner answered ${status}: ${text}` });
+        status === 401 || status === 403
+          ? harnessError(new AuthorizationError({ status, message: "Nanocode access denied" }))
+          : new HarnessError({ message: `The Nanocode runner answered ${status}: ${text}` });
       const failure = (cause: unknown) =>
         cause instanceof HarnessError
           ? cause
@@ -191,17 +211,44 @@ export const SplitSessions = <Service, Name extends string, R>(
         path: string,
         body?: unknown,
       ) =>
-        Effect.tryPromise({
-          try: async (signal) => {
-            const response = await open(key, method, path, signal, body);
-            const text = await response.text();
-            return {
-              status: response.status,
-              text,
-              json: response.ok && text ? JSON.parse(text) : undefined,
-            };
-          },
-          catch: failure,
+        Effect.flatMap(credential, (token) =>
+          Effect.tryPromise({
+            try: async (signal) => {
+              const response = await open(token, key, method, path, signal, body);
+              const text = await response.text();
+              return {
+                status: response.status,
+                text,
+                json: response.ok && text ? JSON.parse(text) : undefined,
+              };
+            },
+            catch: failure,
+          }),
+        );
+
+      const state = (key: string, operation: Operation) =>
+        Effect.gen(function* () {
+          if (!options.models) return yield* unsupported("Agent session state on a custom Split");
+          const response = yield* operation.op === "model"
+            ? request(key, "GET", "alchemy")
+            : request(key, "POST", "alchemy", operation);
+          if (response.status >= 500)
+            return yield* storageError(new Error("Nanocode session storage unavailable"));
+          if (response.status !== 200) return yield* refused(response.status, response.text);
+          return response.json.result as string | boolean | undefined;
+        });
+      const select = (key: string, tag?: AnyModel, change = false) =>
+        Effect.gen(function* () {
+          const model = tag?.modelName ?? options.model;
+          if (tag?.middleware.length)
+            return yield* unsupported("model middleware on a remote runner");
+          if (!(options.models ?? [options.model]).includes(model))
+            return yield* harnessError(new ModelUnavailable({ model }));
+          if (!options.models || options.models.length === 1) return model;
+          const chosen = yield* state(key, { op: change ? "change" : "select", model });
+          if (typeof chosen !== "string" || !options.models.includes(chosen))
+            return yield* harnessError(new ModelUnavailable({ model: String(chosen) }));
+          return chosen;
         });
 
       const frames = (response: Response) =>
@@ -217,9 +264,18 @@ export const SplitSessions = <Service, Name extends string, R>(
       const follow = (key: string, log: SplitLog) =>
         Stream.unwrap(
           Effect.gen(function* () {
+            const bearer = yield* credential;
             const response = yield* Effect.tryPromise({
               try: (signal) =>
-                open(key, "GET", "events?live=1&after=" + log.cursor, signal, undefined, true),
+                open(
+                  bearer,
+                  key,
+                  "GET",
+                  "events?live=1&after=" + log.cursor,
+                  signal,
+                  undefined,
+                  true,
+                ),
               catch: failure,
             });
             if (
@@ -260,7 +316,13 @@ export const SplitSessions = <Service, Name extends string, R>(
 
       const snapshot = (key: string) =>
         Effect.gen(function* () {
-          const log = new SplitLog(contextWindow(options.provider, options.model));
+          const model =
+            options.models && options.models.length > 1
+              ? yield* state(key, { op: "model" })
+              : undefined;
+          const log = new SplitLog(
+            contextWindow(options.provider, typeof model === "string" ? model : options.model),
+          );
           const entries: SessionEntry[] = [];
           yield* replay(key, log).pipe(
             Stream.runForEach((update) =>
@@ -274,8 +336,9 @@ export const SplitSessions = <Service, Name extends string, R>(
 
       const promptTurn = (key: string, body: unknown) =>
         Effect.gen(function* () {
+          const bearer = yield* credential;
           const response = yield* Effect.tryPromise({
-            try: (signal) => open(key, "POST", "turns", signal, body, true),
+            try: (signal) => open(bearer, key, "POST", "turns", signal, body, true),
             catch: failure,
           });
           if (
@@ -316,13 +379,13 @@ export const SplitSessions = <Service, Name extends string, R>(
         delivery: "send" | "steer" | "prompt" = "send",
       ) =>
         Effect.gen(function* () {
-          if (given?.model !== undefined)
-            return yield* unsupported("a model per message; set `model` on SplitSessions");
+          const model = yield* select(key, given?.model, !!given?.model);
           const requestId = given?.requestId ?? SecureRandom.uuidV4Unsafe();
           // The SDK accepts steers for an idle session while its lease is warm.
           const steer = delivery === "steer" && (yield* snapshot(key)).log.active !== undefined;
           const body = {
             ...turn,
+            model,
             prompt: text,
             request_id: requestId,
             ...(steer ? { steer: true } : {}),
@@ -423,10 +486,14 @@ export const SplitSessions = <Service, Name extends string, R>(
           }),
           status: snapshot(key).pipe(Effect.map(({ log }) => log.state())),
           state: (declared) => {
-            const failed = Effect.fail(unsupported("AI.ThreadState"));
-            return threadStateOf<typeof declared.spec.initial, HarnessError>(failed, {
-              set: () => failed,
-              update: () => failed,
+            const value = declared.in(stateStore((action) => Effect.orDie(state(key, action))));
+            const read = <A>(operation: Effect.Effect<A, never, RuntimeContext>) =>
+              Effect.catchDefect(operation, (cause) =>
+                Effect.fail(cause instanceof HarnessError ? cause : storageError(cause)),
+              );
+            return threadStateOf<typeof declared.spec.initial, HarnessError>(read(value), {
+              set: (next) => read(value.set(next)),
+              update: (change) => read(value.update(change)),
             });
           },
           history: ({ after, take = 50, order }: HistoryOptions = {}) =>
@@ -457,7 +524,7 @@ export const SplitSessions = <Service, Name extends string, R>(
                 });
                 // A turn admitted before the runner observes the subscription can
                 // finish without publishing to the live hub. Read only new log rows.
-                const catchUp = Stream.fromEffectRepeat(Effect.sleep("2 seconds")).pipe(
+                const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
                   Stream.flatMap(() => replay(key, log)),
                 );
                 return Stream.concat(
@@ -478,10 +545,7 @@ export const SplitSessions = <Service, Name extends string, R>(
       };
 
       const service: ProcessService<never> = {
-        start: (_key, given) =>
-          given?.model === undefined
-            ? Effect.void
-            : Effect.fail(unsupported("a model per session; set `model` on SplitSessions")),
+        start: (key, given) => Effect.asVoid(select(key, given?.model)),
         get: session,
         delete: (key) =>
           options.deleteSessions
