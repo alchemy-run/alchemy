@@ -256,7 +256,8 @@ export const make: (
           catch: (error) => fail("Failed to resolve the project's vite config", error),
         });
         // An explicit `outDir` needs the config only for `assetsDir`, so a
-        // config that fails to resolve twice still builds, uncached.
+        // config that loads for `vite.build` but not here still builds,
+        // with every file `no-cache`.
         const resolved =
           options?.vite?.outDir !== undefined
             ? yield* Effect.orElseSucceed(resolving, () => undefined)
