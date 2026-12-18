@@ -195,7 +195,9 @@ test.provider(
         created.versionId!,
         "updated metadata",
       );
-      expect(unwrapString(afterMetadata.SecretString)).toBe(unwrapString(initial.SecretString));
+      expect(afterMetadata.SecretString?.pipe(Redacted.value)).toBe(
+        initial.SecretString?.pipe(Redacted.value),
+      );
       expect(described.Tags).toContainEqual({ Key: "description", Value: "updated metadata" });
       expect(Object.keys(described.VersionIdsToStages ?? {})).toEqual([created.versionId]);
 
@@ -217,7 +219,9 @@ test.provider(
         created.versionId!,
         "updated metadata",
       );
-      expect(unwrapString(afterRepair.SecretString)).toBe(unwrapString(initial.SecretString));
+      expect(afterRepair.SecretString?.pipe(Redacted.value)).toBe(
+        initial.SecretString?.pipe(Redacted.value),
+      );
 
       const rotated = yield* stack.deploy(program("new password length", 40));
       expect(rotated.secretArn).toBe(created.secretArn);
@@ -228,8 +232,10 @@ test.provider(
         rotated.versionId!,
         "new password length",
       );
-      expect(unwrapString(next.SecretString)).not.toBe(unwrapString(initial.SecretString));
-      const payload = yield* decodeGeneratedSecret(unwrapString(next.SecretString));
+      expect(next.SecretString?.pipe(Redacted.value)).not.toBe(
+        initial.SecretString?.pipe(Redacted.value),
+      );
+      const payload = yield* decodeGeneratedSecret(next.SecretString?.pipe(Redacted.value));
       expect(payload.password).toHaveLength(40);
       expect(payload.username).toBe("app");
       expect(afterRotation.VersionIdsToStages?.[created.versionId!]).toContain("AWSPREVIOUS");
@@ -241,7 +247,9 @@ test.provider(
       // Drift repair must not generate a third password to replace it.
       const external = yield* secretsmanager.putSecretValue({
         SecretId: created.secretArn,
-        SecretString: '{"username":"app","password":"externally-rotated-test-value"}',
+        SecretString: Redacted.make(
+          '{"username":"app","password":"externally-rotated-test-value"}',
+        ),
       });
       expect((yield* waitForDrift(stack, "GeneratedSecret", "drifted"))?.action).toBe("drifted");
       expect((yield* repairDrift(stack)).resources.GeneratedSecret?.action).toBe("repaired");
@@ -276,7 +284,7 @@ test.provider(
         recreated.versionId,
       ]);
       expect(
-        (yield* decodeGeneratedSecret(unwrapString(recreatedValue.SecretString))).password,
+        (yield* decodeGeneratedSecret(recreatedValue.SecretString?.pipe(Redacted.value))).password,
       ).toHaveLength(40);
 
       yield* stack.destroy();
@@ -293,7 +301,7 @@ test.provider(
       const name = `alchemy-test-generated-adoption-${stack.stage}`;
       const populated = yield* secretsmanager.createSecret({
         Name: name,
-        SecretString: '{"username":"app","password":"existing-test-value"}',
+        SecretString: Redacted.make('{"username":"app","password":"existing-test-value"}'),
       });
       const desired = { secretStringTemplate: '{"username":"app"}', PasswordLength: 32 };
       const adopted = yield* stack.deploy(
@@ -310,7 +318,7 @@ test.provider(
         populated.VersionId!,
         "adopted",
       );
-      expect(unwrapString(value.SecretString)).toBe(
+      expect(value.SecretString?.pipe(Redacted.value)).toBe(
         '{"username":"app","password":"existing-test-value"}',
       );
 
@@ -350,7 +358,9 @@ test.provider(
           initialized.empty.versionId!,
         ].sort(),
       );
-      const payload = yield* decodeGeneratedSecret(unwrapString(initializedValue.SecretString));
+      const payload = yield* decodeGeneratedSecret(
+        initializedValue.SecretString?.pipe(Redacted.value),
+      );
       expect(payload.username).toBe("app");
       expect(payload.password).toHaveLength(32);
 
@@ -499,8 +509,8 @@ test.provider(
         generated.versionId!,
         "recoverable",
       );
-      expect(unwrapString(restoredValue.SecretString)).toBe(
-        unwrapString(generatedValue.SecretString),
+      expect(restoredValue.SecretString?.pipe(Redacted.value)).toBe(
+        generatedValue.SecretString?.pipe(Redacted.value),
       );
 
       // Destroy schedules it again; then force-delete so nothing lingers.
