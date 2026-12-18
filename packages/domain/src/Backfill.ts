@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { type ReplayInput, type ReplayResult, type Routed, routeLive } from "./CatchUp.ts";
 import * as FanOut from "./FanOut.ts";
@@ -615,13 +616,27 @@ const chain = (deliveries: ReadonlyArray<Delivery>, last: number | undefined) =>
   return { chained, last: prev };
 };
 
-/** A source's floors (see `SourceRpc.floors`): none when it is on older code or the call fails. */
-const floorsAt = (net: Network, ref: SourceRef, target: string) =>
-  net.source.floors === undefined
-    ? Effect.succeed({} as Readonly<Record<string, number>>)
-    : bounded(net.source.floors(ref, target)).pipe(
-        Effect.catchCause(() => Effect.succeed({} as Readonly<Record<string, number>>)),
-      );
+/** How many times a reader asks a source for its floors before it takes it to be on older code. */
+const FLOOR_TRIES = 3;
+
+/**
+ * A source's floors (see `SourceRpc.floors`). A call that fails is asked again:
+ * without them a key can take a row ahead of a commit still in the source's
+ * outbox, and drop that commit as a repeat. None from a source that still
+ * fails, which is one on older code. A call the account's load refused fails,
+ * for the caller to back off.
+ */
+const floorsAt = Effect.fn(function* (net: Network, ref: SourceRef, target: string) {
+  const floors = net.source.floors;
+  if (floors === undefined) return {} as Readonly<Record<string, number>>;
+  for (let tries = 1; ; tries += 1) {
+    const exit = yield* floors(ref, target).pipe(bounded, Effect.exit);
+    if (Exit.isSuccess(exit)) return exit.value;
+    if (overloaded(exit.cause)) return yield* Effect.failCause(exit.cause);
+    if (tries >= FLOOR_TRIES) return {} as Readonly<Record<string, number>>;
+    yield* Effect.sleep("100 millis");
+  }
+});
 
 /**
  * A source's durable outbox of control messages: staged with the state change
@@ -906,7 +921,7 @@ export const makeScanner = (
   /** Start where the source's live routing stopped: the keys have every row before it. */
   const start = Effect.fn(function* (target: string, state: ScanState) {
     const cursor = yield* cursorOf(net, state.ref, target);
-    const floors = yield* floorsAt(net, state.ref, target);
+    const floors = yield* Effect.orDie(floorsAt(net, state.ref, target));
     return yield* storage.exclusive(
       Effect.gen(function* () {
         const current = (yield* getState(target)) ?? state;
