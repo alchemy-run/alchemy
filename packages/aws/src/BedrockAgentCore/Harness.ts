@@ -154,7 +154,7 @@ export interface HarnessLookup {
  *
  * Invoke it with `AWS.BedrockAgentCore.InvokeHarness`. The loop is AWS's
  * own (Strands): to run an `AI.Process` with tools of your own, use
- * `AIAWS.ClaudeHarness`, where the service calls your tools back.
+ * `AIAWS.ManagedAgentsHarness`, where the service calls your tools back.
  *
  * ### Declaring a harness
  * **Example:** A model and instructions

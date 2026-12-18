@@ -63,12 +63,12 @@ const native = <Self>(tag: ToolTagClass<Self, string>): Layer.Layer<Self> =>
 /**
  * A Layer for every tool in `AI.CodingTools`: Claude's own `bash`, `read`,
  * `edit`, `write`, `grep` and `glob`. They run in the session's container on
- * the runtime {@link ClaudeHarness} was given, never in your program.
+ * the runtime {@link ManagedAgentsHarness} was given, never in your program.
  *
  * @layer
  * @provides AI.Bash, AI.Read, AI.Edit, AI.Write, AI.Grep, AI.Glob
  */
-export const ClaudeCodingTools = Layer.mergeAll(
+export const ManagedAgentsCodingTools = Layer.mergeAll(
   native(CodingToolTags.Bash),
   native(CodingToolTags.Read),
   native(CodingToolTags.Edit),
@@ -219,8 +219,8 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
 
     const hostTools = yield* resolveHostTools({
       engine: ENGINE,
-      harness: "AIAWS.ClaudeHarness",
-      codingTools: "AIAWS.ClaudeCodingTools",
+      harness: "AIAWS.ManagedAgentsHarness",
+      codingTools: "AIAWS.ManagedAgentsCodingTools",
       where: "in the session's container",
       tools: options.tools,
       scope,
@@ -236,7 +236,8 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
         new SandboxError({
           operation,
           code: "unsupported",
-          message: "This harness was given no AI.Sandboxes: provide AIAWS.ClaudeHarness whole.",
+          message:
+            "This harness was given no AI.Sandboxes: provide AIAWS.ManagedAgentsHarness whole.",
         }),
       );
     /**
@@ -633,15 +634,26 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
     } satisfies Engine;
   });
 
+/** Options of {@link ManagedAgentsHarness}. */
+export interface ManagedAgentsHarnessOptions<E, R> {
+  /**
+   * Where the service runs each session's commands (`bash`, `read`,
+   * `edit`, …): an `AWS.Bedrock.ToolRunner`, one container per session.
+   * The loop itself runs in Bedrock.
+   */
+  readonly tools: Effect.Effect<AgentCore.Runtime, E, R>;
+}
+
 /**
  * Run processes on Claude Managed Agents for Amazon Bedrock: Claude's own
  * agent loop, operated by AWS and signed for with the host's role. There is
  * no API key, and the transcript, the queue and the turn are kept by the
  * service, so a host that restarts finds a turn where it stands.
  *
- * `runtime` is where Claude's coding tools run: an
- * `AWS.BedrockAgentCore.Runtime` on AWS's tool runner image, one container
- * per session. Everything else a process mentions runs in your program,
+ * `tools` is where Claude's coding tools run: an `AWS.Bedrock.ToolRunner`,
+ * an AgentCore Runtime on AWS's tool runner image, one container per
+ * session. It's not a harness: the loop runs in Bedrock, and this Layer is
+ * what drives it. Everything else a process mentions runs in your program,
  * with its bindings, when the model calls it: your own tools (`AI.Tool`),
  * the tools of an MCP server (`AI.McpServer`), and the programs of
  * `AI.CodeMode(...)`. A tool's `AI.Sandbox` is that session's container, so
@@ -671,13 +683,13 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
  * export const Live = EngineerLive.pipe(
  *   Layer.provide(
  *     Layer.mergeAll(
- *       AIAWS.ClaudeCodingTools,
+ *       AIAWS.ManagedAgentsCodingTools,
  *       AIAWS.TableStorage(Sessions),
  *       AI.DefaultModel(Smart),
  *     ).pipe(
  *       Layer.provideMerge(
  *         Layer.mergeAll(
- *           AIAWS.ClaudeHarness(ToolRunner),
+ *           AIAWS.ManagedAgentsHarness({ tools: ToolRunner }),
  *           AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
  *         ),
  *       ),
@@ -691,9 +703,9 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
  * @provides AI.Sandboxes
  * @peer @alchemy.run/aws
  */
-export const ClaudeHarness = <E, R>(
-  runtime: Effect.Effect<AgentCore.Runtime, E, R>,
-): Layer.Layer<Harness | Sandboxes, E, R> =>
+export const ManagedAgentsHarness = <E, R>({
+  tools: runtime,
+}: ManagedAgentsHarnessOptions<E, R>): Layer.Layer<Harness | Sandboxes, E, R> =>
   Layer.mergeAll(
     Layer.unwrap(
       Effect.gen(function* () {

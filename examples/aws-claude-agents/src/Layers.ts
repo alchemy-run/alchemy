@@ -14,8 +14,13 @@ import { Tools } from "./Tools.ts";
  */
 export const Live = EngineerLive.pipe(
   Layer.provide(
-    Layer.mergeAll(AIAWS.ClaudeCodingTools, Storage, EstimateLive, AI.DefaultModel(Smart)).pipe(
-      Layer.provideMerge(Layer.mergeAll(AIAWS.ClaudeHarness(Tools), SmartLive)),
+    Layer.mergeAll(
+      AIAWS.ManagedAgentsCodingTools,
+      Storage,
+      EstimateLive,
+      AI.DefaultModel(Smart),
+    ).pipe(
+      Layer.provideMerge(Layer.mergeAll(AIAWS.ManagedAgentsHarness({ tools: Tools }), SmartLive)),
     ),
   ),
 );

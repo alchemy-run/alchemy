@@ -63,4 +63,4 @@ yield* sessions.send(session, [
 
 `sessions.follow(session)` streams the session's events as they happen, and a call that fails returns the API's own typed error (`NotFound`, `TooManyRequests`, …).
 
-To run an `AI.Process` on Claude Managed Agents, with your own tools called back in your program, use `AIAWS.ClaudeHarness`. See [Alchemy AI on AWS](/ai/aws#run-processes-on-claude-managed-agents).
+To run an `AI.Process` on Claude Managed Agents, with your own tools called back in your program, use `AIAWS.ManagedAgentsHarness({ tools })` with this tool runner as `tools`. See [Alchemy AI on AWS](/ai/aws#run-processes-on-claude-managed-agents).

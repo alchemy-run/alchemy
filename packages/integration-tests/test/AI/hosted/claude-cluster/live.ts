@@ -39,7 +39,7 @@ const ToolRunner = Bedrock.ToolRunner("ClaudeClusterTools", {});
 const Harness = Layer.mergeAll(AddLive, AI.DefaultModel(Fast)).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      AIAWS.ClaudeHarness(ToolRunner),
+      AIAWS.ManagedAgentsHarness({ tools: ToolRunner }),
       AIAWS.Model(Fast, { model: "us.anthropic.claude-haiku-5-5" }),
     ),
   ),

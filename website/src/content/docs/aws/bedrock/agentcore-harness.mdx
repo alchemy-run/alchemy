@@ -52,4 +52,4 @@ const text = yield* response.stream.pipe(
 
 A session's id is at least 33 characters, and a session runs like any [AgentCore Runtime](/aws/bedrock/agentcore-runtime) session: it stops when idle and resumes on the next call. `AWS.BedrockAgentCore.HarnessEndpoint` keeps callers on one version of the harness.
 
-The loop is AWS's own. To run an `AI.Process` with your tools on it, see `AIAWS.AgentCoreHarness` in [Alchemy AI on AWS](/ai/aws#run-processes-on-an-agentcore-harness).
+The loop is AWS's own. To run an `AI.Process` with your tools on it, pass the harness to `AIAWS.AgentCoreHarness({ agent })`. That's an `AI.Harness` in Alchemy's sense, what drives an agent loop for your processes, while this resource is AWS's "harness", the agent itself. See [Alchemy AI on AWS](/ai/aws#run-processes-on-an-agentcore-harness).

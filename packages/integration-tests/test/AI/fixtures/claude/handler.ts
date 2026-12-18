@@ -144,7 +144,7 @@ const Sessions = DynamoDB.Table("ClaudeSessions", {
 const Live = Layer.mergeAll(WorkerLive, PlannerLive, TellerLive, PusherLive).pipe(
   Layer.provide(
     Layer.mergeAll(
-      AIAWS.ClaudeCodingTools,
+      AIAWS.ManagedAgentsCodingTools,
       AIAWS.TableStorage(Sessions),
       AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
       AddLive,
@@ -159,7 +159,7 @@ const Live = Layer.mergeAll(WorkerLive, PlannerLive, TellerLive, PusherLive).pip
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          AIAWS.ClaudeHarness(ToolRunner),
+          AIAWS.ManagedAgentsHarness({ tools: ToolRunner }),
           AIAWS.Model(Fast, { model: "us.anthropic.claude-haiku-5-5" }),
           // The model's check and meter run where the model is provided.
           AIAWS.Model(Metered, { model: "us.anthropic.claude-haiku-5-5" }).pipe(

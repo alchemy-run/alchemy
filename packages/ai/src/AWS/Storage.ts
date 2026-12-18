@@ -12,7 +12,7 @@ import { HarnessError } from "../Harness.ts";
 
 /**
  * What a harness on AWS remembers beside the service it runs on.
- * `AIAWS.ClaudeHarness` keeps which session of the service each of yours
+ * `AIAWS.ManagedAgentsHarness` keeps which session of the service each of yours
  * is, and which messages were sent: the service keeps everything else.
  * `AIAWS.AgentCoreHarness` keeps each session's transcript.
  *

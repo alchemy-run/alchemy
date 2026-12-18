@@ -45,10 +45,10 @@ const ToolRunner = Bedrock.ToolRunner("ClaudeHostedTools", {});
 
 const Live = ClerkLive.pipe(
   Layer.provide(
-    Layer.mergeAll(AIAWS.ClaudeCodingTools, AddLive, AI.DefaultModel(Fast)).pipe(
+    Layer.mergeAll(AIAWS.ManagedAgentsCodingTools, AddLive, AI.DefaultModel(Fast)).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          AIAWS.ClaudeHarness(ToolRunner),
+          AIAWS.ManagedAgentsHarness({ tools: ToolRunner }),
           AIAWS.Model(Fast, { model: "us.anthropic.claude-haiku-5-5" }),
         ),
       ),

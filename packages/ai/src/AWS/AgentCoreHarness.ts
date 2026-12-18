@@ -587,11 +587,25 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
     return { session, values, toolName: hostTools.toolName } satisfies Engine;
   });
 
+/** Options of {@link AgentCoreHarness}. */
+export interface AgentCoreHarnessOptions<E, R> {
+  /**
+   * The agent this Layer drives: an `AWS.BedrockAgentCore.Harness`, which
+   * is AWS's name for an agent declared as configuration (its model,
+   * prompt and tools), whose loop AWS runs.
+   */
+  readonly agent: Effect.Effect<AgentCore.Harness, E, R>;
+}
+
 /**
  * Run processes on an Amazon Bedrock AgentCore harness: AWS runs the agent
  * loop, in a microVM for each session. Declare one
- * `AWS.BedrockAgentCore.Harness`, and every process of this place runs on
- * it, each with its own prose, model and tools.
+ * `AWS.BedrockAgentCore.Harness` and pass it as `agent`, and every process
+ * of this place runs on it, each with its own prose, model and tools.
+ *
+ * Two things are called a harness here. `AWS.BedrockAgentCore.Harness` is
+ * AWS's resource: the agent, as configuration. This Layer is an
+ * `AI.Harness`: what drives that agent for your processes.
  *
  * What a process mentions runs in one of two places. A coding tool
  * (`AIAWS.AgentCoreCodingTools`) is the harness's own, in the session's
@@ -624,7 +638,7 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
  * export const Live = EngineerLive.pipe(
  *   Layer.provide(
  *     Layer.mergeAll(AIAWS.AgentCoreCodingTools, AI.DefaultModel(Smart)).pipe(
- *       Layer.provideMerge(Layer.mergeAll(AIAWS.AgentCoreHarness(Agent), SmartLive)),
+ *       Layer.provideMerge(Layer.mergeAll(AIAWS.AgentCoreHarness({ agent: Agent }), SmartLive)),
  *     ),
  *   ),
  * );
@@ -635,9 +649,9 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
  * @provides AI.Sandboxes
  * @peer @alchemy.run/aws
  */
-export const AgentCoreHarness = <E, R>(
-  harness: Effect.Effect<AgentCore.Harness, E, R>,
-): Layer.Layer<Harness | Sandboxes, E, R> =>
+export const AgentCoreHarness = <E, R>({
+  agent: harness,
+}: AgentCoreHarnessOptions<E, R>): Layer.Layer<Harness | Sandboxes, E, R> =>
   Layer.mergeAll(
     Layer.unwrap(
       Effect.gen(function* () {

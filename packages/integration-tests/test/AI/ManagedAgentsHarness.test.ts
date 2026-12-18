@@ -17,7 +17,7 @@ import { pushingCases } from "./pushing.ts";
 // GitHub: the gateway pushes to a repository with the provider's token.
 const testOptions = { providers: Layer.mergeAll(AWS.providers(), GitHub.providers()) };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
-const sharedStack = Core.scratchStack(testOptions, "ClaudeHarness");
+const sharedStack = Core.scratchStack(testOptions, "ManagedAgentsHarness");
 
 let baseUrl: string;
 let functionName: string;
@@ -83,7 +83,7 @@ describe.skipIf(!!process.env.FAST).sequential(
       test,
       provider: test.provider,
       call: (path, query) => call(path, query),
-      restart: Effect.suspend(() => restartFunction(functionName, "ClaudeHarness")),
+      restart: Effect.suspend(() => restartFunction(functionName, "ManagedAgentsHarness")),
       // The same name on every run: each case deletes its session when it is done.
       run: "acting",
     });
@@ -117,7 +117,7 @@ describe.skipIf(!!process.env.FAST).sequential(
           (each) => each.tags.tags?.["alchemy::stage"] === stage && each.runtime.status === "READY",
         )?.runtime;
         expect(runtime?.workloadIdentityTemplateArn).toContain(
-          ":workload-identity-template/ClaudeHarness-ClaudePerSession-",
+          ":workload-identity-template/ManagedAgentsHarness-ClaudePerSession-",
         );
       }),
     );

@@ -112,7 +112,7 @@ const namespaceOf = (tools: ReadonlyArray<HostTool>): Omit<DeclaredNamespace, "n
 export interface HostToolsOptions {
   /** The name the harness's own tools are provided under. */
   readonly engine: string;
-  /** The harness, as a reader would write it: `AIAWS.ClaudeHarness`. */
+  /** The harness, as a reader would write it: `AIAWS.ManagedAgentsHarness`. */
   readonly harness: string;
   /** The Layer that provides the harness's own coding tools. */
   readonly codingTools: string;

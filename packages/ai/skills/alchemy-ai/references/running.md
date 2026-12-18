@@ -25,10 +25,10 @@ Claude's own loop, run by Amazon Bedrock and signed for with the host's IAM role
 ```typescript
 const Tools = AWS.Bedrock.ToolRunner("MyTools", { packages: ["git"] });
 
-const HarnessLive = Layer.mergeAll(AIAWS.ClaudeCodingTools, AI.DefaultModel(Smart)).pipe(
+const HarnessLive = Layer.mergeAll(AIAWS.ManagedAgentsCodingTools, AI.DefaultModel(Smart)).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      AIAWS.ClaudeHarness(Tools),
+      AIAWS.ManagedAgentsHarness({ tools: Tools }),
       AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
     ),
   ),
@@ -41,7 +41,7 @@ More: [Run processes on Claude Managed Agents](https://alchemy.run/ai/aws#run-pr
 
 ## Run on an AgentCore harness or Claude Code (AWS)
 
-`AIAWS.AgentCoreHarness(harness)` runs every process on one declared `AWS.BedrockAgentCore.Harness`, AWS's own loop in a microVM for each session. Provide `AIAWS.AgentCoreCodingTools` for `AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write`.
+`AIAWS.AgentCoreHarness({ agent: harness })` runs every process on one declared `AWS.BedrockAgentCore.Harness`, AWS's own loop in a microVM for each session. Provide `AIAWS.AgentCoreCodingTools` for `AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write`.
 
 `ClaudeCode.Harness()` runs the Claude Code CLI in each session's sandbox, from any `AI.Sandboxes` Layer whose image has it installed. On AWS the sandbox's role calls Claude on Bedrock, so no key is in the sandbox:
 

@@ -101,7 +101,7 @@ const accountOutput = <A>(
  * Where Claude Managed Agents for Amazon Bedrock runs a session's own
  * tools (`bash`, `read`, `edit`, …): an `AWS.BedrockAgentCore.Runtime` on
  * AWS's tool runner, with one container per session. It is what
- * `AWS.Bedrock.CreateAgentSession` and `AIAWS.ClaudeHarness` are given.
+ * `AWS.Bedrock.CreateAgentSession` and `AIAWS.ManagedAgentsHarness` are given.
  *
  * It declares three resources: the image, built from the tool runner bundle
  * AWS publishes and pushed to a repository of its own; the role the

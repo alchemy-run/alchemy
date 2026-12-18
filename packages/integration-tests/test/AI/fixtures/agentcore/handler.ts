@@ -162,7 +162,7 @@ const Live = Layer.mergeAll(WorkerLive, PlannerLive, TellerLive, PusherLive).pip
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          AIAWS.AgentCoreHarness(Agent),
+          AIAWS.AgentCoreHarness({ agent: Agent }),
           AIAWS.Model(Fast, { model: MODEL }),
           // The model's check and meter run where the model is provided.
           AIAWS.Model(Metered, { model: MODEL }).pipe(

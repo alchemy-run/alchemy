@@ -6,7 +6,7 @@
  * @module
  */
 export * from "./AgentCoreHarness.ts";
-export * from "./ClaudeHarness.ts";
+export * from "./ManagedAgentsHarness.ts";
 export * from "./Model.ts";
 export * from "./AgentCoreSessions.ts";
 export * from "./Sandboxes.ts";
