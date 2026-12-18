@@ -161,6 +161,27 @@ test.provider(
       expect(unmounted.template?.template?.volumes ?? []).toEqual([]);
       expect(unmounted.template?.template?.containers?.[0]?.volumeMounts ?? []).toEqual([]);
 
+      // `maxRetries: 0` is omitted by Cloud Run v2's proto3 JSON, so a forced
+      // re-reconcile with `maxRetries: 0` must not PATCH the job again.
+      const zeroRetries = (jobId: string) =>
+        Effect.gen(function* () {
+          return yield* GCP.Run.Job("Migrate", {
+            jobId,
+            location: "us-central1",
+            labels: { env: "prod", role: "migrate" },
+            maxRetries: 0,
+            timeout: "120s",
+            volumes: [],
+            containers: [{ image: IMAGE, env: [{ name: "STAGE", value: "prod" }] }],
+          });
+        });
+      const noRetries = yield* stack.deploy(zeroRetries(created.jobId));
+      expect(noRetries.maxRetries).toEqual(0);
+      const beforeForce = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      yield* stack.deploy(zeroRetries(created.jobId), { force: true });
+      const afterForce = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      expect(afterForce.generation).toEqual(beforeForce.generation);
+
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(created.name);
