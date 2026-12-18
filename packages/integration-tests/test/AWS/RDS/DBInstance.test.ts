@@ -2884,7 +2884,7 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const adoptedId = stageIdentifier(stack.stage, "rds-replica-adopted");
+      const adoptedId = stageIdentifier(stack.stage, "rds-adopted");
       const { client, requests } = yield* observeInstanceRequests;
       const program = (replicas?: { replicaClass?: string; withSource?: boolean }) =>
         Effect.gen(function* () {

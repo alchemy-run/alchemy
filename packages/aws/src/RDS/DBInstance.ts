@@ -2345,7 +2345,13 @@ export const DBInstanceProvider = () =>
                 Port: port,
                 MultiAZ: news.multiAZ,
                 AvailabilityZone: news.availabilityZone,
-                DBParameterGroupName: associations.dbParameterGroupName,
+                // A same-region replica takes a parameter group at creation
+                // only on Oracle and Db2; elsewhere RDS rejects the request
+                // and the group is applied by the sync below.
+                DBParameterGroupName:
+                  news.engine.startsWith("oracle-") || news.engine.startsWith("db2-")
+                    ? associations.dbParameterGroupName
+                    : undefined,
                 OptionGroupName: news.optionGroupName,
                 CACertificateIdentifier: news.caCertificateIdentifier,
                 EnableIAMDatabaseAuthentication: security.iamAuthentication,
