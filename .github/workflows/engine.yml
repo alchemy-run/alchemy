@@ -151,8 +151,8 @@ jobs:
           set -euo pipefail
           rustup target add ${{ matrix.target }}
           if [ "${{ matrix.zig || false }}" = true ]; then
-            pipx install ziglang==0.13.0.post1
-            pipx install cargo-zigbuild==0.19.8
+            # zig comes as a Python package that cargo-zigbuild runs: both in one place.
+            pipx install --preinstall ziglang==0.13.0.post1 cargo-zigbuild==0.19.8
             cargo zigbuild --release --locked --features bundled --target ${{ matrix.target }}
           else
             cargo build --release --locked --features bundled --target ${{ matrix.target }}
