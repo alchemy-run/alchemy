@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource @alchemy.run/sigil */
 import { AnsiText } from "@alchemy.run/sigil";
-import { useState, useSyncExternalStore } from "@alchemy.run/sigil/react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "@alchemy.run/sigil/react";
 import * as LogLevel from "effect/LogLevel";
 import {
   Box,
@@ -27,14 +27,36 @@ export class DevLogHistory {
   private sequence = 0;
   private readonly listeners = new Set<() => void>();
 
-  append = (fqn: string, level: LogLevel.Severity, text: string) => {
+  private pausedAt: number | undefined;
+  private write: ((text: string) => void) | undefined;
+
+  // Live output belongs to the terminal. Only take over while the user is
+  // inspecting history, then hand back the retained lines that arrived meanwhile.
+  pause = () => {
+    this.pausedAt = this.sequence;
+    return () => {
+      const cursor = this.pausedAt;
+      const write = this.write;
+      this.pausedAt = undefined;
+      this.write = undefined;
+      if (cursor === undefined || !write) return;
+      const pending = this.lines.filter((line) => line.id > cursor);
+      const expired = this.sequence - cursor - pending.length;
+      if (expired > 0) write(`[${expired} earlier log lines expired from the dev buffer]`);
+      write(pending.map((line) => line.text).join("\n"));
+    };
+  };
+
+  append = (fqn: string, level: LogLevel.Severity, text: string, write: (text: string) => void) => {
     const resource = fqn.toLowerCase();
     for (const line of text.split(/\r?\n/)) {
       this.lines.push({ id: ++this.sequence, resource, level, text: line });
     }
     if (this.lines.length > 2000) this.lines.splice(0, this.lines.length - 2000);
+    const paused = this.pausedAt !== undefined;
+    if (paused) this.write = write;
     for (const notify of this.listeners) notify();
-    return this.listeners.size > 0;
+    return paused;
   };
 
   subscribe = (notify: () => void) => {
@@ -77,6 +99,8 @@ export function LogViewer({
   const { rows } = useTerminalSize();
   const keys = useKeyGlyphs();
   useSyncExternalStore(history.subscribe, history.snapshot);
+  const browsing = editing || query !== "" || minimum !== "All" || anchor !== undefined;
+  useLayoutEffect(() => (browsing ? history.pause() : undefined), [history, browsing]);
   const lines = history.matching(editing ? draft : query, minimum);
   const height = Math.max(1, expanded ? Math.floor((rows - 8) / 2) : rows - 6);
   const tail = Math.max(0, lines.length - height);
@@ -108,18 +132,16 @@ export function LogViewer({
   });
   return (
     <Box flexDirection="column">
-      <Box flexDirection="column" height={height} justifyContent="flex-end">
-        {lines.length === 0 ? (
-          <Text tone="muted">
-            {query || editing || level ? "No matching logs" : "Waiting for resource logs"}
-          </Text>
-        ) : null}
-        {lines.slice(start, start + height).map((line) => (
-          <AnsiText key={line.id} wrap="truncate-end">
-            {line.text || " "}
-          </AnsiText>
-        ))}
-      </Box>
+      {browsing ? (
+        <Box flexDirection="column" height={height} justifyContent="flex-end">
+          {lines.length === 0 ? <Text tone="muted">No matching logs</Text> : null}
+          {lines.slice(start, start + height).map((line) => (
+            <AnsiText key={line.id} wrap="truncate-end">
+              {line.text || " "}
+            </AnsiText>
+          ))}
+        </Box>
+      ) : null}
       <Text tone="muted" wrap="truncate-end">
         {minimum === "All" ? "All levels" : `${minimum}+`} · {lines.length} matching ·{" "}
         {start === tail ? "live" : `${tail - start} below`}

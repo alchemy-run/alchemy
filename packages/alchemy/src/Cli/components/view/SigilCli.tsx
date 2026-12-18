@@ -32,7 +32,8 @@ export const sigilCli = () =>
       return Layer.merge(
         Layer.succeed(
           ResourceLogViewer,
-          (fqn, level, line) => preferences.history?.append(fqn, level, line) ?? false,
+          (fqn, level, line, write) =>
+            preferences.history?.append(fqn, level, line, write) ?? false,
         ),
         Layer.succeed(
           Cli,

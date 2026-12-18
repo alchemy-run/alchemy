@@ -721,6 +721,33 @@ it.effect(
 );
 
 it.effect(
+  "writes bursts longer than the dev viewport to terminal scrollback exactly once",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream();
+      const { service, stdout } = yield* makeLive({ stdin, captureConsole: true });
+      const cli = sigilCli().pipe(Layer.provide(Layer.succeed(Interaction, service)));
+      yield* Effect.gen(function* () {
+        const { startApplySession } = yield* Cli;
+        const session = yield* startApplySession(planWith([]), { dev: true });
+        yield* session.done("success");
+        yield* Effect.promise(() => stdout.waitFor("All levels"));
+        const api = yield* makeResourceOutput("Api");
+        api.stdout.push(Array.from({ length: 60 }, (_, i) => `burst-${i}\n`).join(""));
+        yield* Effect.promise(() => stdout.waitFor("burst-59"));
+        yield* session.close!;
+        expect(stripVTControlCharacters(stdout.output).match(/burst-\d+/g)).toEqual(
+          Array.from({ length: 60 }, (_, i) => `burst-${i}`),
+        );
+      }).pipe(Effect.provide(cli));
+    }).pipe(
+      Effect.provide(Logger.layer([makePlainConsoleSink({ colors: false })])),
+      Effect.provideService(Console.Console, globalThis.console),
+    ),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
   "filters past and incoming dev logs by resource and restores hidden history",
   () =>
     Effect.gen(function* () {
@@ -765,7 +792,9 @@ it.effect(
         yield* Effect.promise(() => stdout.waitFor("33 matching"));
         expect(stdout.output).not.toContain("latest request");
         yield* press("\x1b[F", "latest request");
-        yield* press("\x1b", "35 matching");
+        const resumed = yield* press("\x1b", "hidden update");
+        expect(resumed).not.toContain("earlier request");
+        expect(resumed.match(/hidden update/g)).toHaveLength(1);
         yield* Effect.logWarning("slow response").pipe(Effect.annotateLogs("fqn", "Site/Api"));
         yield* Effect.logError("broken page").pipe(Effect.annotateLogs("fqn", "Web"));
         yield* Effect.promise(() => stdout.waitFor("broken page"));
@@ -780,7 +809,17 @@ it.effect(
         const restored = yield* press("l", "34 matching");
         expect(restored).toContain("slow response");
         expect(restored).not.toContain("broken page");
-        yield* press("\x1b", "broken page");
+        yield* press("\x1b", "37 matching");
+        yield* press("/", "filter by resource");
+        yield* press("api", "34 matching");
+        yield* web(
+          "stdout",
+          "expired line\nalso expired\n" + "retained line\n".repeat(1999) + "last line",
+        );
+        yield* Effect.promise(() => stdout.waitFor("No matching logs"));
+        const replay = yield* press("\x1b", "last line");
+        expect(replay).toContain("2 earlier log lines expired");
+        expect(replay).not.toContain("expired line");
         yield* session.close!;
       }).pipe(Effect.provide(cli));
     }).pipe(
