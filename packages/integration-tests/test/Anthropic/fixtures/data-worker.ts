@@ -471,47 +471,57 @@ export default class AnthropicDataWorker extends Cloudflare.Worker<AnthropicData
             file: new File(["id,total\n1,42\n"], "session-extras.csv", { type: "text/csv" }),
             expiresInSeconds: 3600,
           });
-          const session = yield* sessions.create({ title: "data-bindings extras" });
-          const updated = yield* sessions.update(session.id, {
-            title: "data-bindings renamed",
-            metadata: { purpose: "extras" },
-          });
-          const resource = yield* sessions.addResource(session.id, {
-            type: "file",
-            file_id: file.id,
-            mount_path: "/workspace/extras.csv",
-          });
-          const read = yield* sessions.resource(session.id, resource.id);
-          const resources = yield* sessions.resources(session.id).pipe(Stream.runCollect);
-          yield* sessions.removeResource(session.id, resource.id);
-          // Removing one that is gone succeeds.
-          yield* sessions.removeResource(session.id, resource.id);
-          const after = yield* sessions.resources(session.id).pipe(Stream.runCollect);
-          const threads = yield* sessions.threads(session.id).pipe(Stream.runCollect);
-          const first = Array.from(threads)[0];
-          const thread =
-            first === undefined ? undefined : yield* sessions.thread(session.id, first.id);
-          const threadEvents =
-            first === undefined
-              ? []
-              : Array.from(
-                  yield* sessions.threadEvents(session.id, first.id).pipe(Stream.runCollect),
-                );
-          const missingThread = yield* sessions.thread(session.id, "sthr_011CZkZDLs7fYzm1hXNPeRjv");
-          yield* sessions.delete(session.id);
-          yield* writer.delete(file.id);
-          return {
-            title: updated.title,
-            metadata: updated.metadata,
-            resourceType: resource.type,
-            readType: read?.type,
-            resources: Array.from(resources).length,
-            after: Array.from(after).length,
-            threads: Array.from(threads).length,
-            threadStatus: thread?.status ?? null,
-            threadEvents: threadEvents.length,
-            missingThread: missingThread === undefined,
-          };
+          const session = yield* sessions
+            .create({ title: "data-bindings extras" })
+            .pipe(Effect.onError(() => Effect.ignore(writer.delete(file.id))));
+          // Whatever a step below answers, the session and the file go.
+          return yield* Effect.gen(function* () {
+            const updated = yield* sessions.update(session.id, {
+              title: "data-bindings renamed",
+              metadata: { purpose: "extras" },
+            });
+            const resource = yield* sessions.addResource(session.id, {
+              type: "file",
+              file_id: file.id,
+              mount_path: "/workspace/extras.csv",
+            });
+            const read = yield* sessions.resource(session.id, resource.id);
+            const resources = yield* sessions.resources(session.id).pipe(Stream.runCollect);
+            yield* sessions.removeResource(session.id, resource.id);
+            // Removing one that is gone succeeds.
+            yield* sessions.removeResource(session.id, resource.id);
+            const after = yield* sessions.resources(session.id).pipe(Stream.runCollect);
+            const threads = yield* sessions.threads(session.id).pipe(Stream.runCollect);
+            const first = Array.from(threads)[0];
+            const thread =
+              first === undefined ? undefined : yield* sessions.thread(session.id, first.id);
+            const threadEvents =
+              first === undefined
+                ? []
+                : Array.from(
+                    yield* sessions.threadEvents(session.id, first.id).pipe(Stream.runCollect),
+                  );
+            const missingThread = yield* sessions.thread(
+              session.id,
+              "sthr_011CZkZDLs7fYzm1hXNPeRjv",
+            );
+            return {
+              title: updated.title,
+              metadata: updated.metadata,
+              resourceType: resource.type,
+              readType: read?.type,
+              resources: Array.from(resources).length,
+              after: Array.from(after).length,
+              threads: Array.from(threads).length,
+              threadStatus: thread?.status ?? null,
+              threadEvents: threadEvents.length,
+              missingThread: missingThread === undefined,
+            };
+          }).pipe(
+            Effect.ensuring(
+              Effect.ignore(Effect.andThen(sessions.delete(session.id), writer.delete(file.id))),
+            ),
+          );
         }),
     };
 
