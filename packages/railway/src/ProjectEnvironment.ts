@@ -383,7 +383,9 @@ export const EnvironmentProvider = () =>
               ? { sourceEnvironmentId: props.sourceEnvironmentId }
               : {}),
           }),
-        ).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
+        ).pipe(
+          Effect.catchTag(["RailwayNameTaken", "RailwayValidationError"], () => Effect.undefined),
+        );
         current = created ?? (yield* findByName(projectId, name));
       }
 

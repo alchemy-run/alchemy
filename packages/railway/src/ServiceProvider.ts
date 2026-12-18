@@ -1351,7 +1351,7 @@ export const ServiceProvider = () =>
                 : {}),
             }).pipe(
               // A concurrent create of the same name; findByName picks it up.
-              Effect.catchTag("RailwayValidationError", (error) =>
+              Effect.catchTag(["RailwayNameTaken", "RailwayValidationError"], (error) =>
                 Effect.sync(() => {
                   createRejected = error;
                   return undefined;
