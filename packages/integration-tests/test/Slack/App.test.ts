@@ -11,7 +11,7 @@ const { test } = Test.make({ providers: Slack.providers() });
 
 /** Call Slack as the service token the suite manages apps with. */
 const asService = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Slack.withServiceToken());
+  Slack.withServiceToken(effect).pipe(Effect.provide(Slack.serviceTokenFromConfig()));
 
 const tags = ["provider:slack", "provider:slack:app", "live"];
 

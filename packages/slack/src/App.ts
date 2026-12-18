@@ -101,13 +101,6 @@ export interface AppProps {
    * @default true
    */
   install?: boolean;
-  /**
-   * The token Alchemy manages the app with: a Slack service token, which
-   * `slack auth token` (Slack's CLI) prints. It acts as the person who owns
-   * the app.
-   * @default the `SLACK_SERVICE_TOKEN` setting
-   */
-  serviceToken?: Redacted.Redacted<string>;
 }
 
 export interface AppAttributes {
@@ -178,7 +171,8 @@ export type App = Resource<"Slack.App", AppProps, AppAttributes, never, Provider
  *
  * Slack has no account-wide credential, so there is no Slack profile. The app
  * is managed with a **service token**: run `slack auth token` with Slack's
- * CLI and set `SLACK_SERVICE_TOKEN`, or pass `serviceToken`. A stack can
+ * CLI and set `SLACK_SERVICE_TOKEN`, or provide `Slack.serviceToken(token)` to
+ * `Slack.providers()`. A stack can
  * declare as many apps as it needs, and each resource says which one it acts
  * as. The install uses the methods of Slack's own CLI, which Slack does not
  * document.
@@ -461,17 +455,15 @@ export const AppProvider = () =>
       } satisfies AppAttributes;
     }),
 
-    read: Effect.fn(function* ({ olds, output }) {
+    read: Effect.fn(function* ({ output }) {
       if (output?.appId === undefined) return undefined;
-      const manifest = yield* exportManifest(output.appId).pipe(
-        withServiceToken(olds?.serviceToken),
-      );
+      const manifest = yield* exportManifest(output.appId).pipe(withServiceToken);
       return manifest === undefined ? undefined : { ...output, manifest };
     }),
 
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const manifest = yield* desiredManifest(id, news.manifest);
-      return yield* withServiceToken(news.serviceToken)(
+      return yield* withServiceToken(
         Effect.gen(function* () {
           // Observe — the app ID is server-assigned; the cached one is our
           // only handle, and an app deleted out of band reads as missing.
@@ -514,11 +506,11 @@ export const AppProvider = () =>
       );
     }),
 
-    delete: Effect.fn(function* ({ olds, output }) {
+    delete: Effect.fn(function* ({ output }) {
       // Deleting an installed app uninstalls it and revokes its tokens.
       yield* Apps.deleteApp({ app_id: output.appId }).pipe(
         Effect.catchTag(["AppNotFound", "InvalidAppId"], () => Effect.void),
-        withServiceToken(olds?.serviceToken),
+        withServiceToken,
       );
     }),
   });

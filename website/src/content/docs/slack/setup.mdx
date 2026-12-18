@@ -36,14 +36,16 @@ Set it as `SLACK_SERVICE_TOKEN`, in your shell, a `.env` file, or your CI's secr
 SLACK_SERVICE_TOKEN=xoxp-…
 ```
 
-There is no Slack entry in `alchemy profile`. A stack that manages apps in more than one workspace passes each app its own token instead:
+There is no Slack entry in `alchemy profile`. To take the token from somewhere else, provide it to the providers as a Layer:
 
 ```typescript
-const app = yield* Slack.App("Support", {
-  serviceToken: yield* Config.Redacted("ACME_SLACK_SERVICE_TOKEN"),
-  manifest,
-});
+providers: Layer.mergeAll(
+  Cloudflare.providers(),
+  Slack.providers().pipe(Layer.provide(Slack.serviceTokenFromConfig("ACME_SLACK_SERVICE_TOKEN"))),
+),
 ```
+
+`Slack.serviceToken(token)` does the same with a `Redacted` value you already hold.
 
 ## An app installed by hand
 

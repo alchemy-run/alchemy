@@ -20,7 +20,8 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
 
 /**
  * Slack providers. There is no Slack profile: `Slack.App` reads its service
- * token from the `SLACK_SERVICE_TOKEN` setting (or its `serviceToken` prop),
+ * token from the `SLACK_SERVICE_TOKEN` setting, or from a `Slack.serviceToken`
+ * Layer provided to this one,
  * and every other resource acts as the `app` it is given.
  */
 export const providers = () =>
@@ -51,6 +52,7 @@ export const providers = () =>
     ),
     Layer.provideMerge(Layer.succeed(SlackRetry, DeployRetry.policy)),
     Layer.provideMerge(Credentials.noCredentials()),
+    Layer.provideMerge(Credentials.providedOrDefaultServiceToken()),
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.orDie,
   );
