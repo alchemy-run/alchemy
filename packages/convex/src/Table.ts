@@ -49,6 +49,12 @@ export type Document<Name extends string, S extends TableSchema> = S["Type"] & {
   readonly _creationTime: number;
 };
 
+/** A document as Convex returns it to a client: the stored fields plus the fields Convex adds. */
+export type StoredDocument<Name extends string, S extends TableSchema> = S["Encoded"] & {
+  readonly _id: GenericId<Name>;
+  readonly _creationTime: number;
+};
+
 /** A query built with Convex's own builder, run and decoded as Effects. */
 export interface TableQuery<Doc> {
   /** Every matching document. */
@@ -84,7 +90,7 @@ export interface Table<
   /** An ID in this table. */
   readonly Id: Schema.Codec<GenericId<Name>, GenericId<Name>, never, never>;
   /** A stored document, with `_id` and `_creationTime`. */
-  readonly Document: Schema.Codec<Document<Name, S>, any, never, never>;
+  readonly Document: Schema.Codec<Document<Name, S>, StoredDocument<Name, S>, never, never>;
   /** The ID in `value`, for text from outside such as a URL. None if it is not an ID of this table. */
   readonly normalizeId: (
     value: string,

@@ -13,7 +13,7 @@ import { expect, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
-import { httpActionGeneric } from "convex/server";
+import { type FunctionReturnType, httpActionGeneric } from "convex/server";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -331,6 +331,18 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   }),
   // @ts-expect-error this Layer does not provide CountMessages
   Convex.serve(CountMessages, MessagesLive, { main: import.meta.url }),
+];
+
+type ListedMessages = FunctionReturnType<
+  Convex.ApiFromFunctions<typeof messageFunctions>["messages"]["list"]
+>;
+
+/** What a client reads of a document. Never run, like {@link refusedByTheTypes}. */
+export const documentOfAClient = (messages: ListedMessages): ReadonlyArray<unknown> => [
+  messages[0]?.body satisfies string | undefined,
+  messages[0]?._id satisfies string | undefined,
+  // @ts-expect-error a document has only the fields of its table
+  messages[0]?.bdoy,
 ];
 
 const modulesOf = (request: PushRequest) =>
