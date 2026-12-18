@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as management from "@distilled.cloud/convex/management";
 import * as Artifacts from "alchemy/Artifacts";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
-import { resolveDeclarations } from "alchemy/Declared";
+import { type Declared, resolveDeclarations } from "alchemy/Declared";
 import { isResolved } from "alchemy/Diff";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
@@ -546,11 +546,11 @@ export const Functions = Object.assign(
               message: "Pass a folder or served functions.",
             }),
           );
-        const prepared: InputProps<ProviderProps> = yield* props.rootDir === undefined
+        const prepared = yield* props.rootDir === undefined
           ? fromFunctions(id, props)
           : fromFolder(id, props);
         // Resolve declaration Effects only after removing live handlers and Layers.
-        return (yield* resolveDeclarations(prepared)) as typeof prepared;
+        return (yield* resolveDeclarations(prepared)) as InputProps<ProviderProps>;
       }),
     ),
   FunctionsResource,
@@ -559,8 +559,13 @@ export const Functions = Object.assign(
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 
+// Keep ordinary inputs (including Config) and allow declarations where we
+// call resolveDeclarations. Mapping over T preserves the two exclusive targets.
+type DeclarationInput<T> = Input<T> | Declared<Input<T>, Providers>;
+type DeclarationProps<T> = { [K in keyof T]: DeclarationInput<T[K]> };
+
 /** A folder supplies the exports. A Layer here only captures config and bindings. */
-type Folder = InputProps<FunctionsProps> & {
+type Folder = DeclarationProps<FunctionsProps> & {
   functions?: FunctionsLayer;
 } & { [K in Exclude<keyof Direct<[]>, "rootDir" | "functions" | "memo">]?: never };
 
@@ -569,13 +574,13 @@ export type FunctionsDeclaration<
   Fns extends ReadonlyArray<ServedFunction> = ReadonlyArray<ServedFunction>,
 > =
   | Folder
-  | (InputProps<FunctionsTarget & PushOptions> &
+  | (DeclarationProps<FunctionsTarget & PushOptions> &
       Direct<Fns> &
       (
         | { functions: Fns }
         | { http: ServedHttp }
         | { schema: NonNullable<Direct<Fns>["schema"]> }
-        | { auth: Input<AuthConfig> }
+        | { auth: DeclarationInput<AuthConfig> }
         | { components: ReadonlyArray<AnyComponent> }
       ));
 
@@ -612,14 +617,14 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
    * other resources. These values are saved in state and bundled with the app.
    * For deployment-only environment lookups, use a conventional `auth.config.ts`.
    */
-  auth?: Input<AuthConfig>;
+  auth?: DeclarationInput<AuthConfig>;
   /**
    * The `configure` object of `authKit` in `convex.json`, for an app without
    * a `convex/` folder. Before each push, Alchemy adds these addresses to the
    * WorkOS AuthKit environment of `WORKOS_CLIENT_ID` and `WORKOS_API_KEY`.
    * Set both in `env`.
    */
-  authKit?: Input<AuthKitSettings>;
+  authKit?: DeclarationInput<AuthKitSettings>;
   /**
    * `convex.config.ts` of an app without a `convex/` folder: each component
    * that the app mounts. Give each `Convex.Component` a unique name. A
