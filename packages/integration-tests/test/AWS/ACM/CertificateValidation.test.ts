@@ -10,6 +10,7 @@
  * Skipped under --fast: ACM issuance takes minutes.
  */
 import * as AWS from "@alchemy.run/aws";
+import { domainCertificate } from "@alchemy.run/aws/CustomDomain";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
@@ -23,8 +24,10 @@ import * as dns from "@distilled.cloud/cloudflare/dns";
 import * as Alchemy from "alchemy";
 import * as DNS from "alchemy/DNS";
 import * as Output from "alchemy/Output";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -206,6 +209,75 @@ describe.skipIf(skipSlow)("ACM validation through Cloudflare DNS (live)", { tags
         }
       }),
     { timeout: 900_000 },
+  );
+});
+
+describe("domainCertificate through a non-Route 53 DNS host (live)", { tags }, () => {
+  test.provider(
+    "a validation record that fails to publish fails the deploy without waiting for issuance",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const zoneId = yield* lookupParentZoneId;
+        // Per-user name: ACM gives a name one validation CNAME per account.
+        const domainName = `acm-order-${stack.stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}.${zoneName}`;
+
+        // The certificate alone, to learn its validation record name.
+        const requested = yield* stack.deploy(
+          Effect.gen(function* () {
+            const cert = yield* AWS.ACM.Certificate("Domain", {
+              domainName,
+              dnsValidation: "external",
+            });
+            return {
+              certificateArn: cert.certificateArn,
+              domainValidationOptions: cert.domainValidationOptions,
+            };
+          }),
+        );
+        const [record] = AWS.ACM.validationRecordsOf(requested.domainValidationOptions);
+        expect(record).toBeDefined();
+        const name = normalize(record!.name);
+
+        // Cloudflare refuses a CNAME where another record already exists.
+        const blocker = yield* dns.createRecord({
+          zoneId,
+          name,
+          type: "TXT",
+          content: '"blocks the ACM validation CNAME"',
+          ttl: 60,
+        });
+
+        const exit = yield* (
+          stack
+            .deploy(
+              Effect.gen(function* () {
+                const { certificateArn } = yield* domainCertificate(
+                  "Domain",
+                  { domainName },
+                  Cloudflare.DNS.Adapter({ zone: zoneName }),
+                );
+                return { certificateArn };
+              }),
+            )
+            // Validation polls ACM for ten minutes when it runs alongside the
+            // failed record instead of after it.
+            .pipe(Effect.timeout("3 minutes"), Effect.exit)
+        );
+
+        yield* dns.deleteRecord({ zoneId, dnsRecordId: blocker.id });
+        yield* stack.destroy();
+        expect(yield* waitForCertificateGone(requested.certificateArn)).toBe("gone");
+        expect(yield* cloudflareRecords(zoneId, name, "CNAME")).toHaveLength(0);
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const message = Cause.pretty(exit.cause);
+          expect(message).not.toContain("TimeoutError");
+          expect(message).not.toContain("CertificatePendingValidation");
+        }
+      }),
+    { timeout: 600_000 },
   );
 });
 
