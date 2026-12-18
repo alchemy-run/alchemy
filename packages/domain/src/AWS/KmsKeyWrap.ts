@@ -17,9 +17,6 @@ import { VaultError } from "../VaultError.ts";
 
 const KMS = "kms.";
 
-const plain = (value: Uint8Array | Redacted.Redacted<Uint8Array>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Options for {@link KmsKeyWrap}. */
 export interface KmsKeyWrapOptions {
   /**
@@ -114,7 +111,10 @@ export const KmsKeyWrap = <E = never, R = never>(
         if (made.Plaintext === undefined || made.CiphertextBlob === undefined) {
           return yield* missing(subject);
         }
-        return { key: toBase64(plain(made.Plaintext)), wrapped: toBase64(made.CiphertextBlob) };
+        return {
+          key: made.Plaintext.pipe(Redacted.value, toBase64),
+          wrapped: toBase64(made.CiphertextBlob),
+        };
       });
       const unwrapUnder = Effect.fn(function* (
         subject: string,
@@ -126,7 +126,7 @@ export const KmsKeyWrap = <E = never, R = never>(
           EncryptionContext: context,
         }).pipe(Effect.mapError(failed(subject)));
         if (opened.Plaintext === undefined) return yield* missing(subject);
-        return toBase64(plain(opened.Plaintext));
+        return opened.Plaintext.pipe(Redacted.value, toBase64);
       });
       const direct: KeyWrap["Service"] = {
         make: Effect.fn(function* (subject) {

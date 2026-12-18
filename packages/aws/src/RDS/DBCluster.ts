@@ -478,20 +478,18 @@ const resolveMasterCredentials = (props: DBClusterProps) =>
       const value = yield* secretsmanager.getSecretValue({
         SecretId: props.masterUserSecretArn,
       });
-      const secretString = value.SecretString
-        ? typeof value.SecretString === "string"
-          ? value.SecretString
-          : Redacted.value(value.SecretString)
-        : undefined;
-      const secret = secretString
-        ? (JSON.parse(secretString) as {
+      // The secret's JSON is parsed for its username and password.
+      const secret = value.SecretString
+        ? (JSON.parse(Redacted.value(value.SecretString)) as {
             username?: string;
             password?: string;
           })
         : {};
       return {
         MasterUsername: props.masterUsername ?? secret.username,
-        MasterUserPassword: props.masterUserPassword ?? secret.password,
+        MasterUserPassword:
+          props.masterUserPassword ??
+          (secret.password === undefined ? undefined : Redacted.make(secret.password)),
       };
     }
 

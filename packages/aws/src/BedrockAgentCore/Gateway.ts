@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -14,7 +16,6 @@ import {
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 export interface GatewayProps {
@@ -28,7 +29,7 @@ export interface GatewayProps {
   /**
    * A description of the gateway.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role the gateway assumes to invoke its targets. Must
    * trust `bedrock-agentcore.amazonaws.com`.
@@ -320,8 +321,8 @@ export const GatewayProvider = () =>
 
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
-            (unredact(gateway.description) ?? undefined) !==
-              (props.description ?? unredact(gateway.description)) ||
+            (props.description !== undefined &&
+              !sameValue(gateway.description, props.description)) ||
             gateway.roleArn !== props.roleArn ||
             gateway.authorizerType !== authorizerType ||
             (gateway.protocolType ?? "MCP") !== protocolType ||

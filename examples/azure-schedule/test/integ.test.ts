@@ -76,7 +76,7 @@ const readBlob = <T>(key: string) =>
       signedExpiry,
     });
     const downloaded = yield* blob.DownloadBlob({
-      url: `https://${ids.storageAccount}.blob.core.windows.net?${Redacted.isRedacted(sas.serviceSasToken) ? Redacted.value(sas.serviceSasToken) : sas.serviceSasToken}`,
+      url: `https://${ids.storageAccount}.blob.core.windows.net?${sas.serviceSasToken?.pipe(Redacted.value)}`,
       containerName: ids.container,
       blob: key,
     });
@@ -222,7 +222,7 @@ test(
       HttpClientRequest.post(`https://${ids.hostName}/admin/functions/timer-DailyReport`).pipe(
         HttpClientRequest.setHeader(
           "x-functions-key",
-          Redacted.isRedacted(masterKey) ? Redacted.value(masterKey) : masterKey!,
+          masterKey === undefined ? "" : Redacted.value(masterKey),
         ),
         HttpClientRequest.bodyJsonUnsafe({ input: "" }),
       ),

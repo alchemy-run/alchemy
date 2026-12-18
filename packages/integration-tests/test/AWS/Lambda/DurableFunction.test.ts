@@ -15,11 +15,6 @@ const testOptions = { providers: AWS.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 const sharedStack = Core.scratchStack(testOptions, "LambdaDurable");
 
-const unwrapSensitive = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 describe(
   "Lambda DurableFunction",
   { tags: ["provider:aws", "provider:aws:lambda", "live"] },
@@ -128,7 +123,7 @@ describe(
             );
 
             expect(execution.Status).toBe("SUCCEEDED");
-            const result = JSON.parse(unwrapSensitive(execution.Result) ?? "{}");
+            const result = JSON.parse(execution.Result?.pipe(Redacted.value) ?? "{}");
             expect(result).toEqual({
               orderId: "order-1",
               reserved: true,

@@ -106,13 +106,13 @@ const resolveNextCli = (root: string) =>
 const runNextBuild = (options: { readonly root: string; readonly cli: string }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const env = yield* Effect.sync(() => ({ ...process.env, NODE_ENV: "production" }));
       const child = yield* ChildProcess.make("node", [options.cli, "build"], {
         cwd: options.root,
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        env,
+        env: { NODE_ENV: "production" },
+        extendEnv: true,
       }).pipe(
         Effect.mapError(failFramework("Failed to spawn the next build CLI (is `node` on PATH?)")),
       );

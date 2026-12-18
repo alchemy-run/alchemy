@@ -117,7 +117,7 @@ test.provider(
           actionId: REPLACEMENT_ID,
           properties: {
             logicAppResourceId: bare.playbookA.workflowId,
-            triggerUri: uri,
+            triggerUri: Redacted.make(uri),
           },
         })
         .pipe(Effect.flip);

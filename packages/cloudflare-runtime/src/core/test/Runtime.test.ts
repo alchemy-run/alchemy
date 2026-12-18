@@ -229,7 +229,7 @@ layer(localRuntimeLayer, { excludeTestServices: true })("Runtime", (it) => {
     "outbound fetches drop CF-Connecting-IP and add no CF-Worker",
     () =>
       Effect.gen(function* () {
-        const seen: Array<{ cfWorker?: string; connectingIp?: string }> = [];
+        const seen: Array<{ cfWorker?: string; connectingIp?: string; hops?: string }> = [];
         // Only the Worker's own requests count: local tools (T3 Code, VS Code
         // port detection) probe fresh localhost servers with `GET /`.
         const echo = NodeHttp.createServer((req, res) => {
@@ -237,6 +237,7 @@ layer(localRuntimeLayer, { excludeTestServices: true })("Runtime", (it) => {
             seen.push({
               cfWorker: req.headers["cf-worker"] as string | undefined,
               connectingIp: req.headers["cf-connecting-ip"] as string | undefined,
+              hops: req.headers["alchemy-runtime-loopback-hops"] as string | undefined,
             });
           }
           res.end("ok");
@@ -268,7 +269,8 @@ layer(localRuntimeLayer, { excludeTestServices: true })("Runtime", (it) => {
           ],
         });
         yield* Effect.promise(() => fetch(new URL("/outbound", url)).then((r) => r.text()));
-        expect(seen).toEqual([{ cfWorker: undefined, connectingIp: undefined }]);
+        // A loopback forward is counted against the loop guard (#1232).
+        expect(seen).toEqual([{ cfWorker: undefined, connectingIp: undefined, hops: "1" }]);
       }).pipe(Effect.scoped),
     { timeout: 30_000 },
   );

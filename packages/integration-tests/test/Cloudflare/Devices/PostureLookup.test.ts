@@ -68,7 +68,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the rule alone.
       yield* stack.destroy();
-      const survivor = yield* zeroTrust.getDevicePosture({ accountId, ruleId: postureRuleId });
+      const survivor = yield* zeroTrust.getDevicePostureRule({ accountId, ruleId: postureRuleId });
       expect(survivor.name).toBe(name);
     }),
   { tags, timeout: 240_000 },

@@ -25,4 +25,7 @@ export const TriageLive = Triage.toLayer({
 
   Later messages are replies on the issue. Answer each the same way, and
   send ${() => Board.LabelIssue} again when a reply changes what kind of issue it is.
+
+  When ${PostAnswer} says you have answered too often, stop answering: a
+  maintainer takes the issue from there.
 `;

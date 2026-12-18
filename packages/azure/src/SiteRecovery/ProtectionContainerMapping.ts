@@ -105,7 +105,7 @@ export interface ProtectionContainerMapping extends Resource<
     /** Mapping health, e.g. `Normal`. */
     health: string | undefined;
     /** Provider-specific settings as observed in Azure. */
-    providerSpecificDetails: Record<string, unknown>;
+    providerSpecificDetails: Partial<asr.ProtectionContainerMappingProviderSpecificDetails>;
   },
   never,
   Providers
@@ -196,8 +196,10 @@ interface Where {
 const getMapping = (where: Where) =>
   orUndefinedIfNotFound(asr.GetReplicationProtectionContainerMapping(where));
 
-const detailsOf = (observed: Observed) =>
-  (observed.properties?.providerSpecificDetails ?? {}) as Record<string, unknown>;
+const detailsOf = (
+  observed: Observed,
+): Partial<asr.ProtectionContainerMappingProviderSpecificDetails> =>
+  observed.properties?.providerSpecificDetails ?? {};
 
 const DEFAULT_INPUT: ProtectionContainerMappingProviderInput = {
   instanceType: "A2A",

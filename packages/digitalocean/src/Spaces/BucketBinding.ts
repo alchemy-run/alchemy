@@ -3,6 +3,7 @@ import { Credentials } from "@distilled.cloud/s3/Credentials";
 import { Endpoint } from "@distilled.cloud/s3/Endpoint";
 import * as Binding from "alchemy/Binding";
 import { CurrentRuntimeContext, type RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -93,8 +94,7 @@ const scopeOf = Effect.fn(function* (bucket: Bucket, access: SpacesAccess) {
   ) {
     return undefined;
   }
-  const plain = (value: string | Redacted.Redacted<string>) =>
-    typeof value === "string" ? value : Redacted.value(value);
+  const plain = (value: string | Redacted.Redacted<string>) => reveal(value);
   return {
     bucketName: plain(bucketName),
     region: plain(region),
