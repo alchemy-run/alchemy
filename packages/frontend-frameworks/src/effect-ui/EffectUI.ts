@@ -53,7 +53,7 @@ interface ViteBuilder {
     readonly root: string;
     readonly base: string;
     readonly plugins: ReadonlyArray<Pick<Plugin, "name">>;
-    readonly build: { readonly outDir: string };
+    readonly build: { readonly outDir: string; readonly assetsDir: string };
   };
   readonly environments: Record<
     string,
@@ -61,7 +61,7 @@ interface ViteBuilder {
       readonly config: {
         readonly root: string;
         readonly base: string;
-        readonly build: { readonly outDir: string };
+        readonly build: { readonly outDir: string; readonly assetsDir: string };
       };
     }
   >;
@@ -231,7 +231,7 @@ export const make: (
       context: Core.DeployTargetFinishContext,
     ) {
       const collector = yield* provide(Core.makeBuildOutputCollector({ entryEnvironment: "ssr" }));
-      const { assetBase, rendersPages } = yield* Effect.tryPromise({
+      const { assetBase, immutableDirectory, rendersPages } = yield* Effect.tryPromise({
         try: async () => {
           const builder = await vite.createBuilder(
             {
@@ -245,6 +245,8 @@ export const make: (
             // The `base` the client's URLs were rewritten with, which the
             // uploaded asset paths must agree with.
             assetBase: (builder.environments.client?.config ?? builder.config).base,
+            immutableDirectory: (builder.environments.client?.config ?? builder.config).build
+              .assetsDir,
             // Whether the server is `HtmlServerVite`'s, not a custom `main`.
             rendersPages: hasPlugin(builder.config.plugins, HTML_SERVER_PLUGIN_NAME),
           };
@@ -264,7 +266,7 @@ export const make: (
           Effect.mapError((cause) => fail("Failed to collect Effect UI build output", cause)),
         );
       }
-      const output = { ...collected, assetBase };
+      const output = { ...collected, assetBase, immutableDirectory };
       return yield* provide(Core.applyDeployTargetFinish(target, output, context)).pipe(
         Effect.mapError((error) => fail(error.message, error.cause)),
       );
@@ -324,6 +326,7 @@ export const make: (
             prerendered,
             assetBasePath: decodeURIComponent(new URL(client.base, "http://localhost").pathname),
             client: path.resolve(client.root, client.build.outDir),
+            immutableDirectory: client.build.assetsDir,
           };
         },
         catch: (cause) => fail("Failed to build Effect UI", cause),
@@ -335,11 +338,15 @@ export const make: (
         }),
       );
       return yield* provide(
-        Core.applyDeployTargetFinish(target, collected.output, {
-          ...context,
-          entry: collected.entry,
-          assetBasePath: built.assetBasePath,
-        }),
+        Core.applyDeployTargetFinish(
+          target,
+          { ...collected.output, immutableDirectory: built.immutableDirectory },
+          {
+            ...context,
+            entry: collected.entry,
+            assetBasePath: built.assetBasePath,
+          },
+        ),
       ).pipe(Effect.mapError((error) => fail(error.message, error.cause)));
     });
     // The project's native dev server (`HtmlServerVite` renders pages in

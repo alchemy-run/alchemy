@@ -105,6 +105,7 @@ describe("make().build", () => {
           clientDirectory: yield* canonicalPath(output.clientDirectory!),
           distDirectory: yield* canonicalPath(output.distDirectory!),
           serverModules: output.serverModules,
+          immutableDirectory: output.immutableDirectory,
           indexHtml,
           expectedOutDir: yield* canonicalPath(path.join(root, "dist")),
         };
@@ -113,6 +114,7 @@ describe("make().build", () => {
     expect(result.clientDirectory).toBe(result.expectedOutDir);
     expect(result.distDirectory).toBe(result.expectedOutDir);
     expect(result.serverModules).toBeUndefined();
+    expect(result.immutableDirectory).toBe("assets");
     expect(result.indexHtml).toContain("VITE_BUILD_MARKER");
   }, 120_000);
 

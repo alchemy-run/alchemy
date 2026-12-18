@@ -32,7 +32,7 @@ export interface ViteModule {
 /** The structural slice of a resolved vite config this package reads. */
 export interface ResolvedViteConfigSlice {
   readonly root: string;
-  readonly build: { readonly outDir: string };
+  readonly build: { readonly outDir: string; readonly assetsDir?: string };
 }
 
 /** The structural slice of a Vite dev server this package reads. */
@@ -206,21 +206,30 @@ export const make: (
         : undefined),
     });
 
-    /** Resolve the absolute assets output directory for a build at `root`. */
+    /**
+     * Resolve the absolute assets output directory for a build at `root`,
+     * and the content-hashed `build.assetsDir` inside it.
+     */
     const resolveOutDir = (vite: ViteModule, root: string) =>
       Effect.gen(function* () {
-        if (options?.vite?.outDir !== undefined) {
-          return path.resolve(root, options.vite.outDir);
-        }
         if (vite.resolveConfig === undefined) {
-          return path.resolve(root, "dist");
+          return {
+            outDir: path.resolve(root, options?.vite?.outDir ?? "dist"),
+            assetsDir: "assets",
+          };
         }
         const resolved = yield* Effect.tryPromise({
           try: async () =>
             await vite.resolveConfig!({ ...inlineConfig(root), logLevel: "error" }, "build"),
           catch: (error) => fail("Failed to resolve the project's vite config", error),
         });
-        return path.resolve(resolved.root ?? root, resolved.build.outDir);
+        return {
+          outDir:
+            options?.vite?.outDir !== undefined
+              ? path.resolve(root, options.vite.outDir)
+              : path.resolve(resolved.root ?? root, resolved.build.outDir),
+          assetsDir: resolved.build.assetsDir ?? "assets",
+        };
       });
 
     const build: Framework["Service"]["build"] = Effect.fn(function* (buildOptions) {
@@ -245,8 +254,8 @@ export const make: (
         catch: (error) => fail("Failed to build", error),
       });
 
-      const outDir = yield* resolveOutDir(vite, root);
-      const output = yield* readViteOutput({ outDir }).pipe(
+      const { outDir, assetsDir } = yield* resolveOutDir(vite, root);
+      const output = yield* readViteOutput({ outDir, assetsDir }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
       );
 
@@ -334,6 +343,8 @@ export const make: (
 export const readViteOutput = (options: {
   /** Absolute assets output directory (the resolved `build.outDir`). */
   readonly outDir: string;
+  /** The resolved `build.assetsDir`, relative to `outDir`, whose files are content-hashed. */
+  readonly assetsDir?: string | undefined;
 }): Effect.Effect<FrameworkCore.BuildOutput, FrameworkError, FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -344,6 +355,7 @@ export const readViteOutput = (options: {
     return {
       distDirectory: options.outDir,
       clientDirectory: options.outDir,
+      immutableDirectory: options.assetsDir,
       serverModules: undefined,
       externalWorkspaces: new Set<string>(),
     } satisfies FrameworkCore.BuildOutput;

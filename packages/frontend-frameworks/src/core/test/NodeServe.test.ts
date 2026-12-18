@@ -46,7 +46,7 @@ describe("makeNodeServeEntrySource", () => {
     expect(source).toContain("http.createServer(async (req, res) => {");
     expect(source).toContain("server.listen");
     expect(source).toContain("lookupStatic");
-    expect(source).toContain('"cache-control": "no-cache"');
+    expect(source).toContain('const cacheControlFor = () => "no-cache";');
     expect(source).not.toContain("max-age=31536000");
     expect(source).toContain(`import { handler } from "./index.mjs";`);
     expect(source).not.toContain("aws-lambda");
@@ -188,6 +188,65 @@ describe("makeNodeServeEntrySource", () => {
             "session=abc; Path=/",
             "state=; Max-Age=0; Path=/callback",
           ]);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+    ));
+
+  it("caches nothing forever when hashed assets share the client root", () => {
+    for (const immutableDirectory of ["", ".", "/", "../outside"]) {
+      const source = makeNodeServeEntrySource({
+        clientDirExpression: `"/srv/client/"`,
+        immutableDirectory,
+      });
+      expect(source).toContain('const cacheControlFor = () => "no-cache";');
+      expect(source).not.toContain("max-age=31536000");
+    }
+  });
+
+  it("caches only the content-hashed assets directory forever", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "node-serve-" });
+          yield* fs.makeDirectory(path.join(root, "assets"));
+          yield* fs.writeFileString(path.join(root, "index.html"), "<html></html>");
+          yield* fs.writeFileString(path.join(root, "sw.js"), "self.version = 1;");
+          yield* fs.writeFileString(path.join(root, "assets", "index-DjElJsl_.js"), "1;");
+          const servePath = path.join(root, NODE_SERVE_ENTRY_FILE_NAME);
+          yield* fs.writeFileString(
+            servePath,
+            makeNodeServeEntrySource({
+              clientDirExpression: `fileURLToPath(new URL("./", import.meta.url))`,
+              notFoundHandling: "spa",
+              immutableDirectory: "assets",
+              printUrl: true,
+            }),
+          );
+          const spawner = yield* ChildProcessSpawner;
+          const node = yield* Effect.sync(() => process.execPath);
+          const child = yield* spawner.spawn(
+            ChildProcess.make(node, [servePath], {
+              env: { PORT: "0", HOST: "127.0.0.1" },
+              extendEnv: true,
+              stderr: "inherit",
+            }),
+          );
+          const url = Option.getOrThrow(
+            yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead),
+          );
+          const cacheControl = (pathname: string) =>
+            Effect.tryPromise(() => fetch(`${url}${pathname}`)).pipe(
+              Effect.map((response) => response.headers.get("cache-control")),
+            );
+          expect(yield* cacheControl("/assets/index-DjElJsl_.js")).toBe(
+            "public, max-age=31536000, immutable",
+          );
+          expect(yield* cacheControl("/sw.js")).toBe("no-cache");
+          expect(yield* cacheControl("/")).toBe("no-cache");
+          // A missing hashed file falls back to the SPA shell, never cached.
+          expect(yield* cacheControl("/assets/missing-AAAAAAAA.js")).toBe("no-cache");
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
     ));

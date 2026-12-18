@@ -68,6 +68,13 @@ export interface NodeServeEntryOptions {
    * @default "none"
    */
   readonly notFoundHandling?: NodeServeNotFoundHandling | undefined;
+  /**
+   * Directory under the client directory whose file names carry a content
+   * hash (Vite's `build.assetsDir`). Its files are sent `immutable`;
+   * every other file is `no-cache`. Defaults to `output.immutableDirectory`
+   * in {@link writeNodeServeEntry}.
+   */
+  readonly immutableDirectory?: string | undefined;
   /** HTML file served for a 404-page fallback, relative to the client directory. @default "404.html" */
   readonly errorPage?: string | undefined;
   /** @default 3000 */
@@ -141,6 +148,13 @@ export const makeNodeServeEntrySource = (options: NodeServeEntryOptions): string
   const notFoundPage = notFoundHandling === "404-page";
   const handler = options.handler;
   const handlerIsFetch = handler?.kind === "fetch";
+  // An empty `assetsDir` puts hashed files beside unhashed ones in the
+  // client root, so nothing can be marked immutable by directory.
+  const immutableDirectory = NodePath.posix
+    .normalize((options.immutableDirectory ?? "").replaceAll("\\", "/"))
+    .replace(/^\/+|\/+$/g, "");
+  const hasImmutable =
+    immutableDirectory !== "" && immutableDirectory !== "." && !immutableDirectory.startsWith("..");
 
   const staticBlock = hasStatic
     ? `
@@ -212,15 +226,25 @@ ${
 }  return undefined;
 };
 
-// Never mark files immutable: a service worker, web manifest, or any
-// other unhashed file served with \`immutable\` pins the old app version
-// in the browser until the user clears storage, and every deploy must be
-// able to bust what it ships.
-const sendFile = (res, filePath, status) => {
+// Only content-hashed files are immutable: a service worker, web manifest,
+// or any other unhashed file served with \`immutable\` pins the old app
+// version in the browser until the user clears storage, and every deploy
+// must be able to bust what it ships.
+${
+  hasImmutable
+    ? `const IMMUTABLE_DIR = path.resolve(CLIENT_DIR, ${JSON.stringify(immutableDirectory)}) + path.sep;
+const cacheControlFor = (filePath, status) =>
+  status === 200 && filePath.startsWith(IMMUTABLE_DIR)
+    ? "public, max-age=31536000, immutable"
+    : "no-cache";
+`
+    : `const cacheControlFor = () => "no-cache";
+`
+}const sendFile = (res, filePath, status) => {
   const ext = path.extname(filePath).toLowerCase();
   res.writeHead(status, {
     "content-type": MIME[ext] ?? "application/octet-stream",
-    "cache-control": "no-cache",
+    "cache-control": cacheControlFor(filePath, status),
   });
   fs.createReadStream(filePath).pipe(res);
 };
@@ -439,7 +463,8 @@ export const writeNodeServeEntry = (
         message,
         cause,
       });
-    const source = makeNodeServeEntrySource(options);
+    const immutableDirectory = options.immutableDirectory ?? options.output.immutableDirectory;
+    const source = makeNodeServeEntrySource({ ...options, immutableDirectory });
     yield* fs
       .makeDirectory(path.dirname(options.servePath), { recursive: true })
       .pipe(Effect.mapError(fail("Failed to create the Node serve directory")));
@@ -457,6 +482,7 @@ export const writeNodeServeEntry = (
           serveRootIndex: options.serveRootIndex,
           htmlHandling: options.htmlHandling,
           notFoundHandling: options.notFoundHandling,
+          immutableDirectory,
         },
       },
       serveModule,
