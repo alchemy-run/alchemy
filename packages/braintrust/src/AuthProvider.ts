@@ -58,7 +58,7 @@ const braintrustAuth = makeStoredAuthProvider<BraintrustResolvedCredentials>({
     {
       name: "apiUrl",
       label: "Braintrust API URL",
-      description: "Only for a self-hosted data plane.",
+      description: "Only for a self-hosted data plane: its origin, with no path.",
       optional: true,
       placeholder: DEFAULT_API_URL,
     },
@@ -80,7 +80,7 @@ const braintrustAuth = makeStoredAuthProvider<BraintrustResolvedCredentials>({
     {
       name: "BRAINTRUST_API_URL",
       required: false,
-      description: "API URL override for a self-hosted data plane.",
+      description: "Origin of a self-hosted data plane, with no path.",
     },
   ],
 });
