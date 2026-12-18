@@ -1,5 +1,6 @@
 import { sameValue } from "alchemy/Util/equal";
 import type { NativeDurableObjectState } from "alchemy/Workers/Workerd/DurableObjectState";
+import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import * as Objects from "nanocode-ts/cloudflare/objects";
 import { active } from "../internal/authority.ts";
@@ -16,7 +17,17 @@ const { AgentSession: Base } = Objects.create<{
   runner: (env) => env.RUNNER,
 });
 
+// The SDK detects a published override when it creates the object. This keeps
+// warm runners publishing even while SSE readers disconnect and reattach.
+// As in nanocode-ts/bench/resume/worker.ts, the hook is absent from Objects' types.
+type Published = (scope: string, events: Contracts.LoggedEvent[], bytes: number[]) => void;
+const publish = (Base.prototype as unknown as { published: Published }).published;
+
 export class AgentSession extends Base {
+  published(...args: Parameters<Published>) {
+    publish.call(this, ...args);
+  }
+
   private readonly state: NativeDurableObjectState;
   private readonly storage: NativeDurableObjectState["storage"];
   constructor(...args: ConstructorParameters<typeof Base>) {

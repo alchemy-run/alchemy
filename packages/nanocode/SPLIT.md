@@ -373,7 +373,9 @@ log events. Keep them separate when reconnecting. Status shows only inputs
 already in the native log. The runner has no atomic queue-only cancellation,
 so `withdraw` is unavailable. The adapter checks for missed entries once
 after connecting and replays the log on reconnect. An idle connection does
-not poll the log continuously.
+not poll the log continuously. The session object keeps native event publication
+enabled across watcher changes so a warm runner can deliver the next turn.
+A denied stream closes with code `1008`. Restore access before reconnecting.
 After authorizing the caller, return `yield* session.serve(request, {
 allow: ["send"], origins: ["https://example.com"] })` from the API Worker
 to connect `AI.SessionClient`. Omitting `allow` makes the socket read-only.

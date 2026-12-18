@@ -65,6 +65,7 @@ export default class SplitProcess extends Worker<SplitProcess>()(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const path = new URL(request.url, "http://client").pathname;
+        if (path === "/unauthorized") return yield* dynamic.get("socket").serve(request);
         if (path === "/socket" || path === "/watch")
           return yield* chat.get("socket").serve(request, {
             allow: path === "/socket" ? ["send"] : [],

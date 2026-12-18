@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { AuthorizationError } from "../Errors.ts";
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(SessionRequest));
 
@@ -29,7 +30,16 @@ export const serveSession = Effect.fn(function* (
   const server = socket.ws;
   const send = (frame: SessionFrame) => socket.send(JSON.stringify(frame));
   const commands = yield* Queue.bounded<SessionRequest>(32);
-  const follow = session.events({ after }).pipe(Stream.runForEach(send));
+  const follow = session.events({ after }).pipe(
+    Stream.runForEach(send),
+    Effect.tapError((error) =>
+      Effect.sync(() => {
+        if (server.readyState !== 1) return;
+        if (error.cause instanceof AuthorizationError) server.close(1008, "Session access denied");
+        else server.close(1011, "Session stream failed");
+      }),
+    ),
+  );
   const respond = Effect.forever(
     Effect.gen(function* () {
       const message = yield* Queue.take(commands);
