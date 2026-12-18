@@ -140,6 +140,21 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 - A proof that fails is handed to the search, where the request left the values to try to the engine. The solver is asked for a state and a command that break the rule, which need not be a state that is ever reached. The numbers of its command are added to what the search tries for those fields, and the numbers of its state to every field of the aggregate's commands whose schema lets them through, three to a field at most. A rule the search then breaks is `broken`, with the commands that break it: the example was real. One it does not is left `checked`, and says the state the proof failed from.
 - A proof is looked at again. Every rule a proof settled is searched for by a short search of its own, a few thousand models: a rule that search breaks stands `broken`, with the commands that break it, and the report names it under `refuted`. A proof that is right is never there.
 
+## What the proofs rest on
+
+A solver answers each question. That the questions add up to a claim about every state a model reaches is not the solver's to check, and is proved in `lean/Method.lean`, which Lean 4 checks:
+
+```sh
+lean crates/formal-effect/lean/Method.lean
+```
+
+- `kept_together`: rules that each hold where an instance starts, and that every step keeps from a state where all of them hold, hold of every state that is reached. It is why a rule nobody declared, kept with the rest, can carry one that leans on it.
+- `more_states_than_reached`: a proof from any state the rules allow, most of which are never reached, is harder to have and never wrong.
+- `ways_put_together`: where exactly one way through a rule is taken, "some way is taken and the rule holds on it" is the rule holding on the way that is taken.
+- `exact_for_four_billion_events` and `exact_for_a_million_events`: a whole number that starts within a stride of nothing, and that no step takes more than a stride past the largest it was, is one JavaScript holds exactly for that many events.
+
+It says the method is sound. It does not read the engine: that the engine asks the questions the method needs is what its tests hold it to.
+
 ## What it does not do yet
 
 - A compaction of an aggregate a view or a projection is built from: what was built stays as it was, and the report says the compaction was not run.
