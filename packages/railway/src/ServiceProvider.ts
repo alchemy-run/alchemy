@@ -71,7 +71,7 @@ import { readServiceIpv6Egress, syncServiceIpv6Egress } from "./ServiceIpv6Egres
 import { readServiceLimits, syncServiceLimits, type ServiceLimits } from "./ServiceLimits.ts";
 import { readServicePlacement, syncServicePlacement } from "./ServiceRegion.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
-import { uploadDeployTarball } from "./Up.ts";
+import { queuedUploadOf, uploadDeployTarball, uploadMessage } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
 
 export { ServiceBuilderConflict, ServiceBuilderNotApplied } from "./ServiceBuilder.ts";
@@ -97,7 +97,11 @@ const instanceFields = <E>(instance: Query<RailwayServiceInstance, E>) => ({
   region: instance.region,
   sleepApplication: instance.sleepApplication,
   latestDeployment: instance.latestDeployment.pipe(
-    Query.map((deployment) => ({ id: deployment.id, status: deployment.status })),
+    Query.map((deployment) => ({
+      id: deployment.id,
+      status: deployment.status,
+      meta: deployment.meta,
+    })),
   ),
   activeDeployments: instance.activeDeployments.pipe(
     Query.map((deployment) => ({ id: deployment.id, status: deployment.status })),
@@ -1616,12 +1620,19 @@ export const ServiceProvider = () =>
             mounts: bound.mounts,
           });
 
-          const latestOk = deployReady(instance?.latestDeployment?.status);
-          const shouldUpload =
+          const latest = instance?.latestDeployment;
+          const latestOk = deployReady(latest?.status);
+          const message = uploadMessage(id, codeHash);
+          const needsUpload =
             uploadSource && (codeHash !== output?.code.hash || !latestOk || localSourceChanged);
+          const queuedUpload =
+            needsUpload && !localSourceChanged && !needsDeploy
+              ? queuedUploadOf(latest, message)
+              : undefined;
+          const shouldUpload = needsUpload && queuedUpload === undefined;
+          const note = session?.note ?? ((_message: string) => Effect.void);
 
           if (shouldUpload) {
-            const note = session?.note ?? ((_message: string) => Effect.void);
             yield* note(`Preparing ${id} build context...`);
             const tarball =
               localPrepared !== undefined
@@ -1652,12 +1663,20 @@ export const ServiceProvider = () =>
               environmentId,
               serviceId: current.id,
               tarball,
-              message: `alchemy ${id} ${codeHash}`,
+              message,
             });
             yield* note(`Queued Railway build ${uploaded.deploymentId}`);
             instance =
               (yield* waitForDeploymentById({
                 deploymentId: uploaded.deploymentId,
+                serviceId: current.id,
+                environmentId,
+              })) ?? instance;
+          } else if (queuedUpload !== undefined) {
+            yield* note(`Waiting for existing Railway build ${queuedUpload}`);
+            instance =
+              (yield* waitForDeploymentById({
+                deploymentId: queuedUpload,
                 serviceId: current.id,
                 environmentId,
               })) ?? instance;

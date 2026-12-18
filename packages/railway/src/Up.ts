@@ -3,15 +3,18 @@
  * backboard `/project/:id/environment/:id/up`. Railway builds the
  * generated Dockerfile; Alchemy never pushes an image.
  */
+import { Credentials } from "@distilled.cloud/railway";
 import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import { RailwayEnvironment } from "./Environment.ts";
 
 export class DeployUploadFailed extends Data.TaggedError("Railway.DeployUploadFailed")<{
-  status: number;
+  /** Unset when no response came back. */
+  status?: number;
   message: string;
 }> {}
 
@@ -53,6 +56,20 @@ const uploadUrl = (input: {
 };
 
 /**
+ * The CLI's 90 s budget plus a second per 256 KiB. A half-open socket would
+ * otherwise hang the deploy.
+ */
+const uploadTimeout = (bytes: number) => Duration.seconds(90 + Math.ceil(bytes / (256 * 1024)));
+
+// An HTTP client error keeps its request, token header included, so only its
+// text goes into the failure.
+const scrubUploadError = (error: unknown, status?: number) =>
+  new DeployUploadFailed({
+    ...(status === undefined ? {} : { status }),
+    message: `Railway /up request failed: ${String(error)}`,
+  });
+
+/**
  * Upload a gzipped tar of a generated Docker context. Railway builds
  * and deploys it. Same contract as `railway up`.
  */
@@ -63,9 +80,11 @@ export const uploadDeployTarball = Effect.fn(function* (input: {
   tarball: Uint8Array;
   message?: string;
 }) {
-  const env = yield* yield* RailwayEnvironment;
+  const resolveCredentials = yield* Credentials;
+  const env = yield* resolveCredentials;
   const http = yield* HttpClient.HttpClient;
-  const token = Redacted.value(env.token);
+  // Trimmed as the GraphQL transport trims it.
+  const token = Redacted.value(env.token).trim();
   const url = uploadUrl({
     apiBaseUrl: env.apiBaseUrl,
     projectId: input.projectId,
@@ -73,6 +92,8 @@ export const uploadDeployTarball = Effect.fn(function* (input: {
     serviceId: input.serviceId,
     message: input.message,
   });
+  // /up is a REST endpoint outside Railway's GraphQL schema, which distilled does
+  // not generate, so its failures are one untyped DeployUploadFailed.
   let request = HttpClientRequest.post(url).pipe(
     HttpClientRequest.bodyUint8Array(input.tarball, "application/gzip"),
   );
@@ -80,22 +101,66 @@ export const uploadDeployTarball = Effect.fn(function* (input: {
     env.tokenKind === "project"
       ? request.pipe(HttpClientRequest.setHeader("Project-Access-Token", token))
       : request.pipe(HttpClientRequest.bearerToken(token));
-  const response = yield* http.execute(request);
-  if (response.status !== 200) {
-    const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
-    return yield* new DeployUploadFailed({
-      status: response.status,
-      message:
-        body.length > 0 ? body : `Failed to upload code with status ${String(response.status)}`,
-    });
-  }
-  const json = yield* response.json;
-  const parsed = parseUpResponse(json);
-  if (parsed === undefined) {
-    return yield* new DeployUploadFailed({
-      status: response.status,
-      message: "Railway /up did not return a deploymentId",
-    });
-  }
-  return parsed;
+  const timeout = uploadTimeout(input.tarball.byteLength);
+  return yield* Effect.gen(function* () {
+    const response = yield* http
+      .execute(request)
+      .pipe(Effect.mapError((error) => scrubUploadError(error)));
+    if (response.status !== 200) {
+      const body = yield* response.text.pipe(Effect.option, Effect.map(Option.getOrElse(() => "")));
+      return yield* new DeployUploadFailed({
+        status: response.status,
+        message:
+          body.length > 0 ? body : `Failed to upload code with status ${String(response.status)}`,
+      });
+    }
+    const json = yield* response.json.pipe(
+      Effect.mapError((error) => scrubUploadError(error, response.status)),
+    );
+    const parsed = parseUpResponse(json);
+    if (parsed === undefined) {
+      return yield* new DeployUploadFailed({
+        status: response.status,
+        message: "Railway /up did not return a deploymentId",
+      });
+    }
+    return parsed;
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: timeout,
+      orElse: () =>
+        Effect.fail(
+          new DeployUploadFailed({
+            message: `Railway /up did not answer within ${Duration.format(timeout)}`,
+          }),
+        ),
+    }),
+  );
 });
+
+export const uploadMessage = (id: string, codeHash: string) => `alchemy ${id} ${codeHash}`;
+
+const uploadBuildingOrBuilt = (status: string | null | undefined) =>
+  status === "QUEUED" ||
+  status === "WAITING" ||
+  status === "NEEDS_APPROVAL" ||
+  status === "INITIALIZING" ||
+  status === "BUILDING" ||
+  status === "DEPLOYING" ||
+  status === "SUCCESS" ||
+  status === "SLEEPING";
+
+/**
+ * The latest deployment, when it is an upload of `message` still building or
+ * built, so a rerun waits for it instead of uploading again.
+ */
+export const queuedUploadOf = (
+  latest: { id: string; status?: string | null; meta?: unknown } | null | undefined,
+  message: string,
+): string | undefined => {
+  if (latest == null || !uploadBuildingOrBuilt(latest.status)) return undefined;
+  const meta = latest.meta;
+  const cliMessage =
+    typeof meta === "object" && meta !== null && "cliMessage" in meta ? meta.cliMessage : undefined;
+  return cliMessage === message ? latest.id : undefined;
+};

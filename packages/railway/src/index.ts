@@ -54,6 +54,7 @@ export * from "./ServiceProvider.ts";
 export * from "./ServiceDomain.ts";
 export * from "./TcpProxy.ts";
 export * from "./Template.ts";
+export { DeployUploadFailed } from "./Up.ts";
 export * from "./Usage.ts";
 export * from "./Variable.ts";
 export * from "./Volume.ts";
