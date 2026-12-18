@@ -65,7 +65,15 @@ test.provider(
       yield* stack.destroy();
       yield* Effect.gen(function* () {
         const deployed = yield* stack.deploy(fixture);
-        const call = <A>(path: string) => request<A>(deployed.worker.url!, deployed.token, path);
+        // A fresh workers.dev script can answer 404 from an edge it has not reached yet.
+        const call = <A>(path: string) =>
+          request<A>(deployed.worker.url!, deployed.token, path).pipe(
+            Effect.retry({
+              while: (error) => error._tag === "WorkerHttpError" && error.status === 404,
+              schedule: Schedule.spaced("1 second"),
+              times: 8,
+            }),
+          );
         expect(
           yield* call<{ ready: boolean }>("/ready").pipe(
             Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }),

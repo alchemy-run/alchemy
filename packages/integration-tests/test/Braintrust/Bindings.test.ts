@@ -85,7 +85,15 @@ test.provider(
         const minted = accountId ? yield* hostTokens() : [];
         if (accountId) expect(minted).toHaveLength(1);
         const base = deployed.worker.url!;
-        const call = <A>(path: string) => request<A>(base, deployed.token, path);
+        // A fresh or redeployed workers.dev script can answer 404 from an edge it has not reached yet.
+        const call = <A>(path: string) =>
+          request<A>(base, deployed.token, path).pipe(
+            Effect.retry({
+              while: (error) => error._tag === "WorkerHttpError" && error.status === 404,
+              schedule: Schedule.spaced("1 second"),
+              times: 8,
+            }),
+          );
         const ready = yield* call<{ ready: boolean }>("/ready").pipe(
           Effect.retry({
             schedule: Schedule.spaced("2 seconds"),
@@ -106,7 +114,14 @@ test.provider(
 
         const inserted = yield* call<Datasets.InsertEventsResponse>("/dataset/insert");
         expect(inserted.row_ids).toEqual(["worker-dataset-row"]);
-        const first = yield* call<Datasets.FetchDatasetEventsResponse>("/dataset/fetch");
+        // A dataset read can trail the insert it follows.
+        const first = yield* call<Datasets.FetchDatasetEventsResponse>("/dataset/fetch").pipe(
+          Effect.repeat({
+            until: ({ events }) => events.some((event) => event.id === "worker-dataset-row"),
+            schedule: Schedule.spaced("1 second"),
+            times: 10,
+          }),
+        );
         expect(first.events).toContainEqual(
           expect.objectContaining({ id: "worker-dataset-row", input: "2+2", expected: "4" }),
         );
