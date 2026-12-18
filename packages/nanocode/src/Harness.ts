@@ -368,16 +368,15 @@ function makeEngine(
         if (workspace && !native?.config.workspace) entry.cwd = workspace.root;
         const services = native?.services?.({ name, id: entry.id, acting });
         const socket = services?.socket;
+        const authorized = <A>(send: () => Promise<A>, signal?: AbortSignal) =>
+          run(Effect.tryPromise({ try: send, catch: failure }).pipe(model.round(acting)), {
+            signal,
+          });
         const dispatch: Contracts.RuntimeOptions["dispatch"] = async (request, signal, timing) => {
-          if (native && request.provider === null) return native.dispatch(request, signal, timing);
-          if (native)
-            return run(
-              Effect.tryPromise({
-                try: () => native.dispatch(request, signal, timing),
-                catch: failure,
-              }).pipe(model.round(acting)),
-              { signal },
-            );
+          if (native) {
+            const send = () => native.dispatch(request, signal, timing);
+            return request.provider === null ? send() : authorized(send, signal);
+          }
           const body = (await new Response(
             request.body instanceof Uint8Array ? request.body.slice() : request.body,
           ).json()) as Parameters<typeof messagesStream>[2];
@@ -456,27 +455,16 @@ function makeEngine(
               workspace: workspace?.host,
               mcp: services?.mcp,
               // Recovery reconciles external tool receipts in the HTTP request body.
-              socket: receipts
-                ? undefined
-                : socket && {
-                    open: (request, signal, timing) =>
-                      run(
-                        Effect.tryPromise({
-                          try: () => socket.open(request, signal, timing),
-                          catch: failure,
-                        }).pipe(model.round(acting)),
-                        { signal },
-                      ),
-                    // The runtime authorizes each send, including reuse of a warm connection.
-                    admit: (origin, subagent) =>
-                      run(
-                        Effect.tryPromise({
-                          try: () => socket.admit(origin, subagent),
-                          catch: failure,
-                        }).pipe(model.round(acting)),
-                      ),
-                    release: socket.release?.bind(socket),
-                  },
+              socket:
+                socket && !receipts
+                  ? {
+                      open: (request, signal, timing) =>
+                        authorized(() => socket.open(request, signal, timing), signal),
+                      // A warm connection still needs authorization for each send.
+                      admit: (origin, subagent) => authorized(() => socket.admit(origin, subagent)),
+                      release: socket.release?.bind(socket),
+                    }
+                  : undefined,
               ...bridge,
             },
             {
