@@ -137,10 +137,21 @@ export class CustomerDashboard extends Domain.View("CustomerDashboard", {
   state: Schema.Struct({
     name: Schema.NullOr(Schema.String),
     balances: Schema.Record(AccountId, Cents),
+    openedAccounts: Schema.Array(AccountId),
   }),
-  initial: { name: null, balances: {} },
+  initial: { name: null, balances: {}, openedAccounts: [] },
   evolve: {
     CustomerRegistered: (d, e) => ({ ...d, name: e.name }),
+    AccountOpened: (d, _, { source, state }) => ({
+      ...d,
+      openedAccounts: d.openedAccounts.includes(source.id)
+        ? d.openedAccounts
+        : [...d.openedAccounts, source.id],
+      balances:
+        state && !state.closed
+          ? { ...d.balances, [source.id]: state.balance }
+          : without(d.balances, source.id),
+    }),
     OwnerChanged: {
       previous: (d, _, { source }) => ({ ...d, balances: without(d.balances, source.id) }),
       current: (d, _, { source, state }) => ({
