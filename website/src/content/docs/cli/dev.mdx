@@ -19,9 +19,14 @@ A failed apply keeps dev alive so healthy resources keep serving — fix the err
 
 ## Filter resource logs
 
-Press `/` in an interactive terminal to search the last 2,000 resource log lines, including lines printed before you opened the viewer. Type any part of a resource path, such as `api` or `Site/Worker`. Matching ignores case. Clear the query to see all buffered resources.
+Interactive dev sessions keep the latest 2,000 resource log lines above the plan. Both filters apply to history and incoming lines. Hidden lines stay in the buffer until newer lines replace them.
 
-Press Enter to keep the filter, then `/` to edit it again. Scroll with the arrow keys or Page Up and Page Down. End resumes following new matches. Escape cancels an edit or closes the viewer and returns to the plan. The viewer leaves the saved run log unchanged.
+- Press `/` to type part of a resource path, such as `api` or `Site/Worker`. Matching ignores case. Enter applies the query and Escape cancels the edit.
+- Press `l` to cycle through All, Debug, Info, Warn, Error and Fatal. Each level includes more severe messages. For example, choose Warn with `api` to see warnings and errors from matching resources. The viewer can only show records admitted by `--log-level`.
+- Press Escape outside the editor to clear both filters.
+- Press `p` to hide the plan and scroll logs with the arrow keys or Page Up and Page Down. End resumes following new matches.
+
+Filtering leaves the saved run log unchanged.
 
 ## Flags
 

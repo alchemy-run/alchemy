@@ -12,7 +12,7 @@ import { theme } from "./Theme.ts";
 
 /** An interactive viewer can consume a resource line in place of scrollback. */
 export const ResourceLogViewer = Context.Reference<
-  ((fqn: string, line: string) => boolean) | undefined
+  ((fqn: string, level: LogLevel.Severity, line: string) => boolean) | undefined
 >("alchemy/ResourceLogViewer", { defaultValue: () => undefined });
 
 export interface PrettyLoggerOptions {
@@ -74,7 +74,8 @@ export const makePlainConsoleSink = (options: PrettyLoggerOptions = {}) => {
     const { [LogAnnotation.fqn]: fqn, ...attributes } = record.attributes;
     const viewer = options.fiber.getRef(ResourceLogViewer);
     const print = (line: string) => {
-      if (typeof fqn !== "string" || !viewer?.(fqn, line)) console.log(line);
+      if (typeof fqn !== "string" || !viewer?.(fqn, severities[record.level], line))
+        console.log(line);
     };
     print(
       prettyLine({

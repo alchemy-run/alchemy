@@ -745,12 +745,10 @@ it.effect(
             return stripVTControlCharacters(stdout.output);
           });
         yield* press("p", "p show plan/output");
-        const history = yield* press("/", "filter by resource");
-        expect(history).toContain("earlier request");
-        expect(history).toContain("Api mentioned in message");
+        yield* press("/", "filter by resource");
         const filtered = yield* press("api", "1 matching");
         expect(filtered).not.toContain("Api mentioned in message");
-        yield* press("\r", "End follow");
+        yield* press("\r", "Esc clear");
         stdout.output = "";
         yield* web("stdout", "hidden update");
         yield* api("stderr", "new request");
@@ -767,7 +765,22 @@ it.effect(
         yield* Effect.promise(() => stdout.waitFor("33 matching"));
         expect(stdout.output).not.toContain("latest request");
         yield* press("\x1b[F", "latest request");
-        yield* press("\x1b", "p show plan/output");
+        yield* press("\x1b", "35 matching");
+        yield* Effect.logWarning("slow response").pipe(Effect.annotateLogs("fqn", "Site/Api"));
+        yield* Effect.logError("broken page").pipe(Effect.annotateLogs("fqn", "Web"));
+        yield* Effect.promise(() => stdout.waitFor("broken page"));
+        yield* press("l", "Debug+");
+        yield* press("l", "Info+");
+        yield* press("l", "Warn+");
+        yield* press("/", "filter by resource");
+        yield* press("api", "1 matching");
+        yield* press("\r", "Esc clear");
+        yield* press("l", "No matching logs");
+        yield* press("l", "Fatal+");
+        const restored = yield* press("l", "34 matching");
+        expect(restored).toContain("slow response");
+        expect(restored).not.toContain("broken page");
+        yield* press("\x1b", "broken page");
         yield* session.close!;
       }).pipe(Effect.provide(cli));
     }).pipe(
