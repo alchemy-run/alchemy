@@ -10,7 +10,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { reveal } from "../secret.ts";
 import { flexConnectionString, flexPlanRejection, flexStorage } from "./fixtures/flex-app.ts";
 import { FUNCTION_NAME, FUNCTION_ZIP_BASE64 } from "./fixtures/powershell-function.ts";
 import {
@@ -96,7 +95,7 @@ const deployPackage = (props: {
     );
     const client = yield* HttpClient.HttpClient;
     const uploaded = yield* client.execute(
-      HttpClientRequest.put(`${packageUrl}?${reveal(accountSasToken)}`).pipe(
+      HttpClientRequest.put(`${packageUrl}?${accountSasToken?.pipe(Redacted.value)}`).pipe(
         HttpClientRequest.setHeader("x-ms-blob-type", "BlockBlob"),
         HttpClientRequest.bodyUint8Array(bytes, "application/zip"),
       ),
@@ -107,7 +106,7 @@ const deployPackage = (props: {
       resourceGroupName: props.resourceGroupName,
       name: props.siteName,
       properties: {
-        packageUri: `${packageUrl}?${reveal(accountSasToken)}`,
+        packageUri: `${packageUrl}?${accountSasToken?.pipe(Redacted.value)}`,
         type: "zip",
         remoteBuild: false,
       },
@@ -171,7 +170,7 @@ test.provider(
       const generated = Redacted.value(key.value);
       expect(generated.length).toBeGreaterThanOrEqual(32);
       const observed = yield* functionKeys(group.resourceGroupName, app.siteName);
-      expect(reveal(observed?.[key.keyName])).toEqual(generated);
+      expect(observed?.[key.keyName]?.pipe(Redacted.value)).toEqual(generated);
 
       // A redeploy without a value keeps the generated key.
       const same = yield* stack.deploy(program(connection, undefined));
@@ -184,11 +183,11 @@ test.provider(
       const reobserved = yield* functionKeys(group.resourceGroupName, app.siteName).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("3 seconds"),
-          until: (keys) => reveal(keys?.[key.keyName]) === explicitValue,
+          until: (keys) => keys?.[key.keyName]?.pipe(Redacted.value) === explicitValue,
           times: 10,
         }),
       );
-      expect(reveal(reobserved?.[key.keyName])).toEqual(explicitValue);
+      expect(reobserved?.[key.keyName]?.pipe(Redacted.value)).toEqual(explicitValue);
 
       // Delete only the key while the host is running.
       yield* stack.deploy(appProgram(connection));
@@ -254,7 +253,7 @@ test.provider.skip(
       expect(key?.slot).toEqual("staging");
       expect(Redacted.value(key?.value ?? Redacted.make(""))).toEqual(explicitValue);
       const observed = yield* slotKeys(group.resourceGroupName, app.siteName);
-      expect(reveal(observed?.[key?.keyName ?? ""])).toEqual(explicitValue);
+      expect(observed?.[key?.keyName ?? ""]?.pipe(Redacted.value)).toEqual(explicitValue);
 
       // Delete only the key.
       yield* stack.deploy(slotProgram(connection, false));

@@ -8,7 +8,7 @@ import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as State from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { reveal } from "../Utils/Reveal.ts";
+import * as Redacted from "effect/Redacted";
 import { conformanceTests, waitForReady } from "./conformance.ts";
 import Front from "./fixtures/gcp/front.ts";
 import { Lives } from "./fixtures/gcp/index.ts";
@@ -44,7 +44,9 @@ const readVersion = (version: string) =>
   secretmanager
     .accessProjectsSecretsVersions({ name: version })
     .pipe(
-      Effect.map((res) => Buffer.from(reveal(res.payload?.data ?? ""), "base64").toString("utf8")),
+      Effect.map((res) =>
+        Buffer.from(res.payload?.data?.pipe(Redacted.value) ?? "", "base64").toString("utf8"),
+      ),
     );
 
 // The Effect Cluster conformance cases, against Postgres and runners on

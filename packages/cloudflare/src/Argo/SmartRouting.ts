@@ -182,7 +182,7 @@ export const SmartRoutingProvider = () =>
       if (toValue(observed.value) === desired) {
         return toAttributes(zoneId, observed, initialValue);
       }
-      const patched = yield* argo.patchSmartRouting({
+      const patched = yield* argo.editSmartRouting({
         zoneId,
         value: desired,
       });
@@ -203,7 +203,7 @@ export const SmartRoutingProvider = () =>
       // Restore the pre-management value; skip the call when it already
       // matches (idempotent re-delete after a crashed run).
       if (toValue(observed.value) === initialValue) return;
-      yield* argo.patchSmartRouting({ zoneId, value: initialValue }).pipe(
+      yield* argo.editSmartRouting({ zoneId, value: initialValue }).pipe(
         Effect.catchTags({
           InvalidObjectIdentifier: () => Effect.void,
           NotAuthorized: () => Effect.void,
@@ -221,7 +221,7 @@ const toValue = (value: string): "on" | "off" => (value === "on" ? "on" : "off")
 
 const toAttributes = (
   zoneId: string,
-  setting: argo.GetSmartRoutingResponse | argo.PatchSmartRoutingResponse,
+  setting: argo.GetSmartRoutingResponse | argo.EditSmartRoutingResponse,
   initialValue: "on" | "off",
 ): SmartRoutingAttributes => ({
   zoneId,

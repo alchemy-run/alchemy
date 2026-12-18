@@ -6,6 +6,7 @@ import * as frauddetector from "@distilled.cloud/aws/frauddetector";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import FraudDetectorTestFunctionLive, {
   FRAUD_EMAIL,
@@ -72,7 +73,7 @@ test.provider(
       const error = yield* Effect.flip(
         frauddetector.updateList({
           name: "does_not_exist_list",
-          elements: ["203.0.113.1"],
+          elements: [Redacted.make("203.0.113.1")],
           updateMode: "REPLACE",
         }),
       );

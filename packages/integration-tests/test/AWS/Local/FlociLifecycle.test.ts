@@ -317,7 +317,7 @@ describe.sequential("FlociLifecycle", { tags: ["provider:aws", "local"] }, () =>
           DBInstanceClass: "db.t3.micro",
           Engine: "postgres",
           MasterUsername: "postgres",
-          MasterUserPassword: "postgres-password",
+          MasterUserPassword: Redacted.make("postgres-password"),
           AllocatedStorage: 20,
         });
         const dbState = rds

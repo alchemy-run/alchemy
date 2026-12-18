@@ -140,7 +140,7 @@ export const InfrastructureTargetProvider = () =>
 
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* zeroTrust.listAccessInfrastructureTargets.pages({ accountId }).pipe(
+      return yield* zeroTrust.listAccessTargets.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -194,7 +194,7 @@ export const InfrastructureTargetProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        observed = yield* zeroTrust.createAccessInfrastructureTarget({
+        observed = yield* zeroTrust.createAccessTarget({
           accountId,
           hostname: desired.hostname,
           ip: desired.ip,
@@ -206,7 +206,7 @@ export const InfrastructureTargetProvider = () =>
       const dirty =
         observed.hostname !== desired.hostname || !ipEquals(observedIp(observed), desired.ip);
       if (dirty) {
-        observed = yield* zeroTrust.updateAccessInfrastructureTarget({
+        observed = yield* zeroTrust.updateAccessTarget({
           accountId,
           targetId: observed.id,
           hostname: desired.hostname,
@@ -220,7 +220,7 @@ export const InfrastructureTargetProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       // A missing target (404) means we're done.
       yield* zeroTrust
-        .deleteAccessInfrastructureTarget({
+        .deleteAccessTarget({
           accountId: output.accountId,
           targetId: output.targetId,
         })
@@ -228,7 +228,7 @@ export const InfrastructureTargetProvider = () =>
     }),
   });
 
-type ObservedTarget = zeroTrust.GetAccessInfrastructureTargetResponse;
+type ObservedTarget = zeroTrust.GetAccessTargetResponse;
 
 type ResolvedIp = {
   ipv4?: { ipAddr?: string; virtualNetworkId?: string };
@@ -240,7 +240,7 @@ type ResolvedIp = {
  */
 const getTarget = (accountId: string, targetId: string) =>
   zeroTrust
-    .getAccessInfrastructureTarget({ accountId, targetId })
+    .getAccessTarget({ accountId, targetId })
     .pipe(Effect.catchTag("TargetNotFound", () => Effect.undefined));
 
 /**
@@ -248,7 +248,7 @@ const getTarget = (accountId: string, targetId: string) =>
  * non-unique, so the addresses disambiguate.
  */
 const findByIdentity = (accountId: string, hostname: string, ip: ResolvedIp | undefined) =>
-  zeroTrust.listAccessInfrastructureTargets.items({ accountId, hostname }).pipe(
+  zeroTrust.listAccessTargets.items({ accountId, hostname }).pipe(
     Stream.filter(
       (t) => t.hostname === hostname && (ip === undefined || ipEquals(observedIp(t), ip)),
     ),

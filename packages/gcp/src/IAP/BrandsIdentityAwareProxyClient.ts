@@ -5,8 +5,8 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   brandNameOf,
@@ -66,7 +66,7 @@ export type BrandsIdentityAwareProxyClient = Resource<
      * OAuth client secret. Returned on create; later reads reuse the
      * previously persisted value when the API omits it.
      */
-    secret: string | undefined;
+    secret: Redacted.Redacted<string> | undefined;
   },
   never,
   Providers
@@ -113,7 +113,7 @@ export class BrandsIdentityAwareProxyClientNotResolved extends Data.TaggedError(
 const toAttrs = (
   client: iap.IdentityAwareProxyClient,
   project: string,
-  previousSecret?: string,
+  previousSecret?: Redacted.Redacted<string>,
 ) => {
   const name = client.name ?? "";
   const parsed = parseClientName(name, project);
@@ -123,7 +123,7 @@ const toAttrs = (
     brand: parsed.brand,
     project,
     displayName: parseOwnership(client.displayName).text,
-    secret: revealOptional(client.secret) ?? previousSecret,
+    secret: client.secret ?? previousSecret,
   };
 };
 

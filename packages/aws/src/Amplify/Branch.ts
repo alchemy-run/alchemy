@@ -74,7 +74,7 @@ export interface BranchProps {
   /**
    * Build specification (amplify.yml contents) overriding the app's.
    */
-  buildSpec?: string;
+  buildSpec?: Redacted.Redacted<string>;
   /**
    * Content Time-To-Live for the branch's website (wire unit: seconds).
    */

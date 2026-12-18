@@ -203,7 +203,7 @@ const observeLogging = (accountId: string) =>
   );
 
 const putLogging = (accountId: string, snapshot: LoggingSnapshot) =>
-  zeroTrust.putGatewayLogging({
+  zeroTrust.updateGatewayLogging({
     accountId,
     ...(snapshot.redactPii !== undefined ? { redactPii: snapshot.redactPii } : {}),
     settingsByRuleType: {

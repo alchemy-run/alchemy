@@ -1,13 +1,10 @@
 import { AuthError, AuthProviderLayer, type ConfigureField } from "alchemy/Auth/AuthProvider";
 import { getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env";
 import { resolveProviderConfig } from "alchemy/Auth/Resolve";
-import {
-  collectFieldValues,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { collectFieldValues, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
 import { CredentialsConfig } from "alchemy/Secrets/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -63,8 +60,8 @@ const toConfig = (
   values: Record<string, string | Redacted.Redacted<string> | undefined>,
 ): OnePasswordAuthConfig =>
   method === "desktop"
-    ? { method, account: storedValueText(values.account)!.trim() }
-    : { method, token: storedValueText(values.token)!.trim() };
+    ? { method, account: reveal(values.account)!.trim() }
+    : { method, token: reveal(values.token)!.trim() };
 
 const fieldsOf = (method: OnePasswordAuthConfig["method"]) =>
   method === "desktop" ? desktopFields : serviceAccountFields;

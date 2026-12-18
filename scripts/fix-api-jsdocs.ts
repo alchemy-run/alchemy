@@ -25,6 +25,7 @@ const packages = [
   "doppler",
   "infisical",
   "1password",
+  "proton-pass",
   "turso",
   "convex",
   "e2b",

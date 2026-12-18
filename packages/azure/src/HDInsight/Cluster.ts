@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -20,9 +21,10 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { canonical, getCluster, lower, normalizeLocation, reveal } from "./Common.ts";
+import { canonical, getCluster, lower, normalizeLocation } from "./Common.ts";
 
 /** Workload type of an HDInsight cluster. */
 export type ClusterKind =
@@ -471,7 +473,7 @@ const immutableSignature = (props: ClusterProps) =>
     tier: props.tier ?? "Standard",
     zones: props.zones,
     sshUsername: props.sshUsername ?? "sshuser",
-    sshPassword: reveal(props.sshPassword),
+    sshPassword: props.sshPassword,
     sshPublicKey: props.sshPublicKey,
     headNode: props.headNode?.vmSize ?? DEFAULT_VM_SIZE,
     workerNode: props.workerNode?.vmSize ?? DEFAULT_VM_SIZE,
@@ -553,7 +555,7 @@ const createProperties = (
         }
       : {
           username: sshUser,
-          password: Redacted.value(news.sshPassword ?? news.gatewayPassword),
+          password: news.sshPassword ?? news.gatewayPassword,
         },
   };
   const virtualNetworkProfile = news.virtualNetwork && {
@@ -632,7 +634,8 @@ export const ClusterProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         (news.name !== undefined && news.name.toLowerCase() !== output.clusterName.toLowerCase()) ||
@@ -728,7 +731,7 @@ export const ClusterProvider = () =>
       const gateway = yield* hdinsight.GetClusterGatewaySettings(where);
       if (
         gateway.restAuthCredential_username !== gatewayUsername ||
-        reveal(gateway.restAuthCredential_password) !== Redacted.value(news.gatewayPassword)
+        !sameValue(gateway.restAuthCredential_password, news.gatewayPassword)
       ) {
         yield* hdinsight.UpdateClusterGatewaySettings({
           ...where,

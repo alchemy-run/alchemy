@@ -1,4 +1,5 @@
 import type {
+  FlyFile,
   FlyMachineConfig,
   FlyMachineGuest,
   FlyMachineInit,
@@ -174,6 +175,14 @@ export interface MachineService {
 
 export type MachineMount = DiskSpec;
 
+/** A file Fly writes into the Machine before its process starts. */
+export interface MachineFile {
+  /** Absolute path in the Machine. */
+  guestPath: string;
+  /** Base64-encoded contents. */
+  rawValue: string;
+}
+
 /** Startup dependency on another named container in the same Machine. */
 export interface MachineContainerDependency {
   /** Name of another container in this Machine. */
@@ -329,12 +338,19 @@ export type MachineProps =
       containers?: never;
       /** Process init overrides for a single-image Machine. */
       init?: MachineInit;
+      /**
+       * Files Fly writes into a single-image Machine's filesystem before its
+       * process starts. Changing one updates the Machine in place and
+       * restarts it.
+       */
+      files?: MachineFile[];
     })
   | (MachinePropsBase & {
       /** Named containers run together in every Machine replica. */
       containers: MachineContainer[];
       image?: never;
       init?: never;
+      files?: never;
     });
 
 export type MachineImageRef = {
@@ -744,6 +760,28 @@ export interface MachineLookup {
  * });
  * ```
  *
+ * ### Files
+ * `files` are written into the Machine before its process starts, so
+ * configuration can ship with the Machine instead of the image.
+ * `rawValue` is the file's contents, base64-encoded. Changing a file
+ * updates the Machine in place and restarts it. Fly doesn't write them
+ * into named `containers`, so `files` needs `image`.
+ *
+ * **Example:** A config file
+ * ```typescript
+ * const worker = yield* Fly.Machine("Worker", {
+ *   app: Site,
+ *   region: "iad",
+ *   image: "my-image:tag",
+ *   files: [
+ *     {
+ *       guestPath: "/etc/app/config.json",
+ *       rawValue: btoa(JSON.stringify({ logLevel: "info" })),
+ *     },
+ *   ],
+ * });
+ * ```
+ *
  * ### Restart policy
  * `restart.policy` is `"no"`, `"always"`, `"on-failure"`, or
  * `"spot-price"`. `maxRetries` applies when the policy is
@@ -958,6 +996,9 @@ const desiredMetadata = (
   alchemy: Record<string, string>,
 ): Record<string, string> => ({ ...props.metadata, ...alchemy });
 
+const toFlyFiles = (files: MachineFile[] | undefined): FlyFile[] | undefined =>
+  files?.map((file) => ({ guest_path: file.guestPath, raw_value: file.rawValue }));
+
 const buildConfig = (input: {
   image: string | undefined;
   containers: FlyMachineConfig["containers"];
@@ -969,6 +1010,7 @@ const buildConfig = (input: {
   restart: FlyMachineRestart | undefined;
   autoDestroy: boolean | undefined;
   init: FlyMachineInit | undefined;
+  files: FlyFile[] | undefined;
 }): FlyMachineConfig => ({
   image: input.image,
   containers: input.containers,
@@ -980,6 +1022,7 @@ const buildConfig = (input: {
   restart: input.restart,
   auto_destroy: input.autoDestroy,
   init: input.init,
+  files: input.files,
 });
 
 const sameImage = (machine: FlyMachine, image: string) => {
@@ -1028,6 +1071,9 @@ const sameRestart = (
 const sameInit = (observed: FlyMachineInit | undefined, desired: FlyMachineInit | undefined) =>
   deepEqual(observed ?? {}, desired ?? {}, { stripNullish: true });
 
+const sameFiles = (observed: FlyFile[] | undefined, desired: FlyFile[] | undefined) =>
+  deepEqual(observed ?? [], desired ?? [], { stripNullish: true });
+
 const metadataChanged = (
   observed: Record<string, string | undefined> | undefined,
   desired: Record<string, string>,
@@ -1049,6 +1095,7 @@ const configDrifted = (
     restart: FlyMachineRestart | undefined;
     autoDestroy: boolean | undefined;
     init: FlyMachineInit | undefined;
+    files: FlyFile[] | undefined;
   },
 ) => {
   const config = machine.config;
@@ -1065,7 +1112,8 @@ const configDrifted = (
     metadataChanged(config?.metadata, desired.metadata) ||
     !sameRestart(config?.restart, desired.restart) ||
     (desired.autoDestroy ?? false) !== (config?.auto_destroy ?? false) ||
-    !sameInit(config?.init, desired.init)
+    !sameInit(config?.init, desired.init) ||
+    !sameFiles(config?.files, desired.files)
   );
 };
 
@@ -1099,9 +1147,14 @@ export const MachineProvider = () =>
     diff: Effect.fn(function* ({ news, output }) {
       if (news === undefined) return;
       if ("app" in news) {
-        const imageMode = { image: news.image, containers: news.containers, init: news.init };
+        const imageMode = {
+          image: news.image,
+          containers: news.containers,
+          init: news.init,
+          files: news.files,
+        };
         const imageModeResolved =
-          isResolved<Pick<MachineProps, "image" | "containers" | "init">>(imageMode);
+          isResolved<Pick<MachineProps, "image" | "containers" | "init" | "files">>(imageMode);
         if (imageModeResolved) yield* validateMachineContainers(imageMode);
         const settings: Input<
           Pick<
@@ -1229,6 +1282,7 @@ export const MachineProvider = () =>
       const services = props.services?.map(toFlyService);
       const restart = props.restart ? toFlyRestart(props.restart) : undefined;
       const init = props.init ? toFlyInit(props.init) : undefined;
+      const files = toFlyFiles(props.files);
       const containers =
         props.containers === undefined ? undefined : toFlyContainers(props.containers);
 
@@ -1262,6 +1316,7 @@ export const MachineProvider = () =>
             restart,
             autoDestroy: props.autoDestroy,
             init,
+            files,
           }),
         buildConfig: ({ mounts, metadata }) =>
           buildConfig({
@@ -1275,6 +1330,7 @@ export const MachineProvider = () =>
             restart,
             autoDestroy: props.autoDestroy,
             init,
+            files,
           }),
       }).pipe(
         Effect.catchTag("Fly.ReplicaNotCreated", (error) =>
