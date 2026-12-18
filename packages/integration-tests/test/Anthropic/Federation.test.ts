@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import FederatedLiveWorker from "./fixtures/federated-live-worker.ts";
+import { WorkerTrust } from "./fixtures/federated-trust.ts";
 import FederatedWorker, { NOBODYS_RULE } from "./fixtures/federated-worker.ts";
 
 const providers = Layer.mergeAll(Anthropic.providers(), Cloudflare.providers());
@@ -62,10 +64,11 @@ describe("federated", () => {
     "exchanges the Worker's own token, and a rule that does not exist refuses it",
     Effect.gen(function* () {
       const { url } = yield* stack;
-      // A fresh workers.dev URL answers 404 until it propagates.
+      // A fresh workers.dev URL answers 404 until it propagates, and a Worker
+      // deployed seconds ago can answer 500 before its bindings are live.
       const client = HttpClient.filterStatus(
         yield* HttpClient.HttpClient,
-        (status) => status !== 404,
+        (status) => status === 200,
       );
       const res = yield* client
         .get(url)
@@ -78,3 +81,65 @@ describe("federated", () => {
     { tags, timeout: 120_000 },
   );
 });
+
+// Declaring the trust takes an OAuth access token with the `org:admin`
+// scope, from a browser sign-in (`ant auth login --admin`).
+describe.skipIf(!process.env.ANTHROPIC_TEST_OAUTH)(
+  "federated, with a rule that trusts the Worker",
+  () => {
+    const TrustedStack = Alchemy.Stack(
+      "AnthropicFederationTrustedStack",
+      { providers, state: Cloudflare.state() },
+      Effect.gen(function* () {
+        const rule = yield* WorkerTrust;
+        const worker = yield* FederatedLiveWorker;
+        return {
+          url: worker.url.as<string>(),
+          workerName: worker.workerName,
+          accountId: worker.accountId,
+          ruleId: rule.federationRuleId,
+        };
+      }),
+    );
+    const locks = {
+      exclusive: ["anthropic:standing-workspace", "anthropic:standing-service-account"],
+    };
+    const trusted = beforeAll(deploy(TrustedStack), locks);
+    afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(TrustedStack), locks);
+
+    test.provider(
+      "the Worker calls Claude with a token it exchanged, and holds no key",
+      () =>
+        Effect.gen(function* () {
+          const { url, workerName, accountId } = yield* trusted;
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
+            accountId,
+            scriptName: workerName,
+          });
+          const names = (settings.bindings ?? []).map((binding) => binding.name);
+          expect(names).toContain("ALCHEMY_OIDC_Anthropic");
+          expect(names).not.toContain("ALCHEMY_ANTHROPIC_API_KEY");
+
+          const client = HttpClient.filterStatus(
+            yield* HttpClient.HttpClient,
+            (status) => status === 200,
+          );
+          // A rule made seconds ago is not accepted everywhere at once.
+          const body = yield* client.get(url).pipe(
+            Effect.flatMap((res) => res.json),
+            Effect.map((json) => json as { outcome: string; model?: string; message?: string }),
+            Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 8 }),
+            Effect.repeat({
+              schedule: Schedule.spaced("3 seconds"),
+              until: (answer) => answer.outcome !== "FederationTokenRefused",
+              times: 10,
+            }),
+          );
+          expect(body.message ?? "").toBe("");
+          expect(body.outcome).toBe("answered");
+          expect(body.model).toMatch(/^claude-haiku-4-5/);
+        }),
+      { tags, timeout: 180_000, ...locks },
+    );
+  },
+);

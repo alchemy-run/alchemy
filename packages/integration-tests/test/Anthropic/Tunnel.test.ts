@@ -11,7 +11,8 @@ const tags = ["provider:anthropic", "live"];
 const anthropicBeta = ["mcp-tunnels-2026-06-22"];
 
 // Tunnels take an OAuth access token with the `org:admin` scope and an
-// organization in the tunnels beta. A tunnel can be archived but never
+// organization in the tunnels beta. One outside it answers even that token
+// 403 "this credential may not manage tunnels" (seen 2026-12-18). A tunnel can be archived but never
 // deleted, and an archived one stays listed: each run of the lifecycle
 // leaves one archived tunnel behind.
 const enabled = !!process.env.ANTHROPIC_TEST_OAUTH && !!process.env.ANTHROPIC_TEST_TUNNELS;

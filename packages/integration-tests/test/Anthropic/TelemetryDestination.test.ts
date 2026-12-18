@@ -9,11 +9,9 @@ const { test } = Test.make({ providers: Anthropic.providers() });
 
 const tags = ["provider:anthropic", "live"];
 
-// RBAC groups, telemetry destinations, organization webhooks and MCP
-// tunnels take an OAuth access token with the `org:admin` scope, from a
-// browser sign-in (`ant auth login --admin`). These lifecycles run when one
-// is in the profile or in ANTHROPIC_AUTH_TOKEN. What each answers to an API
-// key is pinned in WorkloadIdentity.test.ts, which runs everywhere.
+// Writing a telemetry destination takes an OAuth access token with the
+// `org:admin` scope, from a browser sign-in (`ant auth login --admin`). The
+// lifecycle runs when one is in the profile or in ANTHROPIC_AUTH_TOKEN.
 const oauth = !!process.env.ANTHROPIC_TEST_OAUTH;
 
 const telemetryBeta = ["telemetry-destinations-2026-08-11"];

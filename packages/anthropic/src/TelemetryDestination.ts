@@ -199,6 +199,7 @@ export const TelemetryDestinationProvider = () =>
 
           // Sync — against what the API reports. Header values are
           // write-only, so they are compared with the last ones deployed.
+          const wanted = new Set(Object.keys(headers).map((header) => header.toLowerCase()));
           const headersChanged =
             !jsonEqual([...destination.header_names].sort(), Object.keys(headers).sort()) ||
             (olds !== undefined && !jsonEqual(revealHeaders(olds.headers), headers));
@@ -215,7 +216,18 @@ export const TelemetryDestinationProvider = () =>
                 destination_id: destination.id,
                 display_name: name,
                 endpoint_url: news.endpointUrl,
-                headers: headersChanged ? headers : undefined,
+                // The API merges headers by name: one that is no longer wanted
+                // is removed by sending it as null.
+                headers: headersChanged
+                  ? {
+                      ...Object.fromEntries(
+                        destination.header_names
+                          .filter((observed) => !wanted.has(observed.toLowerCase()))
+                          .map((observed) => [observed, null]),
+                      ),
+                      ...headers,
+                    }
+                  : undefined,
                 traces: { enabled: true, content_mode: contentMode },
                 state: { type: enabled ? "enabled" : "disabled" },
                 workspaces,

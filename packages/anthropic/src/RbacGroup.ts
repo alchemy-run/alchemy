@@ -5,7 +5,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { asOAuth } from "./Credentials.ts";
+import { asAdmin } from "./Credentials.ts";
 import { isGeneratedName, physicalName } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -58,9 +58,10 @@ export interface RbacGroup extends Resource<
  * Only groups you create here can be changed. A group synced from your
  * identity provider (SCIM) is read-only.
  *
- * Managing groups takes an OAuth access token with the `org:admin` scope
- * (`authToken` in the Anthropic profile, or `ANTHROPIC_AUTH_TOKEN`): an
- * Admin API key lacks the scope.
+ * Managing groups takes an Admin API key with the RBAC scopes
+ * (`adminApiKey` in the Anthropic profile, or `ANTHROPIC_ADMIN_API_KEY`). A
+ * key with `api:admin` alone is refused with `MissingScopes`, and an OAuth
+ * access token is not accepted at all: the API asks for an API key.
  * @see https://platform.claude.com/docs/en/manage-claude/admin-api
  *
  * ### Creating a Group
@@ -81,7 +82,7 @@ const observeGroup = (rbacGroupId: string) =>
   organizations.getRbacGroup({ rbac_group_id: rbacGroupId }).pipe(
     Effect.map((group): organizations.RbacGroup | undefined => group),
     Effect.catchTag("NotFound", () => Effect.undefined),
-    asOAuth,
+    asAdmin,
   );
 
 const findByName = (name: string) =>
@@ -89,14 +90,14 @@ const findByName = (name: string) =>
     Stream.filter((group) => group.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
-    asOAuth,
+    asAdmin,
   );
 
 const memberIds = (rbacGroupId: string) =>
   organizations.listRbacGroupMembers.items({ rbac_group_id: rbacGroupId }).pipe(
     Stream.runCollect,
     Effect.map((members) => Array.from(members).map((member) => member.user_id)),
-    asOAuth,
+    asAdmin,
   );
 
 const toAttributes = (group: organizations.RbacGroup, members: string[]): RbacGroupAttributes => ({
@@ -140,14 +141,14 @@ export const RbacGroupProvider = () =>
           // Ensure
           if (group === undefined) {
             yield* session.note(`Creating group ${name}...`);
-            group = yield* organizations.createRbacGroup({ name }).pipe(asOAuth);
+            group = yield* organizations.createRbacGroup({ name }).pipe(asAdmin);
           }
 
           // Sync — the name, against what the API reports.
           if (group.name !== name) {
             group = yield* organizations
               .updateRbacGroup({ rbac_group_id: group.id, name })
-              .pipe(asOAuth);
+              .pipe(asAdmin);
           }
 
           // Sync — the members, one call each way.
@@ -157,14 +158,14 @@ export const RbacGroupProvider = () =>
           yield* Effect.forEach(
             [...desired].filter((user) => !observed.has(user)),
             (user_id) =>
-              organizations.addRbacGroupMember({ rbac_group_id: groupId, user_id }).pipe(asOAuth),
+              organizations.addRbacGroupMember({ rbac_group_id: groupId, user_id }).pipe(asAdmin),
           );
           yield* Effect.forEach(
             [...observed].filter((user) => !desired.has(user)),
             (user_id) =>
               organizations.removeRbacGroupMember({ rbac_group_id: groupId, user_id }).pipe(
                 Effect.catchTag("NotFound", () => Effect.void),
-                asOAuth,
+                asAdmin,
               ),
           );
           return toAttributes(group, [...desired]);
@@ -172,12 +173,12 @@ export const RbacGroupProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           yield* organizations.deleteRbacGroup({ rbac_group_id: output.rbacGroupId }).pipe(
             Effect.catchTag("NotFound", () => Effect.void),
-            asOAuth,
+            asAdmin,
           );
         }),
         list: Effect.fn(function* () {
           const all = yield* Stream.runCollect(organizations.listRbacGroups.items({})).pipe(
-            asOAuth,
+            asAdmin,
           );
           const owned = Array.from(all).filter((group) => isGeneratedName(group.name));
           return yield* Effect.forEach(owned, (group) =>

@@ -163,7 +163,7 @@ const bindFederated = Effect.fn(function* (identity: FederatedIdentityConfig) {
     "ALCHEMY_ANTHROPIC_FEDERATION_WORKSPACE",
   ).asEffect();
   const organization = yield* Output.named(
-    output(identity.organizationId),
+    Output.asOutput(identity.organizationId) as Output.Output<string, never>,
     "ALCHEMY_ANTHROPIC_FEDERATION_ORGANIZATION",
   ).asEffect();
   const mint = runtime?.oidcToken;

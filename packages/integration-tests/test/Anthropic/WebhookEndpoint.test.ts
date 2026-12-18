@@ -9,12 +9,11 @@ const { test } = Test.make({ providers: Anthropic.providers() });
 
 const tags = ["provider:anthropic", "live"];
 
-// RBAC groups, telemetry destinations, organization webhooks and MCP
-// tunnels take an OAuth access token with the `org:admin` scope, from a
-// browser sign-in (`ant auth login --admin`). These lifecycles run when one
-// is in the profile or in ANTHROPIC_AUTH_TOKEN. What each answers to an API
-// key is pinned in WorkloadIdentity.test.ts, which runs everywhere.
-const oauth = !!process.env.ANTHROPIC_TEST_OAUTH;
+// Organization webhooks are enabled per organization. One without them
+// answers `NotFound` to an Admin API key and to an OAuth `org:admin` token
+// alike (seen 2026-12-18), so the lifecycle needs both the token and an
+// organization that has the feature.
+const enabled = !!process.env.ANTHROPIC_TEST_OAUTH && !!process.env.ANTHROPIC_TEST_WEBHOOKS;
 
 const webhooksBeta = ["webhooks-2026-10-07"];
 
@@ -34,7 +33,7 @@ test.provider(
   { tags, timeout: 60_000 },
 );
 
-test.provider.skipIf(!oauth)(
+test.provider.skipIf(!enabled)(
   "create a webhook endpoint, change its events, rotate its secret, and delete it",
   (stack) =>
     Effect.gen(function* () {

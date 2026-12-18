@@ -15,8 +15,9 @@ export interface FederationRuleMatch {
   /** The token's `aud` claim, exactly. */
   audience?: string;
   /**
-   * What the token's `sub` claim starts with: `repo:acme/agents:` for every
-   * workflow of one GitHub repository.
+   * The token's `sub` claim. It must be exactly this value, unless the value
+   * ends with `*`: `repo:acme/agents:*` then accepts every subject that
+   * starts with `repo:acme/agents:`, so every workflow of one repository.
    */
   subjectPrefix?: string;
   /** Claims the token must carry, each with exactly this value. */
@@ -130,7 +131,7 @@ export interface FederationRule extends Resource<
  *   issuer: github.federationIssuerId,
  *   serviceAccount: deployer.serviceAccountId,
  *   match: {
- *     subjectPrefix: "repo:acme/agents:",
+ *     subjectPrefix: "repo:acme/agents:*",
  *     condition: "claims.ref.startsWith('refs/tags/v')",
  *   },
  *   oauthScope: "workspace:developer",

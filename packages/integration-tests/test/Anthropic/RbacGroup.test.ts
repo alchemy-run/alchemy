@@ -9,12 +9,11 @@ const { test } = Test.make({ providers: Anthropic.providers() });
 
 const tags = ["provider:anthropic", "live"];
 
-// RBAC groups, telemetry destinations, organization webhooks and MCP
-// tunnels take an OAuth access token with the `org:admin` scope, from a
-// browser sign-in (`ant auth login --admin`). These lifecycles run when one
-// is in the profile or in ANTHROPIC_AUTH_TOKEN. What each answers to an API
-// key is pinned in WorkloadIdentity.test.ts, which runs everywhere.
-const oauth = !!process.env.ANTHROPIC_TEST_OAUTH;
+// RBAC groups take an Admin API key with the RBAC scopes. A key with
+// `api:admin` alone is refused with `MissingScopes` (the probe below), and
+// an OAuth `org:admin` token is not accepted at all: the API answers 401
+// "x-api-key header is required" (seen 2026-12-18).
+const scoped = !!process.env.ANTHROPIC_TEST_RBAC;
 
 /** A member of the organization who is not an admin, the same one on every run. */
 const someMember = organizations.listUsers.items({}).pipe(
@@ -24,7 +23,7 @@ const someMember = organizations.listUsers.items({}).pipe(
   Anthropic.asAdmin,
 );
 
-test.provider.skipIf(!oauth)(
+test.provider.skipIf(!scoped)(
   "create a group, rename it, change its members, and delete it",
   (stack) =>
     Effect.gen(function* () {
@@ -40,7 +39,7 @@ test.provider.skipIf(!oauth)(
       expect(group.members).toEqual([user.id]);
       const members = yield* organizations.listRbacGroupMembers
         .items({ rbac_group_id: group.rbacGroupId })
-        .pipe(Stream.runCollect, Anthropic.asOAuth);
+        .pipe(Stream.runCollect, Anthropic.asAdmin);
       expect(Array.from(members).map((member) => member.user_id)).toEqual([user.id]);
 
       const plan = yield* stack.plan(program({ members: [user.id] }));
@@ -52,14 +51,14 @@ test.provider.skipIf(!oauth)(
       expect(renamed.members).toEqual([]);
       const observed = yield* organizations
         .getRbacGroup({ rbac_group_id: group.rbacGroupId })
-        .pipe(Anthropic.asOAuth);
+        .pipe(Anthropic.asAdmin);
       expect(observed.name).toBe(`${stack.stage}-team`);
 
       yield* stack.destroy();
       const gone = yield* organizations.getRbacGroup({ rbac_group_id: group.rbacGroupId }).pipe(
         Effect.as(false),
         Effect.catchTag("NotFound", () => Effect.succeed(true)),
-        Anthropic.asOAuth,
+        Anthropic.asAdmin,
       );
       expect(gone).toBe(true);
     }),

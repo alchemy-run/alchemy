@@ -13,7 +13,7 @@ export interface FederatedIdentityConfig {
    */
   readonly rule: string | Output.Output<string>;
   /** The organization's UUID, from the Console's organization settings. */
-  readonly organizationId: string;
+  readonly organizationId: string | Output.Output<string>;
   /**
    * The workspace the host acts in (`wrkspc_…`). Required when the rule
    * covers more than one workspace.
