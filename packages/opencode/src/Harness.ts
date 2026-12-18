@@ -43,6 +43,7 @@ import type { Plugin } from "@opencode/plugin";
 import * as Alchemy from "alchemy";
 import type { Callback } from "alchemy/Callback";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { LanguageModel, McpClient, Tool as AiToolSchema } from "effect/ai";
 import * as Cause from "effect/Cause";
@@ -365,11 +366,6 @@ const sessionIdFor = (name: string) => `ses_${idTail(name)}`;
 
 /** OpenCode's id for the user message of the prompt with this `requestId`. */
 const messageIdFor = (requestId: string) => `msg_${idTail(requestId)}`;
-
-const messageOf = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String((cause as { message: unknown }).message)
-    : String(cause);
 
 const fail = (message: string, cause?: unknown) =>
   new OpenCodeError({ message, ...(cause !== undefined ? { cause } : {}) });

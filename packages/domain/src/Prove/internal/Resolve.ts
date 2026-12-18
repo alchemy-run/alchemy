@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 /** What a `package.json` says of how its package is imported. */
@@ -40,9 +41,6 @@ export const packageOf = (
   return { name: parts.slice(0, count).join("/"), subpath: rest === "" ? "." : `./${rest}` };
 };
 
-const isRecord = (u: unknown): u is Readonly<Record<string, unknown>> =>
-  typeof u === "object" && u !== null && !Array.isArray(u);
-
 /** The path a target of `exports` names under the conditions the code runs with. */
 const targetOf = (
   target: unknown,
@@ -57,7 +55,7 @@ const targetOf = (
     }
     return undefined;
   }
-  if (!isRecord(target)) return undefined;
+  if (!Predicate.isObject(target)) return undefined;
   // The first condition that applies, in the order the package wrote them.
   for (const [condition, inner] of Object.entries(target)) {
     if (!conditions.has(condition)) continue;
@@ -166,7 +164,8 @@ export const make: Effect.Effect<Resolver, never, FileSystem.FileSystem | Path.P
         );
       // `exports` is either the paths it gives, or what `.` gives under each condition.
       const paths =
-        isRecord(found.exports) && Object.keys(found.exports).every((key) => key.startsWith("."))
+        Predicate.isObject(found.exports) &&
+        Object.keys(found.exports).every((key) => key.startsWith("."))
           ? found.exports
           : { ".": found.exports };
       const entry = entryOf(paths, named.subpath);
