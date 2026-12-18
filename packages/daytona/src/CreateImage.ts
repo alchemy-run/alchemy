@@ -88,6 +88,15 @@ export interface CreateImageClient {
     images.GetImageBuildLogsUrlError | NameOutsidePrefix,
     RuntimeContext
   >;
+  /**
+   * Name an anonymous image (one a sandbox handle's `createImage` made
+   * without a name), which makes it permanent. Daytona can't rename an image
+   * that already has a name; that fails with `Conflict`.
+   */
+  name(
+    imageId: string,
+    name: string,
+  ): Effect.Effect<ImageAttributes, images.UpdateImageError | NameOutsidePrefix, RuntimeContext>;
   /** Delete an image and wait until gone. Deleting a missing image succeeds. */
   delete(
     idOrName: string,
@@ -108,7 +117,7 @@ export interface CreateImageOptions {
  * any host (e.g. a warm base image per repository, or a disk-only checkpoint
  * of a running sandbox).
  *
- * Mints a project-wide {@link ProjectApiKey} with `read:images`,
+ * Mints a project-wide {@link ApiKey} with `read:images`,
  * `write:images`, `delete:images`, and (for captures and `from` builds)
  * `read:sandboxes`, `write:sandboxes`, `delete:sandboxes`. Daytona signs no
  * workload identity a host could federate with, so the host gets its own key,

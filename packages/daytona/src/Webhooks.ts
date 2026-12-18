@@ -150,7 +150,12 @@ export const WebhooksProvider = () =>
             .pipe(Effect.catchTag(["NotFound", "WebhooksNotConfigured"], () => Effect.undefined)),
         );
         if (current !== undefined && current.initialized) {
-          return toAttributes(current);
+          // Daytona checks for endpoints added in the portal only now and
+          // then; ask it to check now, so `hasEndpoints` is current and a new
+          // endpoint starts receiving events without waiting.
+          yield* cpAuth(organizations.lookupOrganizationWebhookEndpoints({ org_id: orgId }));
+          const refreshed = yield* cpAuth(organizations.getOrganizationWebhooks({ org_id: orgId }));
+          return toAttributes(refreshed);
         }
         const created = yield* cpAuth(organizations.createOrganizationWebhooks({ org_id: orgId }));
         return toAttributes(created);

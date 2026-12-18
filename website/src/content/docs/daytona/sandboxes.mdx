@@ -76,7 +76,7 @@ export const DevBox = Daytona.Sandbox("DevBox", {
   persistent: true,
   cpu: 2,
   memoryMib: 4096,
-  lifecyclePolicy: { idleExpiry: "30 minutes", onIdleTimeout: "stop", wakeOnRequest: true },
+  lifecyclePolicy: { idleTimeout: "30 minutes", onIdleTimeout: "stop", wakeOnRequest: true },
 });
 ```
 
@@ -86,11 +86,11 @@ Set `state: "stopped"` or `"paused"` to keep a persistent sandbox there between 
 
 ## Set its lifetime
 
-Every sandbox has a `timeout`, and it can't be turned off. It restarts on every start and resume, and when it runs out, `onTimeout` stops, pauses or deletes the sandbox. `idleExpiry` with `onIdleTimeout` does the same after a stretch with no activity, of at least 60 seconds.
+Every sandbox has a `timeout`, and it can't be turned off. It restarts on every start and resume, and when it runs out, `onTimeout` stops, pauses or deletes the sandbox. `idleTimeout` with `onIdleTimeout` does the same after a stretch with no activity, of at least 60 seconds.
 
 ```typescript
 lifecyclePolicy: {
-  idleExpiry: "15 minutes",
+  idleTimeout: "15 minutes",
   onIdleTimeout: "stop",
   timeout: "8 hours",
   onTimeout: "stop",
@@ -149,7 +149,7 @@ Daytona sandbox names aren't unique, so look one up by name with `getOrCreate`:
 const sandbox = yield* sandboxes.getOrCreate(`dev-${user}`, {
   persistent: true,
   labels: { user },
-  lifecyclePolicy: { idleExpiry: "15 minutes", onIdleTimeout: "stop", timeout: "8 hours", onTimeout: "stop" },
+  lifecyclePolicy: { idleTimeout: "15 minutes", onIdleTimeout: "stop", timeout: "8 hours", onTimeout: "stop" },
 });
 ```
 

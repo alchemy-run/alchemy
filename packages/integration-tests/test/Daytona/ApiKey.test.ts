@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream";
 const { test } = Test.make({ providers: Daytona.providers() });
 
 const findKey = (projectId: string, keyId: string) =>
-  Daytona.withControlPlaneAuth("Daytona.ProjectApiKey.test")(
+  Daytona.withControlPlaneAuth("Daytona.ApiKey.test")(
     apiKeys.listProjectApiKeys.items({ project_id: projectId }).pipe(
       Stream.filter((k) => k.id === keyId && !k.revoked_at),
       Stream.runHead,
@@ -21,13 +21,13 @@ const findKey = (projectId: string, keyId: string) =>
 // them (the provider fails with UserSessionRequired). Sign the profile in with
 // `alchemy profile edit --profile testing --add Daytona`.
 test.provider(
-  "mint a scoped ProjectApiKey with syncToV0: false, preserve on redeploy, revoke on destroy",
+  "mint a scoped ApiKey with syncToV0: false, preserve on redeploy, revoke on destroy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
       const created = yield* stack.deploy(
-        Daytona.ProjectApiKey("ScopedKey", {
+        Daytona.ApiKey("ScopedKey", {
           permissions: ["read:sandboxes"],
           syncToV0: false,
         }),
@@ -40,7 +40,7 @@ test.provider(
       expect(observed?.sync_to_v0).toBe(false);
 
       const again = yield* stack.deploy(
-        Daytona.ProjectApiKey("ScopedKey", {
+        Daytona.ApiKey("ScopedKey", {
           permissions: ["read:sandboxes"],
           syncToV0: false,
         }),

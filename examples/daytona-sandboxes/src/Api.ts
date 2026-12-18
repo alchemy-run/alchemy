@@ -34,7 +34,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         persistent: true,
         labels: { user },
         lifecyclePolicy: {
-          idleExpiry: "15 minutes",
+          idleTimeout: "15 minutes",
           onIdleTimeout: "stop",
           timeout: "8 hours",
           onTimeout: "stop",

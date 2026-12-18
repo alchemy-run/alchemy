@@ -25,7 +25,7 @@ import type { Providers } from "./Providers.ts";
 /** A service account, by id. Accepts a `Daytona.ServiceAccount` or `{ serviceAccountId }`. */
 export type ApiKeyServiceAccountRef = { readonly serviceAccountId: string } | string;
 
-export interface ProjectApiKeyProps {
+export interface ApiKeyProps {
   /** Project the API key belongs to. Defaults to the credentials' project. Changing replaces. */
   project?: Ref<ProjectRef>;
   /**
@@ -52,7 +52,7 @@ export interface ProjectApiKeyProps {
   syncToV0?: boolean;
 }
 
-export interface ProjectApiKeyAttributes {
+export interface ApiKeyAttributes {
   /** API key ID. */
   keyId: string;
   /** Project ID. */
@@ -84,10 +84,10 @@ export interface ProjectApiKeyAttributes {
   token: Redacted.Redacted<string>;
 }
 
-export type ProjectApiKey = Resource<
-  "Daytona.ApiKeys.ProjectApiKey",
-  ProjectApiKeyProps,
-  ProjectApiKeyAttributes,
+export type ApiKey = Resource<
+  "Daytona.ApiKeys.ApiKey",
+  ApiKeyProps,
+  ApiKeyAttributes,
   never,
   Providers
 >;
@@ -115,7 +115,7 @@ export type ProjectApiKey = Resource<
  *
  * **Example:** A key limited to sandbox management
  * ```typescript
- * const key = yield* Daytona.ProjectApiKey("SandboxWorker", {
+ * const key = yield* Daytona.ApiKey("SandboxWorker", {
  *   permissions: ["read:sandboxes", "write:sandboxes", "delete:sandboxes"],
  * });
  * ```
@@ -123,7 +123,7 @@ export type ProjectApiKey = Resource<
  * **Example:** A read-only key in another project
  * ```typescript
  * export const Staging = Daytona.Project("Staging", { name: "staging" });
- * export const Reader = Daytona.ProjectApiKey("Reader", {
+ * export const Reader = Daytona.ApiKey("Reader", {
  *   project: Staging,
  *   permissions: ["read:sandboxes", "read:images"],
  * });
@@ -135,7 +135,7 @@ export type ProjectApiKey = Resource<
  *
  * **Example:** Bind the token to a Worker as a secret
  * ```typescript
- * const key = yield* Daytona.ProjectApiKey("ApiKey", {
+ * const key = yield* Daytona.ApiKey("ApiKey", {
  *   permissions: ["read:sandboxes", "write:sandboxes"],
  * });
  * const api = yield* Cloudflare.Worker("Api", {
@@ -148,7 +148,7 @@ export type ProjectApiKey = Resource<
  * **Example:** A key owned by a CI service account instead of the deployer
  * ```typescript
  * export const CiBot = Daytona.ServiceAccount("CiBot", { roles: ["developer"] });
- * export const CiKey = Daytona.ProjectApiKey("CiKey", {
+ * export const CiKey = Daytona.ApiKey("CiKey", {
  *   serviceAccount: CiBot,
  *   permissions: ["read:sandboxes", "write:sandboxes", "delete:sandboxes"],
  * });
@@ -158,7 +158,7 @@ export type ProjectApiKey = Resource<
  * **Example:** Rotate by moving the expiry forward
  * ```typescript
  * // Changing `expiresAt` mints a new key and revokes the old one.
- * export const CiKey = Daytona.ProjectApiKey("CiKey", {
+ * export const CiKey = Daytona.ApiKey("CiKey", {
  *   permissions: ["read:sandboxes", "write:sandboxes"],
  *   expiresAt: "2027-03-01T00:00:00Z",
  * });
@@ -171,7 +171,7 @@ export type ProjectApiKey = Resource<
  *
  * **Example:** Let a key also work against the v0 API during a migration
  * ```typescript
- * export const Bridge = Daytona.ProjectApiKey("Bridge", {
+ * export const Bridge = Daytona.ApiKey("Bridge", {
  *   permissions: ["read:sandboxes"],
  *   syncToV0: true,
  * });
@@ -180,14 +180,12 @@ export type ProjectApiKey = Resource<
  * @resource
  * @product API Key
  */
-export const ProjectApiKey = declarable<ProjectApiKey>()(
-  Resource<ProjectApiKey>("Daytona.ApiKeys.ProjectApiKey"),
-);
+export const ApiKey = declarable<ApiKey>()(Resource<ApiKey>("Daytona.ApiKeys.ApiKey"));
 
 /** Daytona created a project API key but returned an empty token. */
-export class ProjectApiKeyTokenMissing extends Data.TaggedError(
-  "Daytona.ProjectApiKeyTokenMissing",
-)<{ readonly keyName: string }> {
+export class ApiKeyTokenMissing extends Data.TaggedError("Daytona.ApiKeyTokenMissing")<{
+  readonly keyName: string;
+}> {
   override get message() {
     return `Daytona returned no token for new project API key ${this.keyName}`;
   }
@@ -203,7 +201,7 @@ const resolveServiceAccountId = (
   return typeof val === "string" ? val : val.serviceAccountId;
 };
 
-const cpAuth = withControlPlaneAuth("Daytona.ApiKeys.ProjectApiKey");
+const cpAuth = withControlPlaneAuth("Daytona.ApiKeys.ApiKey");
 
 const currentEndpoints = cpAuth(
   Effect.gen(function* () {
@@ -234,9 +232,9 @@ const findKeyByName = (projectId: string, name: string) =>
     ),
   );
 
-export const ProjectApiKeyProvider = () =>
+export const ApiKeyProvider = () =>
   Provider.effect(
-    ProjectApiKey,
+    ApiKey,
     Effect.succeed({
       stables: ["keyId", "projectId", "name", "createdAt", "token"],
       nuke: { skip: true },
@@ -269,7 +267,7 @@ export const ProjectApiKeyProvider = () =>
         if (output === undefined) return undefined;
         // Project and service account IDs are stable, so a pending one means it
         // is being created or replaced: mint the key again there.
-        const props = news as ProjectApiKeyProps;
+        const props = news as ApiKeyProps;
         if (parentPending(props.project) || parentPending(props.serviceAccount)) {
           return {
             action: "replace",
@@ -305,7 +303,7 @@ export const ProjectApiKeyProvider = () =>
         if (observed === undefined) return undefined;
         const isSameId = output !== undefined && observed.id === output.keyId;
         const endpoints = yield* currentEndpoints;
-        const attrs: ProjectApiKeyAttributes = {
+        const attrs: ApiKeyAttributes = {
           keyId: observed.id,
           projectId: observed.project_id,
           orgId: isSameId ? output.orgId : undefined,
@@ -400,7 +398,7 @@ export const ProjectApiKeyProvider = () =>
         );
         const token = created.token;
         if (Redacted.value(token) === "") {
-          return yield* new ProjectApiKeyTokenMissing({ keyName: name });
+          return yield* new ApiKeyTokenMissing({ keyName: name });
         }
         return {
           keyId: created.id,

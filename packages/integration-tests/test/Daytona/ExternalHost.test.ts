@@ -89,12 +89,8 @@ const workerKeys = Effect.gen(function* () {
   const keys: KeyRow[] = [];
   for (const fqn of yield* state.list(at)) {
     const row = yield* state.get({ ...at, fqn });
-    if (
-      State.isResourceState(row) &&
-      row.resourceType === "Daytona.ApiKeys.ProjectApiKey" &&
-      row.attr
-    ) {
-      // ProjectApiKey attributes carry `keyId` and `projectId`.
+    if (State.isResourceState(row) && row.resourceType === "Daytona.ApiKeys.ApiKey" && row.attr) {
+      // ApiKey attributes carry `keyId` and `projectId`.
       const attr = row.attr as { keyId: string; projectId: string };
       keys.push({ fqn, keyId: attr.keyId, projectId: attr.projectId });
     }

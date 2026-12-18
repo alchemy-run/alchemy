@@ -3612,7 +3612,9 @@ describe("cyclic delete-first admission", { tags: ["unit", "local"] }, () => {
       const cycle = opts.cycle ?? true;
       const peer =
         cycle && !opts.outside ? yield* BindingTarget("Name", { string: name }) : undefined;
-      const source = peer ?? (yield* TestResource("Name", { string: name }));
+      // Outside a cycle the name comes from a resource of another type, so it
+      // has its own ID: one ID holds one resource type.
+      const source = peer ?? (yield* TestResource("NameSource", { string: name }));
       const props = { name: opts.resolved ? name : source.string };
       const scoped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         opts.adopt === undefined ? effect : effect.pipe(adopt(opts.adopt));
@@ -4604,124 +4606,6 @@ describe("type aliases", { tags: ["unit", "local"] }, () => {
   });
 });
 
-describe("retired types", { tags: ["unit", "local"] }, () => {
-  // A `retired` provider guards rows of a type its package replaced. While the
-  // state holds one, every plan (deploy and destroy) fails before a provider,
-  // input resolution, Action or orphan delete runs, and the rows stay as they are.
-  interface Retired extends Resource<"Test.Retired", { name?: string }, { name: string }> {}
-  const Retired = Resource<Retired>("Test.Retired");
-  interface Probe extends Resource<"Test.RetiredProbe", { name: string }, { name: string }> {}
-  const Probe = Resource<Probe>("Test.RetiredProbe");
-  const ran = () => Effect.die("a provider ran");
-  const providers = Layer.mergeAll(
-    Provider.succeed(Retired, { retired: true, diff: ran, reconcile: ran, delete: ran }),
-    Provider.succeed(Probe, { read: ran, diff: ran, reconcile: ran, delete: ran }),
-  );
-  const row = (fqn: string, rest: Partial<ResourceState>) =>
-    ({
-      instanceId,
-      providerVersion: 0,
-      logicalId: fqn,
-      fqn,
-      namespace: undefined,
-      resourceType: "Test.Retired",
-      bindings: [],
-      downstream: [],
-      ...rest,
-    }) as ResourceState;
-  const rows = {
-    Attributed: row("Attributed", { status: "created", props: { name: "a" }, attr: { name: "a" } }),
-    Attrless: row("Attrless", { status: "creating", props: { name: "b" } }),
-    Incomplete: row("Incomplete", { status: "creating", props: {}, propsIncomplete: true }),
-  };
-  const persisted = Effect.gen(function* () {
-    const { name, stage } = yield* resolveStackId;
-    const state = yield* yield* State;
-    return JSON.stringify(
-      yield* Effect.forEach(Object.keys(rows), (fqn) => state.get({ stack: name, stage, fqn })),
-    );
-  });
-  const refused = <A>(plan: Effect.Effect<A, unknown, State>) =>
-    Effect.gen(function* () {
-      yield* seed(rows);
-      const before = yield* persisted;
-      const error = yield* plan.pipe(Effect.provide(providers), Effect.flip);
-      expect(error).toBeInstanceOf(Provider.RetiredStateFound);
-      expect((error as Provider.RetiredStateFound).rows.map((r) => r.fqn).sort()).toEqual([
-        "Attributed",
-        "Attrless",
-        "Incomplete",
-      ]);
-      expect(yield* persisted).toBe(before);
-    });
-
-  test(
-    "an empty plan over retired orphans, with and without attributes, fails",
-    refused(makePlan(Effect.void)),
-  );
-
-  test(
-    "a resource declared at a retired row's id fails",
-    refused(makePlan(Probe("Attributed", { name: "x" }))),
-  );
-
-  test(
-    "a resource depending on a declared name whose row is retired fails",
-    refused(
-      makePlan(
-        Effect.gen(function* () {
-          const upstream = yield* Probe("Attributed", { name: "x" });
-          yield* Probe("Dependent", { name: upstream.name });
-        }),
-      ),
-    ),
-  );
-
-  test(
-    "an Action at a retired row's id fails",
-    refused(
-      makePlan(
-        Effect.gen(function* () {
-          yield* Action("Attributed", (_: {}) => Effect.die("the Action ran"))({});
-        }),
-      ),
-    ),
-  );
-
-  test(
-    "destroy fails",
-    refused(
-      Effect.gen(function* () {
-        const { name, stage } = yield* resolveStackId;
-        return yield* Plan.destroy({ name, stage });
-      }),
-    ),
-  );
-
-  test(
-    "Plan.make and Plan.destroy declare RetiredStateFound, so callers catch it by tag",
-    Effect.gen(function* () {
-      yield* seed(rows);
-      const { name, stage } = yield* resolveStackId;
-      const caught = <A>(plan: Effect.Effect<A, Provider.RetiredStateFound, State>) =>
-        plan.pipe(
-          Effect.map((): ReadonlyArray<string> => []),
-          Effect.catchTag("RetiredStateFound", (error) =>
-            Effect.succeed(error.rows.map((r) => r.fqn).sort()),
-          ),
-          Effect.provide(providers),
-        );
-      const retired = ["Attributed", "Attrless", "Incomplete"];
-      expect(
-        yield* caught(
-          Plan.make({ name, stage, resources: {}, bindings: {}, actions: {}, output: undefined }),
-        ),
-      ).toEqual(retired);
-      expect(yield* caught(Plan.destroy({ name, stage }))).toEqual(retired);
-    }),
-  );
-});
-
 describe("zombie rows", { tags: ["unit", "local"] }, () => {
   // A state row whose resource type has no registered provider (the type
   // was removed from the program, or renamed without an alias) is FATAL:
@@ -4768,6 +4652,61 @@ describe("zombie rows", { tags: ["unit", "local"] }, () => {
       }
     }),
   );
+
+  // A row of another type at a declared resource's FQN (a package replaced
+  // the resource with a new type id, or the program declared a different
+  // resource under the same ID) is not that resource's state. Handing its
+  // attributes to the declared provider would misread them, and creating the
+  // declared resource would overwrite the row while the old resource still
+  // exists. Planning dies naming the row, whether or not the old type still
+  // has a provider.
+  const typeChangedDefect = (exit: Exit.Exit<unknown, unknown>) => {
+    const reason = Exit.isFailure(exit)
+      ? exit.cause.reasons.find(
+          (r) => Cause.isDieReason(r) && r.defect instanceof Provider.ResourceTypeChangedError,
+        )
+      : undefined;
+    return reason && Cause.isDieReason(reason)
+      ? (reason.defect as Provider.ResourceTypeChangedError)
+      : undefined;
+  };
+
+  for (const [what, persistedType] of [
+    ["no longer has a provider", "Test.Vanished"],
+    ["still has a provider", "Test.TestResource"],
+  ] as const) {
+    test(
+      `a declared resource whose row is of another type that ${what} fails the plan`,
+      Effect.gen(function* () {
+        yield* seed({
+          Survivor: {
+            instanceId,
+            providerVersion: 0,
+            logicalId: "Survivor",
+            fqn: "Survivor",
+            namespace: undefined,
+            resourceType: persistedType,
+            status: "created",
+            props: { name: "survivor" },
+            attr: { name: "survivor" },
+            bindings: [],
+            downstream: [],
+          },
+        });
+        const exit = yield* makePlan(
+          Effect.gen(function* () {
+            yield* Bucket("Survivor", { name: "survivor" });
+          }),
+        ).pipe(Effect.exit);
+
+        const error = typeChangedDefect(exit);
+        expect(error?.fqn).toBe("Survivor");
+        expect(error?.persistedType).toBe(persistedType);
+        expect(error?.declaredType).toBe(Bucket.Type);
+        expect(error?.message).toContain("aliases");
+      }),
+    );
+  }
 });
 
 describe("read is never handed unresolved persisted props", { tags: ["unit", "local"] }, () => {

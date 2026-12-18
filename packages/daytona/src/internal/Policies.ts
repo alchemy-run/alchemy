@@ -47,13 +47,13 @@ export const toLifecyclePolicyRequest = (
       : undefined;
   }
   const rawIdle =
-    policy.idleExpiry === undefined
+    policy.idleTimeout === undefined
       ? hasMain
         ? -1
         : undefined
-      : policy.idleExpiry === -1
+      : policy.idleTimeout === -1
         ? -1
-        : toSeconds(policy.idleExpiry);
+        : toSeconds(policy.idleTimeout);
   // Daytona clamps `0` to 60s and reserves `-1` for disabling idle expiry.
   const idle = rawIdle === 0 ? -1 : rawIdle;
   return {

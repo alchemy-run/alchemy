@@ -39,13 +39,7 @@ export const Preview = Daytona.Sandbox("Preview", {
 });
 ```
 
-`SandboxPort` exposes a port on a sandbox declared elsewhere in your Stack:
-
-```typescript
-export const WebPreview = Daytona.SandboxPort("WebPreview", { sandbox: DevBox, port: 8080, public: true });
-```
-
-Both change `public` in place. From a host, `sandbox.getTcpPort(3000)` exposes the port and returns a `fetch` that sends the token for you. See [Toolbox](/daytona/toolbox#reach-a-port).
+Changing `public` updates the port in place; removing a port from the list closes it. From a host, `sandbox.getTcpPort(3000)` exposes the port and returns a `fetch` that sends the token for you. See [Toolbox](/daytona/toolbox#reach-a-port).
 
 ## Open a private port
 

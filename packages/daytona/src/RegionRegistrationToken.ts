@@ -2,6 +2,7 @@ import * as regions from "@distilled.cloud/daytona/v2/regions";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Clock from "effect/Clock";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -31,7 +32,11 @@ export interface RegionRegistrationTokenProps {
   name?: string;
   /** Maximum number of runners this token can enroll (1-1000, default 100). Changing replaces. */
   maxUses?: number;
-  /** Token lifetime (300 s to 30 days, default 7 days). Changing replaces. */
+  /**
+   * Token lifetime (300 s to 30 days, default 7 days). Changing replaces.
+   * A deploy within a day of expiry, or after the token has enrolled
+   * `maxUses` runners, mints a fresh token.
+   */
   expiresIn?: Duration.Input;
 }
 
@@ -88,6 +93,9 @@ export const RegionRegistrationToken = declarable<RegionRegistrationToken>()(
   Resource<RegionRegistrationToken>("Daytona.Regions.RegionRegistrationToken"),
 );
 
+/** How long before expiry a deploy mints a fresh token. */
+const RENEW_BEFORE_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
 const resolveRegionId = (ref: Ref<RegionTokenTargetRef>): string => {
   const val = resolved(ref);
   return typeof val === "string" ? val : val.regionId;
@@ -142,6 +150,16 @@ export const RegionRegistrationTokenProvider = () =>
           name !== output.name ||
           (news.maxUses !== undefined && news.maxUses !== output.maxUses) ||
           toSeconds(news.expiresIn) !== toSeconds(olds?.expiresIn)
+        ) {
+          return { action: "replace" } as const;
+        }
+        // A token that has expired, is about to, or has enrolled all the
+        // runners it may enroll can't enroll another: mint a fresh one, so
+        // the next runner install (or autoscaled node) still joins.
+        const now = yield* Clock.currentTimeMillis;
+        if (
+          Date.parse(output.expiresAt) - now < RENEW_BEFORE_EXPIRY_MS ||
+          output.uses >= output.maxUses
         ) {
           return { action: "replace" } as const;
         }

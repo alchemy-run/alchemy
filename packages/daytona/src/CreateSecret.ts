@@ -58,7 +58,7 @@ export interface CreateSecretOptions {
  * Create, update, search, and delete Daytona project secrets at runtime
  * from any host (e.g. per-tenant API keys injected only to allowed hosts).
  *
- * Mints a project-wide {@link ProjectApiKey} with `read:secrets`,
+ * Mints a project-wide {@link ApiKey} with `read:secrets`,
  * `write:secrets`, and `delete:secrets`. Daytona signs no workload identity
  * a host could federate with, so the host gets its own key, kept `Redacted`
  * in its environment. Secrets set at runtime are not deleted when the stack

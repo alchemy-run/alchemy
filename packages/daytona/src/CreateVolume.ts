@@ -76,7 +76,7 @@ export interface CreateVolumeOptions {
  * Create, search, and delete Daytona disk or bucket volumes at runtime
  * from any host (e.g. one persistent home volume per user).
  *
- * Mints a project-wide {@link ProjectApiKey} with `read:volumes`,
+ * Mints a project-wide {@link ApiKey} with `read:volumes`,
  * `write:volumes`, and `delete:volumes`. Daytona signs no workload identity
  * a host could federate with, so the host gets its own key, kept `Redacted`
  * in its environment. Volumes created at runtime are not deleted when the

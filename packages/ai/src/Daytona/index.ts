@@ -60,7 +60,7 @@ export const Sandboxes = <E, R>(
           sandboxes.getOrCreate(key, {
             persistent: true,
             lifecyclePolicy: {
-              idleExpiry: options.idleTimeout ?? "15 minutes",
+              idleTimeout: options.idleTimeout ?? "15 minutes",
               onIdleTimeout: "stop",
               timeout: options.timeout ?? "8 hours",
               onTimeout: "stop",

@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Action } from "alchemy/Action";
 import * as State from "alchemy/State";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import type * as Layer from "effect/Layer";
 
 const { test } = Test.make({ providers: Daytona.providers() });
@@ -75,10 +77,11 @@ const withState = <A, E>(
   }).pipe(Effect.provide(stack.state));
 
 // The v0 provider's rows keep its type ids (`Daytona.Sandbox`), which no current
-// resource uses (`Daytona.Sandboxes.Sandbox`), and their providers are
-// `retired`. While the state holds one, every deploy and destroy fails with
-// `RetiredStateFound` before any provider, Action or orphan delete runs, and
-// the rows stay exactly as they were.
+// resource uses (`Daytona.Sandboxes.Sandbox`) and no provider is registered for.
+// While the state holds one, every deploy and destroy fails at plan, before any
+// provider, Action or orphan delete runs, and the rows stay exactly as they
+// were: a row no resource declares fails with `MissingProviderError`, and one
+// at a declared resource's ID with `ResourceTypeChangedError`.
 test.provider(
   "state the v0 provider wrote stops every deploy and destroy and is left untouched",
   (stack) =>
@@ -102,15 +105,23 @@ test.provider(
       );
       const before = yield* persisted;
 
-      const refused = Effect.fn(function* (error: unknown) {
-        expect(String(error)).toContain("RetiredStateFound");
-        expect(String(error)).toContain("Daytona.Sandbox 'Box'");
+      const refused = Effect.fn(function* (
+        exit: Exit.Exit<unknown, unknown>,
+        tag: "MissingProviderError" | "ResourceTypeChangedError",
+      ) {
+        expect(Exit.isFailure(exit)).toBe(true);
+        const cause = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
+        expect(cause).toContain(tag);
+        expect(cause).toContain("Daytona.Sandbox");
         expect(yield* persisted).toBe(before);
       });
       // (d) only orphans: one with attributes, one without, one with incomplete props
-      yield* refused(yield* stack.deploy(Effect.void).pipe(Effect.flip));
+      yield* refused(yield* stack.deploy(Effect.void).pipe(Effect.exit), "MissingProviderError");
       // (a) a current resource at a v0 row's id
-      yield* refused(yield* stack.deploy(Daytona.Sandbox("Box", {})).pipe(Effect.flip));
+      yield* refused(
+        yield* stack.deploy(Daytona.Sandbox("Box", {})).pipe(Effect.exit),
+        "ResourceTypeChangedError",
+      );
       // (b) a current resource depending on a declared name whose row is v0's
       yield* refused(
         yield* stack
@@ -120,18 +131,18 @@ test.provider(
               return yield* Daytona.Sandbox("Next", { labels: { after: box.sandboxId } });
             }),
           )
-          .pipe(Effect.flip),
+          .pipe(Effect.exit),
+        "ResourceTypeChangedError",
       );
       // (c) an Action at a v0 row's id
       yield* refused(
         yield* stack
           .deploy(Action("Box", (_: {}) => Effect.die("the Action ran"))({}))
-          .pipe(Effect.flip),
+          .pipe(Effect.exit),
+        "MissingProviderError",
       );
       // (e) destroy
-      const destroyed = yield* stack.destroy().pipe(Effect.flip);
-      expect(String(destroyed)).toContain("RetiredStateFound");
-      expect(yield* persisted).toBe(before);
+      yield* refused(yield* stack.destroy().pipe(Effect.exit), "MissingProviderError");
 
       yield* withState(stack, (state, at) =>
         Effect.all(FQNS.map((fqn) => state.delete({ ...at, fqn }))),

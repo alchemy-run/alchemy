@@ -11,7 +11,7 @@ import type { ConnectedSandbox } from "./SandboxClient.ts";
  * delete it; capture snapshots and images with {@link CreateSnapshot} and
  * {@link CreateImage}.
  *
- * Mints a {@link ProjectApiKey} for the host with `read:sandboxes` and
+ * Mints a {@link ApiKey} for the host with `read:sandboxes` and
  * `write:sandboxes`. Daytona keys are project-wide, not per sandbox, so the
  * host can also start, stop and exec in the project's other sandboxes.
  * Daytona signs no workload identity a host could federate with, so a key

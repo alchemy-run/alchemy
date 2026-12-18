@@ -3,10 +3,14 @@ import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Provider from "alchemy/Provider";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import { ApiKey, ApiKeyProvider } from "./ApiKey.ts";
 import { DaytonaAuth } from "./AuthProvider.ts";
+import { AutomaticTopUp, AutomaticTopUpProvider } from "./AutomaticTopUp.ts";
+import { BalanceNotification, BalanceNotificationProvider } from "./BalanceNotification.ts";
+import { BillingContact, BillingContactProvider } from "./BillingContact.ts";
+import { BillingPlan, BillingPlanProvider } from "./BillingPlan.ts";
 import * as Credentials from "./Credentials.ts";
 import { Image, ImageProvider } from "./Image.ts";
-import { v0Providers, v0Resources } from "./internal/V0State.ts";
 import { Organization, OrganizationProvider } from "./Organization.ts";
 import {
   OrganizationInvitation,
@@ -20,7 +24,6 @@ import {
 import { OrganizationRole, OrganizationRoleProvider } from "./OrganizationRole.ts";
 import { OrgApiKey, OrgApiKeyProvider } from "./OrgApiKey.ts";
 import { Project, ProjectProvider } from "./Project.ts";
-import { ProjectApiKey, ProjectApiKeyProvider } from "./ProjectApiKey.ts";
 import { ProjectMember, ProjectMemberProvider } from "./ProjectMember.ts";
 import { ProjectServiceAccount, ProjectServiceAccountProvider } from "./ProjectServiceAccount.ts";
 import { Region, RegionProvider } from "./Region.ts";
@@ -30,8 +33,8 @@ import {
   RegionRegistrationTokenProvider,
 } from "./RegionRegistrationToken.ts";
 import { Registry, RegistryProvider } from "./Registry.ts";
+import { Reservation, ReservationProvider } from "./Reservation.ts";
 import { Sandbox, SandboxProvider } from "./Sandbox.ts";
-import { SandboxPort, SandboxPortProvider } from "./SandboxPort.ts";
 import { Secret, SecretProvider } from "./Secret.ts";
 import { ServiceAccount, ServiceAccountProvider } from "./ServiceAccount.ts";
 import { Snapshot, SnapshotProvider } from "./Snapshot.ts";
@@ -50,6 +53,10 @@ export const providers = () =>
   Layer.effect(
     Providers,
     Provider.collection([
+      AutomaticTopUp,
+      BalanceNotification,
+      BillingContact,
+      BillingPlan,
       Image,
       OrgApiKey,
       Organization,
@@ -58,26 +65,28 @@ export const providers = () =>
       OrganizationOtelConfig,
       OrganizationRole,
       Project,
-      ProjectApiKey,
+      ApiKey,
       ProjectMember,
       ProjectServiceAccount,
       Region,
       RegionProxyToken,
       RegionRegistrationToken,
       Registry,
+      Reservation,
       Sandbox,
-      SandboxPort,
       Secret,
       ServiceAccount,
       Snapshot,
       Volume,
       Webhooks,
-      // State the v0 provider wrote under its own type ids: refused, never misread.
-      ...v0Resources,
     ]),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
+        AutomaticTopUpProvider(),
+        BalanceNotificationProvider(),
+        BillingContactProvider(),
+        BillingPlanProvider(),
         ImageProvider(),
         OrgApiKeyProvider(),
         OrganizationProvider(),
@@ -86,21 +95,20 @@ export const providers = () =>
         OrganizationOtelConfigProvider(),
         OrganizationRoleProvider(),
         ProjectProvider(),
-        ProjectApiKeyProvider(),
+        ApiKeyProvider(),
         ProjectMemberProvider(),
         ProjectServiceAccountProvider(),
         RegionProvider(),
         RegionProxyTokenProvider(),
         RegionRegistrationTokenProvider(),
         RegistryProvider(),
+        ReservationProvider(),
         SandboxProvider(),
-        SandboxPortProvider(),
         SecretProvider(),
         ServiceAccountProvider(),
         SnapshotProvider(),
         VolumeProvider(),
         WebhooksProvider(),
-        v0Providers(),
       ),
     ),
     Layer.provideMerge(Credentials.fromAuthProvider()),

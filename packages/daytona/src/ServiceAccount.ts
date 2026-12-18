@@ -67,7 +67,7 @@ export interface ServiceAccountLookup {
 /**
  * A Daytona non-human service account with assigned organization roles.
  * Assign it to projects with {@link ProjectServiceAccount} and mint scoped
- * keys for it with {@link ProjectApiKey}.
+ * keys for it with {@link ApiKey}.
  *
  * Destroying archives the service account (`archiveServiceAccount`).
  *

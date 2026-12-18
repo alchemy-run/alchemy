@@ -2,6 +2,7 @@ import * as regions from "@distilled.cloud/daytona/v2/regions";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -15,6 +16,7 @@ import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import { parentPending } from "./internal/Pending.ts";
 import { resolved, type Ref } from "./internal/Ref.ts";
+import { toSeconds } from "./internal/Wait.ts";
 import type { Providers } from "./Providers.ts";
 import type { RegionTokenTargetRef } from "./RegionRegistrationToken.ts";
 
@@ -29,6 +31,17 @@ export interface RegionProxyTokenProps {
   expiresAt?: string;
   /** Whether the token never expires. Changing replaces. */
   noExpiry?: boolean;
+  /**
+   * Any value; changing it rotates the token in place: Daytona issues a
+   * successor (new `tokenId` and `token`) and the old one keeps working for
+   * `overlap`. Use it to rotate a token that never expires.
+   */
+  rotation?: string;
+  /**
+   * How long the replaced token keeps working after a rotation (0 to 24 hours).
+   * @default 0
+   */
+  overlap?: Duration.Input;
 }
 
 export interface RegionProxyTokenAttributes {
@@ -44,8 +57,10 @@ export interface RegionProxyTokenAttributes {
   expiresAt: string | undefined;
   /** When the token was created. */
   createdAt: string;
-  /** Secret proxy token returned once on creation. */
+  /** Secret proxy token returned once on creation (or rotation). */
   token: Redacted.Redacted<string>;
+  /** The `rotation` value the current token was issued for. */
+  rotation: string | undefined;
 }
 
 export type RegionProxyToken = Resource<
@@ -106,7 +121,7 @@ export const RegionProxyTokenProvider = () =>
   Provider.effect(
     RegionProxyToken,
     Effect.succeed({
-      stables: ["tokenId", "orgId", "regionId", "createdAt", "token"],
+      stables: ["orgId", "regionId"],
       diff: Effect.fn(function* ({ id, olds, news, output }) {
         if (output === undefined) return undefined;
         // Organization and region IDs are stable, so a pending one means it is
@@ -132,6 +147,9 @@ export const RegionProxyTokenProvider = () =>
         ) {
           return { action: "replace" } as const;
         }
+        if ((news.rotation ?? undefined) !== output.rotation) {
+          return { action: "update" } as const;
+        }
       }),
       read: Effect.fn(function* ({ output }) {
         if (output === undefined) return undefined;
@@ -150,9 +168,32 @@ export const RegionProxyTokenProvider = () =>
         const byId =
           output !== undefined ? yield* findProxyToken(orgId, regionId, output.tokenId) : undefined;
         if (byId !== undefined && output !== undefined && Redacted.value(output.token) !== "") {
+          if ((news.rotation ?? undefined) === output.rotation) {
+            return {
+              ...output,
+              expiresAt: byId.expires_at ?? undefined,
+            };
+          }
+          const rotated = yield* cpAuth(
+            regions.rotateRegionProxyToken({
+              org_id: orgId,
+              region_id: regionId,
+              proxy_token_id: byId.id,
+              name,
+              expires_at: news.expiresAt,
+              no_expiry: news.noExpiry,
+              overlap_seconds: toSeconds(news.overlap),
+            }),
+          );
           return {
-            ...output,
-            expiresAt: byId.expires_at ?? undefined,
+            tokenId: rotated.id,
+            orgId,
+            regionId: rotated.region_id,
+            name: rotated.name ?? undefined,
+            expiresAt: rotated.expires_at ?? undefined,
+            createdAt: rotated.created_at,
+            token: rotated.token,
+            rotation: news.rotation,
           };
         }
         const orphaned =
@@ -190,6 +231,7 @@ export const RegionProxyTokenProvider = () =>
           expiresAt: created.expires_at ?? undefined,
           createdAt: created.created_at,
           token,
+          rotation: news.rotation,
         };
       }),
       delete: Effect.fn(function* ({ output }) {

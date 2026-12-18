@@ -47,6 +47,20 @@ export interface OrganizationAttributes {
   createdAt: string;
   /** When the organization was last updated. */
   updatedAt: string;
+  /**
+   * Entitlement keys the organization has (`audit_log_query`,
+   * `gpu_sandboxes`, …), or `undefined` when the deployer may not read them.
+   */
+  entitlements: string[] | undefined;
+  /** Feature flags enabled for the organization, or `undefined` when unreadable. */
+  featureFlags: string[] | undefined;
+  /**
+   * Single sign-on connections, configured in the Daytona portal (the API
+   * can't create one), or `undefined` when the deployer may not read them.
+   */
+  ssoConnections:
+    | { id: string; name: string; type: string; status: string; domains: string[] }[]
+    | undefined;
 }
 
 export type Organization = Resource<
@@ -89,7 +103,15 @@ export interface OrganizationLookup {
  */
 export const Organization = Resource<Organization>("Daytona.Organizations.Organization");
 
-const toAttributes = (o: organizations.Organization): OrganizationAttributes => ({
+type OrganizationFacts = Pick<
+  OrganizationAttributes,
+  "entitlements" | "featureFlags" | "ssoConnections"
+>;
+
+const toAttributes = (
+  o: organizations.Organization,
+  facts: OrganizationFacts,
+): OrganizationAttributes => ({
   orgId: o.id,
   name: o.name,
   personal: o.personal,
@@ -98,6 +120,7 @@ const toAttributes = (o: organizations.Organization): OrganizationAttributes => 
   previewWarningDisabled: o.preview_warning_disabled,
   createdAt: o.created_at,
   updatedAt: o.updated_at,
+  ...facts,
 });
 
 const cpAuth = withControlPlaneAuth("Daytona.Organizations.Organization");
@@ -108,6 +131,43 @@ const getOrg = (orgId: string) =>
       .getOrg({ org_id: orgId })
       .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
   );
+
+const enabledKeys = (map: { readonly [key: string]: boolean | undefined }) =>
+  Object.entries(map)
+    .filter(([, on]) => on === true)
+    .map(([key]) => key)
+    .sort();
+
+/**
+ * Read-only facts Daytona serves only to a signed-in member: what the
+ * organization is entitled to, its feature flags, and its SSO connections.
+ * A member who may not read one gets `undefined` for it.
+ */
+const organizationFacts = Effect.fn(function* (orgId: string) {
+  const entitlements = yield* cpAuth(organizations.getOrgEntitlements({ org_id: orgId })).pipe(
+    Effect.map((e) => enabledKeys(e.entitlements)),
+    Effect.catchTag("Forbidden", () => Effect.undefined),
+  );
+  const featureFlags = yield* cpAuth(organizations.getOrgFeatureFlags({ org_id: orgId })).pipe(
+    Effect.map((f) => enabledKeys(f.flags)),
+    Effect.catchTag("Forbidden", () => Effect.undefined),
+  );
+  const ssoConnections = yield* cpAuth(
+    organizations.listSsoConnections.items({ org_id: orgId }).pipe(Stream.runCollect),
+  ).pipe(
+    Effect.map((all) =>
+      Array.from(all).map((c) => ({
+        id: c.id,
+        name: c.name,
+        type: c.connection_type,
+        status: c.status,
+        domains: [...c.domains],
+      })),
+    ),
+    Effect.catchTag("Forbidden", () => Effect.undefined),
+  );
+  return { entitlements, featureFlags, ssoConnections } satisfies OrganizationFacts;
+});
 
 /** Multiple Daytona organizations share the same display name. */
 export class AmbiguousOrganizationName extends Data.TaggedError(
@@ -144,14 +204,16 @@ export const OrganizationProvider = () =>
       nuke: { skip: true },
       lookup: Effect.fn(function* ({ id }) {
         const found = yield* getOrg(id);
-        return found === undefined ? undefined : toAttributes(found);
+        return found === undefined
+          ? undefined
+          : toAttributes(found, yield* organizationFacts(found.id));
       }),
       read: Effect.fn(function* ({ id, olds, output, previous }) {
         const name = yield* resolveName(id, olds?.name, output?.name, 64);
         const byId = output ? yield* getOrg(output.orgId) : undefined;
         const found = byId ?? (yield* findOrgByName(name));
         if (found === undefined) return undefined;
-        const attrs = toAttributes(found);
+        const attrs = toAttributes(found, yield* organizationFacts(found.id));
         const isSameId = output !== undefined && found.id === output.orgId;
         return (yield* isOwnedName(id, found.name, isSameId, 64))
           ? attrs
@@ -243,7 +305,7 @@ export const OrganizationProvider = () =>
           }
         }
 
-        return toAttributes(current);
+        return toAttributes(current, yield* organizationFacts(current.id));
       }),
       delete: Effect.fn(function* ({ output }) {
         yield* cpAuth(

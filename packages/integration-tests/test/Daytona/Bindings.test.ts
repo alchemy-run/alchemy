@@ -84,11 +84,7 @@ const stateKeys = (stack: {
     const keys: KeyRow[] = [];
     for (const fqn of yield* state.list(at)) {
       const row = yield* state.get({ ...at, fqn });
-      if (
-        State.isResourceState(row) &&
-        row.resourceType === "Daytona.ApiKeys.ProjectApiKey" &&
-        row.attr
-      ) {
+      if (State.isResourceState(row) && row.resourceType === "Daytona.ApiKeys.ApiKey" && row.attr) {
         keys.push(row.attr as KeyRow);
       }
     }
@@ -107,7 +103,7 @@ const liveKeys = (projectId: string, names: ReadonlyArray<string>) =>
     ),
   );
 
-// Each binding mints a least-privilege ProjectApiKey at deploy, which needs a
+// Each binding mints a least-privilege ApiKey at deploy, which needs a
 // user session (a signed-in profile).
 test.provider(
   "a deployed host uses CreateSecret, CreateSandbox, ConnectSandbox, CreateImage, CreateSnapshot, ReadUsage and ReadOrganization",
@@ -151,6 +147,7 @@ test.provider(
       expect(usage.projectId).toBeTypeOf("string");
       expect(usage.hasLimits).toBe(true);
       expect((yield* getJson(`${host.url}/org`)).roles).toContain("admin");
+      expect((yield* getJson(`${host.url}/audit`)).targets).toContain("sandbox");
       expect(target.sandboxId).toBeTypeOf("string");
 
       yield* stack.destroy();

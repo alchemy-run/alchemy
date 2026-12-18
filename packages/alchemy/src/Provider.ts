@@ -19,7 +19,7 @@ import type {
   ResourceLike,
 } from "./Resource.ts";
 import type { ResourceContext } from "./ResourceContext.ts";
-import { isActionState, type PersistedState, type State } from "./State/State.ts";
+import type { State } from "./State/State.ts";
 
 export interface Provider<R extends ResourceLike = ResourceLike> extends Effect.Effect<
   ProviderService<R>,
@@ -133,13 +133,6 @@ export interface ProviderService<
    * provider via {@link tryFindProviderByType}.
    */
   aliases?: readonly string[];
-  /**
-   * This provider only guards state rows of a type no resource uses any more
-   * (one its package replaced). Planning and drift checks fail with
-   * `RetiredStateFound` while the state holds any such row, before any
-   * provider runs.
-   */
-  retired?: boolean;
   /**
    * The {@link ProviderMode} this service operates in.
    *
@@ -839,6 +832,39 @@ export const missingProviderError = (resourceType: string, fqn: string): Missing
     fqn,
   });
 
+/**
+ * The state row at a declared resource's FQN belongs to another resource
+ * type, one the declared type doesn't list in its `aliases`: the resource
+ * was redefined (a package replaced it with a new type, or the program
+ * declared a different resource under the same ID). Planning it would hand
+ * the old row's attributes to a provider that doesn't own them, and writing
+ * the new resource would drop the old one from state while it still exists.
+ */
+export class ResourceTypeChangedError extends Data.TaggedError("ResourceTypeChangedError")<{
+  message: string;
+  fqn: string;
+  persistedType: string;
+  declaredType: string;
+}> {}
+
+/** Build the fatal plan-time error for a row whose type isn't the declared one's. */
+export const resourceTypeChangedError = (
+  fqn: string,
+  persistedType: string,
+  declaredType: string,
+): ResourceTypeChangedError =>
+  new ResourceTypeChangedError({
+    message:
+      `The state row '${fqn}' is a '${persistedType}', but the program declares ` +
+      `'${declaredType}' there. Destroy the old resource with the version that ` +
+      "created it, or remove its state row if it is already gone, before deploying " +
+      `the new one. If '${declaredType}' is the same resource renamed, add ` +
+      `'${persistedType}' to its \`aliases\`.`,
+    fqn,
+    persistedType,
+    declaredType,
+  });
+
 /** A started delete the cloud cannot finish yet: a replacement's old generation is retried next apply, any other delete fails. */
 export class DeleteInProgress extends Data.TaggedError("DeleteInProgress")<{
   message: string;
@@ -856,45 +882,6 @@ export const tryFindProviderByType = <R extends ResourceLike>(
   });
 
 /** Inspect registration metadata without constructing either provider variant. */
-/**
- * The state holds rows of resource types whose provider is `retired`: a type
- * its package replaced, which no resource may read, take over or delete.
- * Planning (deploy and destroy) and drift checks stop before anything touches
- * them: destroy them with the version that deployed them, or remove their
- * rows, first.
- */
-export class RetiredStateFound extends Data.TaggedError("RetiredStateFound")<{
-  rows: ReadonlyArray<{ readonly fqn: string; readonly resourceType: string }>;
-}> {
-  override get message(): string {
-    const rows = this.rows.map((r) => `${r.resourceType} '${r.fqn}'`).join(", ");
-    return (
-      `The state holds resources of retired types, which this version doesn't manage: ${rows}. ` +
-      `Destroy them with the version that deployed them, or remove their rows from the state, before planning this stack.`
-    );
-  }
-}
-
-/**
- * Fails with {@link RetiredStateFound} when any of a stage's resource rows, by
- * FQN, belongs to a `retired` provider. Run it on every row before any
- * provider runs, so a retired row stops the whole operation.
- */
-export const refuseRetiredState = Effect.fn(function* (
-  rows: Iterable<readonly [fqn: string, row: PersistedState | undefined]>,
-) {
-  const retired: { fqn: string; resourceType: string }[] = [];
-  for (const [fqn, row] of rows) {
-    if (row === undefined || isActionState(row)) continue;
-    const { resourceType } = row;
-    const owner = Option.getOrUndefined(yield* tryFindProviderRegistrationByType(resourceType));
-    if (owner?.retired === true) retired.push({ fqn, resourceType });
-  }
-  if (retired.length > 0) {
-    return yield* new RetiredStateFound({ rows: retired });
-  }
-});
-
 export const tryFindProviderRegistrationByType: {
   <R extends ResourceLike>(
     resourceType: R["Type"],

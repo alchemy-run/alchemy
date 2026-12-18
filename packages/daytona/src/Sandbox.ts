@@ -113,8 +113,11 @@ export interface SandboxNetworkPolicy {
 // Declared here rather than re-aliased from distilled, so a program's inferred
 // `Daytona.Sandbox` type names them through this package.
 
-/** Sandbox class: `"linux"` or `"macos"`. */
-export type SandboxClass = "linux" | "macos";
+/** Sandbox class: `"linux"`, `"macos"`, or `"gpu"`. */
+export type SandboxClass = "linux" | "macos" | "gpu";
+
+/** A GPU type (`"h100"`, or `"gb10"` for a whole NVIDIA DGX Spark), or several in order of preference. */
+export type SandboxGpuType = sandboxes.GpuTypeSelector;
 
 /** What a lifecycle timeout does to a sandbox: `stop`, `pause` or `delete`. */
 export type LifecycleAction = "stop" | "pause" | "delete";
@@ -125,7 +128,7 @@ export interface DesktopConfig extends sandboxes.DesktopConfig {}
 /** Automatic idle and wall-clock lifecycle policy for a Daytona sandbox. */
 export interface SandboxLifecyclePolicy {
   /** Idle duration before `onIdleTimeout` runs (minimum 60 s; `0` or `-1` clears). */
-  idleExpiry?: Duration.Input;
+  idleTimeout?: Duration.Input;
   /** Action on idle expiry (`stop`, `pause`, `delete`). */
   onIdleTimeout?: LifecycleAction;
   /**
@@ -163,10 +166,32 @@ export interface SandboxProps extends PlatformProps {
    */
   name?: string;
   /**
-   * Sandbox class: `"linux"` (default) or `"macos"`. Changing it replaces the sandbox.
+   * Sandbox class: `"linux"` (default), `"macos"`, or `"gpu"` (a Linux
+   * virtual machine with whole GPUs passed through; needs `image`, and the
+   * organization's GPU access). Changing it replaces the sandbox.
    * @default "linux"
    */
   class?: SandboxClass;
+  /**
+   * Number of GPUs (`class: "gpu"` only). Each is a whole card no other
+   * sandbox uses; must be 1 with `gpuType: "gb10"`. Changing replaces.
+   * @default 1
+   */
+  gpu?: number;
+  /**
+   * GPU type (`class: "gpu"` only): `"h100"`, `"gb10"` (a whole DGX Spark),
+   * or several in order of preference; the `gpuType` attribute reports the
+   * one the sandbox got. Changing replaces.
+   */
+  gpuType?: SandboxGpuType;
+  /**
+   * Nested virtualization (Linux only): the sandbox boots with `/dev/kvm`, so
+   * it can run virtual machines of its own. Needs the organization's kvm
+   * sandboxes. A kvm sandbox can't be `persistent` or have `mounts`,
+   * `secrets`, a `desktop` or a `networkPolicy`. Changing replaces.
+   * @default false
+   */
+  kvm?: boolean;
   /**
    * Image to boot from (a `Daytona.Image`, `{ name }`, or image name/ID).
    * Omit on Linux to boot the platform default image. Changing it replaces
@@ -286,8 +311,14 @@ export interface SandboxAttributes {
   sandboxId: string;
   /** Sandbox name. */
   name: string;
-  /** Sandbox class (`linux`, `macos`, or `gpu` for a sandbox created outside this stack). */
-  class: SandboxClass | "gpu";
+  /** Sandbox class (`linux`, `macos`, or `gpu`). */
+  class: SandboxClass;
+  /** Number of GPUs, for a `gpu` sandbox. */
+  gpuCount?: number | undefined;
+  /** The GPU type the sandbox was placed on (`h100`, `gb10`, …), once known. */
+  gpuType?: string | undefined;
+  /** Whether the sandbox has nested virtualization (`/dev/kvm`). */
+  kvm?: boolean | undefined;
   /** Current lifecycle status (`running`, `stopped`, `paused`, …). */
   status: string;
   /** Region the sandbox runs in. */
@@ -318,7 +349,7 @@ export interface SandboxAttributes {
   toolboxProxyUrl: string | undefined;
   /** Exposed preview URLs keyed by port number. */
   previewUrls: Record<number, string>;
-  /** Ports managed directly by this `Sandbox`'s `ports` prop (not standalone `SandboxPort` resources). */
+  /** Ports managed directly by this `Sandbox`'s `ports` prop. */
   managedPorts?: number[];
   /** Preview URL of the `main` program's port, when `main` is set. */
   url: string | undefined;
@@ -420,7 +451,7 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *   cpu: 2,
  *   memoryMib: 4096,
  *   lifecyclePolicy: {
- *     idleExpiry: "30 minutes",
+ *     idleTimeout: "30 minutes",
  *     onIdleTimeout: "stop",
  *     wakeOnRequest: true,
  *   },
@@ -451,7 +482,7 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * export const Agent = Daytona.Sandbox("Agent", {
  *   image: Base,
  *   persistent: true,
- *   lifecyclePolicy: { idleExpiry: "10 minutes", onIdleTimeout: "pause" },
+ *   lifecyclePolicy: { idleTimeout: "10 minutes", onIdleTimeout: "pause" },
  * });
  * ```
  *
@@ -480,6 +511,31 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  *   persistent: true,
  *   reservation: "new", // or the id of a reservation you already have
  * });
+ * ```
+ *
+ * ### Creating a GPU Sandbox
+ * A GPU sandbox is a Linux virtual machine with whole GPUs passed through.
+ * It needs the organization's GPU access; without it the deploy fails with
+ * `GpuAccessUnderReview` or `FeatureNotEnabled`.
+ *
+ * **Example:** One H100 for a training job
+ * ```typescript
+ * export const Cuda = Daytona.Image("Cuda", { image: "nvidia/cuda:12.6.2-runtime-ubuntu24.04" });
+ *
+ * export const Trainer = Daytona.Sandbox("Trainer", {
+ *   class: "gpu",
+ *   image: Cuda,
+ *   gpu: 1,
+ *   gpuType: ["h100", "gb10"], // the first type with capacity
+ * });
+ * ```
+ *
+ * ### Nested Virtualization
+ * **Example:** A sandbox that runs its own virtual machines
+ * ```typescript
+ * import { Base } from "./images.ts";
+ *
+ * export const VmHost = Daytona.Sandbox("VmHost", { image: Base, kvm: true });
  * ```
  *
  * ### Network Policy and Secrets
@@ -933,13 +989,22 @@ export class SnapshotRestoreUnsupportedProps extends Data.TaggedError(
   }
 }
 
-/** A port declared in `Sandbox.ports` is already exposed by another owner (such as a standalone `Daytona.SandboxPort`). */
+/** A `gpu` sandbox boots only from an image; Daytona has no default GPU image. */
+export class GpuSandboxImageRequired extends Data.TaggedError("Daytona.GpuSandboxImageRequired")<{
+  readonly sandboxName: string;
+}> {
+  override get message() {
+    return `Daytona sandbox ${this.sandboxName}: a \`class: "gpu"\` sandbox needs an \`image\` (a Daytona.Image or image name); Daytona has no default GPU image`;
+  }
+}
+
+/** A port declared in `Sandbox.ports` is already exposed by another owner (a runtime host that opened it through the sandbox handle). */
 export class PortAlreadyExposed extends Data.TaggedError("Daytona.PortAlreadyExposed")<{
   readonly sandboxId: string;
   readonly port: number;
 }> {
   override get message() {
-    return `Port ${this.port} on sandbox ${this.sandboxId} is already exposed outside this Sandbox's \`ports\` prop (for example by a standalone Daytona.SandboxPort resource). Manage each port in only one place.`;
+    return `Port ${this.port} on sandbox ${this.sandboxId} is already exposed outside this Sandbox's \`ports\` prop (for example by a host through the sandbox handle). Manage each port in only one place.`;
   }
 }
 
@@ -960,6 +1025,9 @@ const toSandboxAttributes = (
   sandboxId: s.id,
   name: s.name,
   class: s.class,
+  gpuCount: s.gpu_count ?? undefined,
+  gpuType: s.gpu_type ?? undefined,
+  kvm: s.kvm ?? undefined,
   status: s.status,
   regionId: s.region_id,
   cpu: s.cpu,
@@ -1027,7 +1095,10 @@ const validateSnapshotProps = (
   if (props.snapshot === undefined) return Effect.void;
   const bad: string[] = [];
   if (props.image !== undefined) bad.push("image");
-  if (props.class === "macos") bad.push("class");
+  if (props.class === "macos" || props.class === "gpu") bad.push("class");
+  if (props.gpu !== undefined) bad.push("gpu");
+  if (props.gpuType !== undefined) bad.push("gpuType");
+  if (props.kvm !== undefined) bad.push("kvm");
   if (props.reservation !== undefined) bad.push("reservation");
   if (props.autoRenew !== undefined) bad.push("autoRenew");
   if (props.persistent !== undefined) bad.push("persistent");
@@ -1288,7 +1359,7 @@ const syncSecrets = Effect.fn(function* (
 /**
  * Verify that none of the ports this `Sandbox` wants to manage on an update
  * (`news.ports` and `programPort`) are already exposed outside this resource
- * (for example by a standalone `Daytona.SandboxPort`). Run before
+ * (for example by a host through the sandbox handle). Run before
  * `deployProgram` or `syncPorts` so collisions fail with zero mutations.
  */
 const preflightPorts = Effect.fn(function* (
@@ -1319,8 +1390,8 @@ const preflightPorts = Effect.fn(function* (
 
 /**
  * Sync preview ports declared on this `Sandbox`'s `ports` prop and return the
- * port → URL map plus the list of ports managed by this resource. Standalone
- * `Daytona.SandboxPort` resources and runtime-opened ports are left intact.
+ * port → URL map plus the list of ports managed by this resource. Ports a host
+ * opened at runtime are left intact.
  */
 const syncPorts = Effect.fn(function* (
   sandboxId: string,
@@ -1421,6 +1492,9 @@ const createOnlyValues = (props: SandboxProps): Record<string, unknown> => ({
   ...(props.main === undefined ? { env: props.env ?? {} } : {}),
   spot: props.spot ?? false,
   autoRenew: props.autoRenew,
+  gpu: props.class === "gpu" ? (props.gpu ?? 1) : undefined,
+  gpuType: props.gpuType,
+  kvm: props.kvm ?? false,
 });
 
 /** A value with its `Redacted`s opened, so a changed secret hashes differently. */
@@ -1868,6 +1942,40 @@ export const SandboxProvider = () =>
                   Effect.catchTag("Conflict", recoverConflict),
                 );
               current = created;
+            } else if (news.class === "gpu") {
+              yield* session.note(`Creating GPU sandbox ${name}...`);
+              if (effectiveImage === undefined) {
+                return yield* new GpuSandboxImageRequired({ sandboxName: name });
+              }
+              const created = yield* sandboxes
+                .createGpuSandbox({
+                  idempotency_key: createIdempotencyKey,
+                  name,
+                  image: effectiveImage,
+                  gpu: news.gpu ?? 1,
+                  gpu_type: news.gpuType,
+                  cpu: news.cpu,
+                  cores_max: news.coresMax,
+                  memory_mib: news.memoryMib,
+                  memory_max_mib: news.memoryMaxMib,
+                  disk_mib: news.diskMib,
+                  disk_max_mib: news.diskMaxMib,
+                  user: news.user,
+                  env: news.main === undefined ? news.env : undefined,
+                  labels: labelsClaiming(desiredPorts),
+                  lifecycle_policy: lifecycleReq,
+                  network_policy: networkReq,
+                  ports: portsReq,
+                  region_id: news.regionId,
+                  secrets: secretsReq,
+                  volumes: volumesReq,
+                  wait_seconds: 30,
+                })
+                .pipe(
+                  Effect.flatMap((op) => waitForSandbox(op.id, "running")),
+                  Effect.catchTag("Conflict", recoverConflict),
+                );
+              current = created;
             } else if (news.class === "macos") {
               yield* session.note(`Creating macOS sandbox ${name}...`);
               const created = yield* sandboxes
@@ -1922,6 +2030,7 @@ export const SandboxProvider = () =>
                   region_id: news.regionId,
                   secrets: secretsReq,
                   spot: news.spot,
+                  kvm: news.kvm,
                   volumes: volumesReq,
                   wait_seconds: 30,
                 })
@@ -1946,7 +2055,7 @@ export const SandboxProvider = () =>
           // Preflight port ownership on routine updates that reuse the saved sandbox
           // (`olds` and `output` set, same sandbox id) BEFORE ANY write (labels, network,
           // secrets, lifecycle, program, or ports), so a collision
-          // with a standalone `Daytona.SandboxPort` fails with zero mutations while cold `--adopt`
+          // with a port opened elsewhere fails with zero mutations while cold `--adopt`
           // and crashed-create recovery (`olds === undefined`) can still claim their ports.
           const previousManagedPorts = output?.managedPorts;
           const previousProgramPort = output?.program?.port;
@@ -2010,7 +2119,7 @@ export const SandboxProvider = () =>
               hasLifecyclePatch = true;
             }
           } else if (
-            olds?.lifecyclePolicy?.idleExpiry !== undefined &&
+            olds?.lifecyclePolicy?.idleTimeout !== undefined &&
             news.main === undefined &&
             currentIdle !== null &&
             currentIdle !== -1

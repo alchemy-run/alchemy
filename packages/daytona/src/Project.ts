@@ -202,7 +202,7 @@ export interface ProjectLookup {
  *   project: Staging,
  *   serviceAccount: CiBot,
  * });
- * export const CiKey = Daytona.ProjectApiKey("CiKey", {
+ * export const CiKey = Daytona.ApiKey("CiKey", {
  *   project: Staging,
  *   serviceAccount: CiBot,
  *   permissions: ["read:sandboxes", "write:sandboxes"],
@@ -213,7 +213,7 @@ export interface ProjectLookup {
  * **Example:** Reference a project managed outside this stack
  * ```typescript
  * const prod = Daytona.Project.lookup({ id: "prj_123" });
- * export const ProdKey = Daytona.ProjectApiKey("ProdKey", {
+ * export const ProdKey = Daytona.ApiKey("ProdKey", {
  *   project: prod,
  *   permissions: ["read:sandboxes"],
  * });

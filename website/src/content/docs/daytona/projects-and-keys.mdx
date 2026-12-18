@@ -55,7 +55,7 @@ import * as Daytona from "@alchemy.run/daytona";
 
 export const Staging = Daytona.Project("Staging", { name: "staging" });
 
-export const Reader = Daytona.ProjectApiKey("Reader", {
+export const Reader = Daytona.ApiKey("Reader", {
   project: Staging,
   permissions: ["read:sandboxes", "read:images"],
 });
@@ -138,7 +138,7 @@ import * as Daytona from "@alchemy.run/daytona";
 
 export const CiBot = Daytona.ServiceAccount("CiBot", { roles: ["developer"] });
 
-export const CiKey = Daytona.ProjectApiKey("CiKey", {
+export const CiKey = Daytona.ApiKey("CiKey", {
   serviceAccount: CiBot,
   permissions: ["read:sandboxes", "write:sandboxes", "delete:sandboxes"],
   expiresAt: "2027-03-01T00:00:00Z",

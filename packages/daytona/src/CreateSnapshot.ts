@@ -65,7 +65,7 @@ export interface CreateSnapshotOptions {
  * Capture, search, and delete Daytona full sandbox snapshots at runtime
  * from any host.
  *
- * Mints a project-wide {@link ProjectApiKey} with `read:snapshots`,
+ * Mints a project-wide {@link ApiKey} with `read:snapshots`,
  * `write:snapshots`, `delete:snapshots`, and `write:sandboxes`. Daytona
  * signs no workload identity a host could federate with, so the host gets its
  * own key, kept `Redacted` in its environment. Snapshots captured at runtime

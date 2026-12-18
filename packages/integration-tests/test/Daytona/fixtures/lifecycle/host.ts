@@ -83,7 +83,7 @@ export default class LifecycleHost extends Daytona.Sandbox<LifecycleHost>()(
           persistent: true,
           labels: { user: "fx" },
           lifecyclePolicy: {
-            idleExpiry: "15 minutes",
+            idleTimeout: "15 minutes",
             onIdleTimeout: "stop",
             timeout: "1 hour",
             onTimeout: "delete",

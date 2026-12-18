@@ -12,8 +12,7 @@ const TAG_PREFIX = "alchemy::";
 /**
  * The sandbox label naming the preview ports a `Sandbox` claims. It is
  * written before the ports are exposed, so a reconcile that fails after
- * exposing still recognizes them as its own on the next deploy, and a
- * standalone `SandboxPort` refuses them.
+ * exposing still recognizes them as its own on the next deploy.
  */
 export const PORTS_LABEL = `${ALCHEMY_LABEL_PREFIX}ports`;
 

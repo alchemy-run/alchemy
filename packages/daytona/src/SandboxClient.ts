@@ -69,6 +69,9 @@ const SANDBOX_OPERATIONS = [
   "getSandboxLogs",
   "getSandboxConsoleLogs",
   "getSandboxBuildLogsUrl",
+  "createSandboxProcessExitAction",
+  "getSandboxProcessExitAction",
+  "deleteSandboxProcessExitAction",
 ] as const;
 
 type SandboxOperations = Pick<typeof sandboxes, (typeof SANDBOX_OPERATIONS)[number]>;
@@ -386,8 +389,11 @@ export interface SandboxPreviewPort extends Sandbox.SandboxPort<DaytonaError> {
  *   `updateSandboxLifecyclePolicy`, `resetSandboxIdleTimer`,
  *   `mintSandboxAccessToken`, `rotateSandboxSigningKey` (invalidates every
  *   signed file URL: they answer 401 after), `signSandboxFileUrl`,
- *   `getSandboxLogs`, `getSandboxConsoleLogs` and `getSandboxBuildLogsUrl`.
- *   Linux stop, start, pause, resume and fork need a `persistent` sandbox.
+ *   `getSandboxLogs`, `getSandboxConsoleLogs`, `getSandboxBuildLogsUrl`, and
+ *   `createSandboxProcessExitAction` / `getSandboxProcessExitAction` /
+ *   `deleteSandboxProcessExitAction` (stop, pause or delete the sandbox when
+ *   a process in it exits). Linux stop, start, pause, resume and fork need a
+ *   `persistent` sandbox.
  * - **Toolbox modules**, the full Daytona toolbox API scoped to this
  *   sandbox: `processes`, `sessions`, `fs`, `git`, `computerUse`, `ports`,
  *   `info`, `docker`, `env`, `system` and `volumes`. Each takes the

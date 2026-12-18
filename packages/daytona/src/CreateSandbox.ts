@@ -12,6 +12,7 @@ import type { Image } from "./Image.ts";
 import type { StateFailed, StateTimeout } from "./internal/Wait.ts";
 import type { VolumeMount } from "./MountVolume.ts";
 import type {
+  GpuSandboxImageRequired,
   SandboxLifecyclePolicy,
   SandboxNetworkPolicy,
   SnapshotRestoreUnsupportedProps,
@@ -28,7 +29,7 @@ export interface CreateSandboxOptions {
    * and `delete`.
    *
    * Note: `prefix` is enforced client-side by the binding wrapper; the minted
-   * `ProjectApiKey` still carries project-scoped sandbox permissions.
+   * `ApiKey` still carries project-scoped sandbox permissions.
    */
   readonly prefix?: string;
   /**
@@ -122,7 +123,7 @@ export interface CreateSandboxInput {
    * project's lifecycle defaults (`Daytona.Project`'s `lifecyclePolicy`),
    * then the platform default: a 300 s timeout that deletes an ephemeral
    * sandbox and pauses a persistent one. `timeout` can't be disabled and
-   * restarts on every start and resume; `idleExpiry` is off unless set
+   * restarts on every start and resume; `idleTimeout` is off unless set
    * (minimum 60 s).
    */
   readonly lifecyclePolicy?: SandboxLifecyclePolicy;
@@ -144,8 +145,26 @@ export interface CreateSandboxInput {
    * @default false
    */
   readonly persistent?: boolean;
-  /** Use discounted interruptible capacity. @default false */
+  /** Use discounted interruptible capacity (Linux). @default false */
   readonly spot?: boolean;
+  /**
+   * `"gpu"` creates a Linux virtual machine with whole GPUs passed through
+   * (needs an image and the organization's GPU access); a GPU sandbox can't
+   * be `persistent` or `spot`. macOS sandboxes use {@link CreateSandboxClient.createMacos}.
+   * @default "linux"
+   */
+  readonly class?: "linux" | "gpu";
+  /** Number of GPUs (`class: "gpu"` only). @default 1 */
+  readonly gpu?: number;
+  /** GPU type (`class: "gpu"` only): `"h100"`, `"gb10"`, or several in order of preference. */
+  readonly gpuType?: sandboxes.GpuTypeSelector;
+  /**
+   * Nested virtualization (Linux only): `/dev/kvm` in the sandbox. Needs the
+   * organization's kvm sandboxes; a kvm sandbox can't be `persistent` or have
+   * `mounts`, `secrets` or a `networkPolicy`.
+   * @default false
+   */
+  readonly kvm?: boolean;
   /**
    * Region to create in, such as `earth` (anywhere).
    * @default the project's default region, then the organization's, then `earth`
@@ -213,10 +232,12 @@ export class BootSourceNameMissing extends Data.TaggedError("Daytona.BootSourceN
 /** Errors `create` can fail with before Daytona accepts the create. */
 export type CreateSandboxAcceptError =
   | sandboxes.CreateSandboxError
+  | sandboxes.CreateGpuSandboxError
   | sandboxes.CreateSandboxFromSnapshotError
   | BootSourceNameMissing
   | NameOutsidePrefix
   | SnapshotRestoreUnsupportedProps
+  | GpuSandboxImageRequired
   | StateTimeout;
 
 /** Runtime macOS sandbox create request, with Alchemy `mounts`. */
@@ -369,7 +390,7 @@ export interface CreateSandboxClient {
  * default, and `{ prefix }` to keep the binding to sandboxes whose names start
  * with it.
  *
- * Mints a {@link ProjectApiKey} with `read:sandboxes`, `write:sandboxes`,
+ * Mints a {@link ApiKey} with `read:sandboxes`, `write:sandboxes`,
  * `delete:sandboxes` and `read:secrets` (or uses the `apiKey` option), and stamps `alchemy.stack`, `alchemy.stage` and
  * `alchemy.id` labels on every sandbox it creates. Daytona signs no
  * workload identity a host could federate with, so the host gets its own
@@ -438,7 +459,7 @@ export interface CreateSandboxClient {
  *   persistent: true,
  *   labels: { user },
  *   lifecyclePolicy: {
- *     idleExpiry: "15 minutes",
+ *     idleTimeout: "15 minutes",
  *     onIdleTimeout: "stop",
  *     timeout: "8 hours",
  *     onTimeout: "stop",

@@ -35,6 +35,7 @@ export default class BindingsHost extends Daytona.Sandbox<BindingsHost>()(
     const snapshots = yield* Daytona.CreateSnapshot({ prefix: "alchemy-fx-" });
     const usage = yield* Daytona.ReadUsage();
     const org = yield* Daytona.ReadOrganization();
+    const audit = yield* Daytona.ReadAuditLogs();
     // A one-step Dockerfile, so the image has a build to list. The image is
     // deleted when the scenario ends, pass or fail.
     const imageScenario = Effect.gen(function* () {
@@ -144,6 +145,12 @@ export default class BindingsHost extends Daytona.Sandbox<BindingsHost>()(
           const roles = yield* org.listRoles({});
           return yield* HttpServerResponse.json({ roles: roles.roles.map((r) => r.id) });
         }
+        if (url.pathname === "/audit") {
+          const actions = yield* audit.listAuditActions({});
+          return yield* HttpServerResponse.json({
+            targets: actions.targets.map((t) => t.target_type),
+          });
+        }
         return HttpServerResponse.text("ok");
       }).pipe(
         Effect.catch((e) => Effect.succeed(HttpServerResponse.text(String(e), { status: 500 }))),
@@ -159,6 +166,7 @@ export default class BindingsHost extends Daytona.Sandbox<BindingsHost>()(
         Daytona.CreateSnapshotHttp,
         Daytona.ReadUsageHttp,
         Daytona.ReadOrganizationHttp,
+        Daytona.ReadAuditLogsHttp,
         // The host runs this suite's own code, so its keys may live in the sandbox.
         Gateway.Unprotected,
       ),

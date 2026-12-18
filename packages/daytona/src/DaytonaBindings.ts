@@ -4,7 +4,7 @@
  * Daytona issues no workload identity tokens and trusts none from other
  * platforms, so there is no identity to federate. Every host, whether a
  * `Daytona.Sandbox`, a Cloudflare Worker, a Lambda or a container, gets keys
- * created for it instead: {@link Bind} mints one `Daytona.ProjectApiKey`
+ * created for it instead: {@link Bind} mints one `Daytona.ApiKey`
  * (or `Daytona.OrgApiKey`) per binding on the host, named
  * `<host><purpose>ApiKey`, with only the permissions that binding's operations
  * need, and binds its token into the host's env as `Redacted`. The key is
@@ -66,9 +66,9 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
+import { ApiKey } from "./ApiKey.ts";
 import { toLabels } from "./internal/Labels.ts";
 import { OrgApiKey } from "./OrgApiKey.ts";
-import { ProjectApiKey } from "./ProjectApiKey.ts";
 
 /** A binding that calls project endpoints through a project API key. */
 export interface ProjectBinding {
@@ -176,7 +176,7 @@ const existingConfig = (key: ExistingApiKey): Config => {
 export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
   // Yielding the resource classes erases their `Providers` requirement; the
   // stack satisfies it at plan time.
-  const ProjectKey = yield* ProjectApiKey;
+  const ProjectKey = yield* ApiKey;
   const OrgKey = yield* OrgApiKey;
 
   const bindOrganization = Effect.fn(function* (purpose: string, data: OrganizationBinding) {

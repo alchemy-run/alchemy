@@ -28,7 +28,7 @@ import { toLifecyclePolicyRequest, toNetworkPolicyRequest } from "./internal/Pol
 import { volumeIdOf } from "./internal/Volumes.ts";
 import { type StateFailed, StateTimeout, toSeconds, waitForStatus } from "./internal/Wait.ts";
 import type { VolumeMount } from "./MountVolume.ts";
-import { SnapshotRestoreUnsupportedProps } from "./Sandbox.ts";
+import { GpuSandboxImageRequired, SnapshotRestoreUnsupportedProps } from "./Sandbox.ts";
 import { makeSandboxClient } from "./SandboxClient.ts";
 import type { Snapshot } from "./Snapshot.ts";
 
@@ -59,6 +59,10 @@ const SNAPSHOT_UNSUPPORTED_RUNTIME_FIELDS = [
   "networkPolicy",
   "secrets",
   "mounts",
+  "class",
+  "gpu",
+  "gpuType",
+  "kvm",
 ] as const;
 
 /** The label `getOrCreate` finds a sandbox by, as Daytona's own SDKs stamp it. */
@@ -461,19 +465,42 @@ export const CreateSandboxHttp = Layer.effect(
             memory_max_mib: input.memoryMaxMib,
             disk_mib: input.diskMib,
             disk_max_mib: input.diskMaxMib,
-            persistent: input.persistent,
-            spot: input.spot,
             user: input.user,
             volumes: yield* resolveVolumes(input.mounts),
           };
-          op = yield* authorize(
-            sandboxes.createSandbox({
+          if (input.class === "gpu") {
+            if (request.image === undefined) {
+              return yield* new GpuSandboxImageRequired({ sandboxName: name ?? "sandbox" });
+            }
+            const gpuRequest = {
               ...request,
-              idempotency_key: yield* key(request),
-              // Return as soon as Daytona accepts the create; the waits are client-side.
-              wait_seconds: 0,
-            }),
-          );
+              image: request.image,
+              gpu: input.gpu ?? 1,
+              gpu_type: input.gpuType,
+            };
+            op = yield* authorize(
+              sandboxes.createGpuSandbox({
+                ...gpuRequest,
+                idempotency_key: yield* key(gpuRequest),
+                wait_seconds: 0,
+              }),
+            );
+          } else {
+            const linuxRequest = {
+              ...request,
+              persistent: input.persistent,
+              spot: input.spot,
+              kvm: input.kvm,
+            };
+            op = yield* authorize(
+              sandboxes.createSandbox({
+                ...linuxRequest,
+                idempotency_key: yield* key(linuxRequest),
+                // Return as soon as Daytona accepts the create; the waits are client-side.
+                wait_seconds: 0,
+              }),
+            );
+          }
         }
         // An idempotent replay returns the first create's sandbox; keep it in prefix.
         yield* checkPrefix(op.name);

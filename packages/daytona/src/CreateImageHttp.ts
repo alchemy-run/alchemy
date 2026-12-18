@@ -140,6 +140,12 @@ export const CreateImageHttp = Layer.effect(
             }
             return yield* authorize(images.getImageBuildLogsUrl({ id: idOrName }));
           }),
+        name: (imageId, name) =>
+          Effect.gen(function* () {
+            yield* checkPrefix(name);
+            const named = yield* authorize(images.updateImage({ id: imageId, name }));
+            return toImageAttributes(named, "");
+          }),
         delete: (idOrName) =>
           Effect.gen(function* () {
             if (prefix !== undefined) {

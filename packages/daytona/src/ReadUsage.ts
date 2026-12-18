@@ -33,7 +33,7 @@ export interface ReadUsageClient
  * Read Daytona sandbox usage, spending budgets, organization limits,
  * public regions, and compute catalog from any runtime host.
  *
- * Mints a {@link ProjectApiKey} for the host with `read:spending`,
+ * Mints a {@link ApiKey} for the host with `read:spending`,
  * `read:sandboxes`, and `read:limits`, bound into the host's env as
  * `Redacted`. Daytona signs no workload identity a host could federate
  * with, so a key is the only way in, and its permissions are project-wide
