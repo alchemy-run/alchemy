@@ -480,7 +480,7 @@ items.toSorted(); // by the text of each item, where an input holds one
 Array.from(items);
 ```
 
-A list of the state or a command has no known length, so it is tried with every length up to two items more than its schema asks for. A rule that passes that way is `Checked`, not `Proved`, and the report says how long the lists were.
+A list of the state or a command has no known length. When its schema sets a most length (`Schema.isMaxLength`) at most 6 above its least, it is tried at every length the schema allows, and a rule can be `Proved`. Any other list is tried with every length up to two items more than its schema asks for: a rule that passes that way is `Checked`, not `Proved`, and the report says how long the lists were and what most their schemas set.
 
 ## Hash sets and hash maps
 
@@ -3546,6 +3546,15 @@ Optic.id().forEach((each) => each.key("n")); // a traversal: an optic onto each 
 Optic.getAll([{ n: a }, { n: b }], Optic.id().forEach((each) => each.key("n")));
 Optic.modifyAll(Optic.id().forEach((each) => each.key("n")), (n) => n * 2);
 Optic.id().forEach((each) => each.key("n")).modifyAll((n) => n - b)([{ n: a }]);
+Optic.id().pick(["n", "m"]).get({ n: a, m: b, k: 1 });
+Optic.id().omit(["n"]).replace({ m: b }, { n: a, m: 0, k: 1 }); // a write gives a plain record
+Optic.id().check(Schema.isGreaterThan(0)).modify((n) => n + 1)(a);
+[new SchemaIssue.AnyOf(undefined, Option.some(a), []), new SchemaIssue.Composite(undefined, Option.some(a), []), new SchemaIssue.Encoding(undefined, Option.some(a), new SchemaIssue.MissingKey(undefined)), new SchemaIssue.Filter(a, undefined, new SchemaIssue.MissingKey(undefined)), new SchemaIssue.Forbidden(Option.some(a), undefined), new SchemaIssue.InvalidType(undefined, Option.some(a)), new SchemaIssue.OneOf(undefined, a, []), new SchemaIssue.UnexpectedKey(undefined, a)].length; // an issue is a value the prover does not look inside
+Optic.makePrism((n) => (n > 0 ? Result.succeed(n) : Result.fail(flag ? new SchemaIssue.InvalidValue(Option.some(n)) : new SchemaIssue.Pointer(["n"], new SchemaIssue.MissingKey(undefined)))), (n) => n).modify((n) => n + b)(a);
+// Card is a Schema.TaggedClass: an optic writes into an instance through Schema.toIso
+Schema.toIso(Card).get(new Card({ points: a, level: b }));
+Schema.toIso(Card).set({ _tag: "Card", points: a, level: b });
+Optic.id().key("card").compose(Schema.toIso(Card)).key("points").replace(b, { card: new Card({ points: a, level: 0 }) });
 ```
 
 ```typescript title="effect/Stream"

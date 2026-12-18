@@ -219,6 +219,22 @@ export const JUDGED: ReadonlyMap<string, string> = new Map([
     ["RequestPrototype"],
     "is the prototype the library builds a request on: Request.tagged, Request.of and Request.Class make one",
   ),
+  ...each(
+    "SchemaIssue",
+    [
+      "defaultCheckHook",
+      "defaultFormatter",
+      "defaultLeafHook",
+      "hasInput",
+      "isIssue",
+      "makeCompositeAtKey",
+      "makeFormatterDefault",
+      "makeFormatterStandardSchemaV1",
+      "makeSingle",
+      "normalizeFilterOutput",
+    ],
+    "reads or formats a schema's issue, which the prover does not look inside: an optic's failure is made with new SchemaIssue.MissingKey(...) and the other issue classes",
+  ),
 ]);
 
 /**

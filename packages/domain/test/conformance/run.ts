@@ -31,7 +31,7 @@ const MODULES = [
   ],
   ...["MutableHashMap", "MutableHashSet", "MutableRef", "Number", "Optic", "Option", "Order"],
   ...["Ordering", "Predicate", "Rational", "Record", "Redacted", "Ref", "Result", "Schema", "Sink"],
-  ...["Stream", "String", "Struct", "Tuple", "UndefinedOr"],
+  ...["SchemaIssue", "Stream", "String", "Struct", "Tuple", "UndefinedOr"],
 ];
 
 export const PRELUDE = [

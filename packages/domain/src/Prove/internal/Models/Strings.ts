@@ -281,7 +281,7 @@ export const make = (kit: Kit) => {
           : { last: Value.term("String", `(ite ${last.found} ${last.after} ${text})`) }),
         parts: (run) => {
           // The parts are counted: the run takes each number of separators in turn, up to a few.
-          run.bounds.set(name, MAX_CUTS + 1);
+          run.bounds.set(name, { tried: MAX_CUTS + 1 });
           const count = run.choose(MAX_CUTS + 1);
           const parts: Array<string> = [];
           for (let index = 0; index <= count; index++) {
