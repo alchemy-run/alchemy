@@ -84,8 +84,15 @@ jobs:
 
       # Type checking is OS-independent and runs once in check.yml
       # (`pnpm typecheck`). Test builds what it needs via ensure:built.
+      #
+      # Windows skips the framework fixtures: they build with Vite under Bun,
+      # and Bun 1.3.13 corrupts rolldown >= 1.3.2's native results on Windows
+      # (https://github.com/rolldown/rolldown/issues/12188). Bun 1.3.14 fixes
+      # that, but breaks the test runner
+      # (https://github.com/oven-sh/bun/issues/32693).
       - name: Test
-        run: pnpm test:cloudflare-packages
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'pnpm ensure:built && pnpm -r --filter @alchemy.run/cloudflare-runtime --filter @alchemy.run/frontend-frameworks run test' || 'pnpm test:cloudflare-packages' }}
         env:
           # Limit concurrent package test runs on the smaller runners.
           pnpm_config_workspace_concurrency: ${{ runner.os == 'Windows' && '3' || runner.os == 'macOS' && '2' || '' }}

@@ -41,7 +41,7 @@ export type ExternalApiProps = {
   /**
    * Location of the API Hub instance (`us-central1`, …). Immutable —
    * changing it replaces the External API.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

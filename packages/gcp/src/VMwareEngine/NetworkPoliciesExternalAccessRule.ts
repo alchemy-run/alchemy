@@ -65,7 +65,7 @@ export type NetworkPoliciesExternalAccessRuleProps = {
   /**
    * Region of the parent policy. Inferred from `networkPolicy` when that
    * value is a full resource name. Immutable.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
