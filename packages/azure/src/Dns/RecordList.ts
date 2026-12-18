@@ -227,54 +227,53 @@ const groupBy = (entries: RecordListEntry[]) => {
  * longer lists. A `CNAME` holds one value, so a differing live value is
  * replaced. The record set's TTL and metadata are kept.
  */
-const syncRecordSet = (
+const syncRecordSet = Effect.fn(function* (
   subscriptionId: string,
   desired: RecordListEntry[],
   previous: RecordListEntry[],
   ttl: number | undefined,
-) =>
-  Effect.gen(function* () {
-    const sample = desired[0] ?? previous[0]!;
-    const { type } = sample;
-    const current = yield* getRecordSet(subscriptionId, sample);
-    const live = observedValues(type, current?.properties);
-    const wanted = [...new Set(desired.map((entry) => entry.value))];
-    const stale = new Set(
-      previous.map((entry) => entry.value).filter((value) => !wanted.includes(value)),
-    );
-    const kept =
-      type === "CNAME" && wanted.length > 0 ? [] : live.filter((value) => !stale.has(value));
-    const next = [...kept, ...wanted.filter((value) => !kept.includes(value))];
-    const target = {
-      subscriptionId,
-      resourceGroupName: sample.resourceGroup,
-      zoneName: sample.zone,
-      recordType: type,
-      relativeRecordSetName: sample.name,
-    };
+) {
+  const sample = desired[0] ?? previous[0]!;
+  const { type } = sample;
+  const current = yield* getRecordSet(subscriptionId, sample);
+  const live = observedValues(type, current?.properties);
+  const wanted = [...new Set(desired.map((entry) => entry.value))];
+  const stale = new Set(
+    previous.map((entry) => entry.value).filter((value) => !wanted.includes(value)),
+  );
+  const kept =
+    type === "CNAME" && wanted.length > 0 ? [] : live.filter((value) => !stale.has(value));
+  const next = [...kept, ...wanted.filter((value) => !kept.includes(value))];
+  const target = {
+    subscriptionId,
+    resourceGroupName: sample.resourceGroup,
+    zoneName: sample.zone,
+    recordType: type,
+    relativeRecordSetName: sample.name,
+  };
 
-    if (next.length === 0) {
-      if (current !== undefined) yield* ignoreNotFound(dns.DeleteRecordSet(target));
-      return;
-    }
-    const nextTtl = ttl ?? current?.properties?.TTL ?? DEFAULT_TTL;
-    const unchanged =
-      current !== undefined &&
-      (current.properties?.TTL ?? DEFAULT_TTL) === nextTtl &&
-      live.length === next.length &&
-      next.every((value) => live.includes(value));
-    if (unchanged) return;
-    yield* dns.RecordSetsCreateOrUpdate({
-      ...target,
-      properties: {
-        TTL: nextTtl,
-        ...(current?.properties?.metadata === undefined
-          ? {}
-          : { metadata: current.properties.metadata as Record<string, string> }),
-        ...recordsBody(type, next),
-      },
-    });
+  if (next.length === 0) {
+    if (current !== undefined) yield* ignoreNotFound(dns.DeleteRecordSet(target));
+    return;
+  }
+  const nextTtl = ttl ?? current?.properties?.TTL ?? DEFAULT_TTL;
+  const unchanged =
+    current !== undefined &&
+    (current.properties?.TTL ?? DEFAULT_TTL) === nextTtl &&
+    live.length === next.length &&
+    next.every((value) => live.includes(value));
+  if (unchanged) return;
+  yield* dns.RecordSetsCreateOrUpdate({
+    ...target,
+    properties: {
+      TTL: nextTtl,
+      ...(current?.properties?.metadata === undefined
+        ? {}
+        : { metadata: current.properties.metadata as Record<string, string> }),
+      ...recordsBody(type, next),
+    },
   });
+});
 
 export const RecordListProvider = () =>
   Provider.succeed(RecordList, {
