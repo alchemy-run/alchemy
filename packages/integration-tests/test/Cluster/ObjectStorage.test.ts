@@ -20,6 +20,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import { PgClient } from "@effect/sql-pg";
+import { optionalEnv } from "alchemy/Util/Env";
 import { nodeLoaderArgs } from "alchemy/Util/Node";
 import { makeInputGate } from "alchemy/Workers/InputGate";
 import type { ListOptions } from "alchemy/Workers/ObjectHost";
@@ -545,7 +546,7 @@ describe.sequential(
         const fixture = fileURLToPath(new URL("./fixtures/retry-runner.ts", import.meta.url));
         const runner = yield* ChildProcess.make("node", [...nodeLoaderArgs(fixture), fixture], {
           env: {
-            PATH: process.env.PATH,
+            PATH: yield* optionalEnv("PATH"),
             ALCHEMY_STACK_NAME: "retry-runner",
             ALCHEMY_STAGE: "test",
             CLUSTER_DATABASE_URL: `${url}?application_name=retry-runner`,

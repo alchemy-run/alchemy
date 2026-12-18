@@ -61,7 +61,9 @@ const env = (name: string) => readEnvString(name);
 
 /**
  * The runner's client to the cluster's database: `CLUSTER_DATABASE_URL`,
- * holding at most the pool's `databaseConnections`.
+ * holding at most the pool's `databaseConnections`. A connection that fails
+ * to open on a transient error (a socket error, a timeout, SQLSTATE class
+ * `08`) is retried twice before the failure surfaces; a failed login is not.
  */
 const clusterDatabase = Layer.unwrap(
   Effect.map(
