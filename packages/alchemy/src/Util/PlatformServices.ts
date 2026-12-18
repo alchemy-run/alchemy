@@ -14,6 +14,7 @@ import { defaultTeardown, getErrorReported, type Teardown } from "effect/Runtime
 import type { WebSocketConstructor } from "effect/socket/Socket";
 import type { Stdio } from "effect/Stdio";
 import type { Terminal } from "effect/Terminal";
+import { globalDir, homeDir } from "./GlobalInstall.ts";
 import { disableCrossSpawnChdir } from "./Node.ts";
 
 const isBun = typeof Bun !== "undefined";
@@ -23,11 +24,12 @@ const importPlatformPeer = <A>(
   load: () => Promise<A>,
 ): Promise<A> =>
   load().catch(() => {
+    const global = globalDir(homeDir());
     console.error(
       [
         `Alchemy could not load the required peer dependency "${peerDependency}".`,
         `Install a compatible version of "${peerDependency}" in the same project as "alchemy".`,
-        `Outside a project, alchemy runs from its global install in ~/.alchemy/global: \`npm install --prefix ~/.alchemy/global ${peerDependency}\`.`,
+        `Outside a project, alchemy runs from its global install in ${global}: \`npm install --prefix ${global} ${peerDependency}\`.`,
       ].join("\n"),
     );
     process.exit(1);
