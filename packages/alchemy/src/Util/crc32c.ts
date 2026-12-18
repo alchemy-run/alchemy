@@ -15,6 +15,9 @@ const TABLE = /*@__PURE__*/ (() => {
  * The CRC-32C (Castagnoli) checksum of `input`, as an unsigned 32-bit
  * integer. A string is checksummed as UTF-8. Google Cloud's APIs (Cloud KMS,
  * Cloud Storage) use it to check that a payload arrived intact.
+ *
+ * Effect's own `effect/encoding/Crc32c` replaces this once it is released
+ * (https://github.com/alchemy-run/alchemy/issues/4575).
  */
 export const crc32c = (input: Uint8Array | string): number => {
   const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
