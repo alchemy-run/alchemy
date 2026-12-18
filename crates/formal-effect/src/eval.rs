@@ -1847,7 +1847,24 @@ impl Program {
                 }
             }
             Expr::Call(callee, args, line) => {
+                let named = callee;
                 let callee = self.eval(callee, env, host)?;
+                // What is called is not there to call: it is said by its name, so whoever
+                // reads the report knows which method or function the engine has no way to run.
+                if !matches!(callee, Value::Fn(_) | Value::Lib(_)) {
+                    return unread(
+                        *line,
+                        match &**named {
+                            Expr::Member(_, name) => {
+                                format!("`.{}(…)`, which the engine does not run", self.names.text(*name))
+                            }
+                            Expr::Var(name, _) => {
+                                format!("`{}(…)`, which the engine does not run", self.names.text(*name))
+                            }
+                            _ => "a call of something that is no function".to_string(),
+                        },
+                    );
+                }
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
                     match arg {

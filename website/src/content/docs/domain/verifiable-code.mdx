@@ -14,6 +14,35 @@ What a handler returns has to depend only on what it is given: the state, the co
 
 In the snippets, `a` and `b` are whole numbers, `flag` is a boolean, `text` and `other` are strings and `items` is a list of numbers, each a field of the state or the command.
 
+## Which check reads what
+
+`Verify.aggregate`, `Prove.report` and `Verify.replay` read your code with a prover written in TypeScript. This page lists what it supports.
+
+`Verify.model` runs a native engine instead, which is faster and proves more of a model's rules, and supports less of the language and of Effect. Its list is below. Code outside it is never guessed at: the report names it under **It did not run**, and the verification fails.
+
+```text
+It did not run
+  - Label.aggregate.ts:23: `.localeCompare(…)`, which the engine does not run
+```
+
+Rewrite the line with what the engine runs, or compute the value where the command is built and pass it in as a field.
+
+{/* support:begin */}
+**Statements and expressions.** Run: `ArrayExpression`, `ArrowFunctionExpression`, `FunctionExpression`, `BinaryExpression`, `LogicalExpression`, `UnaryExpression`, `CallExpression`, `ChainExpression`, `ConditionalExpression`, `Identifier`, `Literal`, `MemberExpression`, `NewExpression`, `ObjectExpression`, `ParenthesizedExpression`, `TemplateLiteral`, `YieldExpression`, `TSAsExpression`, `TSSatisfiesExpression`, `TSNonNullExpression`, `TSTypeAssertion`, `AssignmentExpression`, `UpdateExpression`, `BlockStatement`, `BreakStatement`, `EmptyStatement`, `ExpressionStatement`, `ForOfStatement`, `IfStatement`, `ReturnStatement`, `SwitchStatement`, `VariableDeclaration`, `ContinueStatement`, `ForStatement`, `WhileStatement`, `DoWhileStatement`, `ObjectPattern`, `ArrayPattern`, `RestElement`, `SpreadElement`, `AssignmentPattern`. Refused, and reported: `AwaitExpression`, `SequenceExpression`, `TaggedTemplateExpression`, `ThisExpression`, `Super`, `ClassExpression`, `ImportExpression`, `MetaProperty`, `TSInstantiationExpression`, `ForInStatement`, `LabeledStatement`, `ThrowStatement`, `TryStatement`, `FunctionDeclaration`, `ClassDeclaration`, `DebuggerStatement`.
+
+**Literals.** Run: `string`, `number`, `boolean`, `null`, `undefined`. Refused, and reported: `bigint`, `regex`.
+
+**Operators between two values.** Run: `===`, `!==`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`, `/`, `%`, `== null`, `!= null`. Refused, and reported: `==`, `!=`, `**`, `&`, `|`, `^`, `<<`, `>>`, `>>>`, `in`, `instanceof`.
+
+**Operators that give one of two values.** Run: `&&`, `||`, `??`.
+
+**Operators on one value.** Run: `!`, `-`, `+`, `void`. Refused, and reported: `typeof`, `delete`, `~`.
+
+**What a list is asked.** Run: `map`, `filter`, `flatMap`, `every`, `some`, `find`, `reduce`, `includes`, `concat`, `length`, `startsWith`, `endsWith`, `text.includes`, `trim`, `toLowerCase`, `toUpperCase`.
+
+**The library.** Run: `Math.abs`, `Math.floor`, `Math.ceil`, `Math.round`, `Math.trunc`, `Math.max`, `Math.min`, `Object.keys`, `Object.values`, `Object.entries`, `Array.isArray`, `Array.of`, `Array.make`, `Array.empty`, `Array.head`, `Array.last`, `Array.fromOption`, `Array.map`, `Array.filter`, `Array.flatMap`, `Array.some`, `Array.every`, `Array.reduce`, `Option.some`, `Option.none`, `Option.fromNullishOr`, `Option.fromNullOr`, `Option.fromUndefinedOr`, `Option.isSome`, `Option.isNone`, `Option.getOrUndefined`, `Option.getOrNull`, `Option.getOrElse`, `Result.succeed`, `Result.fail`, `Result.isSuccess`, `Result.isFailure`, `Exit.isSuccess`, `Exit.isFailure`, `Effect.gen`, `Effect.fn`, `Effect.fnUntraced`, `Effect.succeed`, `Effect.fail`, `Effect.sync`, `Effect.all`, `Effect.forEach`, `Effect.sleep`, `Effect.map`, `Effect.flatMap`, `Effect.andThen`, `Effect.tap`, `Effect.as`, `Effect.asVoid`, `Effect.result`, `Effect.orDie`, `Effect.ignore`, `Effect.catchTag`, `Effect.catch`, `Effect.orElseSucceed`, `Effect.filterOrFail`, `Effect.provideService`, `Effect.void`, `Effect.annotateCurrentSpan`, `Effect.log`, `Effect.logInfo`, `Effect.logDebug`, `Effect.logWarning`, `Effect.logError`, `DurableClock.sleep`, `DurableDeferred.make`, `DurableDeferred.await`, `Workflow.addFinalizer`, `Activity.make`, `Stream.make`, `Stream.fromIterable`, `Stream.filter`, `Stream.map`, `Stream.runHead`, `Stream.runCollect`, `Stream.runDrain`, `Optic.id`, `Optic.replace`, `DateTime.formatIsoDate`, `DateTime.formatIsoDateUtc`, `DateTime.toEpochMillis`, `Domain.Relation`, `Domain.Vault`, `Domain.*`, `Layer.*`, `Schema.*`.
+{/* support:end */}
+
 ## Statements
 
 ```typescript title="Supported"

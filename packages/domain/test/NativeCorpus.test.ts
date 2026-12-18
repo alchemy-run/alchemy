@@ -211,7 +211,10 @@ it.effect(
               ]),
             );
           // A search cut short stops wherever its workers had got to: only one that ended is counted.
-          if (report.complete) stands["models reached"] = report.states;
+          // And one given numbers a solver named reaches what those numbers reach: another
+          // solver, or another version of this one, names others.
+          if (report.complete && (report.tried?.named ?? []).length === 0)
+            stands["models reached"] = report.states;
           if ((report.unread ?? []).length > 0) stands["not run"] = [...report.unread!].sort();
           if ((report.left ?? []).length > 0) stands["left out"] = [...report.left!].sort();
           if ((report.assumed ?? []).length > 0)

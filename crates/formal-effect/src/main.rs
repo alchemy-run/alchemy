@@ -409,6 +409,13 @@ fn try_what_proofs_found(
     if std::env::var_os("FORMAL_EFFECT_SCOPE").is_some() {
         eprintln!("; tried because a proof's example named it: {added:?}");
     }
+    // Which of what was tried a solver named: another solver names other numbers.
+    if !added.is_empty() {
+        tried["named"] = serde_json::json!(added
+            .iter()
+            .map(|(command, field, _)| format!("{command}.{field}"))
+            .collect::<std::collections::BTreeSet<_>>());
+    }
     let Some(list) = tried
         .get_mut("commands")
         .and_then(|commands| commands.as_array_mut())

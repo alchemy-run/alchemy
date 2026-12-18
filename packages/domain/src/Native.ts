@@ -311,6 +311,12 @@ export interface Report {
       readonly fields: Readonly<Record<string, ReadonlyArray<unknown>>>;
     }>;
     readonly contexts: Readonly<Record<string, ReadonlyArray<unknown>>>;
+    /**
+     * The fields given a number a failed proof named, each as `Command.field`:
+     * a solver's example of what breaks a rule, handed to the search. Another
+     * solver names other numbers.
+     */
+    readonly named?: ReadonlyArray<string>;
     /** What each operation of each external system is taken to answer. */
     readonly externals?: Readonly<
       Record<

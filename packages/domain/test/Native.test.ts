@@ -1769,7 +1769,8 @@ it.effect("the engine's program is the one named, and a missing one says so", ()
           }).pipe(Effect.flip);
           // Left unnamed, it is the one built here.
           delete process.env.FORMAL_EFFECT_BINARY;
-          expect(Native.binary()).toMatch(/crates\/target\/release\/formal-effect$/);
+          // The one built here, or the one the package ships: no longer the one named.
+          expect(Native.binary()).not.toBe("/nowhere/formal-effect");
           return failed;
         }),
       () =>

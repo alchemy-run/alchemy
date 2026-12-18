@@ -642,17 +642,25 @@ const listed = (): string => {
     .join("\n\n");
 };
 
-it("the README lists what the table says", () => {
-  const readme = new URL("../../../crates/formal-effect/README.md", import.meta.url);
-  const text = fs.readFileSync(readme, "utf8");
-  const [begin, end] = ["<!-- support:begin -->", "<!-- support:end -->"];
+// The list is written in two places, each between two marks: the engine's README, and the
+// page of the docs that says what can be verified. `UPDATE_SUPPORT=1` writes both again:
+// otherwise each has to be what the table says.
+it.each([
+  ["../../../crates/formal-effect/README.md", "<!-- support:begin -->", "<!-- support:end -->"],
+  [
+    "../../../website/src/content/docs/domain/verifiable-code.mdx",
+    "{/* support:begin */}",
+    "{/* support:end */}",
+  ],
+])("%s lists what the table says", (path, begin, end) => {
+  const file = new URL(path, import.meta.url);
+  const text = fs.readFileSync(file, "utf8");
   const from = text.indexOf(begin);
   const to = text.indexOf(end);
   expect(from).toBeGreaterThan(-1);
   expect(to).toBeGreaterThan(from);
   const wanted = `${text.slice(0, from + begin.length)}\n${listed()}\n${text.slice(to)}`;
-  // `UPDATE_SUPPORT=1` writes the list again: otherwise it has to be what the table says.
-  if (process.env.UPDATE_SUPPORT) fs.writeFileSync(readme, wanted);
+  if (process.env.UPDATE_SUPPORT) fs.writeFileSync(file, wanted);
   else expect(text).toBe(wanted);
 });
 

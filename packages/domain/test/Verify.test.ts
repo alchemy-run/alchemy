@@ -241,6 +241,8 @@ it.effect(
         source: new URL("./fixtures/Odometer.model.ts", import.meta.url),
         apis: [garage.GarageApi],
         require: { proved: "all" },
+        // An odometer only goes up: a search of every number of drives never runs out.
+        depth: 2,
       } as const;
       // A drive is of any whole number of miles, so the odometer's rule is not proved.
       const report = yield* Verify.report(garage.Garage, options);

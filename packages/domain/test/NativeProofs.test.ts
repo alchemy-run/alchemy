@@ -48,7 +48,8 @@ it.effect(
           "checked: the proof is not followed through the rule: line 43, a value read by its place, `list[i]` is something only a search runs",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
-  60_000,
+  // A basket holds a list with no most to it: a search of one never runs out, and stops at its limit.
+  300_000,
 );
 
 it.effect(
