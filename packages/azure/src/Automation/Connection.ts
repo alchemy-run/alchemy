@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -15,14 +16,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import {
-  accountOwnedByStage,
-  childNuke,
-  createChildName,
-  reveal,
-  sameName,
-  sameText,
-} from "./Common.ts";
+import { accountOwnedByStage, childNuke, createChildName, sameName, sameText } from "./Common.ts";
 
 export interface ConnectionProps {
   /** Resource group of the Automation account. Changing it replaces the connection. */
@@ -46,7 +40,7 @@ export interface ConnectionProps {
    * changes to them are detected against the previously deployed values.
    * @default no field values
    */
-  fieldDefinitionValues?: Record<string, string | Redacted.Redacted<string>>;
+  fieldDefinitionValues?: Record<string, Redacted.Redacted<string>>;
   /**
    * Description of the connection.
    * @default no description

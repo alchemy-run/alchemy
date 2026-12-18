@@ -1,3 +1,4 @@
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -63,24 +64,13 @@ export const isHostOwned = Effect.fn(function* (subscriptionId: string, ref: Clu
 });
 
 /** Reveal a possibly redacted secret value. */
-export const reveal = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
-/** Reveal every value of a secret settings map. */
-export const revealMap = (
-  settings: Record<string, string | Redacted.Redacted<string>> | undefined,
-): Record<string, string> | undefined =>
-  settings === undefined
-    ? undefined
-    : Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, reveal(value)]));
-
-/** Whether two secret settings maps hold the same revealed values. */
+/** Whether two secret settings maps hold the same values. */
 export const sameSecrets = (
-  a: Record<string, string | Redacted.Redacted<string>> | undefined,
-  b: Record<string, string | Redacted.Redacted<string>> | undefined,
+  a: Record<string, Redacted.Redacted<string>> | undefined,
+  b: Record<string, Redacted.Redacted<string>> | undefined,
 ) => {
-  const left = revealMap(a) ?? {};
-  const right = revealMap(b) ?? {};
+  const left = a ?? {};
+  const right = b ?? {};
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-  return [...keys].every((key) => left[key] === right[key]);
+  return [...keys].every((key) => sameValue(left[key], right[key]));
 };

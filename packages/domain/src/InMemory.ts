@@ -38,6 +38,7 @@ import {
   reviseInputs,
   type StoredViewInput,
   revisionKey,
+  receiptResult,
   reusedBy,
   sendResultOf,
   stampRevisions,
@@ -926,142 +927,139 @@ export const make = (
           });
           sourceRoles.set(kit.name, sourceRole);
           // Callers hold `lock`.
-          const commit = (id: string, command: Json, meta: Aggregate.SendMeta) =>
-            Effect.gen(function* () {
-              const current = instance(id);
-              const duplicate = current.receipts.get(meta.commandId);
-              if (duplicate && reusedBy(duplicate, meta)) {
-                return { _tag: "Reused", commandId: meta.commandId } satisfies SendResult;
-              }
-              if (duplicate) return sendResultOf(`${kit.name}/${id}`, duplicate, current.events);
-              const result = yield* kit.handle({
-                id,
-                state: current.state,
-                version: current.version,
-                command,
-                commandId: meta.commandId,
-                context: meta.context,
-                now: now(),
-                correlationId: meta.correlationId,
-                trace: meta.trace,
-                link: meta.link,
-              });
-              if (result._tag === "Rejected") return result satisfies SendResult;
-              if (current.version === 0) yield* register({ source: kit.name, id });
-              const live = yield* Backfill.routeCommit(
-                sourceRole(id),
-                kit.targets,
-                current.routed,
-                current.version,
-                result.version,
-                result.deliveries,
-              );
-              current.routed = live.routed;
-              current.state = result.state;
-              current.version = result.version;
-              for (let i = 0; i < result.events.length; i++)
-                commits.push({ aggregate: kit.name, id, index: current.events.length + i });
-              current.events.push(...result.events);
-              const sent: SendResult = {
-                _tag: "Accepted",
-                receipt: {
-                  stream: `${kit.name}/${id}`,
-                  version: result.version,
-                  events: result.events.map((e) => e.event),
-                  reply: result.reply,
-                },
-              };
-              current.receipts.set(
-                meta.commandId,
-                storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
-              );
-              yield* announce(id);
-              yield* enqueue(live.send, kit.deliver);
-              yield* compactWhenDue(id);
-              return sent;
+          const commit = Effect.fn(function* (id: string, command: Json, meta: Aggregate.SendMeta) {
+            const current = instance(id);
+            const duplicate = current.receipts.get(meta.commandId);
+            if (duplicate && reusedBy(duplicate, meta)) {
+              return { _tag: "Reused", commandId: meta.commandId } satisfies SendResult;
+            }
+            if (duplicate) return sendResultOf(`${kit.name}/${id}`, duplicate, current.events);
+            const result = yield* kit.handle({
+              id,
+              state: current.state,
+              version: current.version,
+              command,
+              commandId: meta.commandId,
+              context: meta.context,
+              now: now(),
+              correlationId: meta.correlationId,
+              trace: meta.trace,
+              link: meta.link,
             });
+            if (result._tag === "Rejected") return result satisfies SendResult;
+            if (current.version === 0) yield* register({ source: kit.name, id });
+            const live = yield* Backfill.routeCommit(
+              sourceRole(id),
+              kit.targets,
+              current.routed,
+              current.version,
+              result.version,
+              result.deliveries,
+            );
+            current.routed = live.routed;
+            current.state = result.state;
+            current.version = result.version;
+            for (let i = 0; i < result.events.length; i++)
+              commits.push({ aggregate: kit.name, id, index: current.events.length + i });
+            current.events.push(...result.events);
+            const sent: SendResult = {
+              _tag: "Accepted",
+              receipt: {
+                stream: `${kit.name}/${id}`,
+                version: result.version,
+                events: result.events.map((e) => e.event),
+                reply: result.reply,
+              },
+            };
+            current.receipts.set(
+              meta.commandId,
+              storedResult(result.version, result.events.length, result.reply, meta.fingerprint),
+            );
+            yield* announce(id);
+            yield* enqueue(live.send, kit.deliver);
+            yield* compactWhenDue(id);
+            return sent;
+          });
           /**
            * Hand the events a compaction replaced to its handler, a run at a
            * time, and remove each run once it has them. Callers hold `lock`.
            */
-          const handOver = (id: string) =>
-            Effect.gen(function* () {
-              const current = instance(id);
-              const compacting = current.compacting;
-              if (compacting === undefined) return 0;
-              const compaction = kit.compactions.find((c) => c.name === compacting.name);
-              let removed = 0;
-              while (true) {
-                const run = current.events
-                  .filter((event) => event.envelope.seq <= compacting.through)
-                  .slice(0, 256);
-                if (run.length === 0) break;
-                if (compaction !== undefined) yield* compaction.archive(id, run);
-                // A rewrite after this finds the copies view keys kept of them.
-                const reached = yield* kit.reached(id, run);
-                const known = new Set(current.reached.map(({ name, key }) => `${name}|${key}`));
-                current.reached = [
-                  ...current.reached,
-                  ...reached.filter(({ name, key }) => !known.has(`${name}|${key}`)),
-                ];
-                const gone = new Set(run.map((event) => event.envelope.seq));
-                current.events = current.events.filter((event) => !gone.has(event.envelope.seq));
-                removed += run.length;
-              }
-              current.compacting = undefined;
-              return removed;
-            });
+          const handOver = Effect.fn(function* (id: string) {
+            const current = instance(id);
+            const compacting = current.compacting;
+            if (compacting === undefined) return 0;
+            const compaction = kit.compactions.find((c) => c.name === compacting.name);
+            let removed = 0;
+            while (true) {
+              const run = current.events
+                .filter((event) => event.envelope.seq <= compacting.through)
+                .slice(0, 256);
+              if (run.length === 0) break;
+              if (compaction !== undefined) yield* compaction.archive(id, run);
+              // A rewrite after this finds the copies view keys kept of them.
+              const reached = yield* kit.reached(id, run);
+              const known = new Set(current.reached.map(({ name, key }) => `${name}|${key}`));
+              current.reached = [
+                ...current.reached,
+                ...reached.filter(({ name, key }) => !known.has(`${name}|${key}`)),
+              ];
+              const gone = new Set(run.map((event) => event.envelope.seq));
+              current.events = current.events.filter((event) => !gone.has(event.envelope.seq));
+              removed += run.length;
+            }
+            current.compacting = undefined;
+            return removed;
+          });
           /** Commit a compaction's roll-up and remove what it replaces. Callers hold `lock`. */
-          const compact = (id: string, name: string) =>
-            Effect.gen(function* () {
-              const current = instance(id);
-              const compacted = (version: number, compacted: number): CompactResult => ({
-                _tag: "Compacted",
-                version,
-                compacted,
-              });
-              const lossy: CompactResult = { _tag: "Lossy" };
-              // What an earlier compaction left to hand over goes first.
-              const left = yield* handOver(id);
-              if (current.version === 0 || current.compacted === current.version) {
-                return compacted(current.version, left);
-              }
-              const before = current.version;
-              const result = yield* kit.rollup({
-                id,
-                name,
-                state: current.state,
-                version: before,
-                now: now(),
-              });
-              if (result === undefined) return lossy;
-              // Events a consumer still catching up has yet to read stay until the next one.
-              const routed = current.routed;
-              const through = Math.min(
-                before,
-                ...kit.targets.map((target) =>
-                  routed === undefined ? before : (routed[target] ?? 0),
-                ),
-              );
-              const live = yield* Backfill.routeCommit(
-                sourceRole(id),
-                kit.targets,
-                current.routed,
-                before,
-                result.version,
-                result.deliveries,
-              );
-              current.routed = live.routed;
-              current.state = result.state;
-              current.version = result.version;
-              current.events.push(...result.events);
-              current.compacted = result.version;
-              current.compacting = { name, through };
-              current.removed = Math.max(current.removed, through);
-              yield* announce(id);
-              yield* enqueue(live.send, kit.deliver);
-              return compacted(result.version, left + (yield* handOver(id)));
+          const compact = Effect.fn(function* (id: string, name: string) {
+            const current = instance(id);
+            const compacted = (version: number, compacted: number): CompactResult => ({
+              _tag: "Compacted",
+              version,
+              compacted,
             });
+            const lossy: CompactResult = { _tag: "Lossy" };
+            // What an earlier compaction left to hand over goes first.
+            const left = yield* handOver(id);
+            if (current.version === 0 || current.compacted === current.version) {
+              return compacted(current.version, left);
+            }
+            const before = current.version;
+            const result = yield* kit.rollup({
+              id,
+              name,
+              state: current.state,
+              version: before,
+              now: now(),
+            });
+            if (result === undefined) return lossy;
+            // Events a consumer still catching up has yet to read stay until the next one.
+            const routed = current.routed;
+            const through = Math.min(
+              before,
+              ...kit.targets.map((target) =>
+                routed === undefined ? before : (routed[target] ?? 0),
+              ),
+            );
+            const live = yield* Backfill.routeCommit(
+              sourceRole(id),
+              kit.targets,
+              current.routed,
+              before,
+              result.version,
+              result.deliveries,
+            );
+            current.routed = live.routed;
+            current.state = result.state;
+            current.version = result.version;
+            current.events.push(...result.events);
+            current.compacted = result.version;
+            current.compacting = { name, through };
+            current.removed = Math.max(current.removed, through);
+            yield* announce(id);
+            yield* enqueue(live.send, kit.deliver);
+            return compacted(result.version, left + (yield* handOver(id)));
+          });
           /** Compact an instance that holds more events than a compaction's Layer allows. */
           const compactWhenDue = (id: string) =>
             Effect.suspend(() => {
@@ -1086,68 +1084,70 @@ export const make = (
               );
             });
           /** Rewrite an instance's events and state, and tell its consumers. Callers hold `lock`. */
-          const rewrite = (id: string, input: { rewriteId: string; name: string; input: Json }) =>
-            Effect.gen(function* () {
-              const current = instance(id);
-              const seen = current.rewrites.get(input.rewriteId);
-              if (seen) return seen.result;
-              const { state, changes } = yield* kit.rewrite({
-                id,
-                name: input.name,
-                input: input.input,
-                state: null,
-                events: current.events,
-              });
-              const record = (result: RewriteResult, sent: ReadonlyArray<Revised>) => {
-                current.rewrites.set(input.rewriteId, { result, status: { done: true, sent } });
-                return result;
-              };
-              const root = `${kit.name}/${id}#${input.rewriteId}`;
-              // The copies view keys kept of the events a compaction removed.
-              const recalled = kit.recall(
-                id,
-                root,
-                { name: input.name, input: input.input, through: current.removed },
-                current.reached,
-              );
-              if (changes.length === 0 && recalled.length === 0) {
-                return record({ _tag: "Rewritten", changed: 0 }, []);
-              }
-              const deletes = kit.deletes(input.name);
-              if (!deletes) {
-                const invariant = kit.broken(state);
-                if (invariant !== undefined) {
-                  const broken: RewriteResult = { _tag: "InvariantBroken", invariant };
-                  return broken;
-                }
-              }
-              const changed = new Map(changes.map((change) => [change.seq, change]));
-              current.events = current.events.flatMap((row) => {
-                const change = changed.get(row.envelope.seq);
-                return change === undefined ? [row] : change.after ? [change.after] : [];
-              });
-              current.state = state;
-              if (deletes) {
-                // What it kept of the commands it handled and scheduled goes with it.
-                current.receipts.clear();
-                for (const name of current.scheduled.keys()) {
-                  timers.delete(`${modelName}/${kit.name}/${id}/${name}`);
-                }
-                current.scheduled.clear();
-                current.reached = [];
-              }
-              const stamped = stampRevisions(
-                { origin: kit.name, id },
-                root,
-                current.revisions,
-                [...recalled, ...(yield* kit.revise(id, root, changes))],
-                now(),
-              );
-              current.revisions = stamped.last;
-              yield* announce(id);
-              yield* enqueue(stamped.deliveries, kit.deliver);
-              return record({ _tag: "Rewritten", changed: changes.length }, stamped.sent);
+          const rewrite = Effect.fn(function* (
+            id: string,
+            input: { rewriteId: string; name: string; input: Json },
+          ) {
+            const current = instance(id);
+            const seen = current.rewrites.get(input.rewriteId);
+            if (seen) return seen.result;
+            const { state, changes } = yield* kit.rewrite({
+              id,
+              name: input.name,
+              input: input.input,
+              state: null,
+              events: current.events,
             });
+            const record = (result: RewriteResult, sent: ReadonlyArray<Revised>) => {
+              current.rewrites.set(input.rewriteId, { result, status: { done: true, sent } });
+              return result;
+            };
+            const root = `${kit.name}/${id}#${input.rewriteId}`;
+            // The copies view keys kept of the events a compaction removed.
+            const recalled = kit.recall(
+              id,
+              root,
+              { name: input.name, input: input.input, through: current.removed },
+              current.reached,
+            );
+            if (changes.length === 0 && recalled.length === 0) {
+              return record({ _tag: "Rewritten", changed: 0 }, []);
+            }
+            const deletes = kit.deletes(input.name);
+            if (!deletes) {
+              const invariant = kit.broken(state);
+              if (invariant !== undefined) {
+                const broken: RewriteResult = { _tag: "InvariantBroken", invariant };
+                return broken;
+              }
+            }
+            const changed = new Map(changes.map((change) => [change.seq, change]));
+            current.events = current.events.flatMap((row) => {
+              const change = changed.get(row.envelope.seq);
+              return change === undefined ? [row] : change.after ? [change.after] : [];
+            });
+            current.state = state;
+            if (deletes) {
+              // What it kept of the commands it handled and scheduled goes with it.
+              current.receipts.clear();
+              for (const name of current.scheduled.keys()) {
+                timers.delete(`${modelName}/${kit.name}/${id}/${name}`);
+              }
+              current.scheduled.clear();
+              current.reached = [];
+            }
+            const stamped = stampRevisions(
+              { origin: kit.name, id },
+              root,
+              current.revisions,
+              [...recalled, ...(yield* kit.revise(id, root, changes))],
+              now(),
+            );
+            current.revisions = stamped.last;
+            yield* announce(id);
+            yield* enqueue(stamped.deliveries, kit.deliver);
+            return record({ _tag: "Rewritten", changed: changes.length }, stamped.sent);
+          });
           const send = (id: string, command: Json, meta: Aggregate.SendMeta) =>
             options.manual && options.apart
               ? Effect.flatMap(Effect.service(CurrentRun), (current) => {
@@ -1170,22 +1170,55 @@ export const make = (
               : lock.withPermits(1)(commit(id, command, meta));
           // Events decided elsewhere (seeded or imported): history to views, never to policies.
           // Callers hold `lock`.
-          const append = (
+          const append = Effect.fn(function* (
             id: string,
             events: ReadonlyArray<Json>,
             commandId: string,
             at?: ReadonlyArray<number | null>,
-          ) =>
-            Effect.gen(function* () {
+          ) {
+            const current = instance(id);
+            const result = yield* kit.seed({
+              id,
+              state: current.state,
+              version: current.version,
+              events,
+              commandId,
+              now: now(),
+              ...(at === undefined ? {} : { at }),
+            });
+            if (current.version === 0) yield* register({ source: kit.name, id });
+            const live = yield* Backfill.routeCommit(
+              sourceRole(id),
+              kit.targets,
+              current.routed,
+              current.version,
+              result.version,
+              result.deliveries,
+            );
+            current.routed = live.routed;
+            current.state = result.state;
+            current.version = result.version;
+            current.events.push(...result.events);
+            yield* announce(id);
+            yield* enqueue(live.send, kit.deliver);
+            return {
+              stream: `${kit.name}/${id}`,
+              version: result.version,
+              events: result.events.map((e) => e.event),
+              reply: null,
+            };
+          });
+          recorders.set(kit.name, {
+            lock,
+            read: (id) => ({ state: instance(id).state, version: instance(id).version }),
+            events: (id) => instance(id).events,
+            record: Effect.fn(function* (id, input) {
               const current = instance(id);
-              const result = yield* kit.seed({
+              const result = yield* kit.record({
+                ...input,
                 id,
                 state: current.state,
                 version: current.version,
-                events,
-                commandId,
-                now: now(),
-                ...(at === undefined ? {} : { at }),
               });
               if (current.version === 0) yield* register({ source: kit.name, id });
               const live = yield* Backfill.routeCommit(
@@ -1199,48 +1232,13 @@ export const make = (
               current.routed = live.routed;
               current.state = result.state;
               current.version = result.version;
+              for (let i = 0; i < result.events.length; i++)
+                commits.push({ aggregate: kit.name, id, index: current.events.length + i });
               current.events.push(...result.events);
               yield* announce(id);
               yield* enqueue(live.send, kit.deliver);
-              return {
-                stream: `${kit.name}/${id}`,
-                version: result.version,
-                events: result.events.map((e) => e.event),
-                reply: null,
-              };
-            });
-          recorders.set(kit.name, {
-            lock,
-            read: (id) => ({ state: instance(id).state, version: instance(id).version }),
-            events: (id) => instance(id).events,
-            record: (id, input) =>
-              Effect.gen(function* () {
-                const current = instance(id);
-                const result = yield* kit.record({
-                  ...input,
-                  id,
-                  state: current.state,
-                  version: current.version,
-                });
-                if (current.version === 0) yield* register({ source: kit.name, id });
-                const live = yield* Backfill.routeCommit(
-                  sourceRole(id),
-                  kit.targets,
-                  current.routed,
-                  current.version,
-                  result.version,
-                  result.deliveries,
-                );
-                current.routed = live.routed;
-                current.state = result.state;
-                current.version = result.version;
-                for (let i = 0; i < result.events.length; i++)
-                  commits.push({ aggregate: kit.name, id, index: current.events.length + i });
-                current.events.push(...result.events);
-                yield* announce(id);
-                yield* enqueue(live.send, kit.deliver);
-                yield* compactWhenDue(id);
-              }),
+              yield* compactWhenDue(id);
+            }),
           });
           return {
             send,
@@ -1280,6 +1278,12 @@ export const make = (
               ),
             state: (id) =>
               Effect.sync(() => ({ state: instance(id).state, version: instance(id).version })),
+            receipt: (id, lookup) => {
+              const current = instances.get(id);
+              return receiptResult(current?.receipts.get(lookup.commandId), lookup, (stored) =>
+                Effect.succeed(sendResultOf(`${kit.name}/${id}`, stored, current?.events ?? [])),
+              );
+            },
             events: (id) => Effect.sync(() => [...instance(id).events]),
             changes: (id) =>
               Stream.unwrap(
@@ -1358,61 +1362,60 @@ export const make = (
             receipts: new Map<string, DecisionResult>(),
           }));
           return {
-            send: (command, meta) =>
-              Effect.gen(function* () {
-                const reads = yield* kit.reads(command);
-                const types = [...new Set(reads.map((read) => read.aggregate))].sort();
-                const decide = Effect.gen(function* () {
-                  const duplicate = receipts.get(meta.commandId);
-                  if (duplicate?._tag === "Accepted") {
-                    // Its events are read back: a rewrite since gives them as they are now.
-                    const receipt = yield* decisionReceiptOf(duplicate.receipt, (stream, seqs) =>
-                      Effect.sync(() => {
-                        const [aggregate = "", ...rest] = stream.split("/");
-                        const events = recorders.get(aggregate)?.events(rest.join("/")) ?? [];
-                        return events.filter((row) => seqs.includes(row.envelope.seq));
-                      }),
-                    );
-                    return { _tag: "Accepted", receipt } satisfies DecisionResult;
-                  }
-                  if (duplicate) return duplicate;
-                  const at = now();
-                  const result = yield* kit.decide({
-                    command,
-                    commandId: meta.commandId,
-                    context: meta.context,
-                    now: at,
-                    correlationId: meta.correlationId,
-                    trace: meta.trace,
-                    link: meta.link,
-                    states: reads.map((read) => ({
-                      ...read,
-                      ...recorders.get(read.aggregate)!.read(read.id),
-                    })),
-                  });
-                  if (result._tag === "Rejected") return result satisfies DecisionResult;
-                  for (const write of result.writes) {
-                    if (write.events.length === 0) continue;
-                    yield* recorders.get(write.aggregate)!.record(write.id, {
-                      events: write.events,
-                      commandId: meta.commandId,
-                      now: at,
-                      correlationId: result.correlationId,
-                      trace: result.trace,
-                    });
-                  }
-                  const sent: DecisionResult = { _tag: "Accepted", receipt: result.receipt };
-                  receipts.set(meta.commandId, {
-                    _tag: "Accepted",
-                    receipt: storedDecisionReceipt(result.receipt),
-                  });
-                  return sent;
+            send: Effect.fn(function* (command, meta) {
+              const reads = yield* kit.reads(command, meta.context);
+              const types = [...new Set(reads.map((read) => read.aggregate))].sort();
+              const decide = Effect.gen(function* () {
+                const duplicate = receipts.get(meta.commandId);
+                if (duplicate?._tag === "Accepted") {
+                  // Its events are read back: a rewrite since gives them as they are now.
+                  const receipt = yield* decisionReceiptOf(duplicate.receipt, (stream, seqs) =>
+                    Effect.sync(() => {
+                      const [aggregate = "", ...rest] = stream.split("/");
+                      const events = recorders.get(aggregate)?.events(rest.join("/")) ?? [];
+                      return events.filter((row) => seqs.includes(row.envelope.seq));
+                    }),
+                  );
+                  return { _tag: "Accepted", receipt } satisfies DecisionResult;
+                }
+                if (duplicate) return duplicate;
+                const at = now();
+                const result = yield* kit.decide({
+                  command,
+                  commandId: meta.commandId,
+                  context: meta.context,
+                  now: at,
+                  correlationId: meta.correlationId,
+                  trace: meta.trace,
+                  link: meta.link,
+                  states: reads.map((read) => ({
+                    ...read,
+                    ...recorders.get(read.aggregate)!.read(read.id),
+                  })),
                 });
-                return yield* types.reduceRight(
-                  (held, type) => recorders.get(type)!.lock.withPermits(1)(held),
-                  decide,
-                );
-              }),
+                if (result._tag === "Rejected") return result satisfies DecisionResult;
+                for (const write of result.writes) {
+                  if (write.events.length === 0) continue;
+                  yield* recorders.get(write.aggregate)!.record(write.id, {
+                    events: write.events,
+                    commandId: meta.commandId,
+                    now: at,
+                    correlationId: result.correlationId,
+                    trace: result.trace,
+                  });
+                }
+                const sent: DecisionResult = { _tag: "Accepted", receipt: result.receipt };
+                receipts.set(meta.commandId, {
+                  _tag: "Accepted",
+                  receipt: storedDecisionReceipt(result.receipt),
+                });
+                return sent;
+              });
+              return yield* types.reduceRight(
+                (held, type) => recorders.get(type)!.lock.withPermits(1)(held),
+                decide,
+              );
+            }),
           };
         }),
 
@@ -1476,8 +1479,8 @@ export const make = (
             });
           const target = kit.target;
           /** Apply deliveries to a key and route what it emits. Callers hold `lock`. */
-          const apply = (key: string, arrived: ReadonlyArray<Delivery>) =>
-            Effect.gen(function* () {
+          const apply = Effect.fn(
+            function* (key: string, arrived: ReadonlyArray<Delivery>) {
               const current = yield* get(key);
               const before = yield* SubscriptionRef.get(current.snapshot);
               // An event a rewrite changed before it got here arrives as it is now.
@@ -1526,101 +1529,97 @@ export const make = (
               current.routed = live.routed;
               yield* SubscriptionRef.set(current.snapshot, result.snapshot);
               yield* enqueue(live.send, kit.deliver);
-            }).pipe(kit.observe(key, arrived));
+            },
+            (effect, key, arrived) => effect.pipe(kit.observe(key, arrived)),
+          );
           /**
            * Take the revisions a source has sent for one rewrite: fold the
            * key's inputs again with them, and tell its own consumers what
            * changed among its entries. Callers hold `lock`.
            */
-          const settle = (key: string, root: string, source: string) =>
-            Effect.gen(function* () {
-              const current = yield* get(key);
-              const before = yield* SubscriptionRef.get(current.snapshot);
-              // The rewrite itself, for what the key kept of events its source no longer holds.
-              const recall = recallOf(current.pending, source);
-              if (recall !== undefined) {
-                current.pending.delete(revisionKey(source, 0));
-                current.recalls = keptRecalls([...current.recalls, recall], before.checkpoints);
+          const settle = Effect.fn(function* (key: string, root: string, source: string) {
+            const current = yield* get(key);
+            const before = yield* SubscriptionRef.get(current.snapshot);
+            // The rewrite itself, for what the key kept of events its source no longer holds.
+            const recall = recallOf(current.pending, source);
+            if (recall !== undefined) {
+              current.pending.delete(revisionKey(source, 0));
+              current.recalls = keptRecalls([...current.recalls, recall], before.checkpoints);
+            }
+            const recalled =
+              recall === undefined
+                ? { rows: current.inputs as ReadonlyArray<StoredViewInput>, changed: false }
+                : yield* kit.recall(key, recall, current.inputs);
+            const taken = reviseInputs(recalled.rows, current.pending, before.checkpoints);
+            current.pending = new Map(taken.left);
+            const note = (sent: ReadonlyArray<Revised>) => {
+              const id = `${root}|${source}`;
+              const all = mergeRevised(
+                mergeRevised(current.revised.get(id) ?? [], current.waiting.get(id) ?? []),
+                sent,
+              );
+              // A revision still held, for an event yet to arrive: not all taken yet.
+              if (awaitsRevision(current.pending.values(), root, source)) {
+                current.waiting.set(id, all);
+                return;
               }
-              const recalled =
-                recall === undefined
-                  ? { rows: current.inputs as ReadonlyArray<StoredViewInput>, changed: false }
-                  : yield* kit.recall(key, recall, current.inputs);
-              const taken = reviseInputs(recalled.rows, current.pending, before.checkpoints);
-              current.pending = new Map(taken.left);
-              const note = (sent: ReadonlyArray<Revised>) => {
-                const id = `${root}|${source}`;
-                const all = mergeRevised(
-                  mergeRevised(current.revised.get(id) ?? [], current.waiting.get(id) ?? []),
-                  sent,
-                );
-                // A revision still held, for an event yet to arrive: not all taken yet.
-                if (awaitsRevision(current.pending.values(), root, source)) {
-                  current.waiting.set(id, all);
-                  return;
-                }
-                current.waiting.delete(id);
-                current.revised.set(id, all);
-              };
-              if (!taken.changed && !recalled.changed) return note([]);
-              const folded = yield* kit.refold(
-                key,
-                { snapshot: emptySnapshot, top: 0 },
-                taken.rows,
-              );
-              const changes = entryChanges(
-                yield* SubscriptionRef.get(current.entries),
-                folded.entries,
-              );
-              const snapshot = refolded(before, folded.snapshot, folded.top);
-              current.inputs = [...folded.inputs];
-              yield* SubscriptionRef.set(
-                current.entries,
-                [...folded.entries].sort((a, b) => a.seq - b.seq),
-              );
-              // An entry it had is revised; one it now emits besides is new to its consumers.
-              const stamped = stampRevisions(
-                { origin: kit.name, id: key },
-                root,
-                current.revisions,
-                yield* kit.revise(
-                  key,
-                  root,
-                  changes.filter((change) => change.seq <= before.seq),
-                ),
-                now(),
-              );
-              current.revisions = stamped.last;
-              const added = (yield* kit.revise(
+              current.waiting.delete(id);
+              current.revised.set(id, all);
+            };
+            if (!taken.changed && !recalled.changed) return note([]);
+            const folded = yield* kit.refold(key, { snapshot: emptySnapshot, top: 0 }, taken.rows);
+            const changes = entryChanges(
+              yield* SubscriptionRef.get(current.entries),
+              folded.entries,
+            );
+            const snapshot = refolded(before, folded.snapshot, folded.top);
+            current.inputs = [...folded.inputs];
+            yield* SubscriptionRef.set(
+              current.entries,
+              [...folded.entries].sort((a, b) => a.seq - b.seq),
+            );
+            // An entry it had is revised; one it now emits besides is new to its consumers.
+            const stamped = stampRevisions(
+              { origin: kit.name, id: key },
+              root,
+              current.revisions,
+              yield* kit.revise(
                 key,
                 root,
-                changes.filter((change) => change.seq > before.seq),
-              )).map(withoutRevision);
-              const live = yield* Backfill.routeCommit(
-                sourceRole(key),
-                kit.targets,
-                current.routed,
-                before.seq,
-                snapshot.seq,
-                added,
-              );
-              current.routed = live.routed;
-              yield* SubscriptionRef.set(current.snapshot, snapshot);
-              yield* enqueue([...stamped.deliveries, ...live.send], kit.deliver);
-              note(stamped.sent);
-            });
+                changes.filter((change) => change.seq <= before.seq),
+              ),
+              now(),
+            );
+            current.revisions = stamped.last;
+            const added = (yield* kit.revise(
+              key,
+              root,
+              changes.filter((change) => change.seq > before.seq),
+            )).map(withoutRevision);
+            const live = yield* Backfill.routeCommit(
+              sourceRole(key),
+              kit.targets,
+              current.routed,
+              before.seq,
+              snapshot.seq,
+              added,
+            );
+            current.routed = live.routed;
+            yield* SubscriptionRef.set(current.snapshot, snapshot);
+            yield* enqueue([...stamped.deliveries, ...live.send], kit.deliver);
+            note(stamped.sent);
+          });
           /** Take revisions from a source: hold each until its source's `done`. Callers hold `lock`. */
-          const revise = (key: string, revisions: ReadonlyArray<Delivery>) =>
-            Effect.gen(function* () {
-              const current = yield* get(key);
-              for (const delivery of revisions) {
-                const revision = delivery.revision!;
-                if (revision.n <= (current.taken[delivery.source] ?? 0)) continue;
-                current.taken[delivery.source] = revision.n;
-                if (revision.done) yield* settle(key, revision.root, delivery.source);
-                else current.pending.set(revisionKey(delivery.source, delivery.seq), delivery);
-              }
-            });
+          const revise = Effect.fn(function* (key: string, revisions: ReadonlyArray<Delivery>) {
+            const current = yield* get(key);
+            for (const delivery of revisions) {
+              const revision = delivery.revision!;
+              if (revision.n <= (current.taken[delivery.source] ?? 0)) continue;
+              current.taken[delivery.source] = revision.n;
+              if (revision.done) yield* settle(key, revision.root, delivery.source);
+              else current.pending.set(revisionKey(delivery.source, delivery.seq), delivery);
+            }
+          });
           // As a consumer: buffers and merges history while a backfill runs.
           const consumer = memo((key: string) => {
             const address = `consumer:${target}/${key}`;
@@ -1667,12 +1666,11 @@ export const make = (
                   Effect.map(SubscriptionRef.get(current.snapshot), (snapshot) => snapshot.seq),
                 ),
                 routed: Effect.map(get(key), (current) => current.routed),
-                markLive: (target) =>
-                  Effect.gen(function* () {
-                    const current = yield* get(key);
-                    const { seq } = yield* SubscriptionRef.get(current.snapshot);
-                    current.routed = { ...current.routed, [target]: seq };
-                  }),
+                markLive: Effect.fn(function* (target) {
+                  const current = yield* get(key);
+                  const { seq } = yield* SubscriptionRef.get(current.snapshot);
+                  current.routed = { ...current.routed, [target]: seq };
+                }),
               },
               limits,
             );
@@ -1715,18 +1713,17 @@ export const make = (
             };
           });
           return {
-            receive: (key, arrived) =>
-              Effect.gen(function* () {
-                // A key is listed as a source before it first applies anything.
-                if (!keys.has(key)) yield* register({ source: kit.name, id: key });
-                // A rewrite's revisions are taken apart from the key's other inputs.
-                const revisions = arrived.filter((delivery) => delivery.revision !== undefined);
-                if (revisions.length > 0) yield* lock.withPermits(1)(revise(key, revisions));
-                const deliveries = arrived.filter((delivery) => delivery.revision === undefined);
-                if (deliveries.length === 0) return;
-                if (yield* consumer(key).admit(target, deliveries))
-                  yield* lock.withPermits(1)(apply(key, deliveries));
-              }),
+            receive: Effect.fn(function* (key, arrived) {
+              // A key is listed as a source before it first applies anything.
+              if (!keys.has(key)) yield* register({ source: kit.name, id: key });
+              // A rewrite's revisions are taken apart from the key's other inputs.
+              const revisions = arrived.filter((delivery) => delivery.revision !== undefined);
+              if (revisions.length > 0) yield* lock.withPermits(1)(revise(key, revisions));
+              const deliveries = arrived.filter((delivery) => delivery.revision === undefined);
+              if (deliveries.length === 0) return;
+              if (yield* consumer(key).admit(target, deliveries))
+                yield* lock.withPermits(1)(apply(key, deliveries));
+            }),
             revised: (key, root, source) =>
               Effect.sync(() => keys.get(key)?.revised.get(`${root}|${source}`)),
             read: (key) =>
@@ -2027,13 +2024,12 @@ export const make = (
             receive: (deliveries) =>
               Effect.forEach(
                 deliveries,
-                (delivery) =>
-                  Effect.gen(function* () {
-                    // A rewrite's revisions are taken apart from the key's other inputs.
-                    if (delivery.revision !== undefined) return yield* intake(delivery);
-                    if (yield* consumer(delivery.key).admit(target, [delivery]))
-                      yield* intake(delivery);
-                  }),
+                Effect.fn(function* (delivery) {
+                  // A rewrite's revisions are taken apart from the key's other inputs.
+                  if (delivery.revision !== undefined) return yield* intake(delivery);
+                  if (yield* consumer(delivery.key).admit(target, [delivery]))
+                    yield* intake(delivery);
+                }),
                 { discard: true },
               ),
             checkpoints: (key) => Effect.sync(() => ({ ...partition(key).checkpoints })),
@@ -2063,48 +2059,61 @@ export const make = (
                 entries: SubscriptionRef.make<ReadonlyArray<StreamEntry>>([]),
               }).pipe(Effect.tap((created) => Effect.sync(() => keys.set(key, created))));
             });
-          return {
-            append: (key, writes) =>
-              Effect.forEach(
-                writes,
-                (write) =>
-                  lock.withPermits(1)(
-                    Effect.gen(function* () {
-                      const current = yield* get(key);
-                      const before = yield* SubscriptionRef.get(current.meta);
-                      const { meta, appends } = admitStreamWrite(before, write);
-                      if (!appends) {
-                        // A rebuilt writer's first write still starts its generation.
-                        if (meta !== before) yield* SubscriptionRef.set(current.meta, meta);
-                        return;
-                      }
-                      const added: Array<StreamEntry> = write.events.map((event, index) => {
-                        const seq = meta.seq + index + 1;
-                        return {
+          const advance = (key: string, handled: StreamHandled) =>
+            lock.withPermits(1)(
+              Effect.gen(function* () {
+                const current = yield* get(key);
+                yield* SubscriptionRef.update(current.meta, (meta) =>
+                  advanceStreamMeta(meta, handled),
+                );
+              }),
+            );
+          const appendWrites = (key: string, writes: ReadonlyArray<StreamWrite>) =>
+            Effect.forEach(
+              writes,
+              (write) =>
+                lock.withPermits(1)(
+                  Effect.gen(function* () {
+                    const current = yield* get(key);
+                    const before = yield* SubscriptionRef.get(current.meta);
+                    const { meta, appends } = admitStreamWrite(before, write);
+                    if (!appends) {
+                      // A rebuilt writer's first write still starts its generation.
+                      if (meta !== before) yield* SubscriptionRef.set(current.meta, meta);
+                      return;
+                    }
+                    const added: Array<StreamEntry> = write.events.map((event, index) => {
+                      const seq = meta.seq + index + 1;
+                      return {
+                        seq,
+                        event,
+                        envelope: {
+                          id: key,
+                          stream: `${kit.name}/${key}`,
                           seq,
-                          event,
-                          envelope: {
-                            id: key,
-                            stream: `${kit.name}/${key}`,
-                            seq,
-                            at: write.at,
-                            commandId: write.commandId,
-                          },
-                          from: { source: write.source, seq: write.sourceSeq },
-                        };
-                      });
-                      yield* SubscriptionRef.update(current.entries, (entries) => [
-                        ...entries,
-                        ...added,
-                      ]);
-                      yield* SubscriptionRef.set(current.meta, {
-                        ...meta,
-                        seq: meta.seq + added.length,
-                      });
-                    }),
-                  ),
-                { discard: true },
-              ),
+                          at: write.at,
+                          commandId: write.commandId,
+                        },
+                        from: { source: write.source, seq: write.sourceSeq },
+                      };
+                    });
+                    yield* SubscriptionRef.update(current.entries, (entries) => [
+                      ...entries,
+                      ...added,
+                    ]);
+                    yield* SubscriptionRef.set(current.meta, {
+                      ...meta,
+                      seq: meta.seq + added.length,
+                    });
+                  }),
+                ),
+              { discard: true },
+            );
+          return {
+            append: (key, writes, handled) =>
+              handled === undefined
+                ? appendWrites(key, writes)
+                : Effect.andThen(appendWrites(key, writes), advance(key, handled)),
             revise: (key, revision) =>
               lock.withPermits(1)(
                 Effect.gen(function* () {
@@ -2137,15 +2146,7 @@ export const make = (
                   yield* SubscriptionRef.set(current.meta, { ...meta, seq: revised.top });
                 }),
               ),
-            advance: (key, handled) =>
-              lock.withPermits(1)(
-                Effect.gen(function* () {
-                  const current = yield* get(key);
-                  yield* SubscriptionRef.update(current.meta, (meta) =>
-                    advanceStreamMeta(meta, handled),
-                  );
-                }),
-              ),
+            advance,
             read: (key) =>
               get(key).pipe(Effect.flatMap((current) => SubscriptionRef.get(current.meta))),
             changes: (key) =>

@@ -121,9 +121,13 @@ export const rules = (aggregate: Aggregate.Any): Readonly<Record<string, Kept["h
       Object.entries(transitions).map(([name, holds]) => [
         name,
         (moved: Moved) => {
-          const { context, ...step } = moved;
-          const made = holds(step);
-          return Effect.isEffect(made) ? Effect.runSync(Effect.provide(made, context)) : made;
+          const made = holds({
+            before: moved.before,
+            after: moved.after,
+            command: moved.command,
+            events: moved.events,
+          });
+          return Effect.isEffect(made) ? Effect.runSync(made) : made;
         },
       ]),
     ),
@@ -518,14 +522,7 @@ export const transition = (decision: Decision.Any, name: string): DecisionKept =
       command: moved.command,
       events: moved.ran.events,
     });
-    return (
-      (Effect.isEffect(made)
-        ? made.pipe(
-            Effect.provideContext(moved.context as Context.Context<unknown>),
-            Effect.runSync,
-          )
-        : made) === true
-    );
+    return Effect.isEffect(made) ? Effect.runSync(made) : made;
   },
 });
 

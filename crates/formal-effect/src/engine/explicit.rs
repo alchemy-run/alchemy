@@ -1115,7 +1115,7 @@ fn apply(
                 .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
             {
                 let after = state.instances[at].state.clone();
-                look(model, aggregate, &current, &after, command, contexts);
+                look(model, aggregate, &current, &after, command, &events, contexts);
             }
         }
     }
@@ -1198,6 +1198,26 @@ fn apply_decision(
         }
     }
     if !model.checks.is_empty() && !recorded.is_empty() {
+        // What was recorded on one instance, and on any of them, in the order it was.
+        let on = |slot: usize| -> Vec<Value> {
+            recorded
+                .iter()
+                .filter_map(|one| match one {
+                    Value::Arr(pair) => match (&pair[0], &pair[1]) {
+                        (Value::Num(of), event) if *of as usize == slot => Some(event.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        };
+        let all: Vec<Value> = recorded
+            .iter()
+            .filter_map(|one| match one {
+                Value::Arr(pair) => pair.get(1).cloned(),
+                _ => None,
+            })
+            .collect();
         let mut after: Vec<(Sym, Value)> = Vec::new();
         for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
             let held = match state
@@ -1225,6 +1245,8 @@ fn apply_decision(
                         (names.met("before"), before[slot].1.clone()),
                         (names.met("after"), held.clone()),
                         (names.met("command"), command.clone()),
+                        // What the decision recorded on this instance, in order.
+                        (names.met("events"), Value::Arr(Arc::new(on(slot)))),
                     ])
                 } else {
                     held.clone()
@@ -1243,6 +1265,7 @@ fn apply_decision(
             &object(before),
             &object(after),
             command,
+            &all,
             contexts,
         );
     }
@@ -1457,7 +1480,17 @@ pub(super) fn unran_notes() -> Vec<String> {
 }
 
 /// Look at each rule an aggregate declares of itself, on what one of its instances just recorded.
-fn look(model: &Model, of: Sym, before: &Value, after: &Value, command: &Value, contexts: &[(Sym, Value)]) {
+/// Hold what `of` declares to one step: its rules of a state to the state after, and its
+/// rules of a change to the state before and after, the command, and the events it recorded.
+fn look(
+    model: &Model,
+    of: Sym,
+    before: &Value,
+    after: &Value,
+    command: &Value,
+    events: &[Value],
+    contexts: &[(Sym, Value)],
+) {
     let names = &model.program.names;
     for (at, check) in model
         .checks
@@ -1470,6 +1503,7 @@ fn look(model: &Model, of: Sym, before: &Value, after: &Value, command: &Value, 
                 (names.met("before"), before.clone()),
                 (names.met("after"), after.clone()),
                 (names.met("command"), command.clone()),
+                (names.met("events"), Value::Arr(Arc::new(events.to_vec()))),
             ])
         } else {
             after.clone()

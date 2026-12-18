@@ -172,7 +172,7 @@ describe("Ontology reads on behalf of a caller", { tags: ["unit"] }, () => {
   });
 
   it.effect("following a property asks the store once, however many it finds", () => {
-    const asked = { has: 0, members: 0 };
+    const asked = { has: 0, hasEach: 0, members: 0 };
     const Counting = Layer.effect(
       Guarded.Store,
       Effect.map(Guarded.Store, (store) => ({
@@ -180,6 +180,10 @@ describe("Ontology reads on behalf of a caller", { tags: ["unit"] }, () => {
         has: (...args: Parameters<typeof store.has>) => {
           asked.has++;
           return store.has(...args);
+        },
+        hasEach: (...args: Parameters<typeof store.hasEach>) => {
+          asked.hasEach++;
+          return store.hasEach(...args);
         },
         members: (...args: Parameters<typeof store.members>) => {
           asked.members++;
@@ -193,11 +197,90 @@ describe("Ontology reads on behalf of a caller", { tags: ["unit"] }, () => {
         yield* store.assert(HeldBy, account(id), sam);
       }
       expect(yield* Ontology.subjects(HeldBy, sam, Guarded)).toHaveLength(5);
-      // Whether sam may be read, then one read for the five.
-      expect(asked).toEqual({ has: 1, members: 1 });
-      asked.has = asked.members = 0;
+      // One read for the five: whether sam may be read is part of it.
+      expect(asked).toEqual({ has: 0, hasEach: 0, members: 1 });
+      asked.has = asked.hasEach = asked.members = 0;
       expect(yield* Ontology.values(HeldBy, account("a-1"), Guarded)).toEqual([sam]);
-      expect(asked).toEqual({ has: 1, members: 1 });
+      expect(asked).toEqual({ has: 0, hasEach: 0, members: 1 });
+      asked.has = asked.hasEach = asked.members = 0;
+      expect(yield* Ontology.has(Overdrawn, account("a-1"), Guarded)).toBe(false);
+      // One read says no and that it may be read, so no is never what "not yours" looks like.
+      expect(asked).toEqual({ has: 0, hasEach: 1, members: 0 });
+      yield* store.assert(Balance, account("a-1"), -5);
+      asked.has = asked.hasEach = asked.members = 0;
+      expect(yield* Ontology.has(Overdrawn, account("a-1"), Guarded)).toBe(true);
+      expect(asked).toEqual({ has: 0, hasEach: 1, members: 0 });
+      const refused = yield* Ontology.has(Overdrawn, account("a-4"), Guarded).pipe(Effect.flip);
+      expect(refused).toMatchObject({ _tag: "NotReadable", kind: "Account" });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Counting,
+          Layer.succeed(CurrentActor, { _tag: "Customer", customerId: sam }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("many subjects are read at once, without what the caller may not read", () =>
+    Effect.gen(function* () {
+      yield* seedGuarded;
+      const all = [account("a-1"), account("a-2"), account("a-4")];
+      // Kim's account has no pair, and nothing says why.
+      expect(yield* Ontology.pairs(Balance, all, Guarded)).toEqual([[account("a-2"), -20]]);
+      expect(yield* Balance.pipe(Ontology.pairs(all, Guarded))).toEqual([[account("a-2"), -20]]);
+      expect(
+        (yield* Ontology.pairs(HeldBy, all, Guarded)).map(([subject, value]) => [subject, value]),
+      ).toEqual([
+        [account("a-1"), sam],
+        [account("a-2"), sam],
+      ]);
+      // Sam is read; the accounts someone else holds are not listed with him.
+      expect(yield* Ontology.pairs(Ontology.inverse(HeldBy), [sam, kim], Guarded)).toEqual([
+        [sam, account("a-1")],
+        [sam, account("a-2")],
+      ]);
+      const refused = yield* Ontology.pairs(SentBy, [transfer("t-1")], Guarded).pipe(Effect.flip);
+      expect(refused).toMatchObject({ _tag: "NotReadable", kind: "Transfer" });
+    }).pipe(Effect.provide(as({ _tag: "Customer", customerId: sam }))),
+  );
+
+  it.effect("many subjects are read with as many reads as there are kinds, not subjects", () => {
+    const asked = { has: 0, members: 0, pairs: 0, values: 0 };
+    const Counting = Layer.effect(
+      Guarded.Store,
+      Effect.map(Guarded.Store, (store) => ({
+        ...store,
+        has: (...args: Parameters<typeof store.has>) => {
+          asked.has++;
+          return store.has(...args);
+        },
+        members: (...args: Parameters<typeof store.members>) => {
+          asked.members++;
+          return store.members(...args);
+        },
+        pairs: (...args: Parameters<typeof store.pairs>) => {
+          asked.pairs++;
+          return store.pairs(...args);
+        },
+        values: (...args: Parameters<typeof store.values>) => {
+          asked.values++;
+          return store.values(...args);
+        },
+      })),
+    ).pipe(Layer.provide(Ontology.MemoryStore(Guarded)));
+    return Effect.gen(function* () {
+      const store = yield* Guarded.Store;
+      const accounts = Array.from({ length: 50 }, (_, i) => account(`a-${i}`));
+      for (const one of accounts) {
+        yield* store.assert(HeldBy, one, sam);
+        yield* store.assert(Balance, one, 1);
+      }
+      expect(yield* Ontology.pairs(Balance, accounts, Guarded)).toHaveLength(50);
+      expect(asked).toEqual({ has: 0, members: 1, pairs: 1, values: 0 });
+      asked.members = asked.pairs = 0;
+      expect(yield* Ontology.pairs(HeldBy, accounts, Guarded)).toHaveLength(50);
+      expect(asked).toEqual({ has: 0, members: 2, pairs: 1, values: 0 });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

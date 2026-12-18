@@ -6,7 +6,7 @@
 //   VERSUS_FIXTURES=0                     leave the fixtures out
 //   VERSUS_ONLY=theirs                    run only the other commit's, and keep what it finds
 //
-// What the other commit finds of a file is kept in `bench/versus/`, by the commit: it is
+// What the other commit finds of a file is kept in `node_modules/.cache/versus/`, by the commit: it is
 // the slow one, and it does not change. A later run reads it and runs only this checkout's.
 //
 // Both are asked the one line a test writes, of every model a file declares:
@@ -110,7 +110,8 @@ link(join(ours, "node_modules"), join(theirs, "node_modules"));
 link(join(root, "packages", "formal-effect", "node_modules"), join(theirs, "node_modules"));
 
 // The models, the same in each tree: a model resolves `@alchemy.run/domain` to the package it is in.
-const models = (tree: string) => join(tree, "bench", "versus");
+// They are kept out of what is type-checked and formatted: under `node_modules`.
+const models = (tree: string) => join(tree, "node_modules", ".cache", "versus");
 const files: Array<{ readonly set: "fixtures" | "generated"; readonly name: string }> = [];
 for (const tree of [ours, theirs]) {
   mkdirSync(models(tree), { recursive: true });

@@ -8,6 +8,7 @@ import { Counting, WritingCard } from "./fixtures/Card.decision.ts";
 import { Charge, Move, Overdraw, Payout, Purse, Skim } from "./fixtures/Purse.decision.ts";
 import { Capped, Tipping } from "./fixtures/Slip.decision.ts";
 import { Leaky, LeakyApi, Tills, TillsApi, TitheLive } from "./fixtures/Till.model.ts";
+import { Pay } from "./fixtures/Wallet.decision.ts";
 
 // A decision is decided against several instances at once. It has to keep
 // every rule of each aggregate it records on, and its own rules about them
@@ -37,6 +38,23 @@ it.effect(
       expect(rendered).toContain(
         "Agreed with the real code: inputs picked for each of 4 paths through the decision did what the prover read",
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a decision whose keyOf reads its command's context is proved, and agrees with the real code",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Prove.decision(Pay, {
+        source: new URL("./fixtures/Wallet.decision.ts", import.meta.url),
+      });
+      expect(report.rules).toMatchObject([
+        { name: "Wallet.NeverNegative", kind: "invariant", verdict: { _tag: "Proved" } },
+        { name: "MoneyIsConserved", kind: "decision", verdict: { _tag: "Proved" } },
+      ]);
+      expect(report.agreement).toMatchObject({ uncompared: 0, differs: [] });
+      expect(report.agreement?.compared).toBeGreaterThan(0);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

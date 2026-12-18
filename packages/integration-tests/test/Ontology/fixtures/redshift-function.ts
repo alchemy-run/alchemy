@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 import { eventCase, storeCases } from "../storeCases.ts";
 
@@ -27,7 +28,7 @@ export default RedshiftFunction.make(
   Effect.gen(function* () {
     const namespace = yield* RedshiftServerless.Namespace("LakeNamespace", {
       dbName: "dev",
-      adminUsername: "alchemyadmin",
+      adminUsername: Redacted.make("alchemyadmin"),
       manageAdminPassword: true,
     });
     // The smallest a workgroup goes. It bills only while a statement runs.

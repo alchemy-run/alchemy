@@ -2,6 +2,7 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -88,7 +89,7 @@ export const accountRoutes = (scripts: Cloudflare.WorkersForPlatforms.WriteScrip
         return yield* json({ deleted: sub });
       }
       const body = (yield* request.json) as { text: string };
-      yield* scripts.putScriptSecret(ns, name, { name: sub, text: body.text });
+      yield* scripts.putScriptSecret(ns, name, { name: sub, text: Redacted.make(body.text) });
       return yield* json({ put: sub });
     }
     if (area === "tags") {

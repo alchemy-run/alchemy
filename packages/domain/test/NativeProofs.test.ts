@@ -184,6 +184,50 @@ it.effect(
   120_000,
 );
 
+it.effect(
+  "what an aggregate says of each change reads the events the command recorded",
+  () =>
+    Effect.gen(function* () {
+      const office = yield* Effect.promise(() => import("./fixtures/Stamp.model.ts"));
+      const report = yield* Native.check(office.Office, {
+        source: fixture("Stamp.model.ts"),
+        apis: [office.OfficeApi],
+        proofs: true,
+        depth: 2,
+      });
+      // A transition is given the events beside the states and the command: a rule that
+      // reads them is run, and not named as code the engine does not give.
+      expect(report.unread ?? []).toEqual([]);
+      expect(report.refuted ?? []).toEqual([]);
+      expect(said(report)).toEqual({
+        "Form.AStampIsRecordedForEachOne": "proved",
+        "Form.EachCommandRecordsOne": "proved",
+        // Who stamped is in the event, and nowhere in the state: a clerk does too.
+        "Form.OnlyAManagerStamps": "broken",
+      });
+      const broken = report.rules.find((rule) => rule.name === "Form.OnlyAManagerStamps")!;
+      expect(broken.trace).toEqual(['Stamp {"_tag":"Stamp","by":"clerk","id":"form-1"}']);
+      // The real rule, of what the real `decide` records for that command.
+      const real = (
+        office.Form as unknown as {
+          readonly definition: {
+            readonly decide: Record<
+              string,
+              (state: unknown, input: unknown) => ReadonlyArray<unknown>
+            >;
+            readonly transitions: Record<string, (step: unknown) => boolean>;
+          };
+        }
+      ).definition;
+      const before = { stamps: 0, filed: false };
+      const events = real.decide.Stamp!(before, { id: "form-1", by: "clerk" });
+      const step = { before, after: { stamps: 1, filed: false }, command: {}, events };
+      expect(real.transitions.OnlyAManagerStamps!(step)).toBe(false);
+      expect(real.transitions.AStampIsRecordedForEachOne!(step)).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
 interface Tills {
   readonly decide: Record<
     string,

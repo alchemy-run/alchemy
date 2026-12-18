@@ -685,6 +685,15 @@
     "NoBarnIsCountedBelowNothing": "proved",
     "models reached": 37
   },
+  "Stamp.Office": {
+    "Form.AStampIsRecordedForEachOne": "proved",
+    "Form.EachCommandRecordsOne": "proved",
+    "Form.OnlyAManagerStamps": "broken",
+    "models reached": 7,
+    "taken for granted": [
+      "no instance of Form records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Stride.Strides": {
     "Stride.NeverOnFive": "checked: Step is not shown to keep it",
     "Stride.NeverBehind": "proved",

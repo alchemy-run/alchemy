@@ -327,7 +327,11 @@ export const gitRemote = Effect.fn(function* (box: Box, prefix: string) {
   const first = before.find((c) => c.message.trim() === "one");
   yield* box.git.resetChanges({ path, mode: "hard", target: first?.hash ?? "HEAD" });
   const history = yield* box.git.getCommitHistory({ path });
-  yield* box.git.authenticate({ host: "git.example.com", username: "alchemy", password: "x" });
+  yield* box.git.authenticate({
+    host: "git.example.com",
+    username: "alchemy",
+    password: Redacted.make("x"),
+  });
   yield* box.process.deleteSession({ sessionId });
   yield* box.exec(`rm -rf ${root}`);
   return {

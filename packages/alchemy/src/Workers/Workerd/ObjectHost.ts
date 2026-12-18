@@ -8,14 +8,23 @@
  */
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type * as Layer from "effect/Layer";
+import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import type { Callbacks } from "../../Callback.ts";
 import { RuntimeContext } from "../../RuntimeContext.ts";
-import { ObjectState, type ObjectImpl, type ObjectStateShape } from "../ObjectHost.ts";
+import {
+  exclusiveWorkLeases,
+  ObjectState,
+  type ObjectImpl,
+  type ObjectStateShape,
+  WorkLeases,
+} from "../ObjectHost.ts";
 import { outsideAlarmPass } from "./AlarmCallback.ts";
 import type { WorkerdDurableObjectState } from "./DurableObjectState.ts";
 import { acceptWebSocketPair } from "./WebSocket.ts";
+
+/** How long a run's lease lasts before another run may take it. */
+const WORK_LEASE_MS = 60_000;
 
 /** The two-stage form a workerd Durable Object class is declared in. */
 export type WorkerdObjectImpl<I> = Effect.Effect<
@@ -64,8 +73,14 @@ export const makeWorkerdObjectHost = <I, State extends WorkerdDurableObjectState
         const state = yield* Effect.service(engine.state);
         const runtime = yield* RuntimeContext;
         return yield* impl.pipe(
-          Effect.provideService(ObjectState, hostObjectState(state, runtime)),
-          Effect.provide(engine.callbacks),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ObjectState, hostObjectState(state, runtime)),
+              // The storage refuses a stale instance's writes: leases in memory.
+              Layer.succeed(WorkLeases, exclusiveWorkLeases(WORK_LEASE_MS)),
+              engine.callbacks,
+            ),
+          ),
         );
       }),
     ) as WorkerdObjectImpl<I>;

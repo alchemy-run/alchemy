@@ -171,15 +171,15 @@ export interface Definition<
    * Rules that hold for every step the aggregate can take, each named and
    * given the state before a command, the command, the events it recorded
    * and the state after: `true` while the rule holds. Where an invariant
-   * says what no state may be, a transition says what no command may do. One
-   * may be an `Effect.fn` that reads the context its commands' middleware
-   * provides, as `decide` does. `Prove.invariants` proves that no command
-   * can break one.
+   * says what no state may be, a transition says what no command may do. It
+   * reads no request context: a rule about who sent a command reads the
+   * event that recorded them. `Prove.invariants` proves that no command can
+   * break one.
    */
   readonly transitions?: {
     readonly [name: string]: (
       step: Transition<S["Type"], InstanceOf<C[number]>, InstanceOf<E>>,
-    ) => boolean | Effect.Effect<boolean, never, Command.ContextOf<C[number]>>;
+    ) => boolean | Effect.Effect<boolean>;
   };
   /**
    * Every command this aggregate handles, each declaring the events it
@@ -189,9 +189,16 @@ export interface Definition<
   readonly commands?: C;
   /**
    * The id of the instance a command is for, read from the command's input.
-   * Each of the aggregate's commands is routed to that one instance.
+   * Each of the aggregate's commands is routed to that one instance. It may
+   * be an `Effect.fn` that reads the context its commands' middleware
+   * provides, so a command for the caller's own tenant needs no tenant in
+   * its input. It is one function for every command, so it may require only
+   * the context all of them provide: it reads what only some provide with
+   * `Effect.serviceOption`. It runs where the command is sent, as the sender.
    */
-  readonly keyOf?: (command: InstanceOf<C[number]>) => Id["Type"];
+  readonly keyOf?: (
+    command: InstanceOf<C[number]>,
+  ) => Id["Type"] | Effect.Effect<Id["Type"], never, Command.SharedContextOf<C[number]>>;
   /**
    * Events it folds but none of its own commands records: what a
    * `Domain.Decision` records on it. `evolve` has a handler for each.
@@ -244,6 +251,14 @@ export interface Definition<
  */
 export interface Key<Name extends string> {
   readonly "~alchemy/Domain/Aggregate": Name;
+}
+
+/**
+ * Options for {@link Client.receipt}.
+ */
+export interface ReceiptOptions {
+  /** The id the command was sent with. */
+  readonly commandId: string;
 }
 
 /**
@@ -394,7 +409,7 @@ export interface AnyDefinition {
   readonly invariants?: AnyHandlers;
   readonly transitions?: AnyHandlers;
   readonly commands: ReadonlyArray<Command.Any>;
-  readonly keyOf: ((command: never) => string) | undefined;
+  readonly keyOf: ((command: never) => string | Effect.Effect<string, never, any>) | undefined;
   readonly events: ReadonlyArray<Event.Any>;
   readonly decide: AnyHandlers;
   readonly evolve: AnyHandlers;
@@ -501,6 +516,22 @@ export interface Client<Def extends AnyDefinition> {
    */
   readonly get: (target: Target<Def>) => Effect.Effect<Def["state"]["Type"]>;
   /**
+   * The receipt `send` answered for this command under `commandId`, without
+   * sending it: nothing is decided and nothing commits. Succeeds with
+   * `undefined` when the instance accepted nothing under that id (never
+   * sent, rejected, or its receipt aged out), and fails with
+   * `CommandIdReused` when the id was accepted for another command. It
+   * reads the instance's receipt the way a resend does, so a caller can
+   * learn whether a request already took effect before deciding to retry it.
+   */
+  readonly receipt: <Cmd extends InstanceOf<Def["commands"][number]>>(
+    command: Cmd,
+    options: ReceiptOptions,
+  ) => Effect.Effect<
+    Receipt<InstanceOf<Def["events"][number]>, ReplyOf<CommandClassOf<Def, Cmd>>> | undefined,
+    Command.CommandIdReused
+  >;
+  /**
    * Run a `Domain.Rewrite` on one instance: change the events it has
    * recorded, and its state with them. No command commits to the instance
    * while it runs. Succeeds once the instance's own history is rewritten;
@@ -568,6 +599,10 @@ export interface ClientImpl {
     options: ImportOptions,
   ) => Effect.Effect<Receipt, UnexpectedVersion | ImportOutOfOrder>;
   readonly get: (target: unknown) => Effect.Effect<unknown>;
+  readonly receipt: (
+    command: { readonly _tag: string },
+    options: ReceiptOptions,
+  ) => Effect.Effect<Receipt | undefined, Command.CommandIdReused>;
   readonly rewrite: (
     target: unknown,
     rewrite: { readonly _tag: string },
@@ -687,7 +722,7 @@ export const predict = (
   const version = options.version ?? 0;
   const commandId = options.commandId ?? "";
   // The instance the command is for, as the server routes it.
-  const id = targetOf(aggregate, command) ?? "";
+  const id = targetOf(aggregate, command, options.context) ?? "";
   const stream = `${aggregate.aggregateName}/${id}`;
   let decision = cls
     ? decisionOf(aggregate, state, command, {
@@ -835,6 +870,34 @@ export const refClass = <A extends Any>(ref: Ref<A>): A => ref[RefClass];
  * const { reply } = yield* accounts.send(new WithdrawMoney({ accountId, amount: 30 }));
  * yield* accounts.schedule(new SendStatement({ accountId }), { after: "30 days", commandId: "statement" });
  * yield* accounts.unschedule(accountId, "statement"); // cancel it while it is pending
+ * ```
+ *
+ * ### Routing by who is asking
+ * `keyOf` may be an `Effect.fn` that reads the context its commands'
+ * middleware provides. A command for the caller's own tenant then names no
+ * tenant in its input, so no client, CLI or tool can ask for another's. A
+ * sender without the middleware, such as a policy, provides the context.
+ * `keyOf` may require only the context every command provides.
+ *
+ * **Example:** One instance per tenant, named by the session
+ * ```typescript
+ * export class AddSeats extends Domain.Command("AddSeats", {
+ *   middleware: [TenantSession], // provides CurrentTenant
+ *   input: { seats: Schema.Int },
+ *   events: [SeatsAdded],
+ * }) {}
+ *
+ * export class Seats extends Domain.Aggregate("Seats", {
+ *   id: TenantId,
+ *   state: Schema.Struct({ seats: Schema.Int }),
+ *   initial: { seats: 0 },
+ *   commands: [AddSeats],
+ *   keyOf: Effect.fn(function* () {
+ *     return (yield* CurrentTenant).id;
+ *   }),
+ *   decide: { AddSeats: (_, cmd) => [new SeatsAdded({ seats: cmd.seats })] },
+ *   evolve: { SeatsAdded: (s, e) => ({ seats: s.seats + e.seats }) },
+ * }) {}
  * ```
  *
  * ### Folding what decisions record
@@ -1055,15 +1118,42 @@ export type Decides<C extends ReadonlyArray<Command.Any>> = [C[number]] extends 
   : { readonly commands: C; readonly keyOf: Function; readonly decide: object };
 
 /**
- * The id of the instance a command is for, from the aggregate's `keyOf`;
- * `undefined` when the aggregate doesn't handle the command.
+ * The id of the instance a command is for, from the aggregate's `keyOf`, or
+ * the Effect of it when `keyOf` reads the command's context; `undefined`
+ * when the aggregate doesn't handle the command.
  *
  * @internal
  */
-export const targetOf = (aggregate: Any, command: { readonly _tag: string }): string | undefined =>
+export const routeOf = (
+  aggregate: Any,
+  command: { readonly _tag: string },
+): string | Effect.Effect<string> | undefined =>
   aggregate.definition.commands.some((cls) => cls.tag === command._tag)
-    ? (aggregate.definition.keyOf as ((command: unknown) => string) | undefined)?.(command)
+    ? (
+        aggregate.definition.keyOf as
+          | ((command: unknown) => string | Effect.Effect<string>)
+          | undefined
+      )?.(command)
     : undefined;
+
+/**
+ * {@link routeOf}, settled at once with the command's `context`: `undefined`
+ * too when `keyOf` reads a context that was not given, or waits.
+ *
+ * @internal
+ */
+export const targetOf = (
+  aggregate: Any,
+  command: { readonly _tag: string },
+  context?: Context.Context<never>,
+): string | undefined => {
+  const route = routeOf(aggregate, command);
+  if (!Effect.isEffect(route)) return route;
+  const exit = runInstantly(
+    Effect.provideContext(route, (context ?? Context.empty()) as Context.Context<unknown>),
+  );
+  return exit !== undefined && Exit.isSuccess(exit) ? exit.value : undefined;
+};
 
 /** A definition with its events collected from its commands. */
 export type Resolved<
@@ -1074,7 +1164,11 @@ export type Resolved<
 > = Omit<Definition<Id, S, C, X>, "events" | "commands" | "decide" | "keyOf"> &
   Required<Pick<Definition<Id, S, C, X>, "commands" | "decide">> & {
     /** Absent on an aggregate with no commands of its own. */
-    readonly keyOf: ((command: InstanceOf<C[number]>) => Id["Type"]) | undefined;
+    readonly keyOf:
+      | ((
+          command: InstanceOf<C[number]>,
+        ) => Id["Type"] | Effect.Effect<Id["Type"], never, Command.SharedContextOf<C[number]>>)
+      | undefined;
     readonly events: ReadonlyArray<EventsOf<C> | X[number]>;
   };
 

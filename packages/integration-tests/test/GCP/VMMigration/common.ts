@@ -2,6 +2,7 @@ import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import type { GcpOpError } from "@distilled.cloud/gcp/vmmigration_v1";
 import { Forbidden, NotFound } from "@distilled.cloud/gcp/vmmigration_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 
@@ -24,8 +25,8 @@ export const currentProject = GcpEnvironment.current.pipe(Effect.map((env) => en
 export const dummyAws = {
   awsRegion: "us-east-1",
   accessKeyCreds: {
-    accessKeyId: awsAccessKeyId ?? "AKIATESTALCHEMY0000",
-    secretAccessKey: awsSecretAccessKey ?? "alchemy-test-secret",
+    accessKeyId: Redacted.make(awsAccessKeyId ?? "AKIATESTALCHEMY0000"),
+    secretAccessKey: Redacted.make(awsSecretAccessKey ?? "alchemy-test-secret"),
   },
 } as const;
 

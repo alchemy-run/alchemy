@@ -1,6 +1,5 @@
 /** @effect-diagnostics anyUnknownInErrorContext:off */
 
-import type { NodeServices } from "@effect/platform-node/NodeServices";
 import * as ConfigError from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -36,6 +35,7 @@ import type { Provider, ProviderCollectionLike } from "./Provider.ts";
 import { omitRenamePolicy } from "./Rename.ts";
 import { Resource, type ResourceLike } from "./Resource.ts";
 import type { Rpc } from "./Rpc.ts";
+import type { ProcessServices } from "./Runtime/Process.ts";
 import { ServerHost, type ProcessContext } from "./Runtime/ServerHost.ts";
 import {
   CurrentRuntimeContext,
@@ -175,7 +175,7 @@ export type MakeShape<Shape, BaseShape> = [Exclude<Shape, void | undefined>] ext
 // a fresh per-event `Scope` from the bridge — note the explicit `| Scope` on
 // the handler positions in `Main` / `MainRpc` above.
 export type PlatformServices =
-  | NodeServices
+  | ProcessServices
   | HttpClient
   | SecureRandom.SecureRandom
   | Provider<any>
@@ -652,6 +652,10 @@ export const Platform = <
                 runtimeContext,
               );
 
+              const alwaysServe = Effect.isEffect(runtimeContext.alwaysServe)
+                ? yield* runtimeContext.alwaysServe
+                : runtimeContext.alwaysServe === true;
+
               // Resources init declares are not the renamed resource (#2219).
               yield* impl.pipe(
                 recorded,
@@ -659,7 +663,7 @@ export const Platform = <
                 Effect.flatMap((impl) => {
                   // An `alwaysServe` runtime serves routes of its own, so it
                   // boots even when the program returns nothing.
-                  if (!impl && runtimeContext.alwaysServe !== true) return Effect.void;
+                  if (!impl && !alwaysServe) return Effect.void;
                   const shape = (impl ?? {}) as Record<string, unknown>;
                   // Serve when there's a `fetch` handler OR any RPC shape
                   // methods. A pure-RPC impl (methods, no `fetch`) still needs
@@ -674,7 +678,7 @@ export const Platform = <
                   // of their own — boot the server even for an impl with no
                   // fetch handler and no RPC methods (e.g. a worker that only
                   // hosts Durable Objects).
-                  if (!fetch && !hasRpcMethods && runtimeContext.alwaysServe !== true) {
+                  if (!fetch && !hasRpcMethods && !alwaysServe) {
                     return Effect.void;
                   }
                   // Hand the full impl to `serve` so the runtime can expose any

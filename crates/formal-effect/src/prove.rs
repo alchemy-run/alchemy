@@ -3109,6 +3109,7 @@ impl<'m> Run<'m> {
                         (names.met("before"), before.clone()),
                         (names.met("after"), after.clone()),
                         (names.met("command"), sent.clone()),
+                        (names.met("events"), S::Arr(Arc::new(events.clone()))),
                     ],
                 }))
             } else {
@@ -8597,6 +8598,9 @@ impl Run<'_> {
         }
         let mut after = before.clone();
         let mut wrote = vec![false; before.len()];
+        // What it recorded on each instance, and on any of them, in the order it did.
+        let mut on: Vec<Vec<S>> = vec![Vec::new(); before.len()];
+        let mut all: Vec<S> = Vec::new();
         for one in &recorded {
             let pair: Vec<S> = match one {
                 S::Arr(pair) => pair.to_vec(),
@@ -8610,6 +8614,10 @@ impl Run<'_> {
             if let Some(mark) = wrote.get_mut(slot) {
                 *mark = true;
             }
+            if let Some(known) = on.get_mut(slot) {
+                known.push(event.clone());
+            }
+            all.push(event.clone());
             let defined = aggregates.get(slot).ok_or_else(gave_up)?;
             let tag = match self.member(event, program.tag)? {
                 S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
@@ -8663,6 +8671,7 @@ impl Run<'_> {
                             (names.met("before"), before[slot].1.clone()),
                             (names.met("after"), after[slot].1.clone()),
                             (names.met("command"), sent.clone()),
+                            (names.met("events"), S::Arr(Arc::new(on[slot].clone()))),
                         ],
                     }));
                     let held = self.held(&check.rule, vec![given])?;
@@ -8694,6 +8703,7 @@ impl Run<'_> {
                     (names.met("before"), record(&before)),
                     (names.met("after"), record(&after)),
                     (names.met("command"), sent.clone()),
+                    (names.met("events"), S::Arr(Arc::new(all.clone()))),
                 ],
             }));
             let held = self.held(&model.checks[*at].rule, vec![given])?;
@@ -10632,6 +10642,7 @@ pub fn moves(
                     (program.names.met("before"), before.clone()),
                     (program.names.met("after"), after.clone()),
                     (program.names.met("command"), S::Val(command.clone())),
+                    (program.names.met("events"), S::Arr(Arc::new(events.clone()))),
                 ];
                 let given = S::Obj(Arc::new(SObj { class: None, fields }));
                 let held = run.held(&model.checks[*at].rule, vec![given])?;
@@ -10840,20 +10851,46 @@ pub fn joint(
                 let check = &model.checks[*at];
                 // What the decision says of each change, and what an aggregate says of each
                 // change to an instance the decision recorded on.
-                let mut said: Vec<(S, S)> = Vec::new();
+                // What was recorded on one instance, and on any of them, in the order it was.
+                let recorded_on = |slot: Option<usize>| -> Vec<S> {
+                    recorded
+                        .iter()
+                        .filter_map(|one| {
+                            let pair: Vec<S> = match one {
+                                S::Arr(pair) => pair.to_vec(),
+                                S::Val(Value::Arr(pair)) => pair.iter().cloned().map(S::Val).collect(),
+                                _ => return None,
+                            };
+                            match (pair.first(), pair.get(1)) {
+                                (Some(S::Val(Value::Num(of))), Some(event))
+                                    if slot.is_none_or(|slot| *of as usize == slot) =>
+                                {
+                                    Some(event.clone())
+                                }
+                                _ => None,
+                            }
+                        })
+                        .collect()
+                };
+                let mut said: Vec<(S, S, Vec<S>)> = Vec::new();
                 if check.of == decision.name {
-                    said.push((record(&before), record(&after)));
+                    said.push((record(&before), record(&after), recorded_on(None)));
                 }
                 for (slot, one) in defined.iter().enumerate() {
                     if check.of == one.name && wrote[slot] {
-                        said.push((before[slot].1.clone(), after[slot].1.clone()));
+                        said.push((
+                            before[slot].1.clone(),
+                            after[slot].1.clone(),
+                            recorded_on(Some(slot)),
+                        ));
                     }
                 }
-                for (was, is) in said {
+                for (was, is, events) in said {
                     let fields = vec![
                         (names.met("before"), was),
                         (names.met("after"), is),
                         (names.met("command"), S::Val(command.clone())),
+                        (names.met("events"), S::Arr(Arc::new(events))),
                     ];
                     let given = S::Obj(Arc::new(SObj { class: None, fields }));
                     let held = run.held(&check.rule, vec![given])?;

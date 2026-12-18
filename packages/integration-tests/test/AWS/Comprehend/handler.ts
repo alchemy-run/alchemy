@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import path from "pathe";
 
@@ -182,14 +183,14 @@ export default ComprehendTestFunction.make(
         // One route drives every single-document real-time binding.
         if (request.method === "GET" && pathname === "/detect-all") {
           const language = yield* detectDominantLanguage({
-            Text: "Bob ordered two sandwiches yesterday.",
+            Text: Redacted.make("Bob ordered two sandwiches yesterday."),
           });
           const entities = yield* detectEntities({
-            Text: "Bob moved to Seattle in 2017.",
+            Text: Redacted.make("Bob moved to Seattle in 2017."),
             LanguageCode: "en",
           });
           const keyPhrases = yield* detectKeyPhrases({
-            Text: "The quarterly earnings report exceeded analyst expectations.",
+            Text: Redacted.make("The quarterly earnings report exceeded analyst expectations."),
             LanguageCode: "en",
           });
           const pii = yield* detectPiiEntities({
@@ -197,19 +198,19 @@ export default ComprehendTestFunction.make(
             LanguageCode: "en",
           });
           const sentiment = yield* detectSentiment({
-            Text: REVIEW_TEXT,
+            Text: Redacted.make(REVIEW_TEXT),
             LanguageCode: "en",
           });
           const syntax = yield* detectSyntax({
-            Text: "The cat sat on the mat.",
+            Text: Redacted.make("The cat sat on the mat."),
             LanguageCode: "en",
           });
           const targeted = yield* detectTargetedSentiment({
-            Text: "The screen is gorgeous but the battery is disappointing.",
+            Text: Redacted.make("The screen is gorgeous but the battery is disappointing."),
             LanguageCode: "en",
           });
           const toxic = yield* detectToxicContent({
-            TextSegments: [{ Text: "You are a wonderful person." }],
+            TextSegments: [{ Text: Redacted.make("You are a wonderful person.") }],
             LanguageCode: "en",
           });
           const piiLabels = yield* containsPiiEntities({
@@ -232,26 +233,26 @@ export default ComprehendTestFunction.make(
         // One route drives every batch real-time binding.
         if (request.method === "GET" && pathname === "/batch-all") {
           const language = yield* batchDetectDominantLanguage({
-            TextList: BATCH_TEXTS,
+            TextList: BATCH_TEXTS.map((value) => Redacted.make(value)),
           });
           const entities = yield* batchDetectEntities({
-            TextList: ["Bob moved to Seattle in 2017."],
+            TextList: [Redacted.make("Bob moved to Seattle in 2017.")],
             LanguageCode: "en",
           });
           const keyPhrases = yield* batchDetectKeyPhrases({
-            TextList: BATCH_TEXTS,
+            TextList: BATCH_TEXTS.map((value) => Redacted.make(value)),
             LanguageCode: "en",
           });
           const sentiment = yield* batchDetectSentiment({
-            TextList: BATCH_TEXTS,
+            TextList: BATCH_TEXTS.map((value) => Redacted.make(value)),
             LanguageCode: "en",
           });
           const syntax = yield* batchDetectSyntax({
-            TextList: ["The cat sat on the mat."],
+            TextList: [Redacted.make("The cat sat on the mat.")],
             LanguageCode: "en",
           });
           const targeted = yield* batchDetectTargetedSentiment({
-            TextList: ["The screen is gorgeous but the battery is bad."],
+            TextList: [Redacted.make("The screen is gorgeous but the battery is bad.")],
             LanguageCode: "en",
           });
           return yield* HttpServerResponse.json({
@@ -274,7 +275,7 @@ export default ComprehendTestFunction.make(
           const region = yield* Effect.sync(() => process.env.AWS_REGION);
           const account = (yield* roleArn).split(":")[4];
           const tag = yield* classifyDocument({
-            Text: "Subject: your invoice for March is attached",
+            Text: Redacted.make("Subject: your invoice for March is attached"),
             EndpointArn: `arn:aws:comprehend:${region}:${account}:document-classifier-endpoint/alchemy-nonexistent`,
           }).pipe(
             Effect.map(() => "Classified"),

@@ -425,44 +425,45 @@ export const make = (host: Host) => {
       : undefined;
 
   /** Whether a pattern of `Match.when` takes a value: a predicate, a literal, or an object of patterns. */
-  const takes = (pattern: V, input: V, site: Site): Eval<boolean> =>
-    Effect.gen(function* () {
-      if (pattern._tag === "Fn" || pattern._tag === "Native" || pattern._tag === "Lib")
-        return yield* host.decide(yield* host.call(pattern, [input], site), site);
-      if (pattern._tag === "Obj" && pattern.brand === undefined) {
-        if (input._tag !== "Obj") return false;
-        for (const [key, part] of Object.entries(pattern.fields))
-          if (!(yield* takes(part, yield* host.member(input, key, site), site))) return false;
-        return true;
-      }
-      return yield* host.decide(yield* host.equal(input, pattern, site), site);
-    });
+  const takes: (
+    pattern: V,
+
+    input: V,
+
+    site: Site,
+  ) => Eval<boolean> = Effect.fn(function* (pattern, input, site) {
+    if (pattern._tag === "Fn" || pattern._tag === "Native" || pattern._tag === "Lib")
+      return yield* host.decide(yield* host.call(pattern, [input], site), site);
+    if (pattern._tag === "Obj" && pattern.brand === undefined) {
+      if (input._tag !== "Obj") return false;
+      for (const [key, part] of Object.entries(pattern.fields))
+        if (!(yield* takes(part, yield* host.member(input, key, site), site))) return false;
+      return true;
+    }
+    return yield* host.decide(yield* host.equal(input, pattern, site), site);
+  });
 
   /** Whether the field a matcher discriminates on is one of `values`. */
-  const tagged =
-    (field: string, values: ReadonlyArray<V>): Case["takes"] =>
-    (input, site) =>
-      Effect.gen(function* () {
-        if (input._tag !== "Obj") return false;
-        const tag = yield* host.member(input, field, site);
-        for (const value of values)
-          if (yield* host.decide(yield* host.equal(tag, value, site), site)) return true;
-        return false;
-      });
+  const tagged = (field: string, values: ReadonlyArray<V>): Case["takes"] =>
+    Effect.fn(function* (input, site) {
+      if (input._tag !== "Obj") return false;
+      const tag = yield* host.member(input, field, site);
+      for (const value of values)
+        if (yield* host.decide(yield* host.equal(tag, value, site), site)) return true;
+      return false;
+    });
 
   /** Whether the field a matcher discriminates on is text the code can see, and starts with `prefix`. */
-  const starting =
-    (field: string, prefix: string): Case["takes"] =>
-    (input, site) =>
-      Effect.gen(function* () {
-        if (input._tag !== "Obj") return false;
-        const tag = host.force(yield* host.member(input, field, site));
-        if (tag._tag === "Str") return tag.value.startsWith(prefix);
-        if (host.kind(tag) !== "string") return false;
-        // Text an input decides: asked as `String.startsWith` is.
-        const asks = yield* strings.models["effect/String:startsWith"]!([Value.str(prefix)], site);
-        return yield* host.decide(yield* host.call(asks, [tag], site), site);
-      });
+  const starting = (field: string, prefix: string): Case["takes"] =>
+    Effect.fn(function* (input, site) {
+      if (input._tag !== "Obj") return false;
+      const tag = host.force(yield* host.member(input, field, site));
+      if (tag._tag === "Str") return tag.value.startsWith(prefix);
+      if (host.kind(tag) !== "string") return false;
+      // Text an input decides: asked as `String.startsWith` is.
+      const asks = yield* strings.models["effect/String:startsWith"]!([Value.str(prefix)], site);
+      return yield* host.decide(yield* host.call(asks, [tag], site), site);
+    });
   /** One case for each key of an object of handlers: the value is that text, or that number. */
   const byLiteral = (handlers: V | undefined): ReadonlyArray<Case> | undefined =>
     handlers?._tag === "Obj" && !handlers.brand
@@ -521,20 +522,24 @@ export const make = (host: Host) => {
       : undefined;
 
   /** Run a matcher on a value: the first case that takes it, or `otherwise`. */
-  const matched = (
+  const matched: (
     state: Matcher,
+
     input: V,
+
     otherwise: (input: V, site: Site, args: ReadonlyArray<V>) => Eval<V>,
+
     wrap: (result: V) => V,
+
     site: Site,
-    args: ReadonlyArray<V> = [],
-  ): Eval<V> =>
-    Effect.gen(function* () {
-      for (const one of state.cases)
-        if (yield* one.takes(input, site))
-          return wrap(yield* host.call(one.handler, [input, ...args], site));
-      return yield* otherwise(input, site, args);
-    });
+
+    args?: ReadonlyArray<V>,
+  ) => Eval<V> = Effect.fn(function* (state, input, otherwise, wrap, site, args = []) {
+    for (const one of state.cases)
+      if (yield* one.takes(input, site))
+        return wrap(yield* host.call(one.handler, [input, ...args], site));
+    return yield* otherwise(input, site, args);
+  });
 
   /** The end of a matcher's pipe: the result for `Match.value`, a function for `Match.type`. */
   const finished = (
@@ -803,8 +808,9 @@ export const make = (host: Host) => {
     // One of the values given: `Match.is("on", "off")`.
     "effect/Match:is": (wanted) =>
       Effect.succeed(
-        native("Match.is", ([input], site) =>
-          Effect.gen(function* () {
+        native(
+          "Match.is",
+          Effect.fn(function* ([input], site) {
             for (const each of wanted)
               if (yield* host.decide(yield* host.equal(input ?? Value.undef, each, site), site))
                 return Value.bool(true);
@@ -1124,29 +1130,28 @@ export const make = (host: Host) => {
         ? wrongArguments(site, "Array.isArray")
         : Effect.succeed(Value.bool(value._tag === "Arr" || value._tag === "List")),
     "Array:of": (args) => Effect.succeed(host.fresh(arr(args))),
-    "Array:from": ([given, map], site) =>
-      Effect.gen(function* () {
-        // `Array.from({ length: 3 }, f)`: that many places, each what the function gives.
-        const size =
-          given?._tag === "Obj" && !given.brand && given.fields.length?._tag === "Num"
-            ? given.fields.length.value
-            : undefined;
-        const items =
-          size !== undefined && Number.isInteger(size) && size >= 0 && size <= 1000
-            ? Array.from({ length: size }, () => Value.undef)
-            : given?._tag === "Str"
-              ? // Text the code writes, a letter at a time.
-                Array.from(given.value, Value.str)
-              : given
-                ? yield* kit.iterate(given, site)
-                : undefined;
-        if (!items) return yield* wrongArguments(site, "Array.from");
-        return host.fresh(
-          map && map._tag !== "Undef"
-            ? yield* host.array("map", items, map, undefined, site)
-            : arr(items),
-        );
-      }),
+    "Array:from": Effect.fn(function* ([given, map], site) {
+      // `Array.from({ length: 3 }, f)`: that many places, each what the function gives.
+      const size =
+        given?._tag === "Obj" && !given.brand && given.fields.length?._tag === "Num"
+          ? given.fields.length.value
+          : undefined;
+      const items =
+        size !== undefined && Number.isInteger(size) && size >= 0 && size <= 1000
+          ? Array.from({ length: size }, () => Value.undef)
+          : given?._tag === "Str"
+            ? // Text the code writes, a letter at a time.
+              Array.from(given.value, Value.str)
+            : given
+              ? yield* kit.iterate(given, site)
+              : undefined;
+      if (!items) return yield* wrongArguments(site, "Array.from");
+      return host.fresh(
+        map && map._tag !== "Undef"
+          ? yield* host.array("map", items, map, undefined, site)
+          : arr(items),
+      );
+    }),
     "JSON:stringify": ([value, replacer, space], site) => {
       const real = value ? Known.real(value) : { value: undefined };
       const bare =
@@ -1749,51 +1754,53 @@ export const make = (host: Host) => {
    * holds as its digits, a boolean as `true` or `false`. Text an input holds
    * is not written, since what it holds may need a backslash.
    */
-  const jsonOf = (value: V, site: Site): Eval<V | undefined> =>
-    Effect.gen(function* () {
-      const joined = (parts: ReadonlyArray<V>): Eval<V> =>
-        Effect.gen(function* () {
-          let out: V = Value.str("");
-          for (const part of parts) out = yield* host.arithmetic("+", out, part, site);
-          return out;
-        });
-      const v = host.force(value);
-      const known = Known.real(v);
-      if (known) {
-        // A bigint is a value JSON has no way to write: the language throws on it.
-        const text = yield* Effect.try({
-          try: (): string | undefined => JSON.stringify(known.value),
-          catch: () => Value.notTranslated(site, "calls JSON.stringify on a value it cannot write"),
-        });
-        return text === undefined ? undefined : Value.str(text);
-      }
-      if (v._tag === "Term" && v.big !== true && v.term.sort === "Int")
-        return yield* host.arithmetic("+", Value.str(""), v, site);
-      if (v._tag === "Term" && v.term.sort === "Bool")
-        return Value.term("String", `(ite ${v.term.text} "true" "false")`);
-      if (v._tag === "Arr") {
-        const parts: Array<V> = [Value.str("[")];
-        for (const [index, item] of v.items.entries()) {
-          const text = item._tag === "Undef" ? Value.str("null") : yield* jsonOf(item, site);
-          if (!text) return undefined;
-          parts.push(Value.str(index === 0 ? "" : ","), text);
-        }
-        return yield* joined([...parts, Value.str("]")]);
-      }
-      if (v._tag === "Obj" && !v.brand) {
-        const parts: Array<V> = [Value.str("{")];
-        let first = true;
-        for (const [key, field] of Object.entries(v.fields)) {
-          if (field._tag === "Undef") continue;
-          const text = yield* jsonOf(field, site);
-          if (!text) return undefined;
-          parts.push(Value.str(`${first ? "" : ","}${JSON.stringify(key)}:`), text);
-          first = false;
-        }
-        return yield* joined([...parts, Value.str("}")]);
-      }
-      return undefined;
+  const jsonOf: (
+    value: V,
+
+    site: Site,
+  ) => Eval<V | undefined> = Effect.fn(function* (value, site) {
+    const joined: (parts: ReadonlyArray<V>) => Eval<V> = Effect.fn(function* (parts) {
+      let out: V = Value.str("");
+      for (const part of parts) out = yield* host.arithmetic("+", out, part, site);
+      return out;
     });
+    const v = host.force(value);
+    const known = Known.real(v);
+    if (known) {
+      // A bigint is a value JSON has no way to write: the language throws on it.
+      const text = yield* Effect.try({
+        try: (): string | undefined => JSON.stringify(known.value),
+        catch: () => Value.notTranslated(site, "calls JSON.stringify on a value it cannot write"),
+      });
+      return text === undefined ? undefined : Value.str(text);
+    }
+    if (v._tag === "Term" && v.big !== true && v.term.sort === "Int")
+      return yield* host.arithmetic("+", Value.str(""), v, site);
+    if (v._tag === "Term" && v.term.sort === "Bool")
+      return Value.term("String", `(ite ${v.term.text} "true" "false")`);
+    if (v._tag === "Arr") {
+      const parts: Array<V> = [Value.str("[")];
+      for (const [index, item] of v.items.entries()) {
+        const text = item._tag === "Undef" ? Value.str("null") : yield* jsonOf(item, site);
+        if (!text) return undefined;
+        parts.push(Value.str(index === 0 ? "" : ","), text);
+      }
+      return yield* joined([...parts, Value.str("]")]);
+    }
+    if (v._tag === "Obj" && !v.brand) {
+      const parts: Array<V> = [Value.str("{")];
+      let first = true;
+      for (const [key, field] of Object.entries(v.fields)) {
+        if (field._tag === "Undef") continue;
+        const text = yield* jsonOf(field, site);
+        if (!text) return undefined;
+        parts.push(Value.str(`${first ? "" : ","}${JSON.stringify(key)}:`), text);
+        first = false;
+      }
+      return yield* joined([...parts, Value.str("}")]);
+    }
+    return undefined;
+  });
 
   // ---- Services provided to an effect: a layer and a context are the values they provide.
 
@@ -1865,8 +1872,8 @@ export const make = (host: Host) => {
     });
   };
   const merged = (name: string, given: ReadonlyArray<V>): V =>
-    layerOf((site) =>
-      Effect.gen(function* () {
+    layerOf(
+      Effect.fn(function* (site) {
         const all: Array<readonly [unknown, V]> = [];
         for (const each of given) all.push(...(yield* built(name, each, site)));
         return all;
@@ -2623,25 +2630,28 @@ export const make = (host: Host) => {
             .equal(value.fields[union.tag] ?? Value.undef, Value.str(tag), site)
             .pipe(Effect.flatMap((equal) => host.truth(equal, site)));
     /** The case's handler, called with the value: the first case whose tag the value has. */
-    const matching = (
+    const matching: (
       value: V | undefined,
+
       cases: V | undefined,
+
       orElse: V | undefined,
+
       what: string,
+
       site: Site,
-    ): Eval<V> =>
-      Effect.gen(function* () {
-        if (!seen(value) || cases?._tag !== "Obj") return yield* wrongArguments(site, what);
-        for (const tag of Object.keys(union.cases)) {
-          const is = yield* tagged(value, tag, site);
-          if (typeof is === "boolean" ? !is : !(yield* host.branch(is))) continue;
-          const handler = cases.fields[tag] ?? orElse;
-          return handler
-            ? yield* host.call(handler, [value], site)
-            : yield* wrongArguments(site, what);
-        }
-        return orElse ? yield* host.call(orElse, [value], site) : yield* wrongArguments(site, what);
-      });
+    ) => Eval<V> = Effect.fn(function* (value, cases, orElse, what, site) {
+      if (!seen(value) || cases?._tag !== "Obj") return yield* wrongArguments(site, what);
+      for (const tag of Object.keys(union.cases)) {
+        const is = yield* tagged(value, tag, site);
+        if (typeof is === "boolean" ? !is : !(yield* host.branch(is))) continue;
+        const handler = cases.fields[tag] ?? orElse;
+        return handler
+          ? yield* host.call(handler, [value], site)
+          : yield* wrongArguments(site, what);
+      }
+      return orElse ? yield* host.call(orElse, [value], site) : yield* wrongArguments(site, what);
+    });
     switch (key) {
       case "guards":
         return Value.obj(

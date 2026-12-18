@@ -4,6 +4,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -87,11 +88,7 @@ export type Secret = Resource<"Daytona.Secret", SecretProps, SecretAttributes, n
 export const Secret = Resource<Secret>("Daytona.Secret");
 
 export const hashSecretValue = (value: string | Redacted.Redacted<string>) =>
-  Effect.sync(() =>
-    createHash("sha256")
-      .update(Redacted.isRedacted(value) ? Redacted.value(value) : value)
-      .digest("hex"),
-  );
+  Effect.sync(() => createHash("sha256").update(reveal(value)).digest("hex"));
 
 export const toSecretAttributes = (s: secrets.Secret2, valueHash: string): SecretAttributes => ({
   secretId: s.id,
@@ -122,12 +119,13 @@ export const ensureSecret = Effect.fn(function* (input: {
   readonly knownHash?: string | undefined;
 }) {
   const valueHash = yield* hashSecretValue(input.value);
+  const value = Redacted.isRedacted(input.value) ? input.value : Redacted.make(input.value);
   const existing = input.existing ?? (yield* findSecretByName(input.name));
   if (existing === undefined) {
     const created = yield* secrets
       .createSecret({
         name: input.name,
-        value: input.value,
+        value,
         description: input.description,
         hosts: input.hosts,
       })
@@ -148,7 +146,7 @@ export const ensureSecret = Effect.fn(function* (input: {
     return toSecretAttributes(current, valueHash);
   const updated = yield* secrets.updateSecret({
     secretId: current.id,
-    value: valueChanged ? input.value : undefined,
+    value: valueChanged ? value : undefined,
     description: descriptionChanged ? input.description : undefined,
     hosts: hostsChanged ? input.hosts : undefined,
   });

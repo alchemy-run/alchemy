@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -10,7 +11,6 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { extractValue } from "./common.ts";
 
 export class PublicKeyConflict extends Data.TaggedError("PublicKeyConflict")<{
   readonly message: string;
@@ -156,7 +156,7 @@ export const PublicKeyProvider = () =>
       ): cloudfront.PublicKeyConfig => ({
         Name: name,
         CallerReference: callerReference,
-        EncodedKey: extractValue(props.encodedKey),
+        EncodedKey: reveal(props.encodedKey),
         Comment: props.comment,
       });
 
@@ -211,7 +211,7 @@ export const PublicKeyProvider = () =>
           if (
             olds.encodedKey !== undefined &&
             isResolved(olds.encodedKey) &&
-            extractValue(olds.encodedKey) !== extractValue(news.encodedKey)
+            reveal(olds.encodedKey) !== reveal(news.encodedKey)
           ) {
             return { action: "replace" } as const;
           }

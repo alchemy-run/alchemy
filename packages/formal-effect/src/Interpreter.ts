@@ -828,33 +828,38 @@ export const makeUnsafe = (
 
   /** A function of the code, run to its end where it stands: the library called it and waits for no one. */
   /** `value instanceof cls`, as the language has it, of a value and a class the prover can see. */
-  const instanceOf = (left: V, right: V, site: Site): Eval<V> =>
-    Effect.gen(function* () {
-      const value = forced(left);
-      if (value._tag === "Opaque" || value._tag === "Applied" || value._tag === "Pending")
-        return yield* fail(
-          site,
-          inside("uses instanceof on", value) ?? "uses instanceof on a value it cannot see",
-        );
-      // An array of the language, whatever name the file gives `Array`.
-      if (right._tag === "Lib" && right.module === "Array" && right.path.length === 0)
-        return Value.bool(value._tag === "Arr");
-      if (classes.has(right)) return Value.bool(isInstance(value, right));
-      if (right._tag === "Native" && ERROR_CLASSES.has(right)) {
-        const named = value._tag === "Obj" ? errorNames.get(value) : undefined;
-        return Value.bool(named !== undefined && (right.name === "Error" || right.name === named));
-      }
-      if (right._tag === "Host" && typeof right.value === "function") {
-        const cls: unknown =
-          value._tag === "Obj" && value.brand && "cls" in value.brand ? value.brand.cls : undefined;
-        return Value.bool(
-          typeof cls === "function" &&
-            (cls === right.value ||
-              Object.prototype.isPrototypeOf.call(right.value.prototype, cls.prototype)),
-        );
-      }
-      return yield* fail(site, "uses instanceof with a class the prover cannot see");
-    });
+  const instanceOf: (
+    left: V,
+
+    right: V,
+
+    site: Site,
+  ) => Eval<V> = Effect.fn(function* (left, right, site) {
+    const value = forced(left);
+    if (value._tag === "Opaque" || value._tag === "Applied" || value._tag === "Pending")
+      return yield* fail(
+        site,
+        inside("uses instanceof on", value) ?? "uses instanceof on a value it cannot see",
+      );
+    // An array of the language, whatever name the file gives `Array`.
+    if (right._tag === "Lib" && right.module === "Array" && right.path.length === 0)
+      return Value.bool(value._tag === "Arr");
+    if (classes.has(right)) return Value.bool(isInstance(value, right));
+    if (right._tag === "Native" && ERROR_CLASSES.has(right)) {
+      const named = value._tag === "Obj" ? errorNames.get(value) : undefined;
+      return Value.bool(named !== undefined && (right.name === "Error" || right.name === named));
+    }
+    if (right._tag === "Host" && typeof right.value === "function") {
+      const cls: unknown =
+        value._tag === "Obj" && value.brand && "cls" in value.brand ? value.brand.cls : undefined;
+      return Value.bool(
+        typeof cls === "function" &&
+          (cls === right.value ||
+            Object.prototype.isPrototypeOf.call(right.value.prototype, cls.prototype)),
+      );
+    }
+    return yield* fail(site, "uses instanceof with a class the prover cannot see");
+  });
 
   const ranAtOnce = (fn: V, args: ReadonlyArray<V>, site: Site): V => {
     runningAtOnce++;
@@ -1679,8 +1684,9 @@ export const makeUnsafe = (
           Effect.succeed(list(held.entries.map(([k, v]) => list([k, v])))),
         );
       case "forEach":
-        return method("forEach", ([fn], at) =>
-          Effect.gen(function* () {
+        return method(
+          "forEach",
+          Effect.fn(function* ([fn], at) {
             // The entries there are when it starts: one added on the way is not gone over.
             for (const [k, v] of held.entries.slice())
               yield* call(fn ?? Value.undef, [v, k, self], at);
@@ -2653,8 +2659,8 @@ export const makeUnsafe = (
    * the schema: the path splits there, as the real constructor does. What it
    * throws is an `Error` whose message the prover does not write.
    */
-  const refuses = (values: ReadonlyArray<readonly [V | undefined, SchemaAST.AST]>): Eval<void> =>
-    Effect.gen(function* () {
+  const refuses: (values: ReadonlyArray<readonly [V | undefined, SchemaAST.AST]>) => Eval<void> =
+    Effect.fn(function* (values) {
       const formula = Symbolic.fitAll(values, current.run);
       if (formula === "true") return;
       if (formula !== "false" && (yield* branch(formula))) return;
@@ -3490,8 +3496,10 @@ export const makeUnsafe = (
               stop._tag === "Rejected" && stop.defect === true && stop.yielded !== true;
             const attempt = execute(statement.block.body, { ...env, scope: child(env.scope) });
             const handled = handler
-              ? Effect.catchIf(attempt, thrown, (stop) =>
-                  Effect.gen(function* () {
+              ? Effect.catchIf(
+                  attempt,
+                  thrown,
+                  Effect.fn(function* (stop) {
                     const scope = child(env.scope);
                     if (handler.param) yield* bind(handler.param, stop.rejection, scope, env);
                     return yield* execute(handler.body.body, { ...env, scope });
@@ -3553,8 +3561,9 @@ export const makeUnsafe = (
               // a loop that is left stops the generator there.
               const target: Node = statement.left;
               let left: V | undefined;
-              yield* through(generator, (item) =>
-                Effect.gen(function* () {
+              yield* through(
+                generator,
+                Effect.fn(function* (item) {
                   const scope = child(env.scope);
                   const inner = { ...env, scope };
                   if (target.type === "VariableDeclaration")

@@ -1,6 +1,5 @@
 import * as botservice from "@distilled.cloud/azure/botservice";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
 /** ARM names, IDs, and locations compare case-insensitively. */
@@ -9,10 +8,6 @@ export const sameArm = (a: string | undefined, b: string | undefined) =>
 
 /** Bot Service resources (bots, channels, connections) live in `global` by default. */
 export const DEFAULT_BOT_LOCATION = "global";
-
-/** Unwrap an optional secret. */
-export const reveal = (value: Redacted.Redacted<string> | string | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * Whether every field set in `desired` has the same value in `observed`.

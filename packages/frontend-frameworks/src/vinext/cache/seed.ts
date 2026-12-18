@@ -38,6 +38,7 @@ const resolveVinextRoot = (cwd: string): string | undefined => {
 };
 
 const resolveServerDir = (cwd: string): string | undefined => {
+  // oxlint-disable-next-line node/no-process-env -- runs in the vinext server, outside Effect
   const fromEnv = process.env.VINEXT_SERVER_DIR;
   if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
   const candidates = [nodePath.join(cwd, "dist", "server"), nodePath.join(cwd, "server"), cwd];

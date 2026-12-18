@@ -22,7 +22,6 @@ import {
   parentChanged,
   sameFingerprint,
   secretFingerprint,
-  unredact,
 } from "./common.ts";
 
 export interface LicenseProps {
@@ -212,7 +211,7 @@ export const LicenseProvider = () =>
           // sent it, so the body is asserted to keep the request unchanged.
           properties: {
             kind: name,
-            licenseKey: unredact(news.licenseKey),
+            licenseKey: news.licenseKey,
             endDate: news.endDate,
             broadcomSiteId: news.broadcomSiteId,
             broadcomContractNumber: news.broadcomContractNumber,
