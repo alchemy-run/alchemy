@@ -332,7 +332,7 @@ export const ProjectProvider = () =>
       //    race by re-reading.
       if (!observed) {
         observed = yield* pages
-          .createProject({
+          .createPage({
             accountId,
             name,
             productionBranch: news.productionBranch ?? "main",
@@ -356,7 +356,7 @@ export const ProjectProvider = () =>
       //    explicit nulls.
       const patch = buildProjectPatch(news, observed);
       if (patch !== undefined) {
-        observed = yield* pages.patchProject({
+        observed = yield* pages.editPage({
           accountId,
           projectName: name,
           ...patch,
@@ -370,7 +370,7 @@ export const ProjectProvider = () =>
       // Deleting a project deletes its deployments and detaches custom
       // domains. A missing project is success — delete is idempotent.
       yield* pages
-        .deleteProject({
+        .deletePage({
           accountId: output.accountId,
           projectName: output.name,
         })
@@ -381,7 +381,7 @@ export const ProjectProvider = () =>
     // Attributes shape `read` returns.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* pages.listProjects.pages({ accountId }).pipe(
+      return yield* pages.listPages.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -404,10 +404,7 @@ export const ProjectProvider = () =>
 // Observation
 // ---------------------------------------------------------------------------
 
-type ObservedProject =
-  | pages.GetProjectResponse
-  | pages.CreateProjectResponse
-  | pages.PatchProjectResponse;
+type ObservedProject = pages.GetPageResponse | pages.CreatePageResponse | pages.EditPageResponse;
 
 /**
  * Read a project by name, mapping "gone" (`ProjectNotFound`, Cloudflare
@@ -415,7 +412,7 @@ type ObservedProject =
  */
 const getProject = (accountId: string, projectName: string) =>
   pages
-    .getProject({ accountId, projectName })
+    .getPage({ accountId, projectName })
     .pipe(Effect.catchTag("ProjectNotFound", () => Effect.undefined));
 
 /**
@@ -441,10 +438,10 @@ const toAttributes = (project: ObservedProject, accountId: string): ProjectAttri
 // Desired-state mapping
 // ---------------------------------------------------------------------------
 
-type ApiBuildConfig = NonNullable<pages.CreateProjectRequest["buildConfig"]>;
-type ApiDeploymentConfigs = NonNullable<pages.CreateProjectRequest["deploymentConfigs"]>;
+type ApiBuildConfig = pages.CreatePageRequestBuildConfig;
+type ApiDeploymentConfigs = pages.CreatePageRequestDeploymentConfigs;
 type ApiEnvConfig = NonNullable<ApiDeploymentConfigs["production"]>;
-type ObservedEnvConfig = pages.GetProjectResponse["deploymentConfigs"]["production"];
+type ObservedEnvConfig = pages.DeploymentConfigValues;
 
 const toApiBuildConfig = (config: BuildConfig | undefined): ApiBuildConfig | undefined =>
   config === undefined
@@ -522,7 +519,7 @@ const mergeRecord = (
 
 const toApiDeploymentConfigs = (
   desired: DeploymentConfigs | undefined,
-  observed: pages.GetProjectResponse["deploymentConfigs"] | undefined,
+  observed: pages.ProjectDeploymentConfigs | undefined,
 ): ApiDeploymentConfigs | undefined => {
   if (desired === undefined) return undefined;
   const configs: ApiDeploymentConfigs = {};
@@ -540,7 +537,7 @@ const toApiDeploymentConfigs = (
 // ---------------------------------------------------------------------------
 
 type ProjectPatchBody = Pick<
-  pages.PatchProjectRequest,
+  pages.EditPageRequest,
   "productionBranch" | "buildConfig" | "deploymentConfigs"
 >;
 
@@ -584,9 +581,8 @@ const buildProjectPatch = (
   return dirty ? patch : undefined;
 };
 
-const observedDeploymentConfigs = (
-  observed: ObservedProject,
-): pages.GetProjectResponse["deploymentConfigs"] => observed.deploymentConfigs;
+const observedDeploymentConfigs = (observed: ObservedProject): pages.ProjectDeploymentConfigs =>
+  observed.deploymentConfigs;
 
 const buildConfigDirty = (
   desired: BuildConfig,
@@ -605,7 +601,7 @@ const buildConfigDirty = (
 
 const deploymentConfigsDirty = (
   desired: ApiDeploymentConfigs,
-  observed: pages.GetProjectResponse["deploymentConfigs"] | undefined,
+  observed: pages.ProjectDeploymentConfigs | undefined,
 ): boolean =>
   (desired.preview !== undefined && envConfigDirty(desired.preview, observed?.preview)) ||
   (desired.production !== undefined && envConfigDirty(desired.production, observed?.production));

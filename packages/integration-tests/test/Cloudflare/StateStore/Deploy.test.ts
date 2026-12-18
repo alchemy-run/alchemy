@@ -16,7 +16,7 @@ import {
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as secretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as secretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Alchemist from "alchemy/Alchemist";
@@ -86,7 +86,7 @@ const observeSecrets = (accountId: string, workerName: string) =>
     const store = yield* secretsStore.listStores.items({ accountId }).pipe(Stream.runHead);
     if (Option.isNone(store)) return { token: [], key: [] };
     const secrets = Array.from(
-      yield* secretsStore.listStoreSecrets
+      yield* secretsStore.listSecrets
         .items({ accountId, storeId: store.value.id })
         .pipe(Stream.runCollect),
     );
@@ -101,14 +101,14 @@ const deleteSecret = (accountId: string, workerName: string, base: string) =>
   Effect.gen(function* () {
     const store = yield* secretsStore.listStores.items({ accountId }).pipe(Stream.runHead);
     if (Option.isNone(store)) return;
-    const secret = yield* secretsStore.listStoreSecrets
+    const secret = yield* secretsStore.listSecrets
       .items({ accountId, storeId: store.value.id })
       .pipe(
         Stream.filter((secret) => secret.name === stateStoreSecretName(base, workerName)),
         Stream.runHead,
       );
     if (Option.isSome(secret)) {
-      yield* secretsStore.deleteStoreSecret({
+      yield* secretsStore.deleteSecret({
         accountId,
         storeId: store.value.id,
         secretId: secret.value.id,
@@ -118,7 +118,7 @@ const deleteSecret = (accountId: string, workerName: string, base: string) =>
 
 /** When the Worker's script was last uploaded, or `undefined` without one. */
 const scriptModifiedOn = (accountId: string, workerName: string) =>
-  workers.listScripts.items({ accountId }).pipe(
+  workers.listLegacyScripts.items({ accountId }).pipe(
     Stream.filter((script) => script.id === workerName),
     Stream.runHead,
     Effect.map((script) => (Option.isSome(script) ? script.value.modifiedOn : undefined)),
@@ -216,7 +216,7 @@ test.provider(
  * Cloudflare omits a disabled configuration.
  */
 const invocationLogs = (accountId: string, workerName: string, expected: boolean) =>
-  workers.getScriptScriptAndVersionSetting({ accountId, scriptName: workerName }).pipe(
+  workers.getLegacyScriptAndVersionSettings({ accountId, scriptName: workerName }).pipe(
     Effect.map(
       ({ observability }) =>
         (observability?.enabled && observability.logs?.invocationLogs) ?? false,
@@ -302,6 +302,28 @@ test.provider(
 );
 
 test.provider(
+  "a store accepts writes right after its first deploy",
+  () =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const workerName = storeWorker("fresh");
+      // Teardown deletes the Worker, so the deploy creates a new Durable
+      // Object namespace. For seconds after that, calls to objects new to it
+      // fail with workerd's "internal error"; the store must ride that out.
+      yield* teardownStateStore({ workerName });
+      expect(yield* scriptExists(accountId, workerName)).toBe(false);
+
+      const state = yield* open({ workerName });
+      yield* state.set({ stack: "fresh", stage: "test", fqn: "a", value: record("a") });
+      expect(yield* state.get({ stack: "fresh", stage: "test", fqn: "a" })).toEqual(record("a"));
+      expect(yield* state.listStacks()).toContain("fresh");
+
+      yield* teardownStateStore({ workerName });
+    }),
+  { tags, timeout: 300_000 },
+);
+
+test.provider(
   "a store whose Worker is gone is redeployed onto its existing secrets",
   () =>
     Effect.gen(function* () {
@@ -318,7 +340,7 @@ test.provider(
       // runs at once, while the edge can still answer for the deleted Worker.
       // Each round must redeploy rather than adopt a store that isn't there.
       for (const round of [1, 2, 3]) {
-        yield* workers.deleteScript({ accountId, scriptName: workerName, force: true });
+        yield* workers.deleteLegacyScript({ accountId, scriptName: workerName, force: true });
         const redeployed = yield* bootstrap({ workerName });
         expect(yield* scriptExists(accountId, workerName)).toBe(true);
         yield* redeployed.set({
@@ -393,6 +415,11 @@ test.provider(
       const secrets = yield* observeSecrets(accountId, workerName);
       expect(secrets.key).toHaveLength(1);
       expect(secrets.token).toEqual(token);
+      // `a` is still encrypted under the lost key. AES-CTR decrypts it to
+      // random bytes rather than failing, so it reads as absent instead of
+      // failing the request on `JSON.parse`.
+      expect(yield* restarted.get({ stack: "no-key", stage: "test", fqn: "a" })).toBeUndefined();
+      expect(yield* restarted.getReplacedResources({ stack: "no-key", stage: "test" })).toEqual([]);
       yield* restarted.set({ stack: "no-key", stage: "test", fqn: "b", value: record("b") });
       expect(yield* restarted.get({ stack: "no-key", stage: "test", fqn: "b" })).toEqual(
         record("b"),

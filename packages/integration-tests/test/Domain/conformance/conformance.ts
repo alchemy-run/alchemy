@@ -36,39 +36,50 @@ export interface ConformanceOptions {
   readonly kind: "local" | "live";
   /** How long a case waits for asynchronous work (deliveries, sagas, timers). */
   readonly within?: number;
+  /**
+   * Cases the platform fails for a reason of its own, each named with the
+   * error where it is listed: `backlog` is the projection that drains
+   * minutes of work with nothing else arriving.
+   */
+  readonly unsupported?: ReadonlyArray<"backlog">;
 }
 
 const fresh = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}`;
 
-const get = <T>(base: string, path: string) =>
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.get(`${base}${path}`);
-    if (response.status !== 200) {
-      return yield* Effect.fail(
-        new Error(`${path} answered ${response.status}: ${yield* response.text}`),
-      );
-    }
-    return (yield* response.json) as T;
-  });
+const get = Effect.fn(function* <T>(base: string, path: string) {
+  const client = yield* HttpClient.HttpClient;
+  const response = yield* client.get(`${base}${path}`);
+  if (response.status !== 200) {
+    return yield* Effect.fail(
+      new Error(`${path} answered ${response.status}: ${yield* response.text}`),
+    );
+  }
+  return (yield* response.json) as T;
+});
 
 /** Wait for the front to serve. */
-export const waitForReady = (url: string) =>
-  get<unknown>(url, "/ready").pipe(
-    Effect.catch(() => Effect.fail("not ready")),
-    Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 60 }),
-    Effect.ignore,
-  );
+export const waitForReady = Effect.fn(
+  function* (url: string) {
+    // `/ready` answers plain text: only its status says the front serves.
+
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.get(`${url}/ready`);
+    if (response.status !== 200) return yield* Effect.fail("not ready");
+  },
+  Effect.catch(() => Effect.fail("not ready")),
+  Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 60 }),
+  (effect) => effect.pipe(Effect.ignore),
+);
 
 /**
  * The first frame a live read's WebSocket receives, opened by hand at an
  * Api's URL: what any caller sees, cursor included, without the client.
  */
-export const liveFrame = (
-  api: string,
-  read: { readonly tag: string; readonly key: string; readonly cursor?: number },
-) =>
-  Effect.gen(function* () {
+export const liveFrame = Effect.fn(
+  function* (
+    api: string,
+    read: { readonly tag: string; readonly key: string; readonly cursor?: number },
+  ) {
     const request = {
       id: 1,
       tag: read.tag,
@@ -83,12 +94,50 @@ export const liveFrame = (
       const [text] = yield* pull;
       if (text !== undefined) return JSON.parse(text) as Record<string, unknown>;
     }
-  }).pipe(
-    Effect.scoped,
-    // A read that stays open says nothing: the case expects a frame.
-    Effect.timeout("10 seconds"),
-    Effect.provide(Socket.layerWebSocketConstructorGlobal),
-  );
+  },
+  Effect.scoped,
+  Effect.timeout("10 seconds"),
+  Effect.provide(Socket.layerWebSocketConstructorGlobal),
+);
+
+/**
+ * The frames an `events` live read receives, opened by hand at an Api's
+ * URL, until it has been sent `count` entries.
+ */
+export const liveFrames = Effect.fn(
+  function* (
+    api: string,
+    read: { readonly tag: string; readonly key: string; readonly cursor?: number },
+    count: number,
+  ) {
+    const request = {
+      id: 1,
+      tag: read.tag,
+      payload: { key: read.key },
+      ...(read.cursor === undefined ? {} : { cursor: read.cursor }),
+    };
+    const socket = yield* Socket.makeWebSocket(
+      `${api.replace(/^http/, "ws")}?read=${encodeURIComponent(JSON.stringify(request))}`,
+    );
+    const pull = yield* Socket.readerString(socket);
+    const frames: Array<{
+      readonly _tag: string;
+      readonly cursor: number;
+      readonly values?: ReadonlyArray<{ readonly _tag?: string }>;
+    }> = [];
+    let entries = 0;
+    while (entries < count) {
+      const [text] = yield* pull;
+      if (text === undefined) continue;
+      const frame = JSON.parse(text) as (typeof frames)[number];
+      frames.push(frame);
+      entries += (frame.values ?? []).filter((value) => value._tag !== "CaughtUp").length;
+    }
+    return frames;
+  },
+  Effect.scoped,
+  Effect.provide(Socket.layerWebSocketConstructorGlobal),
+);
 
 /** Inputs in the backlog case, each a second's work for one projection key. */
 const BACKLOG_INPUTS = 150;
@@ -96,16 +145,22 @@ const BACKLOG_INPUTS = 150;
 /** How long a refused read may take: well under a read's wait for `atLeast`. */
 const AT_ONCE = "5 seconds";
 
-export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOptions) => {
+export const conformance = ({
+  test,
+  url,
+  kind,
+  within = 30_000,
+  unsupported = [],
+}: ConformanceOptions) => {
   const options = { timeout: 120_000, tags: [kind] };
   /** GET a route of the front. */
   const call = <T>(path: string) => Effect.flatMap(url, (base) => get<T>(base, path));
-  const eventually = <T>(path: string, until: (value: T) => boolean) =>
+  const eventually = <T>(path: string, until: (value: T) => boolean, budget = within) =>
     call<T>(path).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("500 millis"),
         until,
-        times: Math.ceil(within / 500),
+        times: Math.ceil(budget / 500),
       }),
     );
 
@@ -204,8 +259,7 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
       // client gives up instead of falling back to polling.
       const api = yield* ConformanceApi.clientWebSocket(`${base}/api`);
       const watched = yield* api.CounterTotal.watch(id).pipe(
-        Stream.map((frame) => frame.state?.total ?? 0),
-        Stream.takeUntil((total) => total === 5),
+        Stream.takeUntil((frame) => frame.state?.total === 5),
         Stream.runCollect,
         Effect.timeout(within),
         Effect.forkChild,
@@ -213,9 +267,17 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
       yield* Effect.sleep("1 second");
       yield* call(`/increment/${id}?by=2`);
       yield* call(`/increment/${id}?by=3`);
-      const totals = [...(yield* Fiber.join(watched))];
+      const frames = [...(yield* Fiber.join(watched))];
+      const totals = frames.map((frame) => frame.state?.total ?? 0);
       expect(totals.at(-1)).toBe(5);
       expect(totals).toEqual([...totals].sort((a, b) => a - b));
+      // Each frame says the fact it reflects: none before the first, then the last one applied.
+      const seqOf = { 0: null, 2: 1, 5: 2 } as Record<number, number | null>;
+      expect(frames.map((frame) => frame.position)).toEqual(
+        totals.map((total) =>
+          seqOf[total] === null ? null : { stream: `Counter/${id}`, seq: seqOf[total] },
+        ),
+      );
     }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal)),
     options,
   );
@@ -239,10 +301,58 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
           api.HiddenTotal.events(key).pipe(Stream.runHead, Effect.flip),
           api.HiddenTotal.events(key, { after: 5 }).pipe(Stream.runHead, Effect.flip),
           api.HiddenTotal.watch(key).pipe(Stream.runHead, Effect.flip),
+          // A cursor the domain never hands out is no shortcut past `validate` (#4039).
+          ...[-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY].map((after) =>
+            api.HiddenTotal.events(key, { after }).pipe(Stream.runHead, Effect.flip),
+          ),
         ]).pipe(Effect.timeout(AT_ONCE));
-        expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(6).fill("Hidden"));
+        expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(10).fill("Hidden"));
       }
     }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal)),
+    options,
+  );
+
+  test(
+    "a live read's history arrives in pages, each with the cursor to resume from",
+    Effect.gen(function* () {
+      const id = fresh("pages");
+      const EVENTS = 250;
+      const { version } = yield* call<{ readonly version: number }>(`/import/${id}?n=${EVENTS}`);
+      expect(version).toBe(EVENTS);
+      // The history is what the view has applied when the read opens; a view
+      // still applying the import sends the rest one push per event. The
+      // import reaches the view in batches, so it applies all of it promptly.
+      const total = yield* eventually<{ readonly increments: number }>(
+        `/total/${id}`,
+        (view) => view.increments === EVENTS,
+      );
+      expect(total.increments).toBe(EVENTS);
+      const api = `${yield* url}/api`;
+      const frames = yield* liveFrames(api, { tag: "CounterTotal.events", key: id }, EVENTS).pipe(
+        Effect.timeout(within),
+      );
+      // No frame carries more than a page, and each names where its last entry leaves the read.
+      const chunks = frames.filter((frame) => frame._tag === "Chunk");
+      expect(chunks.length).toBeGreaterThanOrEqual(3);
+      // The whole history arrives in full pages, not an event at a time.
+      expect(chunks.length).toBeLessThanOrEqual(Math.ceil(EVENTS / 100) + 1);
+      for (const chunk of chunks) expect(chunk.values!.length).toBeLessThanOrEqual(100);
+      const cursors = chunks.map((chunk) => chunk.cursor);
+      expect(cursors).toEqual([...cursors].sort((a, b) => a - b));
+      expect(cursors.at(-1)).toBe(EVENTS);
+      // A client cut off after a page resumes from its cursor, and is sent the rest once.
+      const from = chunks[0]!.cursor;
+      expect(from).toBeLessThan(EVENTS);
+      const rest = yield* liveFrames(
+        api,
+        { tag: "CounterTotal.events", key: id, cursor: from },
+        EVENTS - from,
+      ).pipe(Effect.timeout(within));
+      const sent = rest.flatMap((frame) =>
+        (frame.values ?? []).filter((value) => value._tag !== "CaughtUp"),
+      );
+      expect(sent).toHaveLength(EVENTS - from);
+    }),
     options,
   );
 
@@ -287,20 +397,22 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
             return new WebSocket(socketUrl, init as unknown as string[]);
           }),
         );
-      const watch = (api: Effect.Success<ReturnType<typeof clientWith>>, first: number) =>
-        Effect.gen(function* () {
-          const seen = yield* Queue.unbounded<number | undefined>();
-          const read = yield* api.TicketedTotal.watch(id).pipe(
-            Stream.runForEach((frame) => Queue.offer(seen, frame.state?.total)),
-            Effect.flip,
-            Effect.forkScoped,
-          );
-          // The view folds the increment eventually: frames before it carry less.
-          const next = Queue.take(seen).pipe(Effect.timeout(within));
-          let total = yield* next;
-          while (total !== first) total = yield* next;
-          return { seen, read };
-        });
+      const watch = Effect.fn(function* (
+        api: Effect.Success<ReturnType<typeof clientWith>>,
+        first: number,
+      ) {
+        const seen = yield* Queue.unbounded<number | undefined>();
+        const read = yield* api.TicketedTotal.watch(id).pipe(
+          Stream.runForEach((frame) => Queue.offer(seen, frame.state?.total)),
+          Effect.flip,
+          Effect.forkScoped,
+        );
+        // The view folds the increment eventually: frames before it carry less.
+        const next = Queue.take(seen).pipe(Effect.timeout(within));
+        let total = yield* next;
+        while (total !== first) total = yield* next;
+        return { seen, read };
+      });
 
       // Still signed in: each verdict holds 2 seconds, and the read rides over every close.
       const signedIn = yield* watch(yield* clientWith("for:2000"), 1);
@@ -359,7 +471,40 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
       );
       // The commit deletes receipts past their window (a runner's sweep may have already).
       expect(yield* call(`/increment/${id}`)).toEqual({ accepted: 2, version: 2 });
+      expect(yield* call(`/receipt/${id}?command=first`)).toEqual({ receipt: null });
       expect(yield* call(`/increment/${id}?command=first`)).toEqual({ accepted: 3, version: 3 });
+    }),
+    options,
+  );
+
+  test(
+    "a receipt reads back what a command id committed, without sending it again",
+    Effect.gen(function* () {
+      const id = fresh("receipt");
+      expect(yield* call(`/receipt/${id}?by=2&command=first`)).toEqual({ receipt: null });
+      expect(yield* call(`/increment/${id}?by=2&command=first`)).toEqual({
+        accepted: 2,
+        version: 1,
+      });
+      expect(yield* call(`/increment/${id}?by=1`)).toEqual({ accepted: 3, version: 2 });
+      // The first command's receipt, as it was answered, however far the instance has moved.
+      expect(yield* call(`/receipt/${id}?by=2&command=first`)).toEqual({
+        accepted: 2,
+        version: 1,
+        events: 1,
+      });
+      // The id was accepted for another input.
+      expect(yield* call(`/receipt/${id}?by=3&command=first`)).toEqual({
+        rejected: "CommandIdReused",
+      });
+      // A rejected command accepted nothing, and an id is scoped to its instance.
+      expect(yield* call(`/increment/${id}?by=11&command=big`)).toEqual({ rejected: "TooBig" });
+      expect(yield* call(`/receipt/${id}?by=11&command=big`)).toEqual({ receipt: null });
+      expect(yield* call(`/receipt/${fresh("receipt")}?by=2&command=first`)).toEqual({
+        receipt: null,
+      });
+      // Reading sent nothing.
+      expect(yield* call(`/counter/${id}`)).toEqual({ total: 3 });
     }),
     options,
   );
@@ -402,6 +547,25 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
         totals: [15],
         cursor: null,
       });
+      // A take or cursor that is not a number is none at all; an infinite one is no bound.
+      const all = [1, 3, 6, 10, 15];
+      for (const [query, totals] of [
+        ["take=NaN", all],
+        ["after=NaN", all],
+        ["take=Infinity", all],
+        ["after=-Infinity", all],
+        ["after=-1", all],
+        ["after=Infinity", []],
+        ["order=desc&after=Infinity", [...all].reverse()],
+        ["order=desc&after=-Infinity", []],
+        ["order=desc&after=-1", []],
+        // A fractional cursor sits between two entries, and a fractional take rounds down.
+        ["after=1.5", [3, 6, 10, 15]],
+        ["order=desc&after=2.5", [3, 1]],
+        ["take=1.5&after=2", [6]],
+      ] as const) {
+        expect((yield* call<Page>(`/totals/${id}?${query}`)).totals, query).toEqual(totals);
+      }
     }),
     options,
   );
@@ -513,6 +677,60 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
   );
 
   test(
+    "a command with no id in its input goes to the instance its caller's context names",
+    Effect.gen(function* () {
+      const [mine, theirs] = [fresh("own-mine"), fresh("own-theirs")];
+      const api = yield* ConformanceApi.clientHttp(`${yield* url}/api`);
+      const first = yield* api.IncrementOwn({ by: 2 }, { headers: { "x-owner": mine } });
+      const second = yield* api.IncrementOwn({ by: 3 }, { headers: { "x-owner": mine } });
+      const other = yield* api.IncrementOwn({ by: 7 }, { headers: { "x-owner": theirs } });
+      expect([first, second, other].map((receipt) => [receipt.stream, receipt.version])).toEqual([
+        [`Counter/${mine}`, 1],
+        [`Counter/${mine}`, 2],
+        [`Counter/${theirs}`, 1],
+      ]);
+      expect(yield* call(`/counter/${mine}`)).toEqual({ total: 5 });
+      expect(yield* call(`/counter/${theirs}`)).toEqual({ total: 7 });
+      // The instance's other commands still name it in their input.
+      expect(yield* call(`/increment/${mine}?by=1`)).toMatchObject({ accepted: 6 });
+      // A caller the middleware refuses reaches no instance.
+      expect(yield* Effect.flip(api.IncrementOwn({ by: 1 }))).toMatchObject({ _tag: "Unsigned" });
+    }).pipe(Effect.scoped),
+    options,
+  );
+
+  test(
+    "a decision reads the instance its caller's context names, and commits to it",
+    Effect.gen(function* () {
+      const [from, to] = [fresh("own-from"), fresh("own-to")];
+      const api = yield* ConformanceApi.clientHttp(`${yield* url}/api`);
+      const signed = { headers: { "x-owner": from } };
+      yield* call(`/increment/${from}?by=5`);
+      const receipt = yield* api.GiveOwn({ to, by: 3 }, signed);
+      expect(receipt.reply).toEqual({ total: 2 });
+      expect(receipt.commits).toEqual([
+        { stream: `Counter/${from}`, version: 2 },
+        { stream: `Counter/${to}`, version: 1 },
+      ]);
+      expect(yield* Effect.flip(api.GiveOwn({ to, by: 30 }, signed))).toMatchObject({
+        _tag: "Short",
+      });
+      expect(yield* Effect.flip(api.GiveOwn({ to, by: 1 }))).toMatchObject({ _tag: "Unsigned" });
+      // A sender with no session provides the context itself.
+      expect(yield* call(`/give-own/${to}?to=${from}&by=1`)).toEqual({
+        accepted: 2,
+        commits: [
+          { stream: `Counter/${from}`, version: 3 },
+          { stream: `Counter/${to}`, version: 2 },
+        ],
+      });
+      expect(yield* call(`/counter/${from}`)).toEqual({ total: 3 });
+      expect(yield* call(`/counter/${to}`)).toEqual({ total: 2 });
+    }).pipe(Effect.scoped),
+    options,
+  );
+
+  test(
     "a view applies every event once, in order",
     Effect.gen(function* () {
       const id = fresh("view");
@@ -541,7 +759,7 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
 
   // A backlog of BACKLOG_INPUTS seconds: longer than a host keeps background
   // work alive with nothing else arriving. Minutes long, so not with --fast.
-  if (!process.env.FAST) {
+  if (!process.env.FAST && !unsupported.includes("backlog")) {
     test(
       "a projection's backlog drains to the end with nothing else arriving",
       Effect.gen(function* () {
@@ -668,7 +886,12 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
       // one nests deeper every hop, until the host refuses the call (#3627).
       const chain = fresh("relay");
       expect(yield* call(`/relay/${chain}?hops=20`)).toEqual({ passed: true });
-      const last = yield* eventually<{ passed: boolean }>(`/hop/${chain}-0`, (hop) => hop.passed);
+      // 20 hops in turn: about 1.5s each on a live platform.
+      const last = yield* eventually<{ passed: boolean }>(
+        `/hop/${chain}-0`,
+        (hop) => hop.passed,
+        within * 2,
+      );
       expect(last).toEqual({ passed: true });
     }),
     options,
@@ -687,8 +910,9 @@ export interface RebuildOptions extends Omit<ConformanceOptions, "within"> {
  * A projection rebuilt by a version bump, writing a stream it wrote before:
  * every entry is kept, none is appended twice, and what happens after the
  * bump is appended. A view the bump adds is backfilled from every counter
- * that recorded events before it. The case redeploys the front, so it runs
- * alone and last.
+ * that recorded events before it, and a projection it adds over a view's
+ * entries gets every entry, though their seqs and times disagree. The case
+ * redeploys the front, so it runs alone and last.
  */
 export const rebuild = ({ test, url, kind, deploy }: RebuildOptions) => {
   const call = <T>(path: string) => Effect.flatMap(url, (base) => get<T>(base, path));
@@ -707,6 +931,17 @@ export const rebuild = ({ test, url, kind, deploy }: RebuildOptions) => {
       }),
     );
 
+  type Logged = ReadonlyArray<{ readonly counter: string; readonly at: number }>;
+  /** Read an order run's log until it has `n` entries, or time is up. */
+  const orderLog = (order: string, n: number) =>
+    call<Logged>(`/order-log/${order}`).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 second"),
+        until: (entries) => entries.length >= n,
+        times: 60,
+      }),
+    );
+
   test(
     "a version bump rebuilds a projection, keeping its stream, and backfills a view it adds",
     Effect.gen(function* () {
@@ -716,6 +951,17 @@ export const rebuild = ({ test, url, kind, deploy }: RebuildOptions) => {
       expect(yield* call(`/increment/${run}~a?by=5`)).toMatchObject({ accepted: 5 });
       expect(yield* call(`/give/${run}~a?to=${run}~b&by=2`)).toMatchObject({ accepted: 3 });
       expect(yield* tally(`${run}~a`, 1)).toEqual([5, -2, 1]);
+
+      // An order run's log, one key fed by two counters: the later event is entry 1,
+      // the earlier entry 2. A key's seqs and its entries' times disagree.
+      const order = fresh("order");
+      const at = yield* Clock.currentTimeMillis;
+      expect(yield* call(`/import/${order}.late?at=${at - 1_000}`)).toEqual({ version: 1 });
+      expect(yield* orderLog(order, 1)).toHaveLength(1);
+      expect(yield* call(`/import/${order}.early?at=${at - 60_000}`)).toEqual({ version: 1 });
+      const logged = yield* orderLog(order, 2);
+      expect(logged.map((entry) => entry.counter)).toEqual([`${order}.late`, `${order}.early`]);
+      expect(logged[1]!.at).toBeLessThan(logged[0]!.at);
 
       // Version 1 tallies increments alone, rebuilt from the history: two inputs replayed.
       yield* deploy(1);
@@ -746,6 +992,17 @@ export const rebuild = ({ test, url, kind, deploy }: RebuildOptions) => {
         total: 7,
         increments: 2,
       });
+
+      // The projection version 1 adds over the order log takes both entries, in seq order.
+      expect(
+        yield* call<ReadonlyArray<string>>(`/ordered/${order}`).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (handled) => handled.length >= 2,
+            times: 30,
+          }),
+        ),
+      ).toEqual([`${order}.late`, `${order}.early`]);
     }),
     { timeout: 900_000, tags: [kind], exclusive: true },
   );

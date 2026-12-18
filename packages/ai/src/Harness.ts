@@ -8,15 +8,26 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { AnyModel } from "./Model.ts";
-import type { HistoryOptions, SessionEvent, SessionPage } from "./Session.ts";
+import type { SandboxGrantEnv } from "./Sandbox.ts";
+import type { HistoryOptions, SessionEvent, SessionPage, SessionState } from "./Session.ts";
+import type { ThreadStateStore } from "./ThreadState.ts";
 
 export {
   HistoryOptions,
+  LiveTool,
   QueuedMessage,
   SessionEntry,
   SessionEvent,
+  SessionCompaction,
   SessionItem,
+  SessionLive,
+  SessionNotice,
   SessionPage,
+  SessionState,
+  SessionStatus,
+  SessionUsage,
+  StopReason,
+  ToolCallStatus,
 } from "./Session.ts";
 
 /** A harness could not run what a process asked of it. */
@@ -86,20 +97,39 @@ export interface EngineSession {
   ) => Effect.Effect<Reply, HarnessError, RuntimeContext>;
   /** Stop the turn that is running. Queued messages stay queued. */
   readonly interrupt: Effect.Effect<void, HarnessError, RuntimeContext>;
-  /** The session's status, then every item after `after`, then what happens next. */
+  /**
+   * The session's status, then every item after `after`, then what happens
+   * next. A `live` event follows whenever what is in flight changes: the
+   * answer so far, and the tool calls that are running.
+   */
   readonly events: (options?: {
     readonly after?: number;
   }) => Stream.Stream<SessionEvent, HarnessError, RuntimeContext>;
+  /**
+   * Where the session stands now, with what is in flight. Without it, a
+   * session's state is the first `status` event of `events`, which has no
+   * `live`.
+   */
+  readonly state?: Effect.Effect<SessionState, HarnessError, RuntimeContext>;
   /** A page of the stored items. */
   readonly history: (
     options?: HistoryOptions,
   ) => Effect.Effect<SessionPage, HarnessError, RuntimeContext>;
+  /**
+   * Stop the session, then remove everything the harness stored for it: its
+   * transcript, what is queued, and its sandbox. The harness no longer has
+   * the session afterwards, so its name can be opened again, empty. Does
+   * nothing when the harness does not have it.
+   */
+  readonly delete: Effect.Effect<void, HarnessError, RuntimeContext>;
 }
 
 /** Small values kept beside the sessions, in the same storage. */
 export interface EngineValues {
   readonly get: (key: string) => Effect.Effect<string | undefined, HarnessError, RuntimeContext>;
   readonly put: (key: string, value: string) => Effect.Effect<void, HarnessError, RuntimeContext>;
+  /** Remove a value. Does nothing when there is none. */
+  readonly delete: (key: string) => Effect.Effect<void, HarnessError, RuntimeContext>;
 }
 
 /** A harness that is open: the sessions it runs. */
@@ -107,6 +137,13 @@ export interface Engine {
   readonly session: (name: string, options: EngineSessionOptions) => EngineSession;
   /** Where a session's own values are kept: who it acts as. The model never reads them. */
   readonly values: EngineValues;
+  /**
+   * Where the session with this id keeps its `AI.ThreadState`, when the
+   * harness has a place of its own for it: one that is stored with the
+   * transcript and copied when the session is forked. Without it, state is
+   * kept in `values`.
+   */
+  readonly state?: (sessionId: string) => ThreadStateStore["Service"];
   /** What the model calls a tool on this harness. */
   readonly toolName: (tool: unknown) => string;
 }
@@ -116,7 +153,26 @@ export interface Registration {
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
   readonly context: Context.Context<never>;
+  /** What the sandbox of each of the process's sessions is given. */
+  readonly sandbox?: SessionGrants;
 }
+
+/**
+ * What the sandboxes of some sessions are given: those whose name starts
+ * with `sessions` (a process's name and `/`). Known from the process alone,
+ * so a session that resumes after its host was evicted has it too.
+ */
+export interface SessionGrants {
+  readonly sessions: string;
+  readonly grants: ReadonlyArray<SandboxGrantEnv>;
+}
+
+/** The grants of the session with this name. */
+export const grantsOf = (
+  all: ReadonlyArray<SessionGrants>,
+  session: string,
+): ReadonlyArray<SandboxGrantEnv> =>
+  all.flatMap((each) => (session.startsWith(each.sessions) ? each.grants : []));
 
 /**
  * The coding agent that runs processes. A process never names one: provide
@@ -154,6 +210,8 @@ export class Harness extends Context.Service<
 export interface EngineOptions {
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
+  /** What each process's sessions give their sandbox. */
+  readonly grants: ReadonlyArray<SessionGrants>;
 }
 
 const unique = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(items)];
@@ -188,6 +246,9 @@ export const makeHarness = <R>(
         const built = yield* make({
           models: unique(registrations.flatMap((each) => each.models)),
           tools: unique(registrations.flatMap((each) => each.tools)),
+          grants: registrations.flatMap((each) =>
+            each.sandbox === undefined ? [] : [each.sandbox],
+          ),
         }).pipe(
           Effect.provideContext(
             Context.add(context, InstanceSetup, { add: (effect) => void pending.push(effect) }),
@@ -247,5 +308,6 @@ export const memoryValues = (): EngineValues => {
   return {
     get: (key) => Effect.sync(() => values.get(key)),
     put: (key, value) => Effect.sync(() => void values.set(key, value)),
+    delete: (key) => Effect.sync(() => void values.delete(key)),
   };
 };

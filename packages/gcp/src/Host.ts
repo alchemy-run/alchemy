@@ -1,5 +1,6 @@
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
+import type * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import type { ResourceBinding } from "alchemy/Resource";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
@@ -66,14 +67,40 @@ export type GcpHostBinding = {
   iam?: GcpIamGrant[];
   /**
    * Cloud SQL connection names (`project:region:instance`) to mount as
-   * Unix sockets under `/cloudsql` (Cloud Run services only).
+   * Unix sockets under `/cloudsql` (Cloud Run services, jobs and worker
+   * pools).
    */
   cloudSqlInstances?: string[];
+  /**
+   * Volumes to mount into the host's main container (Cloud Run services,
+   * jobs and worker pools); see the `Mount*` bindings, e.g.
+   * `GCP.Storage.MountBucket`.
+   */
+  volumes?: BoundVolume[];
   /**
    * Sidecar containers to add to the host's revision (Cloud Run services
    * and containers only); see `GCP.Run.bindContainer`.
    */
   containers?: BoundContainer[];
+};
+
+/**
+ * A volume a `Mount*` binding attaches to a Cloud Run host: the volume's
+ * source, and where the host's main container mounts it. Alchemy names
+ * the volume after its mount path.
+ */
+export type BoundVolume = {
+  /** The Cloud Run volume, without its `name`. */
+  source: Omit<cloudrun.GoogleCloudRunV2Volume, "name">;
+  /** Absolute path in the main container the volume is mounted at. */
+  mountPath: string;
+  /**
+   * VPC network the volume is reached over (NFS). The host gets Direct VPC
+   * egress on it unless it declares its own `vpcAccess`.
+   */
+  network?: string;
+  /** Subnetwork for that egress, when it isn't named like the network. */
+  subnetwork?: string;
 };
 
 /**
@@ -175,17 +202,24 @@ export const serviceAccountUniqueId = (email: string) =>
   );
 
 /**
- * Let the deploying principal and the serverless robots `actAs` the host
- * service account so Cloud Run / Functions accept it as the runtime
- * identity.
+ * A Google-managed service agent that may run a host as its runtime
+ * account: `serverless-robot-prod` is Cloud Run's, `gcf-admin-robot` is
+ * Cloud Functions'. A service agent exists only once its API is enabled,
+ * and IAM rejects a grant to a missing account, so each host names only
+ * the agents that deploy it.
  */
-const grantActAs = (project: string, email: string) =>
+export type ServiceAgent = "serverless-robot-prod" | "gcf-admin-robot";
+
+/**
+ * Let the deploying principal and the given service agents `actAs` the
+ * host service account so the platform accepts it as the runtime identity.
+ */
+const grantActAs = (project: string, email: string, agents: readonly ServiceAgent[]) =>
   Effect.gen(function* () {
     const number = yield* projectNumber(project);
-    const members = [
-      `serviceAccount:service-${number}@serverless-robot-prod.iam.gserviceaccount.com`,
-      `serviceAccount:service-${number}@gcf-admin-robot.iam.gserviceaccount.com`,
-    ];
+    const members = agents.map(
+      (agent) => `serviceAccount:service-${number}@${agent}.iam.gserviceaccount.com`,
+    );
     const keyFile = yield* Config.option(Config.String("GOOGLE_APPLICATION_CREDENTIALS"));
     if (Option.isSome(keyFile)) {
       const fs = yield* FileSystem.FileSystem;
@@ -220,8 +254,12 @@ export const ensureHostServiceAccount = (options: {
   project: string;
   hostType: string;
   resourceName: string;
-  /** Let Cloud Run / Functions run as the account. @default true */
-  actAs?: boolean;
+  /**
+   * Service agents that may run a host as the account. An empty list
+   * grants no one, for an account no runtime uses.
+   * @default ["serverless-robot-prod"]
+   */
+  actAs?: readonly ServiceAgent[];
 }) => {
   const accountId = hostServiceAccountId(options.hostType, options.resourceName);
   const email = hostServiceAccountEmail(options.project, accountId);
@@ -249,8 +287,9 @@ export const ensureHostServiceAccount = (options: {
           Effect.catchTag("Conflict", () => Effect.succeed(false)),
         );
     }
-    if (options.actAs !== false) {
-      yield* grantActAs(options.project, email);
+    const actAs = options.actAs ?? ["serverless-robot-prod"];
+    if (actAs.length > 0) {
+      yield* grantActAs(options.project, email, actAs);
     }
     return { email, created };
   });

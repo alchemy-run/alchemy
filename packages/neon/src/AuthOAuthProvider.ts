@@ -1,9 +1,10 @@
-import * as Neon from "@distilled.cloud/neon";
+import * as Neon from "@distilled.cloud/neon/unstable/neon";
 import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -185,9 +186,7 @@ export const AuthOAuthProviderProvider = () =>
       const secretMatches =
         news.clientSecret === undefined ||
         (current?.client_secret !== undefined &&
-          (Redacted.isRedacted(current.client_secret)
-            ? Redacted.value(current.client_secret)
-            : current.client_secret) === Redacted.value(news.clientSecret));
+          reveal(current.client_secret) === Redacted.value(news.clientSecret));
       // The API may mask secrets and does not expose the Microsoft tenant on GET.
       if (
         (news.clientId !== undefined && news.clientId !== current?.client_id) ||

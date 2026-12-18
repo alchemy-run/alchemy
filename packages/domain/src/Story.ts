@@ -17,7 +17,9 @@ import type { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import * as Aggregate from "./Aggregate.ts";
 import type * as Command from "./Command.ts";
 import type * as Compaction from "./Compaction.ts";
+import * as Decision from "./Decision.ts";
 import * as ExternalSystem from "./ExternalSystem.ts";
+import * as Implemented from "./Implemented.ts";
 import * as InMemory from "./InMemory.ts";
 import type * as Key from "./Key.ts";
 import * as Model from "./Model.ts";
@@ -190,7 +192,27 @@ export type Step =
       readonly _tag: "Provide";
       readonly service: Context.Key<unknown, unknown>;
       readonly value: unknown;
+      /**
+       * Set by `provideWith`: computes the service for each `when`, in place of
+       * `value`.
+       */
+      readonly make?: (sent: Sent) => Effect.Effect<unknown, unknown>;
     };
+
+/** The command a `when` is about to send, as {@link Story.provideWith} sees it. */
+export interface Sent {
+  /**
+   * The command, as the `when` step has it: what a middleware reads from the
+   * request's payload, e.g. to scope a capability to one command.
+   */
+  readonly command: { readonly _tag: string };
+  /**
+   * The aggregate instances the model routes the command to: the one its
+   * aggregate targets, or each one its decision reads. Use it to scope a
+   * service to the instances a command is for.
+   */
+  readonly refs: ReadonlyArray<Aggregate.Ref>;
+}
 
 /**
  * What a {@link probe} is given of the run so far.
@@ -717,13 +739,59 @@ const provide = <I, S>(service: Context.Key<I, S>, value: S): ProvideStep<I> => 
   value,
 });
 
+/**
+ * Provide a service computed for each command, as a middleware computes it
+ * for each request. `make` runs at every `when` after this step, with the
+ * command about to be sent and the aggregate instances it is for, and what it
+ * succeeds with is provided to that command only. If it fails, the `when`
+ * fails, naming the service. A later `provide` or `provideWith` of the same
+ * service replaces it. A `query` step does not run it: give a query its
+ * service with `provide`.
+ *
+ * Use it when one value for the whole story cannot exercise the rule under
+ * test: the caller differs by instance, or a capability is scoped to the
+ * command or instance it was issued for.
+ *
+ * ### A caller that differs by instance
+ * **Example:** The owner of each account, from the instance the command is for
+ * ```typescript
+ * const owners: Record<string, string> = { "a-1": "sam", "a-2": "alex" };
+ *
+ * story(
+ *   Story.provideWith(Caller, ({ refs }) => Effect.succeed(owners[refs[0]!.id]!)),
+ *   Story.when(new Withdraw({ accountId: "a-1", amount: 5 })),
+ *   Story.then(Account.ref("a-1"), new Withdrawn({ by: "sam", amount: 5 })),
+ *   Story.when(new Withdraw({ accountId: "a-2", amount: 5 })),
+ *   Story.then(Account.ref("a-2"), new Withdrawn({ by: "alex", amount: 5 })),
+ * );
+ * ```
+ *
+ * ### A capability scoped to the command
+ * **Example:** A stamp naming the command and instances it authorizes
+ * ```typescript
+ * Story.provideWith(Stamp, ({ command, refs }) =>
+ *   Effect.succeed({ command: command._tag, instances: refs.map((ref) => ref.id) }),
+ * ),
+ * Story.when(new Deposit({ accountId: "a-1", amount: 100 })),
+ * ```
+ */
+const provideWith = <I, S, E>(
+  service: Context.Key<I, S>,
+  make: (sent: Sent) => Effect.Effect<S, E>,
+): ProvideStep<I> => ({
+  _tag: "Provide",
+  service: service as unknown as Context.Key<unknown, unknown>,
+  value: undefined,
+  make,
+});
+
 const normalize = (value: unknown, redact = false): unknown => {
   if (redact && Redacted.isRedacted(value)) return "<redacted>";
   if (DateTime.isDateTime(value)) return DateTime.formatIso(value);
   if (Array.isArray(value)) return value.map((v) => normalize(v, redact));
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) out[key] = normalize((value as any)[key], redact);
+    for (const key of Object.keys(value).sort()) out[key] = normalize((value as any)[key], redact);
     return out;
   }
   return value;
@@ -822,7 +890,9 @@ const describeStep = (s: Step): string => {
     case "Shred":
       return s.subject;
     case "Provide":
-      return `${s.service.key} = ${summarize(s.value)}`;
+      return s.make === undefined
+        ? `${s.service.key} = ${summarize(s.value)}`
+        : `${s.service.key} = (computed at each when)`;
     case "Given":
       return `${refName(s.ref)}: ${summarizeAll(s.events)}`;
     case "Then":
@@ -994,7 +1064,7 @@ interface ObservedCall {
 }
 
 /** Options for {@link make}. */
-interface StoryOptions<Policies, LE, LR, Systems> {
+interface StoryOptions<Policies, LE, LR, Systems, Provided = never, Hosted = never> {
   /** The policies' and projections' Layers. Required when the model has either. */
   readonly layer?: Layer.Layer<Policies, LE, LR>;
   /**
@@ -1004,6 +1074,20 @@ interface StoryOptions<Policies, LE, LR, Systems> {
    * each call returned with `returned`, `failed` or `died`.
    */
   readonly stub?: ReadonlyArray<Systems>;
+  /**
+   * What the model's handlers need hosted beside the model: an AI process a
+   * policy holds. It is given the model as the story hosts it, which a
+   * process that mentions the model needs in turn.
+   *
+   * **Example:** A process played in memory
+   * ```typescript
+   * const story = Story.make(Board, {
+   *   layer: IssueWorkLive,
+   *   host: (board) => AI.MemorySessions(TriagePlayed.pipe(Layer.provide(board))),
+   * });
+   * ```
+   */
+  readonly host?: (model: Layer.Layer<Provided>) => Layer.Layer<Hosted>;
 }
 
 /**
@@ -1050,110 +1134,112 @@ interface Choice {
  * commute, so one order covers them. Depth first, replaying the story from a
  * fresh platform each time. Every run must pass.
  */
-const explore = <E, R>(
+const explore = Effect.fn(function* <E, R>(
   steps: ReadonlyArray<Step>,
   once: (scheduler: {
     readonly choose: (ready: ReadonlyArray<string>) => number;
     readonly ran: (label: string, wrote: ReadonlyArray<string>) => void;
   }) => Effect.Effect<void, E, R>,
-): Effect.Effect<void, E | StoryFailure, R> =>
-  Effect.gen(function* () {
-    const path: Array<Choice> = [];
-    for (let order = 1; ; order++) {
-      let depth = 0;
-      const wrote = new Map<string, ReadonlyArray<string>>();
-      const exit = yield* Effect.exit(
-        once({
-          choose: (ready) => {
-            const known = path[depth];
-            let index = known ? ready.indexOf(known.chosen) : 0;
-            if (index < 0) index = 0;
-            if (!known || known.ready.join("\n") !== ready.join("\n")) {
-              // A different queue than the replayed prefix had: start a fresh choice here.
-              path.length = depth;
-              path.push({
-                ready,
-                chosen: ready[index]!,
-                done: new Set([ready[index]!]),
-                todo: new Set(),
-              });
-            }
-            depth++;
-            return index;
-          },
-          ran: (label, streams) => void wrote.set(label, streams),
-        }),
-      );
-      path.length = depth;
-      if (Exit.isFailure(exit)) {
-        const error = Cause.findErrorOption(exit.cause);
-        const swaps = path
-          .filter((c) => c.chosen !== c.ready[0])
-          .map((c) => `${c.chosen} ran before ${c.ready[0]}`);
-        if (swaps.length === 0 || Option.isNone(error) || !isStoryFailure(error.value)) {
-          return yield* exit;
-        }
-        const failure = error.value;
-        const head = `in another order of concurrent work: ${swaps.join("; ")}`;
-        return yield* new StoryFailure({
-          step: failure.step,
-          steps: failure.steps,
-          events: failure.events,
-          order: swaps,
-          reason: `${failure.reason}\n  ${head}`,
-          message: `${failure.reason}\n  ${head}${failure.message.slice(failure.reason.length)}`,
-        });
+): Effect.fn.Return<void, E | StoryFailure, R> {
+  const path: Array<Choice> = [];
+  for (let order = 1; ; order++) {
+    let depth = 0;
+    const wrote = new Map<string, ReadonlyArray<string>>();
+    const exit = yield* Effect.exit(
+      once({
+        choose: (ready) => {
+          const known = path[depth];
+          let index = known ? ready.indexOf(known.chosen) : 0;
+          if (index < 0) index = 0;
+          if (!known || known.ready.join("\n") !== ready.join("\n")) {
+            // A different queue than the replayed prefix had: start a fresh choice here.
+            path.length = depth;
+            path.push({
+              ready,
+              chosen: ready[index]!,
+              done: new Set([ready[index]!]),
+              todo: new Set(),
+            });
+          }
+          depth++;
+          return index;
+        },
+        ran: (label, streams) => void wrote.set(label, streams),
+      }),
+    );
+    path.length = depth;
+    if (Exit.isFailure(exit)) {
+      const error = Cause.findErrorOption(exit.cause);
+      const swaps = path
+        .filter((c) => c.chosen !== c.ready[0])
+        .map((c) => `${c.chosen} ran before ${c.ready[0]}`);
+      if (swaps.length === 0 || Option.isNone(error) || !isStoryFailure(error.value)) {
+        return yield* exit;
       }
-      // A writer let wait behind one that committed to the same stream is tried first there.
-      const conflicts = (a: string, b: string) => {
-        const left = wrote.get(a) ?? [];
-        return (wrote.get(b) ?? []).some((stream) => left.includes(stream));
-      };
-      for (const choice of path) {
-        for (const other of choice.ready) {
-          if (!choice.done.has(other) && conflicts(choice.chosen, other)) choice.todo.add(other);
-        }
-      }
-      let last = path.length - 1;
-      while (last >= 0 && path[last]!.todo.size === 0) last--;
-      if (last < 0) return;
-      if (order >= maxOrders) {
-        const reason = `the story has more than ${maxOrders} orders of concurrent work that commit to the same streams; split it into smaller stories`;
-        return yield* new StoryFailure({
-          step: steps.length,
-          reason,
-          message: reason,
-          steps: steps.map((s, index): StepReport => ({
-            step: index + 1,
-            kind: s._tag,
-            status: "passed",
-            summary: describeStep(s),
-          })),
-          events: {},
-          order: [],
-        });
-      }
-      const choice = path[last]!;
-      const [next] = choice.todo;
-      choice.todo.delete(next!);
-      choice.done.add(next!);
-      choice.chosen = next!;
-      path.length = last + 1;
+      const failure = error.value;
+      const head = `in another order of concurrent work: ${swaps.join("; ")}`;
+      return yield* new StoryFailure({
+        step: failure.step,
+        steps: failure.steps,
+        events: failure.events,
+        order: swaps,
+        reason: `${failure.reason}\n  ${head}`,
+        message: `${failure.reason}\n  ${head}${failure.message.slice(failure.reason.length)}`,
+      });
     }
-  });
+    // A writer let wait behind one that committed to the same stream is tried first there.
+    const conflicts = (a: string, b: string) => {
+      const left = wrote.get(a) ?? [];
+      return (wrote.get(b) ?? []).some((stream) => left.includes(stream));
+    };
+    for (const choice of path) {
+      for (const other of choice.ready) {
+        if (!choice.done.has(other) && conflicts(choice.chosen, other)) choice.todo.add(other);
+      }
+    }
+    let last = path.length - 1;
+    while (last >= 0 && path[last]!.todo.size === 0) last--;
+    if (last < 0) return;
+    if (order >= maxOrders) {
+      const reason = `the story has more than ${maxOrders} orders of concurrent work that commit to the same streams; split it into smaller stories`;
+      return yield* new StoryFailure({
+        step: steps.length,
+        reason,
+        message: reason,
+        steps: steps.map((s, index): StepReport => ({
+          step: index + 1,
+          kind: s._tag,
+          status: "passed",
+          summary: describeStep(s),
+        })),
+        events: {},
+        order: [],
+      });
+    }
+    const choice = path[last]!;
+    const [next] = choice.todo;
+    choice.todo.delete(next!);
+    choice.done.add(next!);
+    choice.chosen = next!;
+    path.length = last + 1;
+  }
+});
 
 /** The aggregate instances a command is for, in a model: none when nothing implements it. */
 const instancesOf = (
   definitions: Model.Any["definitions"],
   command: { readonly _tag: string },
+  /** What the story provides the command: a `keyOf` may read it. */
+  context: Context.Context<never>,
 ): ReadonlyArray<Aggregate.Ref> => {
   for (const aggregate of definitions.aggregates) {
-    const id = Aggregate.targetOf(aggregate, command);
+    const id = Aggregate.targetOf(aggregate, command, context);
     if (id !== undefined) return [Aggregate.makeRef(aggregate, id)];
   }
   const decision = definitions.decisions?.find((d) => d.decisionName === command._tag);
   if (decision === undefined) return [];
-  const ids = decision.definition.keyOf(command);
+  const ids = Decision.keysNow(decision.definition, command, context);
+  if (ids === undefined) return [];
   return Object.entries(decision.reads).flatMap(([name, aggregate]) =>
     [ids[name]!].flat().map((id) => Aggregate.makeRef(aggregate, id)),
   );
@@ -1164,25 +1250,32 @@ const isStoryFailure = (error: unknown): error is StoryFailure =>
   typeof error === "object" &&
   (error as { readonly _tag?: unknown })._tag === "StoryFailure";
 
-const make =
-  <
-    Name extends string,
-    Provided,
-    Policies,
-    LE = never,
-    LR = never,
-    Systems extends ExternalSystem.Any = never,
-    Cmds extends Command.Any = never,
-  >(
-    // The model's command classes: each `when` is checked against the one with its tag.
-    domain: Model.ModelClass<Name, Provided, Policies> & {
-      readonly commands: ReadonlyArray<Cmds>;
-    },
-    ...[options = {}]: [Policies] extends [never]
-      ? [options?: StoryOptions<Policies, LE, LR, Systems>]
-      : [options: StoryOptions<Policies, LE, LR, Systems> & { readonly layer: unknown }]
-  ) =>
-  <const S extends ReadonlyArray<Step>>(
+const make = <
+  Name extends string,
+  Provided,
+  Policies,
+  LE = never,
+  LR = never,
+  Systems extends ExternalSystem.Any = never,
+  Cmds extends Command.Any = never,
+  Hosted = never,
+>(
+  // The model's command classes: each `when` is checked against the one with its tag.
+  domain: Model.ModelClass<Name, Provided, Policies> & {
+    readonly commands: ReadonlyArray<Cmds>;
+  },
+  ...[options = {}]: [Policies] extends [never]
+    ? [options?: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted>]
+    : [
+        options: StoryOptions<Policies, LE, LR, Systems, Provided, Hosted> & {
+          readonly layer: unknown;
+        },
+      ]
+) => {
+  // Where the implementations this story's Layer holds were written, once a
+  // run has built the model: `Verify` reads the code there.
+  const holds: { implemented: Implemented.Sites | undefined } = { implemented: undefined };
+  const story = <const S extends ReadonlyArray<Step>>(
     ...steps: S & Checked<S, Cmds>
   ): Effect.Effect<
     void,
@@ -1191,41 +1284,42 @@ const make =
     Exclude<
       LR,
       | Provided
+      | Hosted
       | ExternalSystem.Identifier<Systems>
       | WorkflowEngine.WorkflowEngine
       | RuntimeContext
       | Vault
     >
   > =>
-    explore(steps, (scheduler) =>
-      Effect.gen(function* () {
+    explore(
+      steps,
+      Effect.fn(function* (scheduler) {
         const clockState = { now: Date.parse("2026-01-01T00:00:00.000Z") };
         const platform = InMemory.make({ manual: true, now: () => clockState.now, ...scheduler });
         const calls: Array<PendingCall> = [];
         const observed: Array<ObservedCall> = [];
         const stubbed = new Set((options.stub ?? []).map((system) => system.systemName));
         const recorder: ExternalSystem.CallRecorder = {
-          record: (system, op, args, call) =>
-            Effect.gen(function* () {
-              const entry: ObservedCall = {
-                system,
-                op,
-                args,
-                exit: undefined,
-                done: yield* Deferred.make<void>(),
-                tag: undefined,
-                expected: false,
-              };
-              observed.push(entry);
-              return yield* call.pipe(
-                Effect.onExit((exit) =>
-                  Effect.suspend(() => {
-                    entry.exit = exit;
-                    return Deferred.succeed(entry.done, undefined);
-                  }),
-                ),
-              );
-            }),
+          record: Effect.fn(function* (system, op, args, call) {
+            const entry: ObservedCall = {
+              system,
+              op,
+              args,
+              exit: undefined,
+              done: yield* Deferred.make<void>(),
+              tag: undefined,
+              expected: false,
+            };
+            observed.push(entry);
+            return yield* call.pipe(
+              Effect.onExit((exit) =>
+                Effect.suspend(() => {
+                  entry.exit = exit;
+                  return Deferred.succeed(entry.done, undefined);
+                }),
+              ),
+            );
+          }),
         };
         const systemLayers = (options.stub ?? []).map((system) =>
           Layer.effect(
@@ -1268,10 +1362,16 @@ const make =
           options.layer ?? (Layer.empty as unknown as Layer.Layer<Policies, LE, LR>)
         ).pipe(Layer.provide(Layer.mergeAll(systems, VaultTest)));
         // A story seals with the test Vault, so what it seals can be expected.
+        const model = domain
+          .layer(policies)
+          .pipe(Layer.provide(Layer.mergeAll(platform.layer, systems, VaultTest)));
         const hosted = Layer.mergeAll(
-          domain
-            .layer(policies)
-            .pipe(Layer.provide(Layer.mergeAll(platform.layer, systems, VaultTest))),
+          options.host === undefined
+            ? model
+            : model.pipe(
+                // The same Layer the story hosts: what is hosted beside the model reaches this model.
+                Layer.provide(options.host(model as unknown as Layer.Layer<Provided>)),
+              ),
           VaultTest,
         );
 
@@ -1280,6 +1380,7 @@ const make =
 
         const run = Effect.gen(function* () {
           const internals = yield* Model.Internals;
+          holds.implemented = internals.implemented;
           const vault = yield* Vault;
           const cursors = new Map<string, number>();
           // The step that committed each event, by `Aggregate/id#index`.
@@ -1302,6 +1403,14 @@ const make =
               }
             | undefined;
           let provided = Context.empty() as Context.Context<unknown>;
+          // What `provideWith` computes at each `when`, by the service's key.
+          const computed = new Map<
+            string,
+            {
+              readonly service: Context.Key<unknown, unknown>;
+              readonly make: NonNullable<StepOf<"Provide">["make"]>;
+            }
+          >();
           // Set by `loose`: a rejection no step asserts is no longer a failure.
           let lenient = false;
           const assertedDeaths = new Set<string>();
@@ -1310,29 +1419,28 @@ const make =
           const committed = (ref: Aggregate.Ref) =>
             storeOf(ref).events?.(ref.id as string) ?? Effect.succeed([]);
 
-          const settle = (step: number) =>
-            Effect.gen(function* () {
-              for (let i = 0; i < 10_000; i++) {
-                // Real calls take real time: wait for them instead of spinning.
-                for (const call of observed) {
-                  if (call.exit === undefined) yield* Deferred.await(call.done);
-                }
-                yield* platform.control.drain;
-                if (yield* platform.control.idle) {
-                  if (platform.control.failures.length > 0) {
-                    return yield* new StepFailed({
-                      step,
-                      message: `a policy or projection failed: ${String(platform.control.failures[0])}`,
-                    });
-                  }
-                  return;
-                }
+          const settle = Effect.fn(function* (step: number) {
+            for (let i = 0; i < 10_000; i++) {
+              // Real calls take real time: wait for them instead of spinning.
+              for (const call of observed) {
+                if (call.exit === undefined) yield* Deferred.await(call.done);
               }
-              return yield* new StepFailed({
-                step,
-                message: "the domain did not settle (a policy or projection is looping?)",
-              });
+              yield* platform.control.drain;
+              if (yield* platform.control.idle) {
+                if (platform.control.failures.length > 0) {
+                  return yield* new StepFailed({
+                    step,
+                    message: `a policy or projection failed: ${String(platform.control.failures[0])}`,
+                  });
+                }
+                return;
+              }
+            }
+            return yield* new StepFailed({
+              step,
+              message: "the domain did not settle (a policy or projection is looping?)",
             });
+          });
 
           const rejectionNotAsserted = (rejected: NonNullable<typeof unassertedRejection>) =>
             new StepFailed({
@@ -1359,7 +1467,11 @@ const make =
             // A command touches the instances it is for: the one its aggregate
             // routes it to, or each one its decision reads.
             if (s._tag === "When") {
-              for (const ref of instancesOf(domain.definitions, s.command)) {
+              for (const ref of instancesOf(
+                domain.definitions,
+                s.command,
+                provided as Context.Context<never>,
+              )) {
                 touched.set(refName(ref), ref);
               }
             }
@@ -1401,7 +1513,13 @@ const make =
                 break;
               }
               case "Provide": {
-                provided = Context.add(provided, s.service, s.value);
+                if (s.make === undefined) {
+                  computed.delete(s.service.key);
+                  provided = Context.add(provided, s.service, s.value);
+                } else {
+                  computed.set(s.service.key, { service: s.service, make: s.make });
+                  provided = Context.omit(s.service)(provided) as Context.Context<unknown>;
+                }
                 break;
               }
               case "Given": {
@@ -1469,9 +1587,26 @@ const make =
                 if (client === undefined) {
                   return yield* fail(`the model has no command ${s.command._tag}`);
                 }
+                let context = provided;
+                for (const [key, { service, make }] of computed) {
+                  const made = yield* make({
+                    command: s.command,
+                    refs: instancesOf(
+                      domain.definitions,
+                      s.command,
+                      provided as Context.Context<never>,
+                    ),
+                  }).pipe(Effect.exit);
+                  if (Exit.isFailure(made)) {
+                    return yield* fail(
+                      `${key} could not be provided: ${String(Cause.squash(made.cause))}`,
+                    );
+                  }
+                  context = Context.add(context, service, made.value);
+                }
                 const result = yield* client
                   .send(s.command, { commandId: s.commandId ?? `story:${step}` })
-                  .pipe(Effect.provide(provided), Effect.result);
+                  .pipe(Effect.provide(context), Effect.result);
                 if (result._tag === "Success") {
                   last = { _tag: "Accepted", receipt: result.success };
                 } else {
@@ -1983,38 +2118,37 @@ const make =
         });
 
         // Turn a failed step into a failure that shows the whole story.
-        const report = (failure: StepFailed) =>
-          Effect.gen(function* () {
-            const internals = yield* Model.Internals;
-            const events: Record<string, ReadonlyArray<string>> = {};
-            for (const [name, ref] of touched) {
-              const committed =
-                internals.aggregates.get(ref.aggregate)!.events?.(ref.id as string) ??
-                Effect.succeed([]);
-              events[name] = (yield* committed).map(
-                (e) => (e.event as { readonly _tag: string })._tag,
-              );
-            }
-            const reports = steps.map((s, index): StepReport => ({
-              step: index + 1,
-              kind: s._tag,
-              status:
-                index + 1 < failure.step || (failure.atEnd && index + 1 === failure.step)
-                  ? "passed"
-                  : index + 1 === failure.step
-                    ? "failed"
-                    : "not-run",
-              summary: describeStep(s),
-            }));
-            return yield* new StoryFailure({
-              step: failure.step,
-              order: [],
-              reason: failure.message,
-              message: `${failure.message}\n\n${renderReport(failure, reports, events)}`,
-              steps: reports,
-              events,
-            });
+        const report = Effect.fn(function* (failure: StepFailed) {
+          const internals = yield* Model.Internals;
+          const events: Record<string, ReadonlyArray<string>> = {};
+          for (const [name, ref] of touched) {
+            const committed =
+              internals.aggregates.get(ref.aggregate)!.events?.(ref.id as string) ??
+              Effect.succeed([]);
+            events[name] = (yield* committed).map(
+              (e) => (e.event as { readonly _tag: string })._tag,
+            );
+          }
+          const reports = steps.map((s, index): StepReport => ({
+            step: index + 1,
+            kind: s._tag,
+            status:
+              index + 1 < failure.step || (failure.atEnd && index + 1 === failure.step)
+                ? "passed"
+                : index + 1 === failure.step
+                  ? "failed"
+                  : "not-run",
+            summary: describeStep(s),
+          }));
+          return yield* new StoryFailure({
+            step: failure.step,
+            order: [],
+            reason: failure.message,
+            message: `${failure.message}\n\n${renderReport(failure, reports, events)}`,
+            steps: reports,
+            events,
           });
+        });
 
         // `hosted` satisfies the Domain, the platform and the stubbed external systems; what
         // remains is whatever the policy Layers need from outside (`LR`'s rest).
@@ -2032,12 +2166,15 @@ const make =
       Exclude<
         LR,
         | Provided
+        | Hosted
         | ExternalSystem.Identifier<Systems>
         | WorkflowEngine.WorkflowEngine
         | RuntimeContext
         | Vault
       >
     >;
+  return Object.assign(story, { [Implemented.OfStory]: () => holds.implemented });
+};
 
 /**
  * Given / when / then specifications of a domain model, run against the real
@@ -2182,6 +2319,7 @@ export const Story = {
   advance,
   shred,
   provide,
+  provideWith,
   signal,
   start,
   saga,

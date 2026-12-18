@@ -46,16 +46,17 @@ export const make = (kit: Kit) => {
   const added = (items: ReadonlyArray<V>, item: V, site: Site): Eval<ReadonlyArray<V>> =>
     Effect.map(within(items, item, site), (found) => (found ? items : [...items, item]));
 
-  const addedAll = (
+  const addedAll: (
     items: ReadonlyArray<V>,
+
     more: ReadonlyArray<V>,
+
     site: Site,
-  ): Eval<ReadonlyArray<V>> =>
-    Effect.gen(function* () {
-      let out = items;
-      for (const item of more) out = yield* added(out, item, site);
-      return out;
-    });
+  ) => Eval<ReadonlyArray<V>> = Effect.fn(function* (items, more, site) {
+    let out = items;
+    for (const item of more) out = yield* added(out, item, site);
+    return out;
+  });
 
   /** A function of a hash set. */
   const onSet = (
@@ -142,30 +143,38 @@ export const make = (kit: Kit) => {
         out === items ? self : set(out),
       ),
     ),
-    "effect/HashSet:remove": onSet("HashSet.remove", 2, (items, [item], site, self) =>
-      Effect.gen(function* () {
+    "effect/HashSet:remove": onSet(
+      "HashSet.remove",
+      2,
+      Effect.fn(function* (items, [item], site, self) {
         for (const [index, own] of items.entries())
           if (yield* same(own, item ?? Value.undef, site))
             return set([...items.slice(0, index), ...items.slice(index + 1)]);
         return self;
       }),
     ),
-    "effect/HashSet:union": onSet("HashSet.union", 2, (items, [that], site) =>
-      Effect.gen(function* () {
+    "effect/HashSet:union": onSet(
+      "HashSet.union",
+      2,
+      Effect.fn(function* (items, [that], site) {
         const others = yield* membersOf("HashSet.union", that, site);
         return set(yield* addedAll(items, others, site));
       }),
     ),
-    "effect/HashSet:intersection": onSet("HashSet.intersection", 2, (items, [that], site) =>
-      Effect.gen(function* () {
+    "effect/HashSet:intersection": onSet(
+      "HashSet.intersection",
+      2,
+      Effect.fn(function* (items, [that], site) {
         const others = yield* membersOf("HashSet.intersection", that, site);
         const out: Array<V> = [];
         for (const item of items) if (yield* within(others, item, site)) out.push(item);
         return set(out);
       }),
     ),
-    "effect/HashSet:difference": onSet("HashSet.difference", 2, (items, [that], site) =>
-      Effect.gen(function* () {
+    "effect/HashSet:difference": onSet(
+      "HashSet.difference",
+      2,
+      Effect.fn(function* (items, [that], site) {
         const others = yield* membersOf("HashSet.difference", that, site);
         const out: Array<V> = [];
         for (const item of items) if (!(yield* within(others, item, site))) out.push(item);
@@ -173,24 +182,30 @@ export const make = (kit: Kit) => {
       }),
     ),
     // Every item of the first is one of the second: one formula.
-    "effect/HashSet:isSubset": onSet("HashSet.isSubset", 2, (items, [that], site) =>
-      Effect.gen(function* () {
+    "effect/HashSet:isSubset": onSet(
+      "HashSet.isSubset",
+      2,
+      Effect.fn(function* (items, [that], site) {
         const others = yield* membersOf("HashSet.isSubset", that, site);
         const parts: Array<Compare.Known> = [];
         for (const item of items) parts.push(yield* among(others, item, site));
         return Compare.fromTruth(Compare.all(parts) as boolean | string);
       }),
     ),
-    "effect/HashSet:map": onSet("HashSet.map", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/HashSet:map": onSet(
+      "HashSet.map",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("HashSet.map", fn, site);
         let out: ReadonlyArray<V> = [];
         for (const item of items) out = yield* added(out, yield* host.call(f, [item], site), site);
         return set(out);
       }),
     ),
-    "effect/HashSet:filter": onSet("HashSet.filter", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/HashSet:filter": onSet(
+      "HashSet.filter",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("HashSet.filter", fn, site);
         const out: Array<V> = [];
         for (const item of items) if (yield* kit.holds(f, [item], site)) out.push(item);
@@ -228,11 +243,16 @@ export const make = (kit: Kit) => {
   };
 
   /** The place of a key among a map's pairs on this path, or `-1`. */
-  const find = (entries: ReadonlyArray<Entry>, key: V, site: Site): Eval<number> =>
-    Effect.gen(function* () {
-      for (const [index, [own]] of entries.entries()) if (yield* same(own, key, site)) return index;
-      return -1;
-    });
+  const find: (
+    entries: ReadonlyArray<Entry>,
+
+    key: V,
+
+    site: Site,
+  ) => Eval<number> = Effect.fn(function* (entries, key, site) {
+    for (const [index, [own]] of entries.entries()) if (yield* same(own, key, site)) return index;
+    return -1;
+  });
 
   const put = (entries: ReadonlyArray<Entry>, key: V, value: V, site: Site) =>
     Effect.map(find(entries, key, site), (at): ReadonlyArray<Entry> =>
@@ -258,20 +278,18 @@ export const make = (kit: Kit) => {
 
   const maps: Models = {
     "effect/HashMap:empty": () => Effect.succeed(map([])),
-    "effect/HashMap:make": (args, site) =>
-      Effect.gen(function* () {
-        let out: ReadonlyArray<Entry> = [];
-        for (const [key, value] of yield* pairsOf("HashMap.make", arr(args), site))
-          out = yield* put(out, key, value, site);
-        return map(out);
-      }),
-    "effect/HashMap:fromIterable": ([given], site) =>
-      Effect.gen(function* () {
-        let out: ReadonlyArray<Entry> = [];
-        for (const [key, value] of yield* pairsOf("HashMap.fromIterable", given, site))
-          out = yield* put(out, key, value, site);
-        return map(out);
-      }),
+    "effect/HashMap:make": Effect.fn(function* (args, site) {
+      let out: ReadonlyArray<Entry> = [];
+      for (const [key, value] of yield* pairsOf("HashMap.make", arr(args), site))
+        out = yield* put(out, key, value, site);
+      return map(out);
+    }),
+    "effect/HashMap:fromIterable": Effect.fn(function* ([given], site) {
+      let out: ReadonlyArray<Entry> = [];
+      for (const [key, value] of yield* pairsOf("HashMap.fromIterable", given, site))
+        out = yield* put(out, key, value, site);
+      return map(out);
+    }),
     "effect/HashMap:isHashMap": ([value]) =>
       Effect.succeed(Value.bool(Brands.mapOf(value) !== undefined)),
     "effect/HashMap:size": onMap("HashMap.size", 1, (entries) =>
@@ -301,7 +319,7 @@ export const make = (kit: Kit) => {
         at < 0
           ? Effect.fail(
               new Value.Rejected({
-                rejection: Value.obj({ _tag: Value.str("NoSuchElementError") }),
+                rejection: Value.libraryError("NoSuchElementError"),
                 defect: true,
               }),
             )
@@ -311,8 +329,10 @@ export const make = (kit: Kit) => {
     "effect/HashMap:set": onMap("HashMap.set", 3, (entries, [key, value], site) =>
       Effect.map(put(entries, key ?? Value.undef, value ?? Value.undef, site), map),
     ),
-    "effect/HashMap:setMany": onMap("HashMap.setMany", 2, (entries, [more], site) =>
-      Effect.gen(function* () {
+    "effect/HashMap:setMany": onMap(
+      "HashMap.setMany",
+      2,
+      Effect.fn(function* (entries, [more], site) {
         let out = entries;
         for (const [key, value] of yield* pairsOf("HashMap.setMany", more, site))
           out = yield* put(out, key, value, site);
@@ -324,18 +344,23 @@ export const make = (kit: Kit) => {
         at < 0 ? self : map(without(entries, at)),
       ),
     ),
-    "effect/HashMap:removeMany": onMap("HashMap.removeMany", 2, (entries, [keys], site) =>
-      Effect.gen(function* () {
+    "effect/HashMap:removeMany": onMap(
+      "HashMap.removeMany",
+      2,
+      Effect.fn(function* (entries, [keys], site) {
         let out = entries;
         for (const key of yield* itemsOf("HashMap.removeMany", keys, site))
           out = without(out, yield* find(out, key, site));
         return map(out);
       }),
     ),
-    "effect/HashMap:modify": onMap("HashMap.modify", 3, (entries, [key, fn], site, self) =>
-      Effect.gen(function* () {
+    "effect/HashMap:modify": onMap(
+      "HashMap.modify",
+      3,
+      Effect.fn(function* (entries, [key, fn], site, self) {
         const f = yield* fnOf("HashMap.modify", fn, site);
-        const at = yield* find(entries, key ?? Value.undef, site);
+        // The function is given after the key: with it, the key is there.
+        const at = yield* find(entries, key!, site);
         if (at < 0) return self;
         const [own, value] = entries[at]!;
         return map([
@@ -346,10 +371,13 @@ export const make = (kit: Kit) => {
       }),
     ),
     // The function is given what is under the key, if anything, and says what is to be there.
-    "effect/HashMap:modifyAt": onMap("HashMap.modifyAt", 3, (entries, [key, fn], site, self) =>
-      Effect.gen(function* () {
+    "effect/HashMap:modifyAt": onMap(
+      "HashMap.modifyAt",
+      3,
+      Effect.fn(function* (entries, [key, fn], site, self) {
         const f = yield* fnOf("HashMap.modifyAt", fn, site);
-        const wanted = key ?? Value.undef;
+        // The function is given after the key: with it, the key is there.
+        const wanted = key!;
         const at = yield* find(entries, wanted, site);
         const made = Value.optionOf(
           yield* host.call(f, [at < 0 ? Value.none : Value.some(entries[at]![1])], site),
@@ -363,16 +391,20 @@ export const make = (kit: Kit) => {
         );
       }),
     ),
-    "effect/HashMap:union": onMap("HashMap.union", 2, (entries, [that], site) =>
-      Effect.gen(function* () {
+    "effect/HashMap:union": onMap(
+      "HashMap.union",
+      2,
+      Effect.fn(function* (entries, [that], site) {
         let out = entries;
         for (const [key, value] of yield* entriesOf("HashMap.union", that, site))
           out = yield* put(out, key, value, site);
         return map(out);
       }),
     ),
-    "effect/HashMap:map": onMap("HashMap.map", 2, (entries, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/HashMap:map": onMap(
+      "HashMap.map",
+      2,
+      Effect.fn(function* (entries, [fn], site) {
         const f = yield* fnOf("HashMap.map", fn, site);
         const out: Array<Entry> = [];
         for (const [key, value] of entries)
@@ -380,8 +412,10 @@ export const make = (kit: Kit) => {
         return map(out);
       }),
     ),
-    "effect/HashMap:filter": onMap("HashMap.filter", 2, (entries, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/HashMap:filter": onMap(
+      "HashMap.filter",
+      2,
+      Effect.fn(function* (entries, [fn], site) {
         const f = yield* fnOf("HashMap.filter", fn, site);
         const out: Array<Entry> = [];
         for (const [key, value] of entries)
@@ -389,8 +423,10 @@ export const make = (kit: Kit) => {
         return map(out);
       }),
     ),
-    "effect/HashMap:filterMap": onMap("HashMap.filterMap", 2, (entries, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/HashMap:filterMap": onMap(
+      "HashMap.filterMap",
+      2,
+      Effect.fn(function* (entries, [fn], site) {
         const f = yield* fnOf("HashMap.filterMap", fn, site);
         const out: Array<Entry> = [];
         for (const [key, value] of entries) {
@@ -447,16 +483,20 @@ export const make = (kit: Kit) => {
           })
         : wrongArguments(site, "HashMap.reduce"),
     ),
-    "effect/HashMap:forEach": onMap("HashMap.forEach", 2, (entries, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/HashMap:forEach": onMap(
+      "HashMap.forEach",
+      2,
+      Effect.fn(function* (entries, [fn], site) {
         const f = yield* fnOf("HashMap.forEach", fn, site);
         for (const [key, value] of yield* ordered(entries, site))
           yield* host.call(f, [value, key], site);
         return Value.undef;
       }),
     ),
-    "effect/HashMap:findFirst": onMap("HashMap.findFirst", 2, (entries, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/HashMap:findFirst": onMap(
+      "HashMap.findFirst",
+      2,
+      Effect.fn(function* (entries, [fn], site) {
         const f = yield* fnOf("HashMap.findFirst", fn, site);
         for (const [key, value] of yield* ordered(entries, site))
           if (yield* kit.holds(f, [value, key], site)) return Value.some(arr([key, value]));

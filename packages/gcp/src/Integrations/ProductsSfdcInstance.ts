@@ -35,7 +35,7 @@ export type ProductsSfdcInstanceProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * instance. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -263,13 +263,11 @@ export const ProductsSfdcInstanceProvider = () =>
         const created = yield* integrations
           .createProjectsLocationsProductsSfdcInstances({
             parent,
-            body: {
-              displayName,
-              description,
-              sfdcOrgId: news.sfdcOrgId,
-              authConfigId: news.authConfigId,
-              serviceAuthority: news.serviceAuthority,
-            },
+            displayName,
+            description,
+            sfdcOrgId: news.sfdcOrgId,
+            authConfigId: news.authConfigId,
+            serviceAuthority: news.serviceAuthority,
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(parent, id)));
         current = created ?? (yield* findOwned(parent, id));
@@ -297,14 +295,11 @@ export const ProductsSfdcInstanceProvider = () =>
             authorityChanged ? "service_authority" : undefined,
             authChanged ? "auth_config_id" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            description,
-            sfdcOrgId: news.sfdcOrgId,
-            authConfigId: news.authConfigId,
-            serviceAuthority: news.serviceAuthority,
-          },
+          displayName,
+          description,
+          sfdcOrgId: news.sfdcOrgId,
+          authConfigId: news.authConfigId,
+          serviceAuthority: news.serviceAuthority,
         });
       }
 

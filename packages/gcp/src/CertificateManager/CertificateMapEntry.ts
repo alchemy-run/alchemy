@@ -107,12 +107,8 @@ export type CertificateMapEntry = Resource<
     hostname: string | undefined;
     /** Predefined matcher (`PRIMARY`), if this is not a hostname entry. */
     matcher: string | undefined;
-    /** Serving state (`ACTIVE`, `PENDING`). */
-    state: string | undefined;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
   Providers,
@@ -401,9 +397,11 @@ const toAttrs = (entry: certificatemanager.CertificateMapEntry, project: string)
     certificates: normalizeCertificates(entry.certificates, project, parsed.location),
     hostname: entry.hostname !== undefined && entry.hostname !== "" ? entry.hostname : undefined,
     matcher,
-    state: entry.state,
+    // `state` and `updateTime` are left out on purpose: `state` transitions
+    // from `PENDING` to `ACTIVE` asynchronously on Google's side and
+    // `updateTime` advances on activation and renewal, which would read as
+    // drift on an untouched entry.
     createTime: entry.createTime,
-    updateTime: entry.updateTime,
   };
 };
 

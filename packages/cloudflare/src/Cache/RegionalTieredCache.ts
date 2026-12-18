@@ -131,7 +131,7 @@ export const RegionalTieredCacheProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          cache.getRegionalTieredCache({ zoneId }).pipe(
+          cache.getSettingsRegionalTieredCache({ zoneId }).pipe(
             // Cloudflare intermittently rejects a *valid* token with
             // `Unauthorized`/`Forbidden` (a transient edge auth failure).
             // Retry with capped backoff rather than dropping the zone, so a
@@ -167,7 +167,7 @@ export const RegionalTieredCacheProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* cache.getRegionalTieredCache({ zoneId }).pipe(
+      const observed = yield* cache.getSettingsRegionalTieredCache({ zoneId }).pipe(
         // Zone deleted out-of-band — the setting is gone with it.
         Effect.catchTag("InvalidRoute", () => Effect.undefined),
       );
@@ -187,7 +187,7 @@ export const RegionalTieredCacheProvider = () =>
       // 1. Observe — the setting always exists (on entitled zones); read
       //    its live value. Plan-gated zones fail here with the typed
       //    `SettingUnavailableForPlan` error.
-      const observed = yield* cache.getRegionalTieredCache({ zoneId });
+      const observed = yield* cache.getSettingsRegionalTieredCache({ zoneId });
 
       // 2. Capture — the pre-management value, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -200,7 +200,7 @@ export const RegionalTieredCacheProvider = () =>
       if (observed.value === desired) {
         return toAttributes(zoneId, observed, initialValue);
       }
-      const patched = yield* cache.patchRegionalTieredCache({
+      const patched = yield* cache.editSettingsRegionalTieredCache({
         zoneId,
         value: desired,
       });
@@ -211,7 +211,7 @@ export const RegionalTieredCacheProvider = () =>
       const { zoneId, initialValue } = output;
       // Observe — if the zone itself is gone (or the plan was downgraded
       // so the setting no longer exists for the zone), nothing to restore.
-      const observed = yield* cache.getRegionalTieredCache({ zoneId }).pipe(
+      const observed = yield* cache.getSettingsRegionalTieredCache({ zoneId }).pipe(
         Effect.catchTags({
           InvalidRoute: () => Effect.undefined,
           SettingUnavailableForPlan: () => Effect.undefined,
@@ -222,14 +222,16 @@ export const RegionalTieredCacheProvider = () =>
       // matches (idempotent re-delete after a crashed run).
       if (observed.value === initialValue) return;
       yield* cache
-        .patchRegionalTieredCache({ zoneId, value: initialValue })
+        .editSettingsRegionalTieredCache({ zoneId, value: initialValue })
         .pipe(Effect.catchTag("InvalidRoute", () => Effect.void));
     }),
   });
 
 const toAttributes = (
   zoneId: string,
-  setting: cache.GetRegionalTieredCacheResponse | cache.PatchRegionalTieredCacheResponse,
+  setting:
+    | cache.GetSettingsRegionalTieredCacheResponse
+    | cache.EditSettingsRegionalTieredCacheResponse,
   initialValue: string,
 ): RegionalTieredCacheAttributes => ({
   zoneId,

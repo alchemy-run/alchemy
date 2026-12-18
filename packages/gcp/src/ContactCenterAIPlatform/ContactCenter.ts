@@ -1,4 +1,4 @@
-import * as ccaip from "@distilled.cloud/gcp/contactcenteraiplatform_v1alpha1";
+import * as ccaip from "@distilled.cloud/gcp/unstable/contactcenteraiplatform_v1alpha1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -46,7 +46,7 @@ export type ContactCenterProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * instance. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

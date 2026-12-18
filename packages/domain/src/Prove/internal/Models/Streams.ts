@@ -60,8 +60,22 @@ const rejected = (rejection: V, defect = false) =>
  * runs, and no others. A stream of time, of a queue or of several fibers is
  * not read.
  */
-export const make = (kit: Kit): { readonly models: Models; readonly values: Record<string, V> } => {
+export const make = (
+  kit: Kit,
+): {
+  readonly models: Models;
+  readonly values: Record<string, V>;
+  readonly isSink: (v: V) => boolean;
+} => {
   const { host, ran } = kit;
+
+  /** How many items a stream takes or drops: a count the code writes, or a small one an input decides. */
+  const few = (name: string, n: V | undefined, site: Site): Eval<number> =>
+    n?._tag === "Num"
+      ? counted(name, n, site)
+      : Effect.flatMap(kit.picked(n), (count) =>
+          count === undefined ? counted(name, n, site) : Effect.succeed(count),
+        );
 
   let pulls = 0;
   let depth = 0;
@@ -85,7 +99,8 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
           const chunk = yield* pull;
           if (chunk === undefined || !(yield* each(chunk))) return;
         }
-      }).pipe(Effect.ensuring(Effect.sync(() => void depth--)));
+        // What the stream opened is closed when the run ends, wherever it stops.
+      }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => void depth--)));
     });
 
   /** A function of a stream, written with the stream first or last. */
@@ -93,9 +108,8 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     name: string,
     body: (self: Stream, rest: ReadonlyArray<V>, site: Site) => Eval<V>,
   ): Model =>
-    dualBy(name, isStream, ([self, ...rest], site) =>
-      isStream(self) ? body(self, rest, site) : wrongArguments(site, name),
-    );
+    // `dualBy` gives the body a stream first.
+    dualBy(name, isStream, ([self, ...rest], site) => body(self as Stream, rest, site));
 
   /**
    * A function of two streams, written `f(self, that, ...)` or `f(that, ...)`
@@ -124,7 +138,7 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
   /** A step that works on a chunk at a time, and goes on to the next when nothing is left of one. */
   const chunked = (
     self: Stream,
-    make: () => (chunk: Chunk) => Eval<Chunk | "done" | { readonly last: Chunk }>,
+    make: () => (chunk: Chunk) => Eval<Chunk | { readonly last: Chunk }>,
   ): Stream =>
     through(self, (pull) => {
       const step = make();
@@ -136,10 +150,6 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
               chunk === undefined
                 ? END
                 : Effect.flatMap(step(chunk), (out) => {
-                    if (out === "done") {
-                      done = true;
-                      return END;
-                    }
                     if (!Array.isArray(out)) {
                       done = true;
                       const last = (out as { readonly last: Chunk }).last;
@@ -216,14 +226,6 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     );
   };
 
-  const parallel = (site: Site, name: string): Eval<never> =>
-    Effect.fail(
-      Value.notTranslated(
-        site,
-        `${name} runs more than one item at a time, which the prover does not read`,
-      ),
-    );
-
   /** A stream that goes on with another when it fails with an error the code can handle. */
   const recovering = (self: Stream, handle: (error: V) => Eval<Stream | undefined>): Stream =>
     through(self, (pull) => {
@@ -256,20 +258,21 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       Effect.sync(() => {
         let state = initial;
         let done = false;
-        return Effect.suspend(() =>
-          done
-            ? END
-            : Effect.flatMap(tick(site), () =>
-                Effect.map(next(state, site), (made) => {
-                  if (!made) {
-                    done = true;
-                    return undefined;
-                  }
-                  state = made[1];
-                  return [made[0]];
-                }),
-              ),
-        );
+        return Effect.suspend(() => {
+          // A stream that has ended is not pulled again: this keeps it ended if it were.
+          /* v8 ignore if -- @preserve */
+          if (done) return END;
+          return Effect.flatMap(tick(site), () =>
+            Effect.map(next(state, site), (made) => {
+              if (!made) {
+                done = true;
+                return undefined;
+              }
+              state = made[1];
+              return [made[0]];
+            }),
+          );
+        });
       }),
     );
 
@@ -314,8 +317,8 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
   };
 
   const zipWith = (left: Stream, right: Stream, combine: (a: V, b: V) => Eval<V>): Stream =>
-    opened(() =>
-      Effect.gen(function* () {
+    opened(
+      Effect.fn(function* () {
         const pullLeft = yield* left.open;
         const pullRight = yield* right.open;
         let a: Chunk = [];
@@ -498,27 +501,26 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
             ),
           )
         : wrongArguments(site, "Stream.unwrap"),
-    "effect/Stream:range": ([min, max, size], site) =>
-      Effect.gen(function* () {
-        const from = yield* counted("Stream.range", min, site);
-        const to = yield* counted("Stream.range", max, site);
-        if (size !== undefined && size._tag !== "Undef")
-          return yield* wrongArguments(site, "Stream.range");
-        if (to - from > MAX_PULLS * CHUNK) return yield* wrongArguments(site, "Stream.range");
-        return opened(() =>
-          Effect.sync(() => {
-            let start = from;
-            return Effect.sync(() => {
-              if (start > to) return undefined;
-              const end = Math.min(to, start + CHUNK - 1);
-              const chunk: Array<V> = [];
-              for (let n = start; n <= end; n++) chunk.push(Value.num(n));
-              start = end + 1;
-              return chunk;
-            });
-          }),
-        );
-      }),
+    "effect/Stream:range": Effect.fn(function* ([min, max, size], site) {
+      const from = yield* counted("Stream.range", min, site);
+      const to = yield* counted("Stream.range", max, site);
+      if (size !== undefined && size._tag !== "Undef")
+        return yield* wrongArguments(site, "Stream.range");
+      if (to - from > MAX_PULLS * CHUNK) return yield* wrongArguments(site, "Stream.range");
+      return opened(() =>
+        Effect.sync(() => {
+          let start = from;
+          return Effect.sync(() => {
+            if (start > to) return undefined;
+            const end = Math.min(to, start + CHUNK - 1);
+            const chunk: Array<V> = [];
+            for (let n = start; n <= end; n++) chunk.push(Value.num(n));
+            start = end + 1;
+            return chunk;
+          });
+        }),
+      );
+    }),
     "effect/Stream:iterate": ([value, next], site) =>
       value && next
         ? Effect.succeed(
@@ -607,66 +609,63 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     ),
     "effect/Stream:filter": over("Stream.filter", (self, [predicate], site) =>
       Effect.map(fnOf("Stream.filter", predicate, site), (fn) =>
-        chunked(
-          self,
-          () => (chunk) =>
-            Effect.gen(function* () {
-              const kept: Array<V> = [];
-              for (const item of chunk) if (yield* kit.holds(fn, [item], site)) kept.push(item);
-              return kept;
-            }),
+        chunked(self, () =>
+          Effect.fn(function* (chunk) {
+            const kept: Array<V> = [];
+            for (const item of chunk) if (yield* kit.holds(fn, [item], site)) kept.push(item);
+            return kept;
+          }),
         ),
       ),
     ),
     "effect/Stream:filterMap": over("Stream.filterMap", (self, [f], site) =>
       Effect.map(fnOf("Stream.filterMap", f, site), (fn) =>
-        chunked(
-          self,
-          () => (chunk) =>
-            Effect.gen(function* () {
-              const kept: Array<V> = [];
-              for (const item of chunk) {
-                const made = Brands.resultOf(yield* host.call(fn, [item], site));
-                if (!made) return yield* wrongArguments(site, "Stream.filterMap");
-                if (made._tag === "Success") kept.push(made.success);
-              }
-              return kept;
-            }),
+        chunked(self, () =>
+          Effect.fn(function* (chunk) {
+            const kept: Array<V> = [];
+            for (const item of chunk) {
+              const made = Brands.resultOf(yield* host.call(fn, [item], site));
+              if (!made) return yield* wrongArguments(site, "Stream.filterMap");
+              if (made._tag === "Success") kept.push(made.success);
+            }
+            return kept;
+          }),
         ),
       ),
     ),
     // The effect is run for every item of a chunk before any of them goes on.
     "effect/Stream:filterEffect": over("Stream.filterEffect", (self, [predicate], site) =>
       Effect.map(fnOf("Stream.filterEffect", predicate, site), (fn) =>
-        chunked(
-          self,
-          () => (chunk) =>
-            Effect.gen(function* () {
-              const kept: Array<V> = [];
-              for (const item of chunk)
-                if (yield* host.decide(yield* ran(fn, [item], site), site)) kept.push(item);
-              return kept;
-            }),
+        chunked(self, () =>
+          Effect.fn(function* (chunk) {
+            const kept: Array<V> = [];
+            for (const item of chunk)
+              if (yield* host.decide(yield* ran(fn, [item], site), site)) kept.push(item);
+            return kept;
+          }),
         ),
       ),
     ),
     "effect/Stream:mapEffect": over("Stream.mapEffect", (self, [f, options], site) =>
+      // More than one at a time is the library's own model's, which hands this one the rest.
       !sequential(options)
-        ? parallel(site, "Stream.mapEffect")
+        ? wrongArguments(site, "Stream.mapEffect")
         : Effect.map(fnOf("Stream.mapEffect", f, site), (fn) =>
             single(self, (item) => ran(fn, [item], site)),
           ),
     ),
     "effect/Stream:tap": over("Stream.tap", (self, [f, options], site) =>
+      // More than one at a time is the library's own model's, which hands this one the rest.
       !sequential(options)
-        ? parallel(site, "Stream.tap")
+        ? wrongArguments(site, "Stream.tap")
         : Effect.map(fnOf("Stream.tap", f, site), (fn) =>
             single(self, (item) => Effect.as(ran(fn, [item], site), item)),
           ),
     ),
     "effect/Stream:flatMap": over("Stream.flatMap", (self, [f, options], site) =>
+      // More than one at a time is the library's own model's, which hands this one the rest.
       !sequential(options)
-        ? parallel(site, "Stream.flatMap")
+        ? wrongArguments(site, "Stream.flatMap")
         : Effect.map(fnOf("Stream.flatMap", f, site), (fn) =>
             through(self, (pull) => {
               let chunk: Chunk = [];
@@ -700,7 +699,7 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
           ),
     ),
     "effect/Stream:take": over("Stream.take", (self, [n], site) =>
-      Effect.map(counted("Stream.take", n, site), (count) =>
+      Effect.map(few("Stream.take", n, site), (count) =>
         count <= 0
           ? fromChunk([])
           : until(self, (_, index) => Effect.succeed(index === count - 1), false),
@@ -719,21 +718,20 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       Effect.map(fnOf("Stream.takeWhile", predicate, site), (fn) =>
         chunked(self, () => {
           let index = 0;
-          return (chunk) =>
-            Effect.gen(function* () {
-              const out: Array<V> = [];
-              for (const item of chunk) {
-                // The first item it does not hold of ends the stream: nothing more is pulled.
-                if (!(yield* kit.holds(fn, [item, Value.num(index++)], site))) return { last: out };
-                out.push(item);
-              }
-              return out;
-            });
+          return Effect.fn(function* (chunk) {
+            const out: Array<V> = [];
+            for (const item of chunk) {
+              // The first item it does not hold of ends the stream: nothing more is pulled.
+              if (!(yield* kit.holds(fn, [item, Value.num(index++)], site))) return { last: out };
+              out.push(item);
+            }
+            return out;
+          });
         }),
       ),
     ),
     "effect/Stream:drop": over("Stream.drop", (self, [n], site) =>
-      Effect.map(counted("Stream.drop", n, site), (count) =>
+      Effect.map(few("Stream.drop", n, site), (count) =>
         count <= 0
           ? self
           : chunked(self, () => {
@@ -751,22 +749,21 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
         chunked(self, () => {
           let dropping = true;
           let index = 0;
-          return (chunk) =>
-            Effect.gen(function* () {
-              if (!dropping) return chunk;
-              for (const [at, item] of chunk.entries())
-                if (!(yield* kit.holds(fn, [item, Value.num(index++)], site))) {
-                  dropping = false;
-                  return chunk.slice(at);
-                }
-              return [];
-            });
+          return Effect.fn(function* (chunk) {
+            if (!dropping) return chunk;
+            for (const [at, item] of chunk.entries())
+              if (!(yield* kit.holds(fn, [item, Value.num(index++)], site))) {
+                dropping = false;
+                return chunk.slice(at);
+              }
+            return [];
+          });
         }),
       ),
     ),
     // Everything is gathered, and the last `n` given when the stream ends.
     "effect/Stream:takeRight": over("Stream.takeRight", (self, [n], site) =>
-      Effect.map(counted("Stream.takeRight", n, site), (count) =>
+      Effect.map(few("Stream.takeRight", n, site), (count) =>
         count <= 0
           ? fromChunk([])
           : through(self, (pull) => {
@@ -826,22 +823,21 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
                   (seed) =>
                     chunked(self, () => {
                       let state = seed;
-                      return (chunk) =>
-                        Effect.gen(function* () {
-                          const out: Array<V> = [];
-                          for (const item of chunk) {
-                            const [after, values] = yield* pairOf(
-                              "Stream.mapAccum",
-                              yield* host.call(f, [state, item], site),
-                              site,
-                            );
-                            const made = kit.itemsOf(values);
-                            if (!made) return yield* wrongArguments(site, "Stream.mapAccum");
-                            state = after;
-                            out.push(...made);
-                          }
-                          return out;
-                        });
+                      return Effect.fn(function* (chunk) {
+                        const out: Array<V> = [];
+                        for (const item of chunk) {
+                          const [after, values] = yield* pairOf(
+                            "Stream.mapAccum",
+                            yield* host.call(f, [state, item], site),
+                            site,
+                          );
+                          const made = kit.itemsOf(values);
+                          if (!made) return yield* wrongArguments(site, "Stream.mapAccum");
+                          state = after;
+                          out.push(...made);
+                        }
+                        return out;
+                      });
                     }).open,
                 ),
               ),
@@ -862,20 +858,19 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       Effect.succeed(
         chunked(self, () => {
           let last: V | undefined;
-          return (chunk) =>
-            Effect.gen(function* () {
-              const out: Array<V> = [];
-              for (const item of chunk) {
-                if (
-                  last !== undefined &&
-                  (yield* host.decide(yield* kit.equals(item, last, site), site))
-                )
-                  continue;
-                last = item;
-                out.push(item);
-              }
-              return out;
-            });
+          return Effect.fn(function* (chunk) {
+            const out: Array<V> = [];
+            for (const item of chunk) {
+              if (
+                last !== undefined &&
+                (yield* host.decide(yield* kit.equals(item, last, site), site))
+              )
+                continue;
+              last = item;
+              out.push(item);
+            }
+            return out;
+          });
         }),
       ),
     ),
@@ -883,16 +878,15 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       Effect.map(fnOf("Stream.changesWith", same, site), (fn) =>
         chunked(self, () => {
           let last: V | undefined;
-          return (chunk) =>
-            Effect.gen(function* () {
-              const out: Array<V> = [];
-              for (const item of chunk) {
-                if (last !== undefined && (yield* kit.holds(fn, [item, last], site))) continue;
-                last = item;
-                out.push(item);
-              }
-              return out;
-            });
+          return Effect.fn(function* (chunk) {
+            const out: Array<V> = [];
+            for (const item of chunk) {
+              if (last !== undefined && (yield* kit.holds(fn, [item, last], site))) continue;
+              last = item;
+              out.push(item);
+            }
+            return out;
+          });
         }),
       ),
     ),
@@ -992,16 +986,15 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     "effect/Stream:runFold": over("Stream.runFold", (self, [initial, f], site) =>
       initial && f
         ? Effect.succeed(
-            lazy(() =>
-              Effect.gen(function* () {
+            lazy(
+              Effect.fn(function* () {
                 let total = yield* host.call(initial, [], site);
                 yield* consume(
                   self,
-                  (chunk) =>
-                    Effect.gen(function* () {
-                      for (const item of chunk) total = yield* host.call(f, [total, item], site);
-                      return true;
-                    }),
+                  Effect.fn(function* (chunk) {
+                    for (const item of chunk) total = yield* host.call(f, [total, item], site);
+                    return true;
+                  }),
                   site,
                 );
                 return total;
@@ -1013,16 +1006,15 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     "effect/Stream:runFoldEffect": over("Stream.runFoldEffect", (self, [initial, f], site) =>
       initial && f
         ? Effect.succeed(
-            lazy(() =>
-              Effect.gen(function* () {
+            lazy(
+              Effect.fn(function* () {
                 let total = yield* host.call(initial, [], site);
                 yield* consume(
                   self,
-                  (chunk) =>
-                    Effect.gen(function* () {
-                      for (const item of chunk) total = yield* ran(f, [total, item], site);
-                      return true;
-                    }),
+                  Effect.fn(function* (chunk) {
+                    for (const item of chunk) total = yield* ran(f, [total, item], site);
+                    return true;
+                  }),
                   site,
                 );
                 return total;
@@ -1038,11 +1030,10 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
               Effect.as(
                 consume(
                   self,
-                  (chunk) =>
-                    Effect.gen(function* () {
-                      for (const item of chunk) yield* ran(f, [item], site);
-                      return true;
-                    }),
+                  Effect.fn(function* (chunk) {
+                    for (const item of chunk) yield* ran(f, [item], site);
+                    return true;
+                  }),
                   site,
                 ),
                 Value.undef,
@@ -1058,12 +1049,11 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
               Effect.as(
                 consume(
                   self,
-                  (chunk) =>
-                    Effect.gen(function* () {
-                      for (const item of chunk)
-                        if (!(yield* host.decide(yield* ran(f, [item], site), site))) return false;
-                      return true;
-                    }),
+                  Effect.fn(function* (chunk) {
+                    for (const item of chunk)
+                      if (!(yield* host.decide(yield* ran(f, [item], site), site))) return false;
+                    return true;
+                  }),
                   site,
                 ),
                 Value.undef,
@@ -1129,16 +1119,15 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     ),
     "effect/Stream:runSum": over("Stream.runSum", (self, _, site) =>
       Effect.succeed(
-        lazy(() =>
-          Effect.gen(function* () {
+        lazy(
+          Effect.fn(function* () {
             let total: V = Value.num(0);
             yield* consume(
               self,
-              (chunk) =>
-                Effect.gen(function* () {
-                  for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
-                  return true;
-                }),
+              Effect.fn(function* (chunk) {
+                for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
+                return true;
+              }),
               site,
             );
             return total;
@@ -1148,16 +1137,15 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     ),
     "effect/Stream:mkString": over("Stream.mkString", (self, _, site) =>
       Effect.succeed(
-        lazy(() =>
-          Effect.gen(function* () {
+        lazy(
+          Effect.fn(function* () {
             let total: V = Value.str("");
             yield* consume(
               self,
-              (chunk) =>
-                Effect.gen(function* () {
-                  for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
-                  return true;
-                }),
+              Effect.fn(function* (chunk) {
+                for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
+                return true;
+              }),
               site,
             );
             return total;
@@ -1192,8 +1180,9 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     initial: (site: Site) => Eval<V>,
     step: (state: V, chunk: Chunk, site: Site) => Eval<V>,
   ): V =>
-    sink(name, (pull, site) =>
-      Effect.gen(function* () {
+    sink(
+      name,
+      Effect.fn(function* (pull, site) {
         let state = yield* initial(site);
         for (;;) {
           yield* tick(site);
@@ -1215,8 +1204,9 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     goesOn: (state: V, site: Site) => Eval<boolean>,
     step: (state: V, item: V, site: Site) => Eval<V>,
   ): V =>
-    sink(name, (pull, site) =>
-      Effect.gen(function* () {
+    sink(
+      name,
+      Effect.fn(function* (pull, site) {
         let state = yield* initial(site);
         if (first && !(yield* goesOn(state, site))) return state;
         for (;;) {
@@ -1244,6 +1234,7 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
               Effect.suspend(() => {
                 if (depth++ === 0) pulls = 0;
                 return Effect.flatMap(self.open, (pull) => feed(pull, site)).pipe(
+                  Effect.scoped,
                   Effect.ensuring(Effect.sync(() => void depth--)),
                 );
               }),
@@ -1254,7 +1245,7 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     "effect/Sink:collect": () =>
       Effect.succeed(
         reducing("Sink.collect", given(arr([])), (state, chunk) =>
-          Effect.succeed(arr([...(kit.itemsOf(state) ?? []), ...chunk])),
+          Effect.succeed(arr([...kit.itemsOf(state)!, ...chunk])),
         ),
       ),
     "effect/Sink:head": () =>
@@ -1275,12 +1266,11 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
             reducing(
               "Sink.reduce",
               (at) => host.call(initial, [], at),
-              (state, chunk, at) =>
-                Effect.gen(function* () {
-                  let next = state;
-                  for (const item of chunk) next = yield* host.call(f, [next, item], at);
-                  return next;
-                }),
+              Effect.fn(function* (state, chunk, at) {
+                let next = state;
+                for (const item of chunk) next = yield* host.call(f, [next, item], at);
+                return next;
+              }),
             ),
           )
         : wrongArguments(site, "Sink.reduce"),
@@ -1328,20 +1318,22 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
           )
         : wrongArguments(site, "Sink.find"),
     "effect/Sink:take": ([n], site) =>
-      Effect.map(counted("Sink.take", n, site), (count) =>
+      Effect.map(few("Sink.take", n, site), (count) =>
         reducingWhile(
           "Sink.take",
           true,
           given(arr([])),
-          (state) => Effect.succeed((kit.itemsOf(state)?.length ?? 0) < Math.max(0, count)),
-          (state, item) => Effect.succeed(arr([...(kit.itemsOf(state) ?? []), item])),
+          (state) => Effect.succeed(kit.itemsOf(state)!.length < Math.max(0, count)),
+          (state, item) => Effect.succeed(arr([...kit.itemsOf(state)!, item])),
         ),
       ),
     "effect/Sink:forEach": ([f], site) =>
       f
         ? Effect.succeed(
-            reducing("Sink.forEach", given(Value.undef), (_, chunk, at) =>
-              Effect.gen(function* () {
+            reducing(
+              "Sink.forEach",
+              given(Value.undef),
+              Effect.fn(function* (_, chunk, at) {
                 for (const item of chunk) yield* ran(f, [item], at);
                 return Value.undef;
               }),
@@ -1352,20 +1344,18 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       Effect.succeed(sink("Sink.succeed", () => Effect.succeed(value ?? Value.undef))),
     "effect/Sink:fail": ([error]) =>
       Effect.succeed(sink("Sink.fail", () => rejected(error ?? Value.undef))),
-    "effect/Sink:map": (args, site) => {
-      const mapped = (self: V | undefined, f: V | undefined, at: Site): Eval<V> => {
-        const feed = self ? sinks.get(self) : undefined;
-        return feed && f
-          ? Effect.succeed(
-              sink("Sink.map", (pull, where) =>
-                Effect.flatMap(feed(pull, where), (result) => host.call(f, [result], where)),
-              ),
-            )
-          : wrongArguments(at, "Sink.map");
+    "effect/Sink:map": (args) => {
+      const mapped = (self: V | undefined, f: V | undefined): Eval<V> => {
+        // The sinks' own model gives this one a sink it reads, and a function.
+        const feed = sinks.get(self!)!;
+        return Effect.succeed(
+          sink("Sink.map", (pull, where) =>
+            Effect.flatMap(feed(pull, where), (result) => host.call(f!, [result], where)),
+          ),
+        );
       };
-      return args.length >= 2
-        ? mapped(args[0], args[1], site)
-        : Effect.succeed(native("Sink.map", ([self], at) => mapped(self, args[0], at)));
+      // `Sink.map(f)` given a sink later is the sinks' own model, which calls this one with both.
+      return mapped(args[0], args[1]);
     },
   };
 
@@ -1374,8 +1364,10 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     "effect/Sink:count": reducing("Sink.count", given(Value.num(0)), (state, chunk, site) =>
       host.arithmetic("+", state, Value.num(chunk.length), site),
     ),
-    "effect/Sink:sum": reducing("Sink.sum", given(Value.num(0)), (state, chunk, site) =>
-      Effect.gen(function* () {
+    "effect/Sink:sum": reducing(
+      "Sink.sum",
+      given(Value.num(0)),
+      Effect.fn(function* (state, chunk, site) {
         let total = state;
         for (const item of chunk) total = yield* host.arithmetic("+", total, item, site);
         return total;
@@ -1386,5 +1378,10 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
     ),
   };
 
-  return { models: { ...models, ...sinkModels } as Models, values };
+  return {
+    models: { ...models, ...sinkModels } as Models,
+    values,
+    /** A sink the prover reads itself. */
+    isSink: (v: V): boolean => sinks.has(v),
+  };
 };

@@ -12,6 +12,7 @@ import { isDurableObjectExport } from "../DurableObject.ts";
 import type { SourceContext, SourceProvider } from "../Source.ts";
 import type { SqlMigrationSnapshot } from "../SqlMigrationsRuntime.ts";
 import type { WorkerProps } from "../Worker.ts";
+import { isEntrypointExport } from "../WorkerEntrypoint.ts";
 import type { WorkerExport } from "../WorkerRuntimeContext.ts";
 import type { ModuleRule } from "./Prebuilt.ts";
 import { bundleSource } from "./shared.ts";
@@ -26,6 +27,7 @@ export interface WorkerBundleOptions extends Omit<Shared.WorkerBundleOptions, "e
     | {
         kind: "effect";
         exports: Record<string, WorkerExport>;
+        prewarm?: boolean | undefined;
       };
   rules?: readonly ModuleRule[] | undefined;
 }
@@ -38,7 +40,7 @@ export interface WorkerBundleOptions extends Omit<Shared.WorkerBundleOptions, "e
  */
 export const workerBundleOptions = (options: {
   id: string;
-  props: Pick<WorkerProps, "main" | "isExternal" | "exports" | "build" | "rules">;
+  props: Pick<WorkerProps, "main" | "isExternal" | "exports" | "build" | "rules" | "prewarm">;
   compatibility: WorkerBundleOptions["compatibility"];
   stack: WorkerBundleOptions["stack"];
 }): WorkerBundleOptions => ({
@@ -47,7 +49,11 @@ export const workerBundleOptions = (options: {
   compatibility: options.compatibility,
   entry: options.props.isExternal
     ? { kind: "external" }
-    : { kind: "effect", exports: options.props.exports ?? {} },
+    : {
+        kind: "effect",
+        exports: options.props.exports ?? {},
+        prewarm: options.props.prewarm,
+      },
   stack: options.stack,
   extraOptions: options.props.build,
   rules: options.props.rules,
@@ -173,7 +179,9 @@ export const WorkerBundle = Shared.makeWorkerBundle<WorkerBundleOptions, Additio
     import("@alchemy.run/cloudflare-runtime/rolldown").then((module) => module.default),
   virtualEntry: (options) =>
     options.entry.kind === "effect"
-      ? makeEffectVirtualEntry(options.entry.exports, options.stack)
+      ? makeEffectVirtualEntry(options.entry.exports, options.stack, {
+          prewarm: options.entry.prewarm,
+        })
       : undefined,
   moduleRules: (options, main) =>
     realGlobs(options.rules).pipe(Effect.map((rules) => toModuleRules(main, rules))),
@@ -192,15 +200,19 @@ const exportClass = (name: string, base: string, local: string) =>
 export const makeEffectVirtualEntry = (
   exports: Record<string, WorkerExport>,
   stack: { name: string; stage: string },
+  options: { prewarm?: boolean | undefined } = {},
 ) => {
   const doClasses: string[] = [];
   const wfClasses: string[] = [];
+  const entrypoints: string[] = [];
   const migrations: Record<string, SqlMigrationSnapshot> = {};
   for (const [className, entry] of Object.entries(exports)) {
     if (isDurableObjectExport(entry)) {
       doClasses.push(className);
     } else if (isWorkflowExport(entry)) {
       wfClasses.push(className);
+    } else if (isEntrypointExport(entry)) {
+      entrypoints.push(className);
     } else if (entry.kind === "sqlMigrations") {
       migrations[className] = entry.snapshot;
     }
@@ -208,11 +220,12 @@ export const makeEffectVirtualEntry = (
   const hasMigrations = Object.keys(migrations).length > 0;
   const hasDoClasses = doClasses.length > 0;
   const hasWfClasses = wfClasses.length > 0;
+  const hasEntrypoints = entrypoints.length > 0;
   return (importPath: string) => `
 import * as Effect from "effect/Effect";
 
 import { env, DurableObject, WorkerEntrypoint${hasWfClasses ? ", WorkflowEntrypoint" : ""} } from "cloudflare:workers";
-import { makeDurableObjectBridge, makeWorkerBridge${hasWfClasses ? ", makeWorkflowBridge" : ""}${hasMigrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/cloudflare/Bridge";
+import { makeDurableObjectBridge, ${hasEntrypoints ? "makeEntrypointBridge, " : ""}makeWorkerBridge${hasWfClasses ? ", makeWorkflowBridge" : ""}${hasMigrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/cloudflare/Bridge";
 import { makeEntrypointLayer } from "alchemy/Runtime";
 
 import entrypoint from ${JSON.stringify(importPath)};
@@ -222,12 +235,12 @@ const meta = {
   stack: {
     name: ${JSON.stringify(stack.name)},
     stage: ${JSON.stringify(stack.stage)},
-  },
+  },${options.prewarm ? "\n  prewarm: true," : ""}
 };
 
 export default makeWorkerBridge(WorkerEntrypoint, meta);
 
-// export class proxy stubs for Durable Objects and Workflows
+// export class proxy stubs for Durable Objects, Workflows and named entrypoints
 ${[
   ...(hasDoClasses
     ? [
@@ -242,6 +255,14 @@ ${[
         "const WorkflowBridgeFn = makeWorkflowBridge(WorkflowEntrypoint, meta);",
         ...wfClasses.map((id, i) =>
           exportClass(id, `WorkflowBridgeFn(${JSON.stringify(id)})`, `WorkflowClass${i}`),
+        ),
+      ]
+    : []),
+  ...(hasEntrypoints
+    ? [
+        "const EntrypointBridge = makeEntrypointBridge(WorkerEntrypoint, meta);",
+        ...entrypoints.map((id, i) =>
+          exportClass(id, `EntrypointBridge(${JSON.stringify(id)})`, `EntrypointClass${i}`),
         ),
       ]
     : []),

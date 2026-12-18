@@ -1,13 +1,13 @@
 ---
 name: alchemy-domain
-description: Build backends with @alchemy.run/domain (domain-driven design on Effect) - turn requirements into aggregates, commands, events, rejections, views, policies, sagas, projections, streams, queries, external systems and Apis; lay them out in a monorepo (domain / server / web packages, kind-suffixed files); test them with stories; host them on Durable Objects (Cloudflare, Rivet or Effect Cluster) with alchemy; and drive them from a foldkit frontend. Use when designing or changing an @alchemy.run/domain model, adding a building block, wiring hosting or a frontend, or reviewing such code.
+description: Build backends with @alchemy.run/domain (domain-driven design on Effect) - turn requirements into aggregates, commands, events, rejections, views, policies, sagas, projections, streams, queries, external systems and Apis; lay them out in a monorepo (domain / server / web packages, kind-suffixed files); test them with stories; host them on Durable Objects (Cloudflare, Rivet or Effect Cluster) with alchemy; and drive them from an Effect UI frontend. Use when designing or changing an @alchemy.run/domain model, adding a building block, wiring hosting or a frontend, or reviewing such code.
 ---
 
 # Building with @alchemy.run/domain
 
 `@alchemy.run/domain` models a backend as typed messages and pure state transitions. Commands are decided by aggregates, which record events. Views fold events into read models. Policies react to events. Sagas run long processes. Projections write outside the model, and queries serve what they wrote. The same model runs in memory for tests and on Cloudflare, Rivet or Effect Cluster Durable Objects in production.
 
-Docs: https://alchemy.run/domain, with every page listed in https://alchemy.run/llms.txt. Every section here and in the reference files ends with a More link to the docs page that covers it in depth. A complete reference project: `examples/cloudflare-domain` in the alchemy repo (a bank with a foldkit app).
+Docs: https://alchemy.run/domain, with every page listed in https://alchemy.run/llms.txt. Every section here and in the reference files ends with a More link to the docs page that covers it in depth. A complete reference project: `examples/cloudflare-domain` in the alchemy repo (a bank with an Effect UI app).
 
 ## Workflow
 
@@ -18,7 +18,7 @@ Work in this order. Each step has a reference file with templates.
 3. **Write each block** from its template. See [references/building-blocks.md](references/building-blocks.md).
 4. **Specify behavior with stories** before and while you implement it, and **state each rule that must always hold** as an invariant that `Verify` checks. See [references/testing.md](references/testing.md).
 5. **Host the model** on Cloudflare from the server package, export its traces, and deploy with one alchemy stack. See [references/hosting.md](references/hosting.md).
-6. **Drive it from foldkit** in the web package. See [references/frontend.md](references/frontend.md).
+6. **Drive it from a frontend** in the web package. See [references/frontend/index.md](references/frontend/index.md), then [Effect UI](references/frontend/effect-ui.md).
 7. **Add agents**, if a language model does part of the work: follow the `alchemy-ai` skill, which builds on this model and returns here for the front end.
 
 More: [Tutorial, part 1](https://alchemy.run/domain/tutorial/part-1).
@@ -40,7 +40,7 @@ Read the requirements as a story of facts, and name each kind of thing you find:
 - A record with periods the business names (months, statements, matches): an instance per period, with the period in the id. No new block.
 - An instance's log grows without end and has no periods (a chat room, a device): a **Compaction**.
 - Something outside the model you call (fraud scoring, payments): an **External System**.
-- Work a language model does (triage an issue, answer a customer): an **External System** the model calls, implemented by an AI process. Use the **`alchemy-ai` skill** (`packages/ai/skills/alchemy-ai`, or https://alchemy.run/ai) for the process, its tools and where it runs. The model never imports a process.
+- Work a language model does (triage an issue, answer a customer): an **AI process**, declared beside the model and a member of none. A policy or a saga hands one of its sessions work with `yield* Triage`, and a session reports back by sending the model's commands. Domain knows nothing more of it. Use the **`alchemy-ai` skill** (`packages/ai/skills/alchemy-ai`, or https://alchemy.run/ai) for the process itself.
 - Writes to a store outside the model (a ledger table): a **Projection**. An ordered, readable log per key (account cards): a **Stream** that a projection appends to.
 - A question across keys, answered from that store (an account's ledger, paged; large withdrawals across all accounts, largest first): a **Query**. Never a hand-written route.
 - Who can do and see what: an **Api** listing commands and reads, with **middleware** (sessions, MFA) and each block authorizing itself: a command in `decide`, a view or stream in its Layer's `validate`, a query in its handler.
@@ -59,6 +59,7 @@ More: [What is Domain-Driven Design?](https://alchemy.run/domain/what-is-ddd), [
 - **Folders are subdomains** (`Account/`, `Transfer/`). The model, Apis, middleware and request context sit at the package root.
 - **The domain package imports only `@alchemy.run/domain` and `effect`.** Cloudflare, Stripe, databases and HTTP session handling belong to the server package.
 - **One domain package per model (bounded context).** A second model is a second domain package; one server can host several.
+- **Props are given directly, and as a thunk only to break an import cycle.** When two files need each other's classes as they load (an AI process's prose mentions the model, and the model's policy holds the process), give the props as `() => ({ ... })`: `Domain.Model`, `Domain.View`, `Domain.Aggregate`, `Domain.Projection`, `Domain.Stream`, `Domain.Policy`, `Domain.Saga`, `Domain.Query`, `Domain.Decision` and `Domain.Api` take one, with the same type. Events, commands and rejections are schemas and never do. More: [Break an import cycle](https://alchemy.run/domain/model#break-an-import-cycle).
 
 More: [Project layout](https://alchemy.run/domain/project-layout).
 

@@ -5,6 +5,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import type * as ViteModule from "vite";
 import type { Config as WakuConfig } from "waku/config";
@@ -83,6 +84,65 @@ export const makeWakuServerEntryPlugin = (wakuDirectory: string): ViteModule.Plu
     return undefined;
   },
 });
+
+/**
+ * Keeps a user worker entry out of the build process during SSG.
+ *
+ * waku rc.5+ runs static generation by importing `<rsc outDir>/index.js` in
+ * the build process and reading its `unstable_serverEntry` (rc.4 imported a
+ * separate `build.js` entry). With a user `main`, the deploy target's plugin
+ * builds the USER entry as `index` and waku's own entry under another name,
+ * so waku would import the user module, which typically imports
+ * `cloudflare:workers` and cannot load outside the runtime.
+ *
+ * After the rsc environment is written, `index.js` is swapped for a shim that
+ * re-exports waku's entry chunk; `restore` puts the user entry back once
+ * `buildApp` (and so the SSG pass) has finished. Without a user entry,
+ * `index.js` already is waku's entry and nothing is swapped. Harmless on
+ * rc.4, whose SSG never imports `index.js`.
+ */
+export const makeSsgEntryShimPlugin = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+): {
+  readonly plugin: ViteModule.Plugin;
+  readonly restore: Effect.Effect<void, PlatformError>;
+} => {
+  let saved: { readonly file: string; readonly source: Uint8Array } | undefined;
+  const isWakuEntry = (id: string | null | undefined) =>
+    !!id && id.replaceAll("\\", "/").endsWith(`/waku/${WAKU_SERVER_ENTRY_PATH}`);
+  return {
+    plugin: {
+      name: "alchemy-waku:ssg-entry-shim",
+      async writeBundle(options, bundle) {
+        if (this.environment.name !== "rsc" || !options.dir) return;
+        const index = bundle["index.js"];
+        if (index?.type !== "chunk" || isWakuEntry(index.facadeModuleId)) return;
+        const waku = Object.values(bundle).find(
+          (chunk) => chunk.type === "chunk" && chunk.isEntry && isWakuEntry(chunk.facadeModuleId),
+        );
+        if (!waku) return;
+        const file = path.join(options.dir, "index.js");
+        const specifier = JSON.stringify(`./${waku.fileName}`);
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const source = yield* fs.readFile(file);
+            yield* fs.writeFileString(
+              file,
+              `export * from ${specifier};\nexport { default } from ${specifier};\n`,
+            );
+            saved = { file, source };
+          }),
+        );
+      },
+    },
+    restore: Effect.suspend(() => {
+      const current = saved;
+      saved = undefined;
+      return current ? fs.writeFile(current.file, current.source) : Effect.void;
+    }),
+  };
+};
 
 /**
  * The inputs a {@link WakuTarget} hook receives: enough to synthesize the
@@ -395,6 +455,7 @@ export const makeWakuConfigInput = (inputs: WakuConfigInputs): WakuConfig => {
  * operation's value into the second. Capturing the initial value preserves an
  * explicit user override while keeping the two operations independent.
  */
+// oxlint-disable-next-line node/no-process-env -- the framework reads NODE_ENV from the environment itself
 const INITIAL_NODE_ENV = process.env.NODE_ENV;
 
 const PREVIEW_SERVER_GLOBAL = "__WAKU_START_PREVIEW_SERVER__";
@@ -410,8 +471,10 @@ interface WakuPreviewServer {
 
 /**
  * Replicates waku's `cmd-build.ts` `startPreviewServerImpl`: the SSG step of
- * `builder.buildApp()` (the adapter's `build`) calls
- * `unstable_startPreviewServer`, which throws unless this global is set. The
+ * `builder.buildApp()` (the adapter's `build`) starts a preview server. On
+ * waku rc.4 that is `unstable_startPreviewServer`, which throws unless this
+ * global is set; rc.5+ hands the build hook its own, but the `./adapter` fork
+ * still prefers this one (project root, pinned host and port). The
  * preview server resolves the SAME waku config as the build — upstream
  * parity: waku's CLI calls `combinedPlugins(config)` for both
  * `createBuilder` and `vite.preview`, reusing the loaded config's plugin
@@ -671,7 +734,7 @@ export const make = (
         // waku's CLI sets this before loading anything; waku's
         // environmentsPlugin bakes `process.env.NODE_ENV` into `define`.
         yield* Effect.sync(() => {
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
+          // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
           process.env.NODE_ENV = INITIAL_NODE_ENV ?? "production";
         });
         const wakuConfig = yield* makeConfig(project, root, hooks);
@@ -692,6 +755,7 @@ export const make = (
               ? FrameworkCore.selectEntryByFacade(userEntry)
               : (chunk) => chunk.name === WAKU_SERVER_ENTRY_MODULE,
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+        const ssgEntryShim = makeSsgEntryShimPlugin(fs, path);
         // Waku resolves its html shell and relative inputs from the cwd,
         // which the build child sets to the project root.
         yield* FrameworkCore.inProjectCwd(
@@ -711,6 +775,7 @@ export const make = (
                   plugins: [
                     project.vitePlugins.unstable_combinedPlugins(wakuConfig),
                     collector.plugin,
+                    ssgEntryShim.plugin,
                   ],
                 },
                 null,
@@ -729,7 +794,17 @@ export const make = (
               }
             },
             catch: fail("Failed to build"),
-          }),
+          }).pipe(
+            // Restore the user entry whether or not the build succeeded; a
+            // failed restore fails the build (the output would ship the shim).
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              ssgEntryShim.restore.pipe(
+                Effect.mapError(fail("Failed to restore the user worker entry after SSG")),
+                Effect.andThen(exit),
+              ),
+            ),
+          ),
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, path),
@@ -759,7 +834,7 @@ export const make = (
           phase: "dev",
         });
         yield* Effect.sync(() => {
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
+          // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
           process.env.NODE_ENV = INITIAL_NODE_ENV ?? "development";
         });
         const wakuConfig = yield* makeConfig(project, root, hooks);

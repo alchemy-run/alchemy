@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -323,7 +324,7 @@ export const SNSApiFunctionLive = SNSApiFunction.make(
           const body = (yield* request.json) as { phoneNumber: string };
           return yield* HttpServerResponse.json(
             yield* checkIfPhoneNumberIsOptedOut({
-              phoneNumber: body.phoneNumber,
+              phoneNumber: Redacted.make(body.phoneNumber),
             }).pipe(Effect.catch((error) => Effect.succeed(formatError(error)))),
           );
         }
@@ -331,7 +332,7 @@ export const SNSApiFunctionLive = SNSApiFunction.make(
         if (request.method === "POST" && pathname === "/sms/opt-in") {
           const body = (yield* request.json) as { phoneNumber: string };
           const response = yield* optInPhoneNumber({
-            phoneNumber: body.phoneNumber,
+            phoneNumber: Redacted.make(body.phoneNumber),
           }).pipe(Effect.catch((error) => Effect.succeed(formatError(error))));
           return yield* HttpServerResponse.json(response);
         }
@@ -363,7 +364,7 @@ export const SNSApiFunctionLive = SNSApiFunction.make(
         if (request.method === "POST" && pathname === "/sms/sandbox-create") {
           const body = (yield* request.json) as { phoneNumber: string };
           const response = yield* createSandboxNumber({
-            PhoneNumber: body.phoneNumber,
+            PhoneNumber: Redacted.make(body.phoneNumber),
           }).pipe(Effect.catch((error) => Effect.succeed(formatError(error))));
           return yield* HttpServerResponse.json(response);
         }
@@ -374,7 +375,7 @@ export const SNSApiFunctionLive = SNSApiFunction.make(
             otp: string;
           };
           const response = yield* verifySandboxNumber({
-            PhoneNumber: body.phoneNumber,
+            PhoneNumber: Redacted.make(body.phoneNumber),
             OneTimePassword: body.otp,
           }).pipe(Effect.catch((error) => Effect.succeed(formatError(error))));
           return yield* HttpServerResponse.json(response);
@@ -383,7 +384,7 @@ export const SNSApiFunctionLive = SNSApiFunction.make(
         if (request.method === "POST" && pathname === "/sms/sandbox-delete") {
           const body = (yield* request.json) as { phoneNumber: string };
           const response = yield* deleteSandboxNumber({
-            PhoneNumber: body.phoneNumber,
+            PhoneNumber: Redacted.make(body.phoneNumber),
           }).pipe(Effect.catch((error) => Effect.succeed(formatError(error))));
           return yield* HttpServerResponse.json(response);
         }
@@ -394,7 +395,7 @@ export const SNSApiFunctionLive = SNSApiFunction.make(
             message: string;
           };
           const response = yield* publishSms({
-            PhoneNumber: body.phoneNumber,
+            PhoneNumber: Redacted.make(body.phoneNumber),
             Message: body.message,
           }).pipe(Effect.catch((error) => Effect.succeed(formatError(error))));
           return yield* HttpServerResponse.json(response);

@@ -118,9 +118,10 @@ export const make = (host: Host): WorkflowEngine.WorkflowEngine["Service"] => {
           if (result._tag === "Suspended") return Effect.void;
           execution.result = result;
           if (Exit.isFailure(result.exit)) {
-            const reasons = result.exit.cause.reasons;
-            const defect = reasons.find((reason) => reason._tag === "Die");
-            if (defect?._tag === "Die" && !reasons.some((reason) => reason._tag === "Fail")) {
+            // A defect wins over a failure, as in `Workflows.statusOf`: a run
+            // whose compensation died keeps its failure in the cause too.
+            const defect = result.exit.cause.reasons.find((reason) => reason._tag === "Die");
+            if (defect?._tag === "Die") {
               host.died(execution.workflow._tag, executionId, defect.defect);
             }
           }
@@ -137,8 +138,8 @@ export const make = (host: Host): WorkflowEngine.WorkflowEngine["Service"] => {
   const engine: WorkflowEngine.WorkflowEngine["Service"] = WorkflowEngine.makeUnsafe({
     register: (workflow, execute) => Effect.sync(() => void handlers.set(workflow._tag, execute)),
 
-    execute: (workflow, options) =>
-      Effect.gen(function* () {
+    execute: Effect.fn(
+      function* (workflow, options) {
         const key = keyOf(workflow._tag, options.executionId);
         let execution = executions.get(key);
         if (!execution) {
@@ -156,7 +157,9 @@ export const make = (host: Host): WorkflowEngine.WorkflowEngine["Service"] => {
         }
         if (options.discard) return undefined;
         return execution.result ?? Workflow.Suspended.make({});
-      }) as Effect.Effect<any>,
+      },
+      (effect) => effect as Effect.Effect<any>,
+    ),
 
     poll: (workflow, executionId) =>
       Effect.sync(() => {
@@ -184,43 +187,41 @@ export const make = (host: Host): WorkflowEngine.WorkflowEngine["Service"] => {
 
     resume: (workflow, executionId) => wake(keyOf(workflow._tag, executionId)),
 
-    activityExecute: (activity, attempt) =>
-      Effect.gen(function* () {
-        const instance = yield* WorkflowEngine.WorkflowInstance;
-        const key = `${keyOf(instance.workflow._tag, instance.executionId)}/${activity.name}/${attempt}`;
-        const stored = activities.get(key);
-        if (stored) return new Workflow.Complete({ exit: stored });
-        const execution = keyOf(instance.workflow._tag, instance.executionId);
-        if (fresh.has(execution)) fresh.delete(execution);
-        else if (host.turn) yield* host.turn(execution, activity.name);
-        const activityInstance = WorkflowEngine.WorkflowInstance.initial(
-          instance.workflow,
-          instance.executionId,
-        );
-        activityInstance.interrupted = instance.interrupted;
-        const result = yield* activity.executeEncoded.pipe(
-          Workflow.intoResult,
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(WorkflowEngine.WorkflowInstance, activityInstance),
-              Layer.succeed(
-                CurrentActivity,
-                makeCurrentActivity(instance.workflow._tag, instance.executionId, activity.name),
-              ),
+    activityExecute: Effect.fn(function* (activity, attempt) {
+      const instance = yield* WorkflowEngine.WorkflowInstance;
+      const key = `${keyOf(instance.workflow._tag, instance.executionId)}/${activity.name}/${attempt}`;
+      const stored = activities.get(key);
+      if (stored) return new Workflow.Complete({ exit: stored });
+      const execution = keyOf(instance.workflow._tag, instance.executionId);
+      if (fresh.has(execution)) fresh.delete(execution);
+      else if (host.turn) yield* host.turn(execution, activity.name);
+      const activityInstance = WorkflowEngine.WorkflowInstance.initial(
+        instance.workflow,
+        instance.executionId,
+      );
+      activityInstance.interrupted = instance.interrupted;
+      const result = yield* activity.executeEncoded.pipe(
+        Workflow.intoResult,
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(WorkflowEngine.WorkflowInstance, activityInstance),
+            Layer.succeed(
+              CurrentActivity,
+              makeCurrentActivity(instance.workflow._tag, instance.executionId, activity.name),
             ),
           ),
-        );
-        if (result._tag === "Complete") activities.set(key, result.exit);
-        return result;
-      }),
+        ),
+      );
+      if (result._tag === "Complete") activities.set(key, result.exit);
+      return result;
+    }),
 
-    deferredResult: (deferred) =>
-      Effect.gen(function* () {
-        const instance = yield* WorkflowEngine.WorkflowInstance;
-        return Option.fromNullishOr(
-          deferreds.get(`${keyOf(instance.workflow._tag, instance.executionId)}/${deferred.name}`),
-        );
-      }),
+    deferredResult: Effect.fn(function* (deferred) {
+      const instance = yield* WorkflowEngine.WorkflowInstance;
+      return Option.fromNullishOr(
+        deferreds.get(`${keyOf(instance.workflow._tag, instance.executionId)}/${deferred.name}`),
+      );
+    }),
 
     deferredDone: (options) =>
       Effect.suspend(() => {

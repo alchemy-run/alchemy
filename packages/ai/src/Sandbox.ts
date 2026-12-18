@@ -1,5 +1,6 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
+import type { SandboxGranted } from "alchemy/Sandbox";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -108,6 +109,15 @@ export interface SandboxHandle {
     unknown,
     RuntimeContext | Scope.Scope
   >;
+  /**
+   * The platform's own way to read and write a file, when it has one that
+   * moves bytes as they are. Without it, files travel through `exec` as
+   * base64, 30 KB a command.
+   */
+  readonly files?: {
+    read(path: string): Effect.Effect<Uint8Array, unknown, RuntimeContext>;
+    write(path: string, data: string | Uint8Array): Effect.Effect<unknown, unknown, RuntimeContext>;
+  };
 }
 
 /**
@@ -272,10 +282,22 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
             }),
           ),
     );
+  /** A call to the handle's own files, failing as a tool expects. */
+  const own = <A>(operation: string, path: string, effect: Effect.Effect<A, unknown, any>) =>
+    effect.pipe(
+      Effect.mapError(
+        (cause) =>
+          new SandboxError({ operation, code: "unknown", message: messageOf(cause), path }),
+      ),
+      // A harness runs this where the platform's runtime context is provided.
+    ) as unknown as Effect.Effect<A, SandboxError>;
+  const files = handle.files;
   const readFile = (operation: string, path: string) =>
-    Effect.map(file(operation, path, `base64 <"$0" | tr -d '\\n'`), (text) =>
-      Uint8Array.from(atob(text.trim()), (char) => char.charCodeAt(0)),
-    );
+    files !== undefined
+      ? own(operation, path, files.read(path))
+      : Effect.map(file(operation, path, `base64 <"$0" | tr -d '\\n'`), (text) =>
+          Uint8Array.from(atob(text.trim()), (char) => char.charCodeAt(0)),
+        );
   return {
     exec: (command, options) =>
       run("exec", typeof command === "string" ? command : (command as SandboxApi.Command), options),
@@ -283,17 +305,66 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
     readTextFile: (path) =>
       Effect.map(readFile("readTextFile", path), (bytes) => new TextDecoder().decode(bytes)),
     writeFile: (path, content) =>
-      Effect.gen(function* () {
-        const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
-        yield* file("writeFile", path, `mkdir -p "$(dirname "$0")" && : >"$0"`);
-        for (let offset = 0; offset < bytes.length; offset += WRITE_BYTES) {
-          yield* file(
-            "writeFile",
-            path,
-            `printf %s "$1" | base64 -d >>"$0"`,
-            toBase64(bytes.subarray(offset, offset + WRITE_BYTES)),
-          );
-        }
-      }),
+      files !== undefined
+        ? Effect.asVoid(own("writeFile", path, files.write(path, content)))
+        : Effect.gen(function* () {
+            const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+            yield* file("writeFile", path, `mkdir -p "$(dirname "$0")" && : >"$0"`);
+            for (let offset = 0; offset < bytes.length; offset += WRITE_BYTES) {
+              yield* file(
+                "writeFile",
+                path,
+                `printf %s "$1" | base64 -d >>"$0"`,
+                toBase64(bytes.subarray(offset, offset + WRITE_BYTES)),
+              );
+            }
+          }),
   };
 };
+
+/**
+ * What a session's sandbox is given by one binding: the environment a
+ * command runs with, from the one it has so far. Read for each command.
+ */
+export type SandboxGrantEnv = (
+  env: Readonly<Record<string, string>>,
+) => Effect.Effect<SandboxGranted, never, RuntimeContext>;
+
+/**
+ * The environment a command runs with: what it set itself, then what each
+ * grant adds to that, in the order the process mentions them.
+ *
+ * @internal
+ */
+export const grantedEnv = (
+  grants: ReadonlyArray<SandboxGrantEnv>,
+  env: Readonly<Record<string, string>> | undefined,
+): Effect.Effect<Readonly<Record<string, string>>, never, RuntimeContext> =>
+  Effect.reduce(
+    grants,
+    (): Readonly<Record<string, string>> => env ?? {},
+    (so, grant) => Effect.map(grant(so), (granted) => granted.env),
+  );
+
+/**
+ * A session's sandbox whose every command runs with what the session's
+ * process was granted: each grant is read for each command, so a credential
+ * that expires is always a fresh one.
+ *
+ * @internal
+ */
+export const granting = (
+  sandbox: Sandbox["Service"],
+  grants: ReadonlyArray<SandboxGrantEnv>,
+): Sandbox["Service"] =>
+  grants.length === 0
+    ? sandbox
+    : {
+        ...sandbox,
+        exec: (command, options) =>
+          Effect.flatMap(
+            // A harness runs this where the platform's runtime context is provided.
+            grantedEnv(grants, options?.env) as unknown as Effect.Effect<Record<string, string>>,
+            (env) => sandbox.exec(command, { ...options, env }),
+          ),
+      };

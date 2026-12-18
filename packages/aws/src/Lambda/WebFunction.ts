@@ -3,8 +3,8 @@ import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import type { Region } from "@distilled.cloud/aws/Region";
-import { Unowned } from "alchemy/AdoptPolicy";
-import { deepEqual, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
+import { Unowned, Unresolved, UnresolvedIdentity } from "alchemy/AdoptPolicy";
+import { deepEqual, havePropsChanged, isResolved, stripExportEffects } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -22,6 +22,8 @@ import {
   hasAlchemyTags,
   tagRecord,
 } from "alchemy/Tags";
+import { sha256 } from "alchemy/Util/sha256";
+import { zipCode } from "alchemy/Util/zip";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -31,14 +33,11 @@ import * as Stream from "effect/Stream";
 import { Assets, ensureLambdaWebCodeAccess } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
+import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
-import {
-  LambdaLiveTailError,
-  type FunctionBuildOptions,
-  type FunctionZipProps,
-} from "./Function.ts";
-import { makeFunctionBundler, type FunctionBundleOptions } from "./FunctionBundle.ts";
+import { LambdaLiveTailError, type FunctionBuildOptions } from "./Function.ts";
+import { makeFunctionBundler } from "./FunctionBundle.ts";
 import type { NetworkConnectorProps } from "./NetworkConnector.ts";
 import { createConnector, getConnector, syncConnector } from "./NetworkConnectorLifecycle.ts";
 import {
@@ -50,6 +49,7 @@ import {
   syncSecretEnv,
   webSecretEnvParameterName,
 } from "./SecretEnv.ts";
+import { toWebFunctionZipProps, webFunctionBundleOptions } from "./WebFunctionBundle.ts";
 import {
   connectorOfRevision,
   deleteConnectorAndRole,
@@ -95,6 +95,21 @@ const ENTRY_FILE = "index.mjs";
 
 /** Inline policy denying the execution role `logs:CreateLogGroup` on its own groups. */
 const LOG_GROUP_GUARD_POLICY = "AlchemyDenyLogGroupCreate";
+
+/**
+ * Description of the revision `precreate` serves until the first reconcile.
+ * It marks the stub, so a canary never keeps traffic on it.
+ */
+const STUB_REVISION_DESCRIPTION = "Alchemy placeholder: the function is initializing";
+
+/** The stub server: answers 503 on the address Lambda assigns. */
+const STUB_SERVER = `import { createServer } from "node:http";
+const [host, port] = (process.env.AWS_LAMBDA_HTTP_ENDPOINT ?? "127.0.0.1:8080").split(":");
+createServer((_req, res) => {
+  res.writeHead(503, { "content-type": "application/json" });
+  res.end(JSON.stringify({ error: "function initializing" }));
+}).listen(Number(port), host);
+`;
 
 const DEFAULT_TIMEOUT_SECONDS = 30;
 const DEFAULT_MAX_CONCURRENCY = 64;
@@ -236,6 +251,14 @@ export interface WebFunctionProps extends PlatformProps {
    */
   tags?: Record<string, string>;
   /**
+   * Retention for the function's CloudWatch log groups
+   * (`/aws/lambda/web/<functionName>` and its `.local` group), e.g.
+   * `{ retention: "2 weeks" }` or `{ retention: "forever" }`. Applies in
+   * place. When omitted the groups' existing retention is left untouched
+   * (new groups never expire).
+   */
+  logging?: LogRetentionConfig;
+  /**
    * Bundler configuration for {@link main}: rolldown input options,
    * `output` overrides, `install` for native packages (built for Linux
    * Arm64), `pure`, and the bundle analyzer.
@@ -305,11 +328,17 @@ export interface WebFunction extends Resource<
      */
     tags?: Record<string, string>;
     /**
+     * Retention of the function's log group in days (`undefined` when logs
+     * never expire), observed when `logging.retention` is set. Lets
+     * `alchemy drift` detect out-of-band changes.
+     */
+    logRetentionInDays?: number;
+    /**
      * Inline policies Alchemy writes on the execution role (binding grants
      * and the log-group guard), as observed. Lets `alchemy drift` detect
      * out-of-band edits.
      */
-    executionRolePolicies?: Record<string, unknown>;
+    executionRolePolicies?: Record<string, PolicyDocument>;
   },
   {
     env?: Record<string, any>;
@@ -329,6 +358,40 @@ export type WebFunctionShape = Main<WebFunctionServices>;
 
 /** HTTP-only host context: `serve` registers the `fetch` handler. */
 export type WebFunctionRuntimeContext = Omit<HostRuntimeContext, "run">;
+
+/** `vpc` and `regions` together: VPC egress needs a single-Region endpoint. */
+const requireHomeRegion = (
+  id: string,
+  vpc: WebFunctionVpc | undefined,
+  regions: string[] | undefined,
+) =>
+  vpc !== undefined && regions !== undefined && regions.length > 0
+    ? Effect.fail(
+        new WebFunctionVpcRequiresHomeRegion({
+          functionId: id,
+          message: `AWS.Lambda.WebFunction "${id}": \`vpc\` can't be combined with \`regions\`: Lambda routes VPC egress only for single-Region endpoints`,
+        }),
+      )
+    : Effect.void;
+
+/** The settings Lambda limits, as numbers (Outputs resolve at deploy). */
+const checkWebFunctionProps = Effect.fn(function* (id: string, props: WebFunctionProps) {
+  const number = (value: unknown) => (typeof value === "number" ? value : undefined);
+  yield* requireHomeRegion(id, props.vpc, Array.isArray(props.regions) ? props.regions : undefined);
+  yield* validateWebFunctionSettings(`AWS.Lambda.WebFunction "${id}"`, {
+    rateLimit: number(props.rateLimit),
+    maxEnvironments: number(props.maxEnvironments),
+    maxConcurrencyPerEnvironment: number(props.maxConcurrencyPerEnvironment),
+    timeoutSeconds:
+      props.timeout === undefined || Output.isOutput(props.timeout)
+        ? undefined
+        : toTimeoutSeconds(props.timeout),
+    canary:
+      props.canary === undefined || number(props.canary.weight) === undefined
+        ? undefined
+        : props.canary,
+  });
+});
 
 /**
  * An AWS Lambda Web Function: a serverless HTTP server. Lambda runs your
@@ -483,6 +546,15 @@ export type WebFunctionRuntimeContext = Omit<HostRuntimeContext, "run">;
  * });
  * ```
  *
+ * **Example:** Expiring logs after two weeks
+ * ```typescript
+ * const api = yield* AWS.Lambda.WebFunction("Api", {
+ *   main: "./src/server.ts",
+ *   authType: "ApplicationManaged",
+ *   logging: { retention: "2 weeks" },
+ * });
+ * ```
+ *
  * ### Canary deploys
  * **Example:** Send 10% of traffic to each new deploy
  * ```typescript
@@ -548,47 +620,27 @@ export type WebFunctionRuntimeContext = Omit<HostRuntimeContext, "run">;
  *
  * For a class-form Web Function, pass the class: `function: Api`.
  *
+ * ### Web Functions that call each other
+ * Two Web Functions can bind each other's URL. On the first deploy each is
+ * created with a placeholder that answers 503 and its endpoint, so both URLs
+ * exist before either is deployed; the placeholder is then replaced.
+ *
+ * **Example:** A front end and the API that allows it as a CORS origin
+ * ```typescript
+ * const api = yield* AWS.Lambda.WebFunction("Api", {
+ *   main: "./src/api.ts",
+ *   authType: "ApplicationManaged",
+ * });
+ * const web = yield* AWS.Lambda.WebFunction("Web", {
+ *   main: "./src/web.ts",
+ *   authType: "ApplicationManaged",
+ * });
+ * yield* web.bind`ApiUrl`({ env: { API_URL: api.url } });
+ * yield* api.bind`WebOrigin`({ env: { CORS_ORIGIN: web.url } });
+ * ```
+ *
  * @resource
  */
-/** `vpc` and `regions` together: VPC egress needs a single-Region endpoint. */
-const requireHomeRegion = (
-  id: string,
-  vpc: WebFunctionVpc | undefined,
-  regions: string[] | undefined,
-) =>
-  vpc !== undefined && regions !== undefined && regions.length > 0
-    ? Effect.fail(
-        new WebFunctionVpcRequiresHomeRegion({
-          functionId: id,
-          message: `AWS.Lambda.WebFunction "${id}": \`vpc\` can't be combined with \`regions\`: Lambda routes VPC egress only for single-Region endpoints`,
-        }),
-      )
-    : Effect.void;
-
-/** The settings Lambda limits, as numbers (Outputs resolve at deploy). */
-const checkWebFunctionProps = (id: string, props: WebFunctionProps) =>
-  Effect.gen(function* () {
-    const number = (value: unknown) => (typeof value === "number" ? value : undefined);
-    yield* requireHomeRegion(
-      id,
-      props.vpc,
-      Array.isArray(props.regions) ? props.regions : undefined,
-    );
-    yield* validateWebFunctionSettings(`AWS.Lambda.WebFunction "${id}"`, {
-      rateLimit: number(props.rateLimit),
-      maxEnvironments: number(props.maxEnvironments),
-      maxConcurrencyPerEnvironment: number(props.maxConcurrencyPerEnvironment),
-      timeoutSeconds:
-        props.timeout === undefined || Output.isOutput(props.timeout)
-          ? undefined
-          : toTimeoutSeconds(props.timeout),
-      canary:
-        props.canary === undefined || number(props.canary.weight) === undefined
-          ? undefined
-          : props.canary,
-    });
-  });
-
 export const WebFunction: Platform<
   WebFunction,
   WebFunctionServices,
@@ -626,23 +678,8 @@ export const WebFunction: Platform<
   },
 });
 
-/** Generated entry for Effect web functions. */
-const effectEntry = (importPath: string) => `
-import { bootstrap } from "@alchemy.run/aws/Bootstrap/LambdaWeb";
-import entrypoint from ${JSON.stringify(importPath)};
-
-bootstrap(entrypoint);
-`;
-
 const mainBasename = (main: string) =>
   main.slice(Math.max(main.lastIndexOf("/"), main.lastIndexOf("\\")) + 1);
-
-/** Only the Effect form gets a generated entry; async servers ship as-is. */
-const bundleOptions: FunctionBundleOptions = { entry: effectEntry };
-
-/** The bundler reads the Event Function zip props; Web Functions run on Arm64. */
-const toZipProps = (props: WebFunctionProps): FunctionZipProps =>
-  ({ ...props, architecture: "arm64" }) as FunctionZipProps;
 
 const toTimeoutSeconds = (timeout: Duration.Duration | undefined): number => {
   if (timeout === undefined) return DEFAULT_TIMEOUT_SECONDS;
@@ -674,7 +711,7 @@ export const WebFunctionProvider = () =>
       };
 
       const bundle = (id: string, props: WebFunctionProps) =>
-        bundleCode(id, toZipProps(props), bundleOptions);
+        bundleCode(id, toWebFunctionZipProps(props), webFunctionBundleOptions);
 
       const createNames = Effect.fn(function* (id: string, functionName: string | undefined) {
         return {
@@ -911,11 +948,11 @@ export const WebFunctionProvider = () =>
           Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
 
-      const waitForFunctionActive = (
-        functionName: string,
-        session: { note: (note: string) => Effect.Effect<void> },
-      ) =>
-        Effect.gen(function* () {
+      const waitForFunctionActive = Effect.fn(
+        function* (
+          functionName: string,
+          _session: { note: (note: string) => Effect.Effect<void> },
+        ) {
           const fn = yield* getFunction(functionName);
           if (fn?.state === "Active") return fn;
           if (fn?.state === "Failed") {
@@ -930,23 +967,26 @@ export const WebFunctionProvider = () =>
             resource: "function",
             state: fn?.state,
           });
-        }).pipe(
-          Effect.tapError((e) =>
-            e._tag === "WebFunctionNotReady" ? session.note(e.message) : Effect.void,
+        },
+        (effect, _functionName, session) =>
+          effect.pipe(
+            Effect.tapError((e) =>
+              e._tag === "WebFunctionNotReady" ? session.note(e.message) : Effect.void,
+            ),
+            Effect.retry({
+              while: (e) => e._tag === "WebFunctionNotReady",
+              schedule: Schedule.spaced("2 seconds"),
+              times: 45,
+            }),
           ),
-          Effect.retry({
-            while: (e) => e._tag === "WebFunctionNotReady",
-            schedule: Schedule.spaced("2 seconds"),
-            times: 45,
-          }),
-        );
+      );
 
-      const waitForRevisionActive = (
-        functionName: string,
-        revisionId: string,
-        session: { note: (note: string) => Effect.Effect<void> },
-      ) =>
-        Effect.gen(function* () {
+      const waitForRevisionActive = Effect.fn(
+        function* (
+          functionName: string,
+          revisionId: string,
+          _session: { note: (note: string) => Effect.Effect<void> },
+        ) {
           const revision = yield* getRevision(functionName, revisionId);
           if (revision?.state === "Active") return revision;
           if (revision?.state === "Failed") {
@@ -966,19 +1006,22 @@ export const WebFunctionProvider = () =>
             resource: `revision ${revisionId}`,
             state: revision?.state,
           });
-        }).pipe(
-          Effect.tapError((e) =>
-            e._tag === "WebFunctionNotReady" ? session.note(e.message) : Effect.void,
+        },
+        (effect, _functionName, _revisionId, session) =>
+          effect.pipe(
+            Effect.tapError((e) =>
+              e._tag === "WebFunctionNotReady" ? session.note(e.message) : Effect.void,
+            ),
+            Effect.retry({
+              while: (e) => e._tag === "WebFunctionNotReady",
+              schedule: Schedule.spaced("2 seconds"),
+              times: 60,
+            }),
           ),
-          Effect.retry({
-            while: (e) => e._tag === "WebFunctionNotReady",
-            schedule: Schedule.spaced("2 seconds"),
-            times: 60,
-          }),
-        );
+      );
 
-      const waitForFunctionGone = (functionName: string) =>
-        Effect.gen(function* () {
+      const waitForFunctionGone = Effect.fn(
+        function* (functionName: string) {
           const fn = yield* getFunction(functionName);
           if (fn === undefined) return;
           return yield* new WebFunctionNotReady({
@@ -986,13 +1029,13 @@ export const WebFunctionProvider = () =>
             resource: "function",
             state: fn.state,
           });
-        }).pipe(
-          Effect.retry({
-            while: (e) => e._tag === "WebFunctionNotReady",
-            schedule: Schedule.spaced("2 seconds"),
-            times: 45,
-          }),
-        );
+        },
+        Effect.retry({
+          while: (e) => e._tag === "WebFunctionNotReady",
+          schedule: Schedule.spaced("2 seconds"),
+          times: 45,
+        }),
+      );
 
       /**
        * Lambda rejects a just-created execution role until IAM propagates
@@ -1063,23 +1106,34 @@ export const WebFunctionProvider = () =>
         ...endpointLimits(endpoint),
       });
 
+      const logGroupNames = (functionName: string) => [
+        `/aws/lambda/web/${functionName}`,
+        `/aws/lambda/web/${functionName}.local`,
+      ];
+
       /**
-       * Tags and Alchemy's execution-role inline policies, as observed.
+       * Tags, Alchemy's execution-role inline policies, and log retention, as observed.
        * `read` and `reconcile` share it so a converged function reads
        * unchanged.
        */
       const observeFunctionExtras = Effect.fn(function* ({
         functionArn,
+        functionName,
         roleName,
         policyName,
+        logging,
       }: {
         functionArn: string;
+        functionName: string;
         roleName: string;
         policyName: string;
+        logging: LogRetentionConfig | undefined;
       }) {
         const readInlinePolicy = (PolicyName: string) =>
           iam.getRolePolicy({ RoleName: roleName, PolicyName }).pipe(
-            Effect.map((policy): unknown => JSON.parse(decodeURIComponent(policy.PolicyDocument))),
+            Effect.map(
+              (policy) => JSON.parse(decodeURIComponent(policy.PolicyDocument)) as PolicyDocument,
+            ),
             Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
           );
         const readTags = LambdaWeb.listTags({ resource: functionArn }).pipe(
@@ -1088,23 +1142,37 @@ export const WebFunctionProvider = () =>
             Effect.succeed({} as Record<string, string>),
           ),
         );
-        const [tags, bindingPolicy, guardPolicy] = yield* Effect.all(
-          [readTags, readInlinePolicy(policyName), readInlinePolicy(LOG_GROUP_GUARD_POLICY)],
+        const logGroupName = logGroupNames(functionName)[0]!;
+        const readLogRetention =
+          logging?.retention === undefined
+            ? Effect.undefined
+            : logs
+                .describeLogGroups({ logGroupNamePrefix: logGroupName })
+                .pipe(
+                  Effect.map(
+                    (result) =>
+                      result.logGroups?.find((group) => group.logGroupName === logGroupName)
+                        ?.retentionInDays,
+                  ),
+                );
+        const [tags, bindingPolicy, guardPolicy, logRetentionInDays] = yield* Effect.all(
+          [
+            readTags,
+            readInlinePolicy(policyName),
+            readInlinePolicy(LOG_GROUP_GUARD_POLICY),
+            readLogRetention,
+          ],
           { concurrency: "unbounded" },
         );
         return {
           tags,
+          logRetentionInDays,
           executionRolePolicies: {
             ...(bindingPolicy === undefined ? {} : { [policyName]: bindingPolicy }),
             ...(guardPolicy === undefined ? {} : { [LOG_GROUP_GUARD_POLICY]: guardPolicy }),
           },
         };
       });
-
-      const logGroupNames = (functionName: string) => [
-        `/aws/lambda/web/${functionName}`,
-        `/aws/lambda/web/${functionName}.local`,
-      ];
 
       /**
        * Alchemy owns the home-Region log groups: it creates them before the
@@ -1116,10 +1184,12 @@ export const WebFunctionProvider = () =>
         id,
         functionName,
         roleName,
+        retention,
       }: {
         id: string;
         functionName: string;
         roleName: string;
+        retention: LogRetentionConfig["retention"] | undefined;
       }) {
         const { accountId, region } = yield* AWSEnvironment.current;
         const document = JSON.stringify({
@@ -1150,21 +1220,17 @@ export const WebFunctionProvider = () =>
         }
         const tags = yield* createInternalTags(id);
         yield* Effect.forEach(logGroupNames(functionName), (logGroupName) =>
-          logs
-            .createLogGroup({ logGroupName, tags })
-            .pipe(Effect.catchTag("ResourceAlreadyExistsException", () => Effect.void)),
+          logs.createLogGroup({ logGroupName, tags }).pipe(
+            Effect.catchTag("ResourceAlreadyExistsException", () => Effect.void),
+            Effect.andThen(syncLogGroupRetention({ logGroupName, retention })),
+          ),
         );
       });
 
       return {
         stables: ["functionArn", "functionName", "roleName"],
         diff: Effect.fn(function* ({ id, olds, news: desired, output, oldBindings, newBindings }) {
-          // Effect-native runtime exports remain unevaluated during
-          // planning; the bundle hash below represents them.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? ({ ...desired, exports: stripEffects(desired.exports) } as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           yield* checkWebFunctionProps(id, news);
           // Creating, or adopted without prior props: reconcile converges.
@@ -1224,8 +1290,10 @@ export const WebFunctionProvider = () =>
           const endpoint = yield* getEndpoint(functionName, endpointName);
           const extras = yield* observeFunctionExtras({
             functionArn: fn.functionArn,
+            functionName: fn.functionName,
             roleName,
             policyName: names.policyName,
+            logging: olds?.logging,
           });
           const attrs = {
             ...output,
@@ -1254,6 +1322,130 @@ export const WebFunctionProvider = () =>
             ...extras,
           } satisfies WebFunction["Attributes"];
           return (yield* hasAlchemyTags(id, extras.tags)) ? attrs : Unowned(attrs);
+        }),
+        observe: Effect.fn(function* ({ id, news }) {
+          // Precreate creates the function named here; its execution role is
+          // named from the logical id alone.
+          if (!isResolved(news.functionName)) return Unresolved;
+          const { functionName } = yield* createNames(id, news.functionName);
+          const fn = yield* getFunction(functionName);
+          if (fn === undefined) return undefined;
+          const tags = yield* LambdaWeb.listTags({ resource: fn.functionArn }).pipe(
+            Effect.map((r) => tagRecord(r.tags)),
+            Effect.catchTag("ResourceNotFoundException", () =>
+              Effect.succeed({} as Record<string, string>),
+            ),
+          );
+          const observed = { functionArn: fn.functionArn, functionName: fn.functionName };
+          return (yield* hasAlchemyTags(id, tags)) ? observed : Unowned(observed);
+        }),
+        // A dependency cycle (two Web Functions bound to each other's URL)
+        // needs the URL before either reconciles: create the function with
+        // a stub revision that answers 503, and its built-in endpoint.
+        // Reconcile then publishes the real revision to the same endpoint.
+        precreate: Effect.fn(function* ({ id, news, session }) {
+          const unresolved = (prop: string) =>
+            new UnresolvedIdentity({
+              message:
+                `WebFunction(${id}): \`${prop}\` depends on a resource in this ` +
+                "Web Function's dependency cycle, so precreate cannot create its " +
+                "endpoint. Use a literal value, or one from outside the cycle.",
+              resourceType: WebFunctionTypeId,
+              logicalId: id,
+            });
+          if (!isResolved(news.functionName)) return yield* unresolved("functionName");
+          // The endpoint's name and Regions decide its URL.
+          if (!isResolved(news.endpointName)) return yield* unresolved("endpointName");
+          if (!isResolved(news.regions)) return yield* unresolved("regions");
+          const names = yield* createNames(id, news.functionName);
+          const { functionName, roleName } = names;
+          const roleArn = yield* ensureRole(id, roleName);
+          yield* syncLogGroups({
+            id,
+            functionName,
+            roleName,
+            retention: isResolved(news.logging) ? news.logging?.retention : undefined,
+          });
+
+          const endpoint: WebFunctionEndpointSpec = {
+            endpointName: news.endpointName ?? DEFAULT_ENDPOINT_NAME,
+            // Reconcile applies the real auth type in place; until then the
+            // stub stays private.
+            authType: isResolved(news.authType) ? news.authType : "IamAuth",
+            regions: news.regions,
+          };
+
+          // Stub revisions run the same 503 server as the same config.
+          const createStubRevision = Effect.gen(function* () {
+            const code = new TextEncoder().encode(STUB_SERVER);
+            const archive = yield* zipCode(code);
+            const hash = yield* sha256(code);
+            const bucket = yield* assets.bucketName;
+            yield* ensureLambdaWebCodeAccess(bucket);
+            const key = yield* assets.uploadAsset(`web/${hash}`, archive);
+            return {
+              description: STUB_REVISION_DESCRIPTION,
+              buildConfig: {
+                codeConfig: { s3Object: { bucket, key } },
+                runtimeConfig: { runtime: "nodejs24.x" },
+              },
+              serviceConfig: {
+                executionRoleArn: roleArn,
+                timeoutSeconds: DEFAULT_TIMEOUT_SECONDS,
+                maxConcurrencyPerEnvironment: DEFAULT_MAX_CONCURRENCY,
+                environmentVariables: {
+                  ...alchemyEnv,
+                  AWS_LAMBDA_NODEJS_ENTRYPOINT: ENTRY_FILE,
+                },
+              },
+            } satisfies LambdaWeb.RevisionConfig;
+          });
+
+          // Observe → ensure the function. `observe` has already admitted an
+          // existing one, whose served code stays until reconcile.
+          let stubRevisionId: string | undefined;
+          if ((yield* getFunction(functionName)) === undefined) {
+            const created = yield* retryRolePropagation(
+              LambdaWeb.createWebFunction({
+                functionName,
+                revisionConfig: yield* createStubRevision,
+                endpointConfig: createEndpointConfig(endpoint),
+                tags: yield* createInternalTags(id),
+              }),
+              session,
+              functionName,
+            ).pipe(Effect.catchTag("ConflictException", () => Effect.undefined));
+            stubRevisionId = created?.revision?.revisionId;
+          }
+          const fn = yield* waitForFunctionActive(functionName, session);
+
+          // Ensure the endpoint serves a revision; the URL is its domain.
+          let settled = yield* getEndpoint(functionName, endpoint.endpointName);
+          if (settled === undefined || servedRevisions(settled).length === 0) {
+            if (stubRevisionId === undefined) {
+              const revision = yield* createStubRevision;
+              stubRevisionId = (yield* retryRolePropagation(
+                LambdaWeb.createWebFunctionRevision({
+                  functionName,
+                  description: revision.description,
+                  buildConfig: revision.buildConfig,
+                  serviceConfig: revision.serviceConfig,
+                }),
+                session,
+                functionName,
+              )).revisionId;
+            }
+            yield* waitForRevisionActive(functionName, stubRevisionId, session);
+            settled = yield* syncEndpoint({
+              functionName,
+              spec: endpoint,
+              revisionId: stubRevisionId,
+              session,
+            });
+          }
+          yield* session.note(`https://${settled.domainName}`);
+          // An empty hash and revision: nothing has been published yet.
+          return toAttributes(fn, settled, { roleName, roleArn }, { hash: "" }, "");
         }),
         reconcile: Effect.fn(function* ({ id, news, output, bindings, session }) {
           // Values that were Outputs at plan are resolved now.
@@ -1287,7 +1479,12 @@ export const WebFunctionProvider = () =>
           const egressNetworkConnectorArn = vpc
             ? yield* syncEgress({ id, vpc, session })
             : undefined;
-          yield* syncLogGroups({ id, functionName, roleName });
+          yield* syncLogGroups({
+            id,
+            functionName,
+            roleName,
+            retention: news.logging?.retention,
+          });
 
           // Code: bundle, then upload to the versioned assets bucket Lambda
           // reads revisions from.
@@ -1414,11 +1611,19 @@ export const WebFunctionProvider = () =>
           }
           yield* waitForRevisionActive(functionName, revisionId, session);
 
+          // An endpoint that serves only precreate's stub has no stable
+          // revision to keep a canary's remaining traffic on.
+          const servesOnlyStub =
+            observedEndpoint !== undefined &&
+            (yield* Effect.forEach(servedRevisions(observedEndpoint), (w) =>
+              getRevision(functionName, w.revisionId),
+            )).every((revision) => revision?.description === STUB_REVISION_DESCRIPTION);
+
           // Sync the built-in endpoint onto the revision. A renamed endpoint is
           // a new endpoint: create it, then remove the previous one.
           const settled = yield* syncEndpoint({
             functionName,
-            spec: endpoint,
+            spec: servesOnlyStub ? { ...endpoint, canary: undefined } : endpoint,
             revisionId,
             published: output?.revisionId,
             session,
@@ -1475,8 +1680,10 @@ export const WebFunctionProvider = () =>
           yield* session.note(`https://${settled.domainName}`);
           const extras = yield* observeFunctionExtras({
             functionArn: fn.functionArn,
+            functionName: fn.functionName,
             roleName,
             policyName: names.policyName,
+            logging: news.logging,
           });
           return {
             ...toAttributes(fn, settled, { roleName, roleArn }, { hash: identityHash }, revisionId),

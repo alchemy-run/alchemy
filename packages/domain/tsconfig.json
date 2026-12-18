@@ -32,6 +32,9 @@
       "path": "../rivet/tsconfig.json"
     },
     {
+      "path": "../workerd/tsconfig.json"
+    },
+    {
       "path": "../../submodules/distilled/packages/cloudflare/tsconfig.json"
     }
   ]

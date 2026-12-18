@@ -2,13 +2,14 @@ import type { CryptoKey } from "@alchemy.run/gcp/KMS/CryptoKey";
 import { Decrypt } from "@alchemy.run/gcp/KMS/Decrypt";
 import { Encrypt } from "@alchemy.run/gcp/KMS/Encrypt";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import type * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import {
   type IntermediateKeyOptions,
   intermediateKeyWrap,
   isIntermediate,
   KeyWrap,
-  newKey,
+  VaultCrypto,
   type WrappedKey,
 } from "../KeyWrap.ts";
 import { VaultError } from "../VaultError.ts";
@@ -103,9 +104,9 @@ export const KmsKeyWrap = <E = never, R = never>(
   key: CryptoKey | Effect.Effect<CryptoKey, E, R>,
   options: KmsKeyWrapOptions = {},
 ): Layer.Layer<KeyWrap, E, R | Encrypt | Decrypt> =>
-  Layer.effect(
-    KeyWrap,
+  KeyWrap.layer(
     Effect.gen(function* () {
+      const { newKey } = yield* VaultCrypto;
       const root = Effect.isEffect(key) ? yield* key : key;
       const encrypt = yield* Encrypt(root);
       const decrypt = yield* Decrypt(root);
@@ -117,7 +118,7 @@ export const KmsKeyWrap = <E = never, R = never>(
       const makeUnder = Effect.fn(function* (subject: string, binding: string) {
         const made = yield* newKey;
         const sealed = yield* encrypt({
-          plaintext: made,
+          plaintext: Redacted.make(made),
           additionalAuthenticatedData: aad(binding),
         }).pipe(Effect.mapError(failed(subject)));
         if (sealed.ciphertext === undefined) return yield* missing(subject);
@@ -129,7 +130,8 @@ export const KmsKeyWrap = <E = never, R = never>(
           additionalAuthenticatedData: aad(binding),
         }).pipe(Effect.mapError(failed(subject)));
         if (opened.plaintext === undefined) return yield* missing(subject);
-        return opened.plaintext;
+        // Cloud KMS decodes the plaintext as a secret (`Redacted`); the key is used as text.
+        return Redacted.value(opened.plaintext);
       });
       type Calls = {
         readonly make: (subject: string) => Effect.Effect<WrappedKey, VaultError>;
@@ -162,7 +164,7 @@ export const KmsKeyWrap = <E = never, R = never>(
           return yield* unwrapKey(subject, wrapped.slice(KMS.length), subject);
         }),
       };
-      const intermediate: Calls = intermediateKeyWrap({
+      const intermediate: Calls = yield* intermediateKeyWrap({
         // With the option off, an intermediate key is only ever read: keep none.
         keep: options.intermediateKey?.keep ?? 0,
         // Base64 with no `.`: it is a field of what is stored.

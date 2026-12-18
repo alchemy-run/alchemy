@@ -9,10 +9,11 @@ import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { type LookupMethod, Resource } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
 import { createAlchemyTagFilters, createInternalTags, diffTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -85,11 +86,10 @@ export interface InstanceProps extends PlatformProps {
    * Changes force replacement — EC2 does not re-run user data on an
    * in-place update.
    *
-   * Pass a `Redacted` when the script carries credentials: it is revealed
-   * only when building the `RunInstances` request and compared by value,
-   * so it never appears in plan output.
+   * `Redacted`, as EC2 marks user data sensitive: it is revealed only when
+   * building the `RunInstances` request, so it never appears in plan output.
    */
-  userData?: string | Redacted.Redacted<string>;
+  userData?: Redacted.Redacted<string>;
   /**
    * Whether to associate a public IPv4 address on launch.
    */
@@ -102,6 +102,28 @@ export interface InstanceProps extends PlatformProps {
    * Optional availability zone override.
    */
   availabilityZone?: string;
+  /**
+   * The {@link DedicatedHost} to launch the instance on. Implies
+   * `tenancy: "host"`; the host must run this instance type and sit in the
+   * subnet's zone. Changing it replaces the instance.
+   */
+  hostId?: string;
+  /**
+   * Where the instance runs: on shared hardware (`"default"`), on hardware
+   * dedicated to your account (`"dedicated"`), or on one of your Dedicated
+   * Hosts (`"host"`). With `"host"` and no {@link hostId}, EC2 picks a host
+   * of yours that has auto-placement on. Changing it replaces the instance.
+   * @default "default", or "host" when hostId is set
+   */
+  tenancy?: "default" | "dedicated" | "host";
+  /**
+   * Secondary interfaces that attach the instance to
+   * {@link SecondarySubnet}s, each on its own network card, beside the VPC
+   * interface. Only instance types built for a secondary network have the
+   * network cards; EC2 gives the interfaces at launch and they can't be
+   * changed afterwards, so changing the list replaces the instance.
+   */
+  secondaryInterfaces?: InstanceSecondaryInterfaceProps[];
   /**
    * Whether source/destination checking is enabled.
    * @default true
@@ -188,6 +210,47 @@ export interface InstanceProps extends PlatformProps {
   roleManagedPolicyArns?: string[];
 }
 
+/**
+ * A secondary interface: the instance's attachment to a
+ * {@link SecondarySubnet}.
+ */
+export interface InstanceSecondaryInterfaceProps {
+  /**
+   * The secondary subnet to attach to. It must be in the instance's zone.
+   */
+  secondarySubnetId: string;
+  /**
+   * The network card the interface uses. Card 0 carries the VPC interface,
+   * so secondary interfaces start at 1.
+   */
+  networkCardIndex?: number;
+  /**
+   * The interface's position on its network card.
+   * @default 0
+   */
+  deviceIndex?: number;
+  /**
+   * Private IPv4 addresses to give the interface, from the subnet's block.
+   * Set this or {@link privateIpAddressCount}.
+   */
+  privateIpAddresses?: string[];
+  /**
+   * How many private IPv4 addresses EC2 picks for the interface.
+   * @default 1
+   */
+  privateIpAddressCount?: number;
+  /**
+   * How many IPv6 addresses EC2 picks for the interface, from the subnet's
+   * IPv6 block.
+   */
+  ipv6AddressCount?: number;
+  /**
+   * Whether the interface is deleted with the instance.
+   * @default true
+   */
+  deleteOnTermination?: boolean;
+}
+
 export interface Instance extends Resource<
   "AWS.EC2.Instance",
   InstanceProps,
@@ -224,6 +287,10 @@ export interface Instance extends Resource<
      * The availability zone of the instance.
      */
     availabilityZone?: string;
+    /**
+     * The Dedicated Host the instance runs on, if any.
+     */
+    hostId?: string;
     /**
      * The attached security group IDs.
      */
@@ -399,6 +466,37 @@ export type InstanceRuntimeContext = Ec2HostRuntimeContext;
  *   imageId: AWS.EC2.amazonLinux2023(),
  *   instanceType: "m6i.xlarge",
  *   enclaveOptions: { enabled: true },
+ * });
+ * ```
+ *
+ * ### Running on a Dedicated Host
+ * **Example:** Instance on a host allocated by the stack
+ * ```typescript
+ * const host = yield* AWS.EC2.DedicatedHost("Host", {
+ *   availabilityZone: "us-west-2a",
+ *   instanceFamily: "m5",
+ * });
+ *
+ * const server = yield* AWS.EC2.Instance("Server", {
+ *   imageId: AWS.EC2.amazonLinux2023(),
+ *   instanceType: "m5.large",
+ *   subnetId: subnet.subnetId,
+ *   hostId: host.hostId,
+ * });
+ * ```
+ *
+ * ### Joining a secondary network
+ * **Example:** Instance with an interface in a secondary subnet
+ * The VPC interface stays on network card 0; each secondary interface gets
+ * its own card.
+ * ```typescript
+ * const server = yield* AWS.EC2.Instance("Server", {
+ *   imageId,
+ *   instanceType,
+ *   subnetId: subnet.subnetId,
+ *   secondaryInterfaces: [
+ *     { secondarySubnetId: secondarySubnet.secondarySubnetId, networkCardIndex: 1 },
+ *   ],
  * });
  * ```
  *
@@ -592,6 +690,7 @@ export const InstanceProvider = () =>
           vpcId: instance.VpcId as VpcId | undefined,
           subnetId: instance.SubnetId as SubnetId | undefined,
           availabilityZone: instance.Placement?.AvailabilityZone,
+          hostId: instance.Placement?.HostId,
           securityGroupIds: (instance.SecurityGroups ?? [])
             .map((group) => group.GroupId)
             .filter((value): value is string => Boolean(value)),
@@ -771,27 +870,53 @@ export const InstanceProvider = () =>
         },
         tags: Record<string, string>,
         clientToken: string,
-      ): ec2.RunInstancesRequest => ({
-        ...hosted.buildLaunchTemplateData(
-          {
-            imageId: news.imageId,
-            instanceType: news.instanceType,
-            keyName: news.keyName as string | undefined,
-            subnetId: news.subnetId as string | undefined,
-            securityGroupIds: news.securityGroupIds as string[] | undefined,
-            associatePublicIpAddress: news.associatePublicIpAddress,
-            privateIpAddress: news.privateIpAddress,
-            availabilityZone: news.availabilityZone,
-            metadataOptions: news.metadataOptions,
-            enclaveOptions: news.enclaveOptions,
-            tags,
-          },
-          runtime,
-        ),
-        MinCount: 1,
-        MaxCount: 1,
-        ClientToken: clientToken,
-      });
+      ): ec2.RunInstancesRequest => {
+        const tenancy = news.tenancy ?? (news.hostId ? "host" : undefined);
+        return {
+          ...hosted.buildLaunchTemplateData(
+            {
+              imageId: news.imageId,
+              instanceType: news.instanceType,
+              keyName: news.keyName as string | undefined,
+              subnetId: news.subnetId as string | undefined,
+              securityGroupIds: news.securityGroupIds as string[] | undefined,
+              associatePublicIpAddress: news.associatePublicIpAddress,
+              privateIpAddress: news.privateIpAddress,
+              availabilityZone: news.availabilityZone,
+              metadataOptions: news.metadataOptions,
+              enclaveOptions: news.enclaveOptions,
+              tags,
+            },
+            runtime,
+          ),
+          Placement:
+            news.availabilityZone || news.hostId || tenancy
+              ? {
+                  AvailabilityZone: news.availabilityZone,
+                  HostId: news.hostId,
+                  Tenancy: tenancy,
+                }
+              : undefined,
+          SecondaryInterfaces: news.secondaryInterfaces?.map((secondary) => ({
+            SecondarySubnetId: secondary.secondarySubnetId,
+            InterfaceType: "secondary",
+            NetworkCardIndex: secondary.networkCardIndex,
+            DeviceIndex: secondary.deviceIndex ?? 0,
+            PrivateIpAddresses: secondary.privateIpAddresses?.map((address) => ({
+              PrivateIpAddress: address,
+            })),
+            PrivateIpAddressCount:
+              secondary.privateIpAddresses === undefined
+                ? (secondary.privateIpAddressCount ?? 1)
+                : undefined,
+            Ipv6AddressCount: secondary.ipv6AddressCount,
+            DeleteOnTermination: secondary.deleteOnTermination ?? true,
+          })),
+          MinCount: 1,
+          MaxCount: 1,
+          ClientToken: clientToken,
+        };
+      };
 
       return {
         stables: ["instanceId", "instanceArn", "vpcId", "subnetId"],
@@ -825,10 +950,11 @@ export const InstanceProvider = () =>
           // prove the launch config didn't change.
           const launchConfigChanged = (next: unknown, prev: unknown) =>
             !isResolved(next) || prev !== next;
-          // `Redacted` userData decoded from state is a fresh object, so it
-          // must be compared by value rather than by reference.
+          // Compared by revealed text: `Redacted` userData decoded from state
+          // is a fresh object, and state written before `userData` became
+          // `Redacted` holds the same script as a plain string.
           const userDataChanged =
-            !isResolved(raw.userData) || !deepEqual(raw.userData, olds.userData);
+            !isResolved(raw.userData) || reveal(raw.userData) !== reveal(olds.userData);
           const hostModeChanged =
             Boolean(olds.main || olds.context) !== Boolean(raw.main || raw.context);
           // User data installs the unit once, so a different container unit
@@ -854,6 +980,10 @@ export const InstanceProvider = () =>
             launchConfigChanged(raw.associatePublicIpAddress, olds.associatePublicIpAddress) ||
             launchConfigChanged(raw.privateIpAddress, olds.privateIpAddress) ||
             launchConfigChanged(raw.availabilityZone, olds.availabilityZone) ||
+            launchConfigChanged(raw.hostId, olds.hostId) ||
+            launchConfigChanged(raw.tenancy, olds.tenancy) ||
+            !isResolved(raw.secondaryInterfaces) ||
+            !deepEqual(raw.secondaryInterfaces ?? [], olds.secondaryInterfaces ?? []) ||
             !isResolved(raw.enclaveOptions) ||
             (olds.enclaveOptions?.enabled ?? false) !==
               ((raw.enclaveOptions as InstanceEnclaveOptions | undefined)?.enabled ?? false)
@@ -998,10 +1128,7 @@ export const InstanceProvider = () =>
             id,
             news: {
               ...news,
-              userData:
-                news.userData === undefined || typeof news.userData === "string"
-                  ? news.userData
-                  : Redacted.value(news.userData),
+              userData: news.userData === undefined ? undefined : Redacted.value(news.userData),
             },
             bindings,
             output,

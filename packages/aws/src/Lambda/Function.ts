@@ -9,7 +9,7 @@ import { Unowned, Unresolved, UnresolvedIdentity } from "alchemy/AdoptPolicy";
 import * as Binding from "alchemy/Binding";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { deepEqual, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
+import { deepEqual, havePropsChanged, isResolved, stripExportEffects } from "alchemy/Diff";
 import { isScopeEjected, type HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -22,7 +22,7 @@ import {
   envStrings,
   packEnvValueKeepRedacted,
   RuntimeContext,
-  unpackEnvValue,
+  readEnvValue,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
@@ -47,7 +47,7 @@ import type * as rolldown from "rolldown";
 import { Assets } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import * as IAM from "../IAM/index.ts";
-import type { PolicyStatement } from "../IAM/Policy.ts";
+import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -298,6 +298,16 @@ export interface FunctionCommonProps extends PlatformProps {
    */
   domain?: FunctionDomain;
   functionName?: string;
+  /**
+   * ARN of an IAM managed policy to set as the permissions boundary of the
+   * execution role Alchemy creates. Required when the deploying principal may
+   * only create roles under a boundary (an `iam:PermissionsBoundary`
+   * condition on `iam:CreateRole`).
+   *
+   * Set on create, and on an existing role whose boundary differs. Removing
+   * the prop leaves the current boundary in place.
+   */
+  permissionsBoundary?: string;
   /**
    * Instruction set architecture for the Lambda function.
    */
@@ -866,7 +876,7 @@ export interface Function extends Resource<
      */
     executionRole?: {
       managedPolicyArns: string[];
-      inlinePolicies: Record<string, unknown>;
+      inlinePolicies: Record<string, PolicyDocument>;
     };
     /**
      * Asynchronous invocation config (retries, maximum event age,
@@ -1366,6 +1376,14 @@ export const normalizeFunctionUrl = (
  * });
  * ```
  *
+ * **Example:** Execution role under a permissions boundary
+ * ```typescript
+ * const func = yield* AWS.Lambda.Function("BoundedFunction", {
+ *   main: "./src/handler.ts",
+ *   permissionsBoundary: "arn:aws:iam::123456789012:policy/runtime-boundary",
+ * });
+ * ```
+ *
  * ### Custom Domains
  * Function URLs cannot serve a custom hostname, so `domain` puts an API
  * Gateway v2 HTTP API in front of the Function (payload 2.0 — the same
@@ -1685,11 +1703,8 @@ export const Function: Platform<
           return key;
         }),
       get: <T>(key: string) =>
-        // Key is already canonical (see RuntimeContext.sanitizeKey). Read
-        // straight from `process.env` — see `unpackEnvValue` for why this
-        // must never resolve through `Config.String`.
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- must read the raw env, Config would unwrap packed values (see unpackEnvValue)
-        Effect.sync(() => unpackEnvValue<T>(process.env[key])),
+        // Key is already canonical (see RuntimeContext.sanitizeKey).
+        readEnvValue<T>(key),
       serve: (handler: HttpEffect) =>
         ctx.listen(
           // @ts-ignore
@@ -2025,10 +2040,12 @@ export const FunctionProvider = () =>
         id,
         roleName,
         vpc,
+        permissionsBoundary,
       }: {
         id: string;
         roleName: string;
         vpc?: FunctionProps["vpc"];
+        permissionsBoundary?: string;
       }) {
         yield* Effect.logDebug(`creating role ${id}`);
         const tags = yield* createInternalTags(id);
@@ -2059,12 +2076,23 @@ export const FunctionProvider = () =>
                 ],
               }),
               Tags: createTagsList(tags),
+              PermissionsBoundary: permissionsBoundary,
             })
             .pipe(
               Effect.catchTag("EntityAlreadyExistsException", () =>
                 iam.getRole({ RoleName: roleName }),
               ),
             );
+        }
+
+        if (
+          permissionsBoundary !== undefined &&
+          role.Role.PermissionsBoundary?.PermissionsBoundaryArn !== permissionsBoundary
+        ) {
+          yield* iam.putRolePermissionsBoundary({
+            RoleName: roleName,
+            PermissionsBoundary: permissionsBoundary,
+          });
         }
 
         yield* Effect.logDebug(`attaching policy ${id}`);
@@ -2352,7 +2380,7 @@ export const FunctionProvider = () =>
               .map(([key, value]) => [
                 key,
                 createHash("sha256")
-                  .update(Redacted.isRedacted(value) ? Redacted.value(value) : (value ?? ""))
+                  .update(value === undefined ? "" : Redacted.value(value))
                   .digest("hex"),
               ]),
           ),
@@ -2625,7 +2653,7 @@ export const FunctionProvider = () =>
           // back to an inline ZipFile.
           const assets = (yield* Effect.serviceOption(Assets)).pipe(Option.getOrUndefined);
           if (!assets) {
-            return { ZipFile: code.archive } as const;
+            return { ZipFile: Redacted.make(code.archive) } as const;
           }
           const key = yield* assets.uploadAsset(code.hash, code.archive);
           yield* Effect.logDebug(`Using S3 for code: s3://${yield* assets.bucketName}/${key}`);
@@ -2697,13 +2725,17 @@ export const FunctionProvider = () =>
           Layers: isFunctionImageProps(news)
             ? undefined
             : (news.layers ?? []).map(layerVersionArnOf),
+          // Lambda marks every environment value sensitive; the variables
+          // are built here from the env prop, the bindings and Alchemy's own.
           Environment: {
-            Variables: {
-              ...runtimeEnv,
-              ...alchemyEnv,
-              ...timeoutGraceEnv(lambdaTimeout.graceMs),
-              ...responseStreamEnv(news.functionUrl),
-            },
+            Variables: Object.fromEntries(
+              Object.entries({
+                ...runtimeEnv,
+                ...alchemyEnv,
+                ...timeoutGraceEnv(lambdaTimeout.graceMs),
+                ...responseStreamEnv(news.functionUrl),
+              }).map(([key, value]) => [key, Redacted.make(value)]),
+            ),
           },
           Tags: tags,
           Timeout: lambdaTimeout.timeoutSeconds,
@@ -3222,16 +3254,7 @@ export const FunctionProvider = () =>
       return {
         stables: ["functionArn", "functionName", "roleName", "qualifiedArn", "aliasName"],
         diff: Effect.fn(function* ({ id, olds, news: desired, output, oldBindings, newBindings }) {
-          // Effect-native runtime exports remain unevaluated during planning.
-          // Their identity is represented by the bundle hash, so they must not
-          // prevent source changes from reaching the hash comparison below.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? ({
-                  ...desired,
-                  exports: stripEffects(desired.exports),
-                } as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           yield* validateFunctionPackageProps(id, news);
           if (isFunctionImageProps(news)) {
@@ -3544,6 +3567,11 @@ export const FunctionProvider = () =>
             id,
             roleName,
             vpc: news.vpc,
+            // A boundary from a resource in the cycle is not known yet;
+            // reconcile puts it on the role once it resolves.
+            permissionsBoundary: isResolved(news.permissionsBoundary)
+              ? news.permissionsBoundary
+              : undefined,
           });
           yield* syncLogGroupGuard({ roleName, functionName });
           yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
@@ -3613,6 +3641,7 @@ export const FunctionProvider = () =>
             id,
             roleName,
             vpc: news.vpc,
+            permissionsBoundary: news.permissionsBoundary,
           });
           const roleArn = ensuredRole.Role.Arn ?? output?.roleArn;
           yield* syncLogGroupGuard({ roleName, functionName });

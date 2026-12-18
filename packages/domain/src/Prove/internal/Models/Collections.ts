@@ -20,12 +20,11 @@ export const make = (kit: Kit) => {
     arity: number,
     body: (items: ReadonlyArray<V>, rest: ReadonlyArray<V>, site: Site) => Eval<V>,
   ): Model =>
+    // `dual` gives the body what it works on: it is there.
     dual(name, arity, ([self, ...rest], site) =>
-      self
-        ? Effect.flatMap(kit.iterate(self, site), (items) =>
-            items ? body(items, rest, site) : wrongArguments(site, name),
-          )
-        : wrongArguments(site, name),
+      Effect.flatMap(kit.iterate(self!, site), (items) =>
+        items ? body(items, rest, site) : wrongArguments(site, name),
+      ),
     );
 
   const pair = (a: V, b: V): V => arr([a, b]);
@@ -48,20 +47,24 @@ export const make = (kit: Kit) => {
     );
 
   /** The items without the ones equal to an earlier one. */
-  const dedupe = (
+  const dedupe: (
     items: ReadonlyArray<V>,
+
     site: Site,
-    same: (a: V, b: V) => Eval<boolean> = (a, b) =>
-      Effect.flatMap(kit.equals(a, b, site), (equal) => host.decide(equal, site)),
-  ): Eval<ReadonlyArray<V>> =>
-    Effect.gen(function* () {
-      const out: Array<V> = [];
-      next: for (const item of items) {
-        for (const kept of out) if (yield* same(item, kept)) continue next;
-        out.push(item);
-      }
-      return out;
-    });
+
+    same?: (a: V, b: V) => Eval<boolean>,
+  ) => Eval<ReadonlyArray<V>> = Effect.fn(function* (
+    items,
+    site,
+    same = (a, b) => Effect.flatMap(kit.equals(a, b, site), (equal) => host.decide(equal, site)),
+  ) {
+    const out: Array<V> = [];
+    next: for (const item of items) {
+      for (const kept of out) if (yield* same(item, kept)) continue next;
+      out.push(item);
+    }
+    return out;
+  });
 
   const fnOf = (name: string, fn: V | undefined, site: Site): Eval<V> =>
     fn ? Effect.succeed(fn) : wrongArguments(site, name);
@@ -80,8 +83,10 @@ export const make = (kit: Kit) => {
 
   /** The smallest of the items by an order, or the largest: the first of those the order says nothing between. */
   const extreme = (name: string, largest: boolean): Model =>
-    onItems(name, 2, (items, [by], site) =>
-      Effect.gen(function* () {
+    onItems(
+      name,
+      2,
+      Effect.fn(function* (items, [by], site) {
         yield* nonEmpty(name, items, site);
         let best = items[0]!;
         for (const item of items.slice(1))
@@ -102,16 +107,17 @@ export const make = (kit: Kit) => {
     "effect/Array:make": (args) => Effect.succeed(arr(args)),
     "effect/Array:of": ([item]) => Effect.succeed(arr([item ?? Value.undef])),
     "effect/Array:empty": () => Effect.succeed(arr([])),
-    "effect/Array:range": ([start, end], site) =>
-      Effect.gen(function* () {
-        const from = yield* counted("Array.range", start, site);
-        const to = yield* counted("Array.range", end, site);
-        const out: Array<V> = [Value.num(from)];
-        for (let n = from + 1; n <= to; n++) out.push(Value.num(n));
-        return arr(out);
-      }),
-    "effect/Array:makeBy": dual("Array.makeBy", 2, ([n, f], site) =>
-      Effect.gen(function* () {
+    "effect/Array:range": Effect.fn(function* ([start, end], site) {
+      const from = yield* counted("Array.range", start, site);
+      const to = yield* counted("Array.range", end, site);
+      const out: Array<V> = [Value.num(from)];
+      for (let n = from + 1; n <= to; n++) out.push(Value.num(n));
+      return arr(out);
+    }),
+    "effect/Array:makeBy": dual(
+      "Array.makeBy",
+      2,
+      Effect.fn(function* ([n, f], site) {
         const count = Math.max(1, yield* counted("Array.makeBy", n, site));
         const fn = yield* fnOf("Array.makeBy", f, site);
         const out: Array<V> = [];
@@ -121,7 +127,7 @@ export const make = (kit: Kit) => {
     ),
     "effect/Array:replicate": dual("Array.replicate", 2, ([item, n], site) =>
       Effect.map(counted("Array.replicate", n, site), (count) =>
-        arr(Array.from({ length: Math.max(1, count) }, () => item ?? Value.undef)),
+        arr(Array.from({ length: Math.max(1, count) }, () => item!)),
       ),
     ),
     "effect/Array:fromIterable": onItems("Array.fromIterable", 1, (items) =>
@@ -181,8 +187,10 @@ export const make = (kit: Kit) => {
           })
         : wrongArguments(site, "Array.findLast"),
     ),
-    "effect/Array:findFirstIndex": onItems("Array.findFirstIndex", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:findFirstIndex": onItems(
+      "Array.findFirstIndex",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.findFirstIndex", fn, site);
         for (const [index, item] of items.entries())
           if (yield* kit.holds(f, [item, Value.num(index)], site))
@@ -190,8 +198,10 @@ export const make = (kit: Kit) => {
         return Value.none;
       }),
     ),
-    "effect/Array:findLastIndex": onItems("Array.findLastIndex", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:findLastIndex": onItems(
+      "Array.findLastIndex",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.findLastIndex", fn, site);
         for (let index = items.length - 1; index >= 0; index--)
           if (yield* kit.holds(f, [items[index]!, Value.num(index)], site))
@@ -217,8 +227,10 @@ export const make = (kit: Kit) => {
         arr(items.slice(0, Math.max(0, items.length - Math.max(0, count)))),
       ),
     ),
-    "effect/Array:takeWhile": onItems("Array.takeWhile", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:takeWhile": onItems(
+      "Array.takeWhile",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.takeWhile", fn, site);
         let index = 0;
         while (
@@ -229,8 +241,10 @@ export const make = (kit: Kit) => {
         return arr(items.slice(0, index));
       }),
     ),
-    "effect/Array:dropWhile": onItems("Array.dropWhile", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:dropWhile": onItems(
+      "Array.dropWhile",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.dropWhile", fn, site);
         let index = 0;
         while (
@@ -241,8 +255,10 @@ export const make = (kit: Kit) => {
         return arr(items.slice(index));
       }),
     ),
-    "effect/Array:span": onItems("Array.span", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:span": onItems(
+      "Array.span",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.span", fn, site);
         let index = 0;
         while (
@@ -279,8 +295,10 @@ export const make = (kit: Kit) => {
         ),
       ),
     ),
-    "effect/Array:zipWith": onItems("Array.zipWith", 3, (items, [that, fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:zipWith": onItems(
+      "Array.zipWith",
+      3,
+      Effect.fn(function* (items, [that, fn], site) {
         const others = yield* listOf("Array.zipWith", that, site);
         const f = yield* fnOf("Array.zipWith", fn, site);
         const out: Array<V> = [];
@@ -300,8 +318,10 @@ export const make = (kit: Kit) => {
         arr(items.flatMap((item) => others.map((other) => pair(item, other)))),
       ),
     ),
-    "effect/Array:cartesianWith": onItems("Array.cartesianWith", 3, (items, [that, fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:cartesianWith": onItems(
+      "Array.cartesianWith",
+      3,
+      Effect.fn(function* (items, [that, fn], site) {
         const others = yield* listOf("Array.cartesianWith", that, site);
         const f = yield* fnOf("Array.cartesianWith", fn, site);
         const out: Array<V> = [];
@@ -311,8 +331,10 @@ export const make = (kit: Kit) => {
       }),
     ),
     // The function gives a `Result`: what succeeded on one side, what failed on the other.
-    "effect/Array:partition": onItems("Array.partition", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:partition": onItems(
+      "Array.partition",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.partition", fn, site);
         const passes: Array<V> = [];
         const fails: Array<V> = [];
@@ -325,8 +347,10 @@ export const make = (kit: Kit) => {
         return pair(arr(passes), arr(fails));
       }),
     ),
-    "effect/Array:filterMap": onItems("Array.filterMap", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:filterMap": onItems(
+      "Array.filterMap",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.filterMap", fn, site);
         const out: Array<V> = [];
         for (const [index, item] of items.entries()) {
@@ -378,31 +402,39 @@ export const make = (kit: Kit) => {
         : wrongArguments(site, "Array.dedupeWith"),
     ),
     // As the library does it: two arrays with items are joined and deduped, and one alone is given as it is.
-    "effect/Array:union": onItems("Array.union", 2, (items, [that], site) =>
-      Effect.gen(function* () {
+    "effect/Array:union": onItems(
+      "Array.union",
+      2,
+      Effect.fn(function* (items, [that], site) {
         const others = yield* listOf("Array.union", that, site);
         if (items.length === 0) return arr(others);
         return arr(others.length === 0 ? items : yield* dedupe([...items, ...others], site));
       }),
     ),
-    "effect/Array:intersection": onItems("Array.intersection", 2, (items, [that], site) =>
-      Effect.gen(function* () {
+    "effect/Array:intersection": onItems(
+      "Array.intersection",
+      2,
+      Effect.fn(function* (items, [that], site) {
         const others = yield* listOf("Array.intersection", that, site);
         const out: Array<V> = [];
         for (const item of items) if (yield* has(others, item, site)) out.push(item);
         return arr(out);
       }),
     ),
-    "effect/Array:difference": onItems("Array.difference", 2, (items, [that], site) =>
-      Effect.gen(function* () {
+    "effect/Array:difference": onItems(
+      "Array.difference",
+      2,
+      Effect.fn(function* (items, [that], site) {
         const others = yield* listOf("Array.difference", that, site);
         const out: Array<V> = [];
         for (const item of items) if (!(yield* has(others, item, site))) out.push(item);
         return arr(out);
       }),
     ),
-    "effect/Array:join": onItems("Array.join", 2, (items, [separator], site) =>
-      Effect.gen(function* () {
+    "effect/Array:join": onItems(
+      "Array.join",
+      2,
+      Effect.fn(function* (items, [separator], site) {
         let out: V = Value.str("");
         for (const [index, item] of items.entries()) {
           if (index > 0) out = yield* host.arithmetic("+", out, separator ?? Value.str(","), site);
@@ -453,8 +485,10 @@ export const make = (kit: Kit) => {
             ),
       ),
     ),
-    "effect/Array:countBy": onItems("Array.countBy", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:countBy": onItems(
+      "Array.countBy",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.countBy", fn, site);
         return Value.num((yield* holding(items, f, site)).filter((held) => held).length);
       }),
@@ -462,13 +496,16 @@ export const make = (kit: Kit) => {
     "effect/Array:sort": onItems("Array.sort", 2, (items, [by], site) =>
       Effect.map(kit.sorted(items, by, site), arr),
     ),
-    "effect/Array:sortWith": onItems("Array.sortWith", 3, (items, [fn, by], site) =>
-      Effect.gen(function* () {
+    "effect/Array:sortWith": onItems(
+      "Array.sortWith",
+      3,
+      Effect.fn(function* (items, [fn, by], site) {
         const f = yield* fnOf("Array.sortWith", fn, site);
         const keys = new Map<V, V>();
         for (const item of items) keys.set(item, yield* host.call(f, [item], site));
         const order = kit.order("Array.sortWith", (a, b, at) =>
-          kit.lessThan(by, keys.get(a) ?? a, keys.get(b) ?? b, at),
+          // The order compares only the items, and each has its key.
+          kit.lessThan(by, keys.get(a)!, keys.get(b)!, at),
         );
         return arr(yield* kit.sorted(items, order, site));
       }),
@@ -476,11 +513,13 @@ export const make = (kit: Kit) => {
     // `Array.sortBy(first, second)`: by the first order, and by the next where it says nothing.
     "effect/Array:sortBy": (orders, site) =>
       Effect.succeed(
-        native("Array.sortBy", ([self], at) =>
-          Effect.gen(function* () {
+        native(
+          "Array.sortBy",
+          Effect.fn(function* ([self], at) {
             const items = yield* listOf("Array.sortBy", self, at);
-            const order = kit.order("Array.sortBy", (a, b, where) =>
-              Effect.gen(function* () {
+            const order = kit.order(
+              "Array.sortBy",
+              Effect.fn(function* (a, b, where) {
                 for (const by of orders) {
                   if (yield* kit.before(by, a, b, where)) return Value.bool(true);
                   if (yield* kit.before(by, b, a, where)) return Value.bool(false);
@@ -540,8 +579,10 @@ export const make = (kit: Kit) => {
           : Value.some(arr([...items.slice(0, at), item ?? Value.undef, ...items.slice(at)])),
       ),
     ),
-    "effect/Array:modify": onItems("Array.modify", 3, (items, [index, fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:modify": onItems(
+      "Array.modify",
+      3,
+      Effect.fn(function* (items, [index, fn], site) {
         const at = yield* counted("Array.modify", index, site);
         const f = yield* fnOf("Array.modify", fn, site);
         if (at < 0 || at >= items.length) return Value.none;
@@ -570,8 +611,10 @@ export const make = (kit: Kit) => {
       ),
     ),
     // The key a function gives each item has to be one the prover sees.
-    "effect/Array:groupBy": onItems("Array.groupBy", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:groupBy": onItems(
+      "Array.groupBy",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.groupBy", fn, site);
         const groups: Record<string, Array<V>> = {};
         for (const item of items)
@@ -603,8 +646,10 @@ export const make = (kit: Kit) => {
           )
         : wrongArguments(site, "Array.matchRight");
     }),
-    "effect/Array:flatMapNullishOr": onItems("Array.flatMapNullishOr", 2, (items, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Array:flatMapNullishOr": onItems(
+      "Array.flatMapNullishOr",
+      2,
+      Effect.fn(function* (items, [fn], site) {
         const f = yield* fnOf("Array.flatMapNullishOr", fn, site);
         const out: Array<V> = [];
         for (const item of items) {
@@ -638,15 +683,16 @@ export const make = (kit: Kit) => {
         arr(Object.entries(fields).map(([key, value]) => pair(Value.str(key), value))),
       ),
     ),
-    "effect/Record:fromEntries": ([entries], site) =>
-      Effect.gen(function* () {
-        const items = yield* listOf("Record.fromEntries", entries, site);
-        const out: Array<readonly [string, V]> = [];
-        for (const item of items) out.push(yield* entryOf("Record.fromEntries", item, site));
-        return record(out);
-      }),
-    "effect/Record:fromIterableWith": dual("Record.fromIterableWith", 2, ([self, fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:fromEntries": Effect.fn(function* ([entries], site) {
+      const items = yield* listOf("Record.fromEntries", entries, site);
+      const out: Array<readonly [string, V]> = [];
+      for (const item of items) out.push(yield* entryOf("Record.fromEntries", item, site));
+      return record(out);
+    }),
+    "effect/Record:fromIterableWith": dual(
+      "Record.fromIterableWith",
+      2,
+      Effect.fn(function* ([self, fn], site) {
         const items = yield* listOf("Record.fromIterableWith", self, site);
         const f = yield* fnOf("Record.fromIterableWith", fn, site);
         const out: Array<readonly [string, V]> = [];
@@ -657,8 +703,10 @@ export const make = (kit: Kit) => {
         return record(out);
       }),
     ),
-    "effect/Record:fromIterableBy": dual("Record.fromIterableBy", 2, ([self, fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:fromIterableBy": dual(
+      "Record.fromIterableBy",
+      2,
+      Effect.fn(function* ([self, fn], site) {
         const items = yield* listOf("Record.fromIterableBy", self, site);
         const f = yield* fnOf("Record.fromIterableBy", fn, site);
         const out: Array<readonly [string, V]> = [];
@@ -667,8 +715,10 @@ export const make = (kit: Kit) => {
         return record(out);
       }),
     ),
-    "effect/Record:filter": onRecord("Record.filter", 2, (fields, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:filter": onRecord(
+      "Record.filter",
+      2,
+      Effect.fn(function* (fields, [fn], site) {
         const f = yield* fnOf("Record.filter", fn, site);
         const out: Array<readonly [string, V]> = [];
         for (const [key, value] of Object.entries(fields))
@@ -676,8 +726,10 @@ export const make = (kit: Kit) => {
         return record(out);
       }),
     ),
-    "effect/Record:filterMap": onRecord("Record.filterMap", 2, (fields, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:filterMap": onRecord(
+      "Record.filterMap",
+      2,
+      Effect.fn(function* (fields, [fn], site) {
         const f = yield* fnOf("Record.filterMap", fn, site);
         const out: Array<readonly [string, V]> = [];
         for (const [key, value] of Object.entries(fields)) {
@@ -688,8 +740,10 @@ export const make = (kit: Kit) => {
         return record(out);
       }),
     ),
-    "effect/Record:partition": onRecord("Record.partition", 2, (fields, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:partition": onRecord(
+      "Record.partition",
+      2,
+      Effect.fn(function* (fields, [fn], site) {
         const f = yield* fnOf("Record.partition", fn, site);
         const passes: Array<readonly [string, V]> = [];
         const fails: Array<readonly [string, V]> = [];
@@ -711,8 +765,10 @@ export const make = (kit: Kit) => {
       }
       return Effect.succeed(record(out));
     }),
-    "effect/Record:mapKeys": onRecord("Record.mapKeys", 2, (fields, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:mapKeys": onRecord(
+      "Record.mapKeys",
+      2,
+      Effect.fn(function* (fields, [fn], site) {
         const f = yield* fnOf("Record.mapKeys", fn, site);
         const out: Array<readonly [string, V]> = [];
         for (const [key, value] of Object.entries(fields))
@@ -720,8 +776,10 @@ export const make = (kit: Kit) => {
         return record(out);
       }),
     ),
-    "effect/Record:mapEntries": onRecord("Record.mapEntries", 2, (fields, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:mapEntries": onRecord(
+      "Record.mapEntries",
+      2,
+      Effect.fn(function* (fields, [fn], site) {
         const f = yield* fnOf("Record.mapEntries", fn, site);
         const out: Array<readonly [string, V]> = [];
         for (const [key, value] of Object.entries(fields))
@@ -735,8 +793,10 @@ export const make = (kit: Kit) => {
         return record(out);
       }),
     ),
-    "effect/Record:collect": onRecord("Record.collect", 2, (fields, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:collect": onRecord(
+      "Record.collect",
+      2,
+      Effect.fn(function* (fields, [fn], site) {
         const f = yield* fnOf("Record.collect", fn, site);
         const out: Array<V> = [];
         for (const [key, value] of Object.entries(fields))
@@ -775,8 +835,10 @@ export const make = (kit: Kit) => {
           )
         : wrongArguments(site, "Record.some"),
     ),
-    "effect/Record:findFirst": onRecord("Record.findFirst", 2, (fields, [fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:findFirst": onRecord(
+      "Record.findFirst",
+      2,
+      Effect.fn(function* (fields, [fn], site) {
         const f = yield* fnOf("Record.findFirst", fn, site);
         for (const [key, value] of Object.entries(fields))
           if (yield* kit.holds(f, [value, Value.str(key)], site))
@@ -821,8 +883,10 @@ export const make = (kit: Kit) => {
           )
         : wrongArguments(site, "Record.difference"),
     ),
-    "effect/Record:modify": onRecord("Record.modify", 3, (fields, [key, fn], site) =>
-      Effect.gen(function* () {
+    "effect/Record:modify": onRecord(
+      "Record.modify",
+      3,
+      Effect.fn(function* (fields, [key, fn], site) {
         const name = yield* keyed("Record.modify", key, site);
         const f = yield* fnOf("Record.modify", fn, site);
         if (!Object.hasOwn(fields, name)) return Value.none;
@@ -851,9 +915,7 @@ export const make = (kit: Kit) => {
 
   const structs: Models = {
     "effect/Struct:get": dual("Struct.get", 2, ([self, key], site) =>
-      self
-        ? Effect.flatMap(keyed("Struct.get", key, site), (name) => host.member(self, name, site))
-        : wrongArguments(site, "Struct.get"),
+      Effect.flatMap(keyed("Struct.get", key, site), (name) => host.member(self!, name, site)),
     ),
     "effect/Struct:keys": onRecord("Struct.keys", 1, (fields) =>
       Effect.succeed(arr(Object.keys(fields).map(Value.str))),

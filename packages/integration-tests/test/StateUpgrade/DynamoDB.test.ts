@@ -8,6 +8,7 @@ import * as dynamodb from "@distilled.cloud/aws/dynamodb";
 import * as kms from "@distilled.cloud/aws/kms";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Alchemist from "alchemy/Alchemist";
+import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -43,9 +44,6 @@ const tags = [
   "provider:aws:statestore",
   "live",
 ];
-
-const unredact = (value: string | Redacted.Redacted<string> | undefined) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** The stored text of every record and the output of a stage, keyed by sort key. */
 const stageTexts = Effect.fn(function* (table: string, bucket: string, stage: string) {
@@ -223,13 +221,13 @@ test.provider.skipIf(!!process.env.FAST)(
       const rule = (yield* s3.getBucketEncryption({ Bucket: bucket }))
         .ServerSideEncryptionConfiguration?.Rules?.[0]?.ApplyServerSideEncryptionByDefault;
       expect(rule?.SSEAlgorithm).toBe("aws:kms");
-      expect(unredact(rule?.KMSMasterKeyID)).toBe(keyArn);
+      expect(rule?.KMSMasterKeyID?.pipe(Redacted.value)).toBe(keyArn);
       const format = yield* dynamodb.getItem({
         TableName: table,
         Key: { PK: { S: "STORE" }, SK: { S: "FORMAT" } },
         ConsistentRead: true,
       });
-      expect(format.Item?.format?.N).toBe("1");
+      expect(format.Item?.format?.N).toBe(String(STATE_STORE_FORMAT));
 
       const sealedOne = yield* stageTexts(table, bucket, "one");
       expect([...sealedOne.keys()].sort()).toEqual([...one.keys()].sort());
@@ -239,7 +237,7 @@ test.provider.skipIf(!!process.env.FAST)(
       const [ref] = yield* overflowRefs(table, "one");
       const head = yield* s3.headObject({ Bucket: bucket, Key: ref! });
       expect(head.ServerSideEncryption).toBe("aws:kms");
-      expect(unredact(head.SSEKMSKeyId)).toBe(keyArn);
+      expect(head.SSEKMSKeyId?.pipe(Redacted.value)).toBe(keyArn);
       // A stage nobody has deployed yet is left as the released version wrote it.
       expect(yield* stageTexts(table, bucket, "two")).toEqual(two);
 
@@ -328,9 +326,8 @@ test.provider(
       expect(yield* keyArnOf(`alias/alchemy-state-${name}`)).toBeUndefined();
       const overflowDefault = yield* s3.getBucketEncryption({ Bucket: bucket });
       expect(
-        unredact(
-          overflowDefault.ServerSideEncryptionConfiguration?.Rules?.[0]
-            ?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID,
+        overflowDefault.ServerSideEncryptionConfiguration?.Rules?.[0]?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID?.pipe(
+          Redacted.value,
         ),
       ).toBe(key.keyArn);
 

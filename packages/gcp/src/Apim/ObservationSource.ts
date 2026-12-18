@@ -1,4 +1,4 @@
-import * as apim from "@distilled.cloud/gcp/apim_v1alpha";
+import * as apim from "@distilled.cloud/gcp/unstable/apim_v1alpha";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -44,7 +44,7 @@ export type ObservationSourceProps = {
   /**
    * Region of the source (`us-central1`, …). Immutable — changing it
    * replaces the source. The API currently allows one source per region.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

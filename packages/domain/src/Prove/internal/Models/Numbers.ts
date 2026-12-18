@@ -308,8 +308,9 @@ export const make = (kit: Kit) => {
     dual(name, 2, ([self, that], site) =>
       callable(self) && callable(that)
         ? Effect.succeed(
-            native(name, (args, at) =>
-              Effect.gen(function* () {
+            native(
+              name,
+              Effect.fn(function* (args, at) {
                 const a = yield* kit.truthOf(self, args, at);
                 const b = yield* kit.truthOf(that, args, at);
                 return Compare.fromTruth(combine(a, b) as boolean | string);
@@ -452,8 +453,9 @@ export const make = (kit: Kit) => {
     "effect/Function:dual": ([arity, body], site) =>
       arity && body
         ? Effect.succeed(
-            native("dual", (args, at) =>
-              Effect.gen(function* () {
+            native(
+              "dual",
+              Effect.fn(function* (args, at) {
                 const first =
                   arity._tag === "Num"
                     ? args.length >= arity.value
@@ -472,10 +474,17 @@ export const make = (kit: Kit) => {
     "effect/Function:cast": ([value]) => Effect.succeed(value ?? Value.undef),
     "effect/Function:memoize": ([f], site) =>
       f ? Effect.succeed(f) : wrongArguments(site, "memoize"),
+    // A function of an object that gives the same for the same one, and for what it gave: the function itself, read each time.
+    "effect/Function:memoizeIdempotent": ([f], site) =>
+      f ? Effect.succeed(f) : wrongArguments(site, "memoizeIdempotent"),
     "effect/Function:absurd": (_, site) =>
       Effect.fail(
         Value.notTranslated(site, "reaches absurd, which the code says cannot be reached"),
       ),
+    "effect/Function:hole": (_, site) =>
+      Effect.fail(Value.notTranslated(site, "reaches hole, which the code says cannot be reached")),
+    // The second of two values.
+    "effect/Function:SK": ([, second]) => Effect.succeed(second ?? Value.undef),
     // A brand is a name for a type: the value is what it was.
     "effect/Brand:nominal": () =>
       Effect.succeed(native("Brand.nominal", ([value]) => Effect.succeed(value ?? Value.undef))),
@@ -538,8 +547,9 @@ export const make = (kit: Kit) => {
     "effect/Order:mapInput": dual("Order.mapInput", 2, ([by, f], site) =>
       isOrder(by) && callable(f)
         ? Effect.succeed(
-            kit.order("Order.mapInput", (a, b, at) =>
-              Effect.gen(function* () {
+            kit.order(
+              "Order.mapInput",
+              Effect.fn(function* (a, b, at) {
                 return yield* kit.lessThan(
                   by,
                   yield* host.call(f, [a], at),
@@ -555,8 +565,9 @@ export const make = (kit: Kit) => {
     "effect/Order:combine": dual("Order.combine", 2, ([first, second], site) =>
       isOrder(first) && isOrder(second)
         ? Effect.succeed(
-            kit.order("Order.combine", (a, b, at) =>
-              Effect.gen(function* () {
+            kit.order(
+              "Order.combine",
+              Effect.fn(function* (a, b, at) {
                 if (yield* kit.before(first, a, b, at)) return Value.bool(true);
                 if (yield* kit.before(first, b, a, at)) return Value.bool(false);
                 return yield* kit.lessThan(second, a, b, at);
@@ -580,12 +591,13 @@ export const make = (kit: Kit) => {
     ),
     "effect/Order:min": comparing("Order.min", chosen(false)),
     "effect/Order:max": comparing("Order.max", chosen(true)),
-    // As the library does it: the larger of the least and the value, then the smaller of the most and that.
+    // As the library does it: the larger of the value and the least, then the smaller of that and the most.
+    // On a tie each keeps the value it was given first.
     "effect/Order:clamp": comparing("Order.clamp", (by, self, options, site) => {
       const ends = bounds(options);
       return ends
-        ? Effect.flatMap(chosen(true)(by, ends[0], self, site), (raised) =>
-            chosen(false)(by, ends[1], raised, site),
+        ? Effect.flatMap(chosen(true)(by, self, ends[0], site), (raised) =>
+            chosen(false)(by, raised, ends[1], site),
           )
         : wrongArguments(site, "Order.clamp");
     }),

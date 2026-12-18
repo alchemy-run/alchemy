@@ -21,6 +21,7 @@
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import { envString } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -136,14 +137,16 @@ const syncSecretValue = Effect.fn(function* (name: string, value: string) {
   const latest = yield* secretmanager
     .accessProjectsSecretsVersions({ name: `${name}/versions/latest` })
     .pipe(Effect.catchTag(["NotFound", "SecretVersionNotEnabled"], () => Effect.undefined));
-  const data = latest?.payload?.data;
+  // The payload is base64, decoded to compare with the desired value.
+  const payload = latest?.payload?.data;
+  const data = reveal(payload);
   const observed = data === undefined ? undefined : Buffer.from(data, "base64").toString("utf8");
   if (latest?.name !== undefined && observed === value) {
     return versionOf(latest.name);
   }
   const added = yield* secretmanager.addVersionProjectsSecrets({
     parent: name,
-    payload: { data: Buffer.from(value, "utf8").toString("base64") },
+    payload: { data: Redacted.make(Buffer.from(value, "utf8").toString("base64")) },
   });
   return versionOf(added.name ?? "");
 });

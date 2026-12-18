@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { Railway as RailwaySdk } from "@distilled.cloud/railway";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { railwayApi } from "./limit.ts";
@@ -13,7 +15,9 @@ const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() }
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
-const asVariableMap = (value: unknown): Record<string, string> => {
+const asVariableMap = (variables: unknown): Record<string, string> => {
+  // distilled marks the variables map sensitive, so it arrives as Redacted.
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -109,7 +113,7 @@ test.provider(
       );
       expect(shared.DATABASE_URL).toEqual(created.template);
       expect(shared.DATABASE_URL).toEqual("${{Db.DATABASE_URL}}");
-      expect(shared.DATABASE_URL).not.toEqual(created.db.connectionUri);
+      expect(shared.DATABASE_URL).not.toEqual(Redacted.value(created.db.connectionUri));
       expect(isPostgresUri(shared.DATABASE_URL)).toBe(false);
       expect(shared.SENTRY_DSN).toEqual("https://example.ingest.sentry.io/1");
 

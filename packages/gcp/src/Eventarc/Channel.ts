@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -38,7 +39,7 @@ export type ChannelProps = {
    * Eventarc location (`us-central1`, `us-east1`, …). Immutable —
    * changing it replaces the channel. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -92,7 +93,7 @@ export type Channel = Resource<
      * Activation token the provider uses to register the channel. Present
      * while the channel is `PENDING`.
      */
-    activationToken: string | undefined;
+    activationToken: Redacted.Redacted<string> | undefined;
     /** Server-assigned UUID4, stable until delete. */
     uid: string | undefined;
     /** RFC3339 creation timestamp. */

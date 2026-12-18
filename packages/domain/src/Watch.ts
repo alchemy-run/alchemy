@@ -23,7 +23,8 @@ import {
   type StreamMeta,
   type Subscription,
   type ViewEntry,
-  type ViewSnapshot,
+  type StoredViewSnapshot,
+  withCursor,
 } from "./Platform.ts";
 import type * as Read from "./Read.ts";
 import { readRpcs } from "./ReadRpcs.ts";
@@ -83,7 +84,14 @@ interface Item {
   readonly value: () => Option.Option<unknown>;
   /** A marker (`CaughtUp`) right after a judged item: it needs no judging of its own. */
   readonly marker?: true;
+  /** Where a client that has it resumes from: its entry's seq. */
+  readonly cursor?: number;
 }
+
+/** Values one `Chunk` frame carries at most: a long history goes out in pages. */
+export const PAGE_VALUES = 100;
+/** Bytes of encoded values one `Chunk` frame carries at most, past its first value. */
+export const PAGE_BYTES = 256 * 1024;
 
 /**
  * Judge each item in order and encode what passes: one `Chunk` of the kept
@@ -91,21 +99,32 @@ interface Item {
  * A rejected read keeps the cursor its subscription had, which the client
  * sent: the refusal carries nothing of the key's state (#2907).
  */
-const encode = (
-  validate: Validate | undefined,
-  entry: View.Any | DomainStream.Any,
-  subscription: Subscription,
-  ref: unknown,
-  items: ReadonlyArray<Item>,
-  cursor: number,
-): Effect.Effect<Push> =>
-  Effect.gen(function* () {
+const encode = Effect.fn(
+  function* (
+    validate: Validate | undefined,
+    entry: View.Any | DomainStream.Any,
+    subscription: Subscription,
+    ref: unknown,
+    items: ReadonlyArray<Item>,
+    cursor: number,
+  ) {
     const rpcs = readRpcs(entry);
     const rpc = subscription.mode === "watch" ? rpcs.watch : rpcs.events;
     const codecs = codecsOf(rpc);
     const context = yield* RequestContext.restore(subscription.context);
-    const values: Array<unknown> = [];
+    const messages: Array<Json> = [];
+    // A page of encoded values, and where a client that has it resumes from.
+    let page: Array<Json> = [];
+    let bytes = 0;
+    const flush = (at: number) => {
+      if (page.length === 0) return;
+      messages.push({ _tag: "Chunk", requestId: subscription.requestId, values: page, cursor: at });
+      page = [];
+      bytes = 0;
+    };
     let rejection: Option.Option<unknown> = Option.none();
+    // Where the items judged so far leave the read.
+    let reached = subscription.cursor;
     for (const item of items) {
       if (validate && !item.marker) {
         const judged = yield* validate({ mode: subscription.mode, key: ref }, item.state).pipe(
@@ -118,16 +137,19 @@ const encode = (
         }
       }
       const value = item.value();
-      if (Option.isSome(value)) values.push(value.value);
+      if (Option.isSome(value)) {
+        const [encoded] = (yield* codecs.chunk([value.value])) as ReadonlyArray<Json>;
+        const size = JSON.stringify(encoded).length;
+        if (page.length >= PAGE_VALUES || (page.length > 0 && bytes + size > PAGE_BYTES)) {
+          flush(reached);
+        }
+        page.push(encoded);
+        bytes += size;
+      }
+      if (item.cursor !== undefined) reached = item.cursor;
     }
-    const messages: Array<Json> = [];
-    if (values.length > 0) {
-      messages.push({
-        _tag: "Chunk",
-        requestId: subscription.requestId,
-        values: yield* codecs.chunk(values),
-      });
-    }
+    // The last page resumes where the push leaves the read.
+    flush(Option.isSome(rejection) ? subscription.cursor : cursor);
     if (Option.isSome(rejection)) {
       messages.push({
         _tag: "Exit",
@@ -140,7 +162,9 @@ const encode = (
       subscription: Option.isSome(rejection) ? subscription : { ...subscription, cursor },
       done: Option.isSome(rejection),
     };
-  }).pipe(Effect.orDie);
+  },
+  (effect): Effect.Effect<Push> => effect.pipe(Effect.orDie),
+);
 
 /**
  * The first push of an `events` read is its history: mark its end once, with
@@ -149,140 +173,146 @@ const encode = (
  * was judged: so a refused caller is refused the same way whether the key
  * has history or none (#3060).
  */
-const markCaughtUp = (
+const markCaughtUp = Effect.fn(function* (
   subscription: Subscription,
   items: ReadonlyArray<Item>,
   cursor: number,
   current: () => Effect.Effect<unknown>,
-) =>
-  Effect.gen(function* () {
-    if (subscription.caughtUpSent) return { subscription, items };
-    const marker = { value: () => Option.some({ _tag: "CaughtUp", cursor }) };
-    return {
-      subscription: { ...subscription, caughtUpSent: true },
-      items: [
-        ...items,
-        items.length > 0
-          ? ({ ...marker, state: null, marker: true } satisfies Item)
-          : ({ ...marker, state: yield* current() } satisfies Item),
-      ],
-    };
-  });
+) {
+  if (subscription.caughtUpSent) return { subscription, items };
+  const marker = { value: () => Option.some({ _tag: "CaughtUp", cursor }) };
+  return {
+    subscription: { ...subscription, caughtUpSent: true },
+    items: [
+      ...items,
+      items.length > 0
+        ? ({ ...marker, state: null, marker: true } satisfies Item)
+        : ({ ...marker, state: yield* current() } satisfies Item),
+    ],
+  };
+});
 
 const where = (subscription: Subscription) => subscription.where as Filter<unknown> | undefined;
 
 /** What a view key's subscriber receives after a commit (or when it connects). */
-export const viewPush =
-  (kernel: Kernel, view: View.Any, validatorOf: (name: string) => Validate | undefined) =>
-  (
+export const viewPush = (
+  kernel: Kernel,
+  view: View.Any,
+  validatorOf: (name: string) => Validate | undefined,
+) =>
+  Effect.fn(function* (
     key: string,
     subscription: Subscription,
-    snapshot: ViewSnapshot,
+    snapshot: StoredViewSnapshot,
     entries: ReadonlyArray<ViewEntry>,
-  ): Effect.Effect<Push> =>
-    Effect.gen(function* () {
-      const ref = Key.refOf(view.definition.key, key);
-      const state = () =>
-        Effect.sync(() =>
-          snapshot.state === null ? null : kernel.decodeViewState(view, snapshot.state),
-        );
-      if (subscription.mode === "watch") {
-        const current = yield* state();
-        // Judged before the cursor is consulted, so a resume cursor skips nothing (#2907).
-        const fresh = snapshot.version > subscription.cursor;
-        return yield* encode(
-          validatorOf(view.viewName),
-          view,
-          subscription,
-          ref,
-          [
-            {
-              state: current,
-              value: () =>
-                fresh
-                  ? Option.some({
-                      state:
-                        current !== null && matches(where(subscription), current) ? current : null,
-                      cursor: snapshot.seq,
-                    })
-                  : Option.none(),
-            },
-          ],
-          fresh ? snapshot.version : subscription.cursor,
-        );
-      }
-      const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
-      const items = yield* Effect.forEach(fresh, (stored) =>
-        Effect.map(kernel.decodeViewEntry(view, stored), (decoded): Item => ({
-          state: decoded.state,
-          value: () =>
-            matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
-        })),
+  ): Effect.fn.Return<Push> {
+    const ref = Key.refOf(view.definition.key, key);
+    const state = () =>
+      Effect.sync(() =>
+        snapshot.state === null ? null : kernel.decodeViewState(view, snapshot.state),
       );
-      const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
-      const marked = yield* markCaughtUp(subscription, items, cursor, state);
+    if (subscription.mode === "watch") {
+      const current = yield* state();
+      // Judged before the cursor is consulted, so a resume cursor skips nothing (#2907).
+      const fresh = snapshot.version > subscription.cursor;
       return yield* encode(
         validatorOf(view.viewName),
         view,
-        marked.subscription,
+        subscription,
         ref,
-        marked.items,
-        cursor,
+        [
+          {
+            state: current,
+            value: () =>
+              fresh
+                ? Option.some({
+                    state:
+                      current !== null && matches(where(subscription), current) ? current : null,
+                    cursor: snapshot.seq,
+                    position: snapshot.last ?? null,
+                  })
+                : Option.none(),
+          },
+        ],
+        fresh ? snapshot.version : subscription.cursor,
       );
-    });
+    }
+    const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
+    const items = yield* Effect.forEach(fresh, (stored) =>
+      Effect.map(kernel.decodeViewEntry(view, stored), (decoded): Item => ({
+        cursor: stored.seq,
+        state: decoded.state,
+        value: () =>
+          matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
+      })),
+    );
+    const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
+    const marked = yield* markCaughtUp(subscription, items, cursor, state);
+    return yield* encode(
+      validatorOf(view.viewName),
+      view,
+      marked.subscription,
+      ref,
+      marked.items,
+      cursor,
+    );
+  });
 
 /** What a stream key's subscriber receives after an append (or when it connects). */
-export const streamPush =
-  (kernel: Kernel, stream: DomainStream.Any, validatorOf: (name: string) => Validate | undefined) =>
-  (
+export const streamPush = (
+  kernel: Kernel,
+  stream: DomainStream.Any,
+  validatorOf: (name: string) => Validate | undefined,
+) =>
+  Effect.fn(function* (
     key: string,
     subscription: Subscription,
     meta: StreamMeta,
     entries: ReadonlyArray<StreamEntry>,
     latest: StreamEntry | undefined,
-  ): Effect.Effect<Push> =>
-    Effect.gen(function* () {
-      const ref = Key.refOf(stream.definition.key, key);
-      const current = () => (latest ? kernel.decodeStreamEntry(latest) : Effect.succeed(null));
-      if (subscription.mode === "watch") {
-        const decoded = yield* current();
-        // Judged before the cursor is consulted, so a resume cursor skips nothing (#2907).
-        const fresh = meta.seq > subscription.cursor;
-        return yield* encode(
-          validatorOf(stream.streamName),
-          stream,
-          subscription,
-          ref,
-          [
-            {
-              state: decoded,
-              value: () =>
-                fresh ? Option.some({ state: decoded, cursor: meta.seq }) : Option.none(),
-            },
-          ],
-          fresh ? meta.seq : subscription.cursor,
-        );
-      }
-      const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
-      // Each entry is judged as the key's latest entry at that point.
-      const items = yield* Effect.forEach(fresh, (stored) =>
-        Effect.map(kernel.decodeStreamEntry(stored), (decoded): Item => ({
-          state: decoded,
-          value: () =>
-            matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
-        })),
-      );
-      const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
-      const marked = yield* markCaughtUp(subscription, items, cursor, current);
+  ): Effect.fn.Return<Push> {
+    const ref = Key.refOf(stream.definition.key, key);
+    const current = () => (latest ? kernel.decodeStreamEntry(latest) : Effect.succeed(null));
+    if (subscription.mode === "watch") {
+      const decoded = yield* current();
+      // Judged before the cursor is consulted, so a resume cursor skips nothing (#2907).
+      const fresh = meta.seq > subscription.cursor;
       return yield* encode(
         validatorOf(stream.streamName),
         stream,
-        marked.subscription,
+        subscription,
         ref,
-        marked.items,
-        cursor,
+        [
+          {
+            state: decoded,
+            value: () =>
+              fresh ? Option.some({ state: decoded, cursor: meta.seq }) : Option.none(),
+          },
+        ],
+        fresh ? meta.seq : subscription.cursor,
       );
-    });
+    }
+    const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
+    // Each entry is judged as the key's latest entry at that point.
+    const items = yield* Effect.forEach(fresh, (stored) =>
+      Effect.map(kernel.decodeStreamEntry(stored), (decoded): Item => ({
+        cursor: stored.seq,
+        state: decoded,
+        value: () =>
+          matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
+      })),
+    );
+    const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
+    const marked = yield* markCaughtUp(subscription, items, cursor, current);
+    return yield* encode(
+      validatorOf(stream.streamName),
+      stream,
+      marked.subscription,
+      ref,
+      marked.items,
+      cursor,
+    );
+  });
 
 /**
  * Serve a live read's WebSocket (the current request) in this process: send
@@ -290,18 +320,18 @@ export const streamPush =
  * ends or the client goes. For platforms whose keys live in the process that
  * serves the Api, so no object holds the socket.
  */
-export const serveSocket = (
-  subscription: Subscription,
-  push: (subscription: Subscription) => Effect.Effect<Push>,
-  changes: Stream.Stream<unknown>,
-): Effect.Effect<HttpServerResponse.HttpServerResponse, HttpServerError, HttpServerRequest> =>
-  Effect.gen(function* () {
+export const serveSocket = Effect.fn(
+  function* (
+    subscription: Subscription,
+    push: (subscription: Subscription) => Effect.Effect<Push>,
+    changes: Stream.Stream<unknown>,
+  ) {
     const request = yield* HttpServerRequest;
     const socket = yield* request.upgrade;
     const writer = yield* socket.writer;
     let current = subscription;
     const send = (message: Json) =>
-      writer.write(JSON.stringify({ ...(message as object), cursor: current.cursor }));
+      writer.write(JSON.stringify(withCursor(message, current.cursor)));
     if (subscription.refused !== undefined) {
       yield* send({
         _tag: "Exit",
@@ -355,4 +385,9 @@ export const serveSocket = (
     ).pipe(Effect.ignore);
     yield* Effect.raceFirst(pushes, closed);
     return HttpServerResponse.empty({ status: 101 });
-  }).pipe(Effect.scoped);
+  },
+  (
+    effect,
+  ): Effect.Effect<HttpServerResponse.HttpServerResponse, HttpServerError, HttpServerRequest> =>
+    effect.pipe(Effect.scoped),
+);

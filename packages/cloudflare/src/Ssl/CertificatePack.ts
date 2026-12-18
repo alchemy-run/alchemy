@@ -299,7 +299,7 @@ export const CertificatePackProvider = () =>
           ? (observed.cloudflareBranding ?? false)
           : news.cloudflareBranding;
       if (news.cloudflareBranding !== undefined && observedBranding !== news.cloudflareBranding) {
-        observed = yield* ssl.patchCertificatePack({
+        observed = yield* ssl.editCertificatePack({
           zoneId,
           certificatePackId: observed.id,
           cloudflareBranding: news.cloudflareBranding,
@@ -308,7 +308,7 @@ export const CertificatePackProvider = () =>
 
       let validationMethod = observed.validationMethod ?? undefined;
       if (validationMethod !== news.validationMethod) {
-        const verification = yield* ssl.patchVerification({
+        const verification = yield* ssl.editVerification({
           zoneId,
           certificatePackId: observed.id,
           validationMethod: news.validationMethod,
@@ -404,7 +404,7 @@ export const CertificatePackProvider = () =>
 type ObservedPack =
   | ssl.GetCertificatePackResponse
   | ssl.CreateCertificatePackResponse
-  | ssl.PatchCertificatePackResponse
+  | ssl.EditCertificatePackResponse
   | ssl.ListCertificatePacksResponse["result"][number];
 
 /**

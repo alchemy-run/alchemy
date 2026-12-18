@@ -9,16 +9,13 @@ import type { Region } from "@distilled.cloud/aws/Region";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, getStableContextDir, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
@@ -1025,10 +1022,17 @@ await bootstrap(entrypoint);
           "jobRoleName",
           "executionRoleName",
         ],
-        diff: Effect.fn(function* ({ id, olds, news }) {
+        diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           if ((yield* toName(id, olds ?? {})) !== (yield* toName(id, news ?? {}))) {
             return { action: "replace" } as const;
+          }
+          // A change to the program alone leaves the props untouched; the
+          // bundle hash (the image tag) stands for it.
+          if (output?.codeHash !== undefined && news.main !== undefined) {
+            const { hash } = yield* bundleProgram(news);
+            if (hash !== output.codeHash) return { action: "update" } as const;
           }
         }),
         lookup: Effect.fn(function* ({ jobDefinitionName }) {

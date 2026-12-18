@@ -7,6 +7,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as OpenApi from "effect/http-api/OpenApi";
 import * as HttpEffect from "effect/http/HttpEffect";
+import type * as HttpRouter from "effect/http/HttpRouter";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
@@ -30,6 +31,8 @@ import {
   type Operation,
   operationsOf,
   outsideClient,
+  type ReadRpcsOf,
+  union,
 } from "./ReadRpcs.ts";
 
 /**
@@ -62,22 +65,29 @@ export type Requirements<A extends Publishable> = Exclude<
 export type Exposable<A extends Publishable> = CallName<ClientOf<A>>;
 
 /** What {@link toHttpApi} publishes. */
-export interface HttpApiOptions<A extends Publishable> {
+export interface HttpApiOptions<
+  A extends Publishable,
+  Expose extends ReadonlyArray<Exposable<A>> = ReadonlyArray<Exposable<A>>,
+> {
   /**
    * The calls to publish, by name. Nothing is published unless it is listed,
    * so a call the Api later adds, or a field a reply later gains, is never
    * public by accident: list each call on purpose.
    * @default []
    */
-  readonly expose?: ReadonlyArray<Exposable<A>>;
+  readonly expose?: Expose;
 }
 
 /** The group, an HttpApi holding only it, and the Layers that serve it. */
-export interface HttpApiSurface<Name extends string, R> {
+export interface HttpApiSurface<
+  Name extends string,
+  R,
+  Endpoints extends HttpApiEndpoint.Constraint = HttpApiEndpoint.Top,
+> {
   /** One endpoint per published call. Add it to your own `HttpApi` to serve it with other groups. */
-  readonly group: HttpApiGroup.HttpApiGroup<Name, HttpApiEndpoint.Top>;
+  readonly group: HttpApiGroup.HttpApiGroup<Name, Endpoints>;
   /** An `HttpApi` with only {@link group}, for `HttpApiBuilder.layer` and `OpenApi.fromApi`. */
-  readonly api: HttpApi.HttpApi<Name, HttpApiGroup.HttpApiGroup<Name, HttpApiEndpoint.Top>>;
+  readonly api: HttpApi.HttpApi<Name, HttpApiGroup.HttpApiGroup<Name, Endpoints>>;
   /** The handlers of {@link group} in {@link api}. */
   readonly layer: Layer.Layer<HttpApiGroup.Service<Name, Name>, never, R>;
   /**
@@ -92,10 +102,14 @@ export interface HttpApiSurface<Name extends string, R> {
 /** The status of a typed failure that does not declare one. */
 const DEFAULT_STATUS = 422;
 
-/** The query of a `get`, `peek` or `snapshot`: wait for a write, given as its receipt's `stream` and `version`. */
+/**
+ * The query of a `get`, `peek` or `snapshot`: wait for a write, given as its
+ * receipt's `stream`, `version` and, when the Api signs receipts, `sig`.
+ */
 const AtLeastQuery = Schema.Struct({
   stream: Schema.optional(Schema.String),
   version: Schema.optional(Schema.Number),
+  sig: Schema.optional(Schema.String),
 }).check(
   Schema.makeFilter((query) =>
     (query.stream === undefined) === (query.version === undefined)
@@ -175,11 +189,17 @@ const call = (client: Client, operation: Operation, request: DecodedRequest) => 
       options: object,
     ) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
   >;
-  const { stream, version, ...rest } = request.query ?? {};
+  const { stream, version, sig, ...rest } = request.query ?? {};
   const atLeast =
     stream === undefined
       ? {}
-      : { atLeast: { stream: stream as string, version: version as number } };
+      : {
+          atLeast: {
+            stream: stream as string,
+            version: version as number,
+            ...(sig === undefined ? {} : { sig: sig as string }),
+          },
+        };
   return reads[operation.operation]!(request.params!.key, { headers, ...atLeast, ...rest });
 };
 
@@ -247,86 +267,240 @@ const once = Effect.fn(function* (
 });
 
 /**
+ * An endpoint's typed failures. Effect's constructors compute an endpoint's
+ * types from their own type arguments, and cannot check a schema that is
+ * still generic against them: the builders below name the arguments and
+ * give the options as they are. An endpoint that fails with nothing
+ * declares no error.
+ */
+const failures = (errors: ReadonlyArray<Schema.Top>) =>
+  (errors.length === 0 ? undefined : errors) as never;
+
+/**
+ * The endpoint of a command: the RPC's payload is the JSON body. The schemas
+ * are the RPC's own, so the HTTP wire is the RPC wire.
+ */
+const commandEndpoint = <
+  const Tag extends string,
+  Payload extends Schema.Top,
+  Success extends Schema.Top,
+  Error extends Schema.Top,
+>(
+  tag: Tag,
+  payload: Payload,
+  success: Success,
+  errors: ReadonlyArray<Error>,
+) =>
+  HttpApiEndpoint.post<Tag, `/${Tag}`, never, never, Payload, never, Success, Error>(
+    tag,
+    `/${tag}`,
+    { payload, success, error: failures(errors) },
+  );
+
+/**
+ * The endpoint of a query. Its input is any schema, so it goes in a JSON
+ * body: QUERY is the safe, idempotent method that carries one.
+ */
+const queryEndpoint = <
+  const Tag extends string,
+  Payload extends Schema.Top,
+  Success extends Schema.Top,
+  Error extends Schema.Top,
+>(
+  tag: Tag,
+  payload: Payload,
+  success: Success,
+  errors: ReadonlyArray<Error>,
+) =>
+  HttpApiEndpoint.query<Tag, `/${Tag}`, never, never, Payload, never, Success, Error>(
+    tag,
+    `/${tag}`,
+    { payload, success, error: failures(errors) },
+  );
+
+/**
+ * The endpoint of a read: the key is a path parameter, and its options are
+ * the query string.
+ */
+const readEndpoint = <
+  const Tag extends string,
+  const Path extends HttpRouter.PathInput,
+  Key extends Schema.Top,
+  Query extends Schema.Top,
+  Success extends Schema.Top,
+  Error extends Schema.Top,
+>(
+  tag: Tag,
+  path: Path,
+  key: Key,
+  query: Query | undefined,
+  success: Success,
+  errors: ReadonlyArray<Error>,
+) =>
+  HttpApiEndpoint.get<
+    Tag,
+    Path,
+    Schema.Struct<{ readonly key: Key }>,
+    Query,
+    never,
+    never,
+    Success,
+    Error
+  >(tag, path, {
+    params: Schema.Struct({ key }) as never,
+    query,
+    success,
+    error: failures(errors),
+  });
+
+/**
  * The SSE body of a live read: each value the RPC streams is one event's
  * `data`, and a failure after the first value is the typed failure event.
  */
-const sseOf = (rpc: Rpc.AnyWithProps, errors: ReadonlyArray<Schema.Top>) => {
-  const streamed = rpc.successSchema as RpcSchema.Stream<Schema.Top, Schema.Top>;
-  return HttpApiSchema.StreamSse({
-    data: streamed.success,
-    error: errors.length === 0 ? Schema.Never : Schema.Union(errors),
-  });
-};
+const sse = <Data extends Schema.Top, Error extends Schema.Top>(
+  data: Data,
+  errors: ReadonlyArray<Error>,
+) => HttpApiSchema.StreamSse({ data, error: union(errors) as Schema.Union<ReadonlyArray<Error>> });
 
-/** The endpoint of one call. The schemas are the RPC's own, so the HTTP wire is the RPC wire. */
+/** The endpoint of one call. */
 const endpointOf = (
   operation: Operation,
   rpc: Rpc.AnyWithProps,
   errors: ReadonlyArray<Schema.Top>,
 ): HttpApiEndpoint.Top => {
-  const fields = (rpc.payloadSchema as unknown as Schema.Struct<Schema.Struct.Fields>).fields;
-  const error = errors.length === 0 ? undefined : errors;
-  const endpoint =
-    operation.operation === "send"
-      ? HttpApiEndpoint.post(operation.rpc._tag, `/${operation.name}`, {
-          payload: rpc.payloadSchema,
-          success: rpc.successSchema,
-          error,
-        })
-      : // A query's input is any schema, so it goes in a JSON body. QUERY is
-        // the safe, idempotent method that carries one.
-        operation.operation === "ask"
-        ? HttpApiEndpoint.query(operation.rpc._tag, `/${operation.name}`, {
-            payload: rpc.payloadSchema,
-            success: rpc.successSchema,
-            error,
-          })
-        : operation.stream
-          ? HttpApiEndpoint.get(
-              operation.rpc._tag,
-              `/${operation.name}/:key/${operation.operation}`,
-              {
-                params: { key: fields.key! },
-                // `events` resumes after a cursor; `watch` takes nothing but the key.
-                ...(fields.after ? { query: { after: fields.after } } : {}),
-                success: sseOf(rpc, errors),
-                error,
-              },
+  const { name, operation: call } = operation;
+  const tag = rpc._tag;
+  const fields = (rpc.payloadSchema as unknown as { readonly fields: Record<string, Schema.Top> })
+    .fields;
+  const key = fields.key!;
+  const live = () =>
+    sse((rpc.successSchema as RpcSchema.Stream<Schema.Top, Schema.Top>).success, errors);
+  const endpoint = (call === "send"
+    ? commandEndpoint(tag, rpc.payloadSchema, rpc.successSchema, errors)
+    : call === "ask"
+      ? queryEndpoint(tag, rpc.payloadSchema, rpc.successSchema, errors)
+      : call === "watch"
+        ? readEndpoint(tag, `/${name}/:key/watch`, key, undefined, live(), errors)
+        : call === "events"
+          ? // `events` resumes after a cursor.
+            readEndpoint(
+              tag,
+              `/${name}/:key/events`,
+              key,
+              Schema.Struct({ after: fields.after! }),
+              live(),
+              errors,
             )
-          : operation.operation === "list"
-            ? HttpApiEndpoint.get(operation.rpc._tag, `/${operation.name}/:key/list`, {
-                params: { key: fields.key! },
-                query: {
-                  order: fields.order!,
-                  take: fields.take!,
-                  after: fields.after!,
-                },
-                success: rpc.successSchema,
-                error,
-              })
-            : HttpApiEndpoint.get(
-                operation.rpc._tag,
-                operation.operation === "snapshot"
-                  ? `/${operation.name}/:key/snapshot`
-                  : `/${operation.name}/:key`,
-                {
-                  params: { key: fields.key! },
-                  // A view's reads and a stream's `peek` can wait for a write.
-                  ...(fields.atLeast ? { query: AtLeastQuery } : {}),
-                  success: rpc.successSchema,
-                  error,
-                },
-              );
+          : call === "list"
+            ? readEndpoint(
+                tag,
+                `/${name}/:key/list`,
+                key,
+                Schema.Struct({ order: fields.order!, take: fields.take!, after: fields.after! }),
+                rpc.successSchema,
+                errors,
+              )
+            : // A view's `get` and `snapshot` and a stream's `peek` can wait for a write.
+              readEndpoint(
+                tag,
+                call === "snapshot" ? `/${name}/:key/snapshot` : `/${name}/:key`,
+                key,
+                AtLeastQuery,
+                rpc.successSchema,
+                errors,
+              )) as unknown as HttpApiEndpoint.Top;
   // The entry's description, for the OpenAPI document.
-  const described =
-    operation.description === undefined
-      ? endpoint
-      : (endpoint as unknown as HttpApiEndpoint.Top).annotate(
-          OpenApi.Description,
-          operation.description,
-        );
-  return described as unknown as HttpApiEndpoint.Top;
+  return operation.description === undefined
+    ? endpoint
+    : endpoint.annotate(OpenApi.Description, operation.description);
 };
+
+/** The schemas a call fails with: its RPC's errors and its middleware's. */
+type Failure<Error extends Schema.Top, Middlewares extends RpcMiddleware.AnyService> =
+  | Error
+  | Middlewares["error"];
+
+/** The fields of a read RPC's payload. */
+type ReadFields = { readonly key: Schema.Top } & Schema.Struct.Fields;
+
+/**
+ * The endpoint {@link toHttpApi} publishes for one RPC, called as `Call`:
+ * what {@link endpointOf} builds for it, with the RPC's own schemas.
+ */
+type EndpointOfRpc<Name extends string, Call extends string, R> =
+  R extends Rpc.Rpc<
+    infer Tag,
+    infer Payload,
+    infer Success,
+    infer Error,
+    infer Middlewares,
+    infer _Requires
+  >
+    ? Call extends "send" | "ask"
+      ? Call extends "send"
+        ? ReturnType<typeof commandEndpoint<Tag, Payload, Success, Failure<Error, Middlewares>>>
+        : ReturnType<typeof queryEndpoint<Tag, Payload, Success, Failure<Error, Middlewares>>>
+      : Payload extends Schema.Struct<infer Fields extends ReadFields>
+        ? Success extends RpcSchema.Stream<
+            infer Data extends Schema.Top,
+            infer Streamed extends Schema.Top
+          >
+          ? ReturnType<
+              typeof readEndpoint<
+                Tag,
+                `/${Name}/:key/${Call}`,
+                Fields["key"],
+                Call extends "events" ? Schema.Struct<Pick<Fields, "after">> : never,
+                ReturnType<typeof sse<Data, Failure<Streamed, Middlewares>>>,
+                Failure<Streamed, Middlewares>
+              >
+            >
+          : ReturnType<
+              typeof readEndpoint<
+                Tag,
+                Call extends "list" | "snapshot" ? `/${Name}/:key/${Call}` : `/${Name}/:key`,
+                Fields["key"],
+                Call extends "list"
+                  ? Schema.Struct<Pick<Fields, "order" | "take" | "after">>
+                  : typeof AtLeastQuery,
+                Success,
+                Failure<Error, Middlewares>
+              >
+            >
+        : never
+    : never;
+
+/** A view's or a stream's RPC for the client method `Call`: `peek` is a stream's `get`. */
+type ReadRpc<E, Call extends string> = E extends Servable & { readonly kind: "View" | "Stream" }
+  ? ReadRpcsOf<E> extends infer Rpcs
+    ? (Call extends "peek" ? "get" : Call) extends infer K extends keyof Rpcs
+      ? Rpcs[K]
+      : never
+    : never
+  : never;
+
+/** The endpoint {@link toHttpApi} publishes for the call named `Call`. */
+export type EndpointOf<A extends Publishable, Call> = Call extends `${infer Name}.${infer Op}`
+  ? EndpointOfRpc<
+      Name,
+      Op,
+      ReadRpc<
+        Extract<A["serves"][number], { readonly viewName: Name } | { readonly streamName: Name }>,
+        Op
+      >
+    >
+  : Call extends string
+    ? Extract<
+        A["serves"][number],
+        { readonly tag: Call } | { readonly queryName: Call }
+      > extends infer E
+      ? E extends { readonly kind: "Command"; readonly rpc: infer R }
+        ? EndpointOfRpc<Call, "send", R>
+        : E extends { readonly kind: "Query"; readonly rpc: infer R }
+          ? EndpointOfRpc<Call, "ask", R>
+          : never
+      : never
+    : never;
 
 /**
  * Publish an Api's calls as a plain HTTP JSON API, with an OpenAPI document,
@@ -336,8 +510,8 @@ const endpointOf = (
  * | ------------- | ---------------------------- | ---------------------------------------------- |
  * | a command     | `POST /<Command>`            | JSON body: `commandId`, input, `consistency`   |
  * | a query       | `QUERY /<Query>`             | JSON body: `input`, `atLeast`, `after`, `take` |
- * | `get`, `peek` | `GET /<Name>/{key}`          | `?stream=&version=` waits for a write          |
- * | `snapshot`    | `GET /<Name>/{key}/snapshot` | `?stream=&version=` waits for a write          |
+ * | `get`, `peek` | `GET /<Name>/{key}`          | `?stream=&version=&sig=` waits for a write     |
+ * | `snapshot`    | `GET /<Name>/{key}/snapshot` | `?stream=&version=&sig=` waits for a write     |
  * | `list`        | `GET /<Name>/{key}/list`     | `?order=&take=&after=`                         |
  * | `watch`       | `GET /<Name>/{key}/watch`    | Server-Sent Events                             |
  * | `events`      | `GET /<Name>/{key}/events`   | Server-Sent Events, `?after=` a cursor         |
@@ -389,17 +563,30 @@ const endpointOf = (
  * const spec = OpenApi.fromApi(BankHttp.api);
  * ```
  *
+ * **Example:** Call it with a typed client
+ * ```typescript
+ * import * as HttpApiClient from "effect/http-api/HttpApiClient";
+ *
+ * const client = yield* HttpApiClient.make(BankHttp.api, { baseUrl });
+ * // Each exposed call is an endpoint with the request and response types of the Api's own client.
+ * const receipt = yield* client.CustomerApi.DepositMoney({ payload: { input: { accountId, amount: 10 } } });
+ * const summary = yield* client.CustomerApi["AccountSummary.get"]({ params: { key: accountId }, query: {} });
+ * ```
+ *
  * **Example:** Watch a view from a browser
  * ```typescript
- * // in the browser: one event per change, each `{ state, cursor }`
+ * // in the browser: one event per change, each `{ state, cursor, position }`
  * const source = new EventSource(`/AccountSummary/${accountId}/watch`);
  * source.onmessage = (event) => render(JSON.parse(event.data).state);
  * ```
  */
-export const toHttpApi = <A extends Publishable>(
+export const toHttpApi = <
+  A extends Publishable,
+  const Expose extends ReadonlyArray<Exposable<A>> = readonly [],
+>(
   api: A,
-  options: HttpApiOptions<A> = {},
-): HttpApiSurface<A["apiName"], Requirements<A>> => {
+  options: HttpApiOptions<A, Expose> = {},
+): HttpApiSurface<A["apiName"], Requirements<A>, EndpointOf<A, Expose[number]>> => {
   const name = api.apiName;
   const calls = exposedOf(operationsOf(api.serves), options.expose);
   // A failure without a status of its own is a refused request, not a server fault.
@@ -463,5 +650,5 @@ export const toHttpApi = <A extends Publishable>(
     api: httpApi,
     layer: layerFor(httpApi as never),
     layerFor,
-  } as unknown as HttpApiSurface<A["apiName"], Requirements<A>>;
+  } as unknown as HttpApiSurface<A["apiName"], Requirements<A>, EndpointOf<A, Expose[number]>>;
 };

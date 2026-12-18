@@ -3,9 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { CredentialsFromAmbientOrEnv } from "./Credentials.ts";
 import { Decrypt, type DecryptRequest } from "./Decrypt.ts";
-import { unwrapSecretValue } from "./SecretHttp.ts";
 import { base64ToBytes, bytesToBase64, makeHttpSecretKeyBinding } from "./SecretKeyHttp.ts";
 
 /**
@@ -44,9 +42,11 @@ export const DecryptHttp = Layer.effect(
             }),
           );
           return {
-            plaintext: Redacted.make(base64ToBytes(unwrapSecretValue(res.plaintext ?? ""))),
+            plaintext: Redacted.make(
+              base64ToBytes(res.plaintext === undefined ? "" : Redacted.value(res.plaintext)),
+            ),
           };
         }),
     }),
   ),
-).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(CredentialsFromAmbientOrEnv));
+).pipe(Layer.provide(FetchHttpClient.layer));

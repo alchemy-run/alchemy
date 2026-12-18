@@ -1,4 +1,4 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as network from "@distilled.cloud/cloudflare/network";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -211,8 +211,8 @@ export const VirtualNetworkProvider = () =>
       //    a racing create surfaces as VirtualNetworkConflict (code 1014):
       //    converge by re-reading the network that won the race.
       if (!observed) {
-        const created = yield* zeroTrust
-          .createNetworkVirtualNetwork({
+        const created = yield* network
+          .createVirtualNetwork({
             accountId,
             name,
             comment: news.comment ?? "",
@@ -245,7 +245,7 @@ export const VirtualNetworkProvider = () =>
         observed.comment !== desired.comment ||
         observed.isDefaultNetwork !== desired.isDefaultNetwork;
       if (dirty) {
-        observed = yield* zeroTrust.patchNetworkVirtualNetwork({
+        observed = yield* network.editVirtualNetwork({
           accountId,
           virtualNetworkId: observed.id,
           name: desired.name,
@@ -265,8 +265,8 @@ export const VirtualNetworkProvider = () =>
       // reference `virtualNetworkId` as an Input get correct destroy
       // ordering, so by the time we run the routes are gone. A missing
       // vnet (VirtualNetworkNotFound, code 1046) means we're done.
-      yield* zeroTrust
-        .deleteNetworkVirtualNetwork({
+      yield* network
+        .deleteVirtualNetwork({
           accountId: output.accountId,
           virtualNetworkId: output.virtualNetworkId,
         })
@@ -278,40 +278,38 @@ export const VirtualNetworkProvider = () =>
     // `read`/`findByName`, hydrating each into the `read` Attributes shape.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* zeroTrust.listNetworkVirtualNetworks
-        .pages({ accountId, isDeleted: false })
-        .pipe(
-          Stream.runCollect,
-          Effect.map((chunk) =>
-            Array.from(chunk).flatMap((page) =>
-              (page.result ?? [])
-                .filter((v) => !v.deletedAt)
-                // The account's default virtual network can't be deleted
-                // ("it is the default virtual network"); never enumerate it
-                // for account-wide teardown.
-                .filter((v) => !v.isDefaultNetwork)
-                .map((v): VirtualNetworkAttributes => ({
-                  virtualNetworkId: v.id,
-                  accountId,
-                  name: v.name,
-                  comment: v.comment,
-                  isDefaultNetwork: v.isDefaultNetwork,
-                  createdAt: v.createdAt,
-                })),
-            ),
+      return yield* network.listVirtualNetworks.pages({ accountId, isDeleted: false }).pipe(
+        Stream.runCollect,
+        Effect.map((chunk) =>
+          Array.from(chunk).flatMap((page) =>
+            (page.result ?? [])
+              .filter((v) => !v.deletedAt)
+              // The account's default virtual network can't be deleted
+              // ("it is the default virtual network"); never enumerate it
+              // for account-wide teardown.
+              .filter((v) => !v.isDefaultNetwork)
+              .map((v): VirtualNetworkAttributes => ({
+                virtualNetworkId: v.id,
+                accountId,
+                name: v.name,
+                comment: v.comment,
+                isDefaultNetwork: v.isDefaultNetwork,
+                createdAt: v.createdAt,
+              })),
           ),
-        );
+        ),
+      );
     }),
   });
 
-type ObservedVnet = zeroTrust.GetNetworkVirtualNetworkResponse;
+type ObservedVnet = network.GetVirtualNetworkResponse;
 
 /**
  * Read a virtual network by id, mapping "gone" (`VirtualNetworkNotFound`,
  * Cloudflare error code 1046) and soft-deleted networks to `undefined`.
  */
 const getVnet = (accountId: string, virtualNetworkId: string) =>
-  zeroTrust.getNetworkVirtualNetwork({ accountId, virtualNetworkId }).pipe(
+  network.getVirtualNetwork({ accountId, virtualNetworkId }).pipe(
     Effect.map((v): ObservedVnet | undefined => (v.deletedAt ? undefined : v)),
     Effect.catchTag("VirtualNetworkNotFound", () => Effect.undefined),
   );
@@ -321,7 +319,7 @@ const getVnet = (accountId: string, virtualNetworkId: string) =>
  * so at most one live network can match.
  */
 const findByName = (accountId: string, name: string) =>
-  zeroTrust.listNetworkVirtualNetworks.items({ accountId, name, isDeleted: false }).pipe(
+  network.listVirtualNetworks.items({ accountId, name, isDeleted: false }).pipe(
     Stream.filter((v): v is ObservedVnet => v.name === name && !v.deletedAt),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),

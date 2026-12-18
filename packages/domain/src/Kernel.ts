@@ -72,7 +72,7 @@ import {
   type ViewEntry,
   type ViewKit,
   type ViewInput,
-  type ViewSnapshot,
+  type StoredViewSnapshot,
   sameJson,
   viewInputOf,
 } from "./Platform.ts";
@@ -202,12 +202,12 @@ const parentOf = (delivery: Delivery) =>
 export interface Kernel {
   readonly aggregateKit: (
     aggregate: Aggregate.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) => Omit<AggregateKit, "push">;
   readonly decisionKit: (decision: Decision.Any) => DecisionKit;
   readonly viewKit: (
     view: View.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) => Omit<ViewKit, "push">;
   readonly policyKit: (
     policy: Policy.Any,
@@ -1289,13 +1289,41 @@ const build = (
 
   const aggregateKit = (
     aggregate: Aggregate.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ): Omit<AggregateKit, "push"> => {
     const def = aggregate.definition;
     const codecs = codecsOf(aggregate);
     // oxlint-disable-next-line effecttsgo/schema-sync -- ids decode synchronously when building refs
     const decodeId = Schema.decodeUnknownSync(def.id as any) as (u: unknown) => unknown;
     const commit = commitOf(aggregate);
+    /** Route one stored event to its subscribers: those in `only`, or every one (policies too). */
+    const routerOf = (rawId: string) => {
+      const id = decodeId(rawId) as string;
+      const stream = `${aggregate.aggregateName}/${id}`;
+      const sourceRef = Aggregate.makeRef(aggregate, id);
+      return (row: StoredEvent, only?: ReadonlySet<string>) =>
+        Effect.map(decodeEvent(row.event), (event) =>
+          fanOut(
+            {
+              event,
+              source: sourceRef,
+              envelope: decodeEnvelope(row.envelope),
+              state: undefined,
+              stream,
+            },
+            {
+              source: stream,
+              seq: row.envelope.seq,
+              origin: aggregate.aggregateName,
+              tag: (row.event as { readonly _tag: string })._tag,
+              event: row.event,
+              envelope: row.envelope,
+              history: true,
+            },
+            only,
+          ),
+        );
+    };
     return {
       name: aggregate.aggregateName,
       deliver,
@@ -1328,39 +1356,18 @@ const build = (
       get targets() {
         return targetsOf(aggregate.aggregateName);
       },
-      replay: (input) => {
-        const targets = targetsOf(aggregate.aggregateName);
-        const id = decodeId(input.id) as string;
-        const stream = `${aggregate.aggregateName}/${id}`;
-        const sourceRef = Aggregate.makeRef(aggregate, id);
-        return replay(
-          targets,
+      replay: (input) =>
+        replay(
+          targetsOf(aggregate.aggregateName),
           input,
           (row) => row.envelope.seq,
-          (row, only) =>
-            Effect.map(decodeEvent(row.event), (event) =>
-              fanOut(
-                {
-                  event,
-                  source: sourceRef,
-                  envelope: decodeEnvelope(row.envelope),
-                  state: undefined,
-                  stream,
-                },
-                {
-                  source: stream,
-                  seq: row.envelope.seq,
-                  origin: aggregate.aggregateName,
-                  tag: (row.event as { readonly _tag: string })._tag,
-                  event: row.event,
-                  envelope: row.envelope,
-                  history: true,
-                },
-                only,
-              ),
-            ),
-        );
-      },
+          routerOf(input.id),
+        ),
+      consumersOf: (id, rows) =>
+        Effect.map(
+          Effect.forEach(rows, (row) => routerOf(id)(row)),
+          (deliveries) => deliveries.flat(),
+        ),
       rewrite: Effect.fnUntraced(function* (run) {
         const rewrite = rewriteByName.get(run.name);
         if (rewrite === undefined || rewrite.cls.definition.of !== aggregate) {
@@ -1748,13 +1755,17 @@ const build = (
       new DefinitionError({
         reason: new UndeclaredDecision({ aggregate: name, command: command.tag, returned, list }),
       });
-    const named = Object.entries(def.reads);
+    const named = Object.entries(decision.reads);
     /**
      * The instances a decoded command involves: each once, in stream order,
      * and the stream (or streams) each name in `reads` stands for.
      */
-    const readsOf = (decoded: unknown) => {
-      const ids = def.keyOf(decoded);
+    const readsOf = Effect.fnUntraced(function* (
+      decoded: unknown,
+      sent: Readonly<Record<string, Json>>,
+    ) {
+      // A `keyOf` that reads the command's context gets what it was sent with.
+      const ids = yield* Decision.keysOf(def, decoded, yield* RequestContext.restore(sent));
       const byStream = new Map<
         string,
         { keys: Array<string>; aggregate: Aggregate.Any; id: string }
@@ -1777,28 +1788,19 @@ const build = (
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([stream, read]) => ({ ...read, stream })),
       };
-    };
-    /** One value per name in `reads`: of its instance, or of each of its instances. */
-    const byName = (
-      streams: Record<string, string | ReadonlyArray<string>>,
-      of: (stream: string) => unknown,
-    ): Record<string, unknown> =>
-      Object.fromEntries(
-        Object.entries(streams).map(([key, stream]) => [
-          key,
-          typeof stream === "string" ? of(stream) : stream.map(of),
-        ]),
-      );
+    });
     return {
       name,
-      reads: (json) =>
-        Effect.sync((): ReadonlyArray<DecisionRead> =>
-          readsOf(codecs.command.decode(json)).reads.map(({ keys, aggregate, id, stream }) => ({
-            keys,
-            aggregate: aggregate.aggregateName,
-            id,
-            stream,
-          })),
+      reads: (json, context) =>
+        Effect.map(
+          Effect.suspend(() => readsOf(codecs.command.decode(json), context)),
+          ({ reads }): ReadonlyArray<DecisionRead> =>
+            reads.map(({ keys, aggregate, id, stream }) => ({
+              keys,
+              aggregate: aggregate.aggregateName,
+              id,
+              stream,
+            })),
         ),
       decide: (input) => {
         const correlationId = input.correlationId ?? input.commandId;
@@ -1810,7 +1812,7 @@ const build = (
         };
         const decide = Effect.gen(function* () {
           const decoded = codecs.command.decode(input.command) as { readonly _tag: string };
-          const { streams, reads } = readsOf(decoded);
+          const { streams, reads } = yield* readsOf(decoded, input.context);
           const now = DateTime.makeUnsafe(input.now);
           const states = new Map(input.states.map((state) => [state.stream, state]));
           // What `decide` sees of each instance, under every name that stands for it.
@@ -1832,7 +1834,7 @@ const build = (
             });
           }
           let decision = def.decide(
-            byName(streams, (stream) => seen.get(stream)),
+            Decision.byName(streams, (stream) => seen.get(stream)),
             decoded,
             { commandId: input.commandId, now },
           );
@@ -1955,7 +1957,7 @@ const build = (
                 def.reply && codecs.reply
                   ? codecs.reply.encode(
                       def.reply(
-                        byName(streams, (stream) => after.get(stream)),
+                        Decision.byName(streams, (stream) => after.get(stream)),
                         events,
                       ),
                     )
@@ -2009,7 +2011,7 @@ const build = (
 
   const viewKit = (
     view: View.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ): Omit<ViewKit, "push"> => {
     const def = view.definition;
     const stateful = def.state !== undefined;
@@ -2019,6 +2021,35 @@ const build = (
     const emit = handlers(def.emit);
     const encodeState = (state: unknown) =>
       codec && state !== null && state !== undefined ? codec.encode(state) : null;
+    /** Route one emitted entry to its subscribers: those in `only`, or every one (policies too). */
+    const viewRouterOf = (id: string) => {
+      const keyRef = Key.refOf(def.key, id);
+      const stream = `${view.viewName}/${id}`;
+      return (row: ViewEntry, only?: ReadonlySet<string>) =>
+        Effect.map(decodeEvent(row.event), (event) =>
+          fanOut(
+            {
+              event,
+              source: keyRef,
+              envelope: decodeEnvelope(row.envelope),
+              state: codec && row.state !== null ? codec.decode(row.state) : null,
+              stream,
+            },
+            {
+              source: stream,
+              seq: row.seq,
+              origin: view.viewName,
+              tag: (row.event as { readonly _tag: string })._tag,
+              event: row.event,
+              envelope: row.envelope,
+              state: row.state,
+              ...(row.root ? { root: row.root } : {}),
+              history: true,
+            },
+            only,
+          ),
+        );
+    };
     const kit: Omit<ViewKit, "push" | "refold" | "revise" | "recall"> = {
       name: view.viewName,
       deliver,
@@ -2039,40 +2070,13 @@ const build = (
         return singleSource(`view:${view.viewName}`);
       },
       history: (target, source, id, rows) => history(target, source, id, rows),
-      replay: (input) => {
-        const targets = targetsOf(view.viewName);
-        const keyRef = Key.refOf(def.key, input.id);
-        const stream = `${view.viewName}/${input.id}`;
-        return replay(
-          targets,
-          input,
-          (row) => row.seq,
-          (row, only) =>
-            Effect.map(decodeEvent(row.event), (event) =>
-              fanOut(
-                {
-                  event,
-                  source: keyRef,
-                  envelope: decodeEnvelope(row.envelope),
-                  state: codec && row.state !== null ? codec.decode(row.state) : null,
-                  stream,
-                },
-                {
-                  source: stream,
-                  seq: row.seq,
-                  origin: view.viewName,
-                  tag: (row.event as { readonly _tag: string })._tag,
-                  event: row.event,
-                  envelope: row.envelope,
-                  state: row.state,
-                  ...(row.root ? { root: row.root } : {}),
-                  history: true,
-                },
-                only,
-              ),
-            ),
-        );
-      },
+      replay: (input) =>
+        replay(targetsOf(view.viewName), input, (row) => row.seq, viewRouterOf(input.id)),
+      consumersOf: (id, rows) =>
+        Effect.map(
+          Effect.forEach(rows, (row) => viewRouterOf(id)(row)),
+          (deliveries) => deliveries.flat(),
+        ),
       observe: (key, batch) => (effect) => {
         if (!telemetry.views || batch.every((d) => d.history)) return effect;
         const traces = batch.flatMap((d) => (d.envelope.trace ? [d.envelope.trace] : []));
@@ -2108,7 +2112,7 @@ const build = (
      */
     const applyBatch = Effect.fnUntraced(function* (
       key: string,
-      snapshot: ViewSnapshot,
+      snapshot: StoredViewSnapshot,
       batch: ReadonlyArray<Delivery>,
       stored: boolean,
     ) {
@@ -2117,6 +2121,7 @@ const build = (
           codec && snapshot.state !== null ? codec.decode(snapshot.state) : null;
         let { version, seq } = snapshot;
         const checkpoints: Record<string, number> = { ...snapshot.checkpoints };
+        let lastFact = snapshot.last;
         // Written before this record existed: each source's fills in on its next delivery.
         const emitted: Record<string, EmittedRange> = { ...snapshot.emitted };
         const folded: Record<string, number> = { ...snapshot.folded };
@@ -2149,6 +2154,7 @@ const build = (
             folded[delivery.source] !== rollup;
           if (rollup !== undefined && !covered) folded[delivery.source] = rollup;
           checkpoints[delivery.source] = delivery.seq;
+          lastFact = { stream: delivery.source, seq: delivery.seq };
           changed = true;
           const emittedBefore = seq;
           const seqs: Array<number> = [];
@@ -2237,12 +2243,13 @@ const build = (
             through: seq,
           };
         }
-        const next: ViewSnapshot = {
+        const next: StoredViewSnapshot = {
           state: encodeState(current),
           version,
           checkpoints,
           seq,
           ...(generation > 0 ? { generation } : {}),
+          ...(lastFact === undefined ? {} : { last: lastFact }),
           emitted,
           ...(Object.keys(folded).length > 0 ? { folded } : {}),
         };
@@ -2252,7 +2259,7 @@ const build = (
     return Object.assign(kit, {
       refold: Effect.fnUntraced(function* (
         key: string,
-        cursor: { readonly snapshot: ViewSnapshot; readonly top: number },
+        cursor: { readonly snapshot: StoredViewSnapshot; readonly top: number },
         rows: ReadonlyArray<ViewInput | Delivery>,
       ) {
         let snapshot = cursor.snapshot;
@@ -2458,8 +2465,8 @@ const build = (
             { discard: true },
           ),
         ).pipe(
-          Effect.onExit((exit) =>
-            Effect.gen(function* () {
+          Effect.onExit(
+            Effect.fn(function* (exit) {
               const now = yield* Clock.currentTimeMillis;
               const tags = { "domain.kind": "policy", "domain.consumer": policy.policyName };
               yield* Telemetry.record(Telemetry.lag, tags, now - delivery.envelope.at);
@@ -2480,97 +2487,95 @@ const build = (
     };
   };
 
-  const projectionInputs = (
+  const projectionInputs = Effect.fn(function* (
     projection: Projection.Any,
     key: string,
     batch: ReadonlyArray<Accepted>,
-  ): Effect.Effect<ReadonlyArray<unknown>> =>
-    Effect.gen(function* () {
-      const keyRef = Key.refOf(projection.definition.key, key);
-      const generation = generationOf("projection", projection.projectionName);
-      const inputs: Array<unknown> = [];
-      for (const { delivery, position } of batch) {
-        const upstream = sources.get(delivery.origin)!;
-        const envelope = decodeEnvelope(delivery.envelope);
-        const source = Key.refOf(keyOfSource(upstream), envelope.id);
-        const event = yield* decodeEvent(delivery.event);
-        const state = sourceState(upstream, delivery.state);
-        // Shared by every route the delivery takes, so their appends count up together.
-        const meta: InputMetaValue = {
-          projection: projection.projectionName,
-          key,
-          generation,
-          position,
-          source: delivery.source,
-          sourceSeq: delivery.seq,
-          root: rootOf(delivery),
-          at: delivery.envelope.at,
-          commandId: delivery.envelope.commandId,
-          appends: 0,
-        };
-        for (const route of delivery.routes ?? [undefined]) {
-          const input = { key: keyRef, route, source, event, envelope, state, position };
-          Object.defineProperty(input, InputMeta, { value: meta, enumerable: false });
-          inputs.push(input);
-        }
+  ): Effect.fn.Return<ReadonlyArray<unknown>> {
+    const keyRef = Key.refOf(projection.definition.key, key);
+    const generation = generationOf("projection", projection.projectionName);
+    const inputs: Array<unknown> = [];
+    for (const { delivery, position } of batch) {
+      const upstream = sources.get(delivery.origin)!;
+      const envelope = decodeEnvelope(delivery.envelope);
+      const source = Key.refOf(keyOfSource(upstream), envelope.id);
+      const event = yield* decodeEvent(delivery.event);
+      const state = sourceState(upstream, delivery.state);
+      // Shared by every route the delivery takes, so their appends count up together.
+      const meta: InputMetaValue = {
+        projection: projection.projectionName,
+        key,
+        generation,
+        position,
+        source: delivery.source,
+        sourceSeq: delivery.seq,
+        root: rootOf(delivery),
+        at: delivery.envelope.at,
+        commandId: delivery.envelope.commandId,
+        appends: 0,
+      };
+      for (const route of delivery.routes ?? [undefined]) {
+        const input = { key: keyRef, route, source, event, envelope, state, position };
+        Object.defineProperty(input, InputMeta, { value: meta, enumerable: false });
+        inputs.push(input);
       }
-      return inputs;
-    });
+    }
+    return inputs;
+  });
 
-  const projectionRewrites = (
+  const projectionRewrites = Effect.fn(function* (
     projection: Projection.Any,
     key: string,
     batch: ReadonlyArray<Accepted>,
-  ): Effect.Effect<ReadonlyArray<unknown>> =>
-    Effect.gen(function* () {
-      const keyRef = Key.refOf(projection.definition.key, key);
-      const inputs: Array<unknown> = [];
-      for (const { delivery, position } of batch) {
-        const revision = delivery.revision;
-        if (revision?.before === undefined) continue;
-        const upstream = sources.get(delivery.origin)!;
-        const envelope = decodeEnvelope(delivery.envelope);
-        const source = Key.refOf(keyOfSource(upstream), envelope.id);
-        const before = yield* decodeEvent(revision.before.event);
-        const after = revision.gone ? undefined : yield* decodeEvent(delivery.event);
-        const state = revision.gone ? undefined : sourceState(upstream, delivery.state);
-        // An event that changed routes is one input per route it had or has.
-        // What `Stream.rewrite` reads: the source event whose entries it replaces.
-        const meta: InputMetaValue = {
-          projection: projection.projectionName,
-          key,
-          generation: generationOf("projection", projection.projectionName),
+  ): Effect.fn.Return<ReadonlyArray<unknown>> {
+    const keyRef = Key.refOf(projection.definition.key, key);
+    const inputs: Array<unknown> = [];
+    for (const { delivery, position } of batch) {
+      const revision = delivery.revision;
+      if (revision?.before === undefined) continue;
+      const upstream = sources.get(delivery.origin)!;
+      const envelope = decodeEnvelope(delivery.envelope);
+      const source = Key.refOf(keyOfSource(upstream), envelope.id);
+      const before = yield* decodeEvent(revision.before.event);
+      const after = revision.gone ? undefined : yield* decodeEvent(delivery.event);
+      const state = revision.gone ? undefined : sourceState(upstream, delivery.state);
+      // An event that changed routes is one input per route it had or has.
+      // What `Stream.rewrite` reads: the source event whose entries it replaces.
+      const meta: InputMetaValue = {
+        projection: projection.projectionName,
+        key,
+        generation: generationOf("projection", projection.projectionName),
+        position,
+        source: delivery.source,
+        sourceSeq: delivery.seq,
+        root: rootOf(delivery),
+        at: delivery.envelope.at,
+        commandId: delivery.envelope.commandId,
+        appends: 0,
+      };
+      const was: ReadonlyArray<string | undefined> = revision.before.routes ?? [undefined];
+      const is: ReadonlyArray<string | undefined> = revision.gone
+        ? []
+        : (delivery.routes ?? [undefined]);
+      for (const route of new Set([...was, ...is])) {
+        const had = was.includes(route);
+        const has = is.includes(route);
+        const input = {
+          key: keyRef,
+          route,
+          source,
+          envelope,
+          before: had ? before : undefined,
+          after: has ? after : undefined,
+          state,
           position,
-          source: delivery.source,
-          sourceSeq: delivery.seq,
-          root: rootOf(delivery),
-          at: delivery.envelope.at,
-          commandId: delivery.envelope.commandId,
-          appends: 0,
         };
-        const was: ReadonlyArray<string | undefined> = revision.before.routes ?? [undefined];
-        const is: ReadonlyArray<string | undefined> = revision.gone
-          ? []
-          : (delivery.routes ?? [undefined]);
-        for (const route of new Set([...was, ...is])) {
-          const had = was.includes(route);
-          const has = is.includes(route);
-          const input = {
-            key: keyRef,
-            route,
-            source,
-            envelope,
-            before: had ? before : undefined,
-            after: has ? after : undefined,
-            state,
-            position,
-          };
-          Object.defineProperty(input, InputMeta, { value: meta, enumerable: false });
-          inputs.push(input);
-        }
+        Object.defineProperty(input, InputMeta, { value: meta, enumerable: false });
+        inputs.push(input);
       }
-      return inputs;
-    });
+    }
+    return inputs;
+  });
 
   const rewriteReach = (rewrite: Rewrite.Any): ReadonlyArray<string> => {
     const of = rewrite.definition.of;

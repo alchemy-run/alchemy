@@ -1,5 +1,5 @@
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -775,7 +775,7 @@ const ensureBigQueryWriter = Effect.fn(function* (options: {
       project,
       hostType: SUBSCRIPTION_TYPE,
       resourceName: bigqueryWriterKey(options.subscription, options.instanceId),
-      actAs: false,
+      actAs: [],
     })).email;
   const desired: SubscriptionIamGrant[] = [
     {
