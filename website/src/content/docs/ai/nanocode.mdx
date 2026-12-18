@@ -247,11 +247,14 @@ For a native model, set thinking effort or service tier before you submit the fi
 
 ```ts
 const session = harness.session("review");
+yield* session.open();
 yield* session.settings({ thinking: "low" });
 yield* session.preconnect;
 yield* session.prompt("Review the patch.");
 const answer = yield* session.sideQuestion("Which file needs attention?");
 const compacted = yield* session.compact;
 ```
+
+Open a new session before using these controls. Preconnection requires a reusable runtime. Sessions with tools, a workspace, an acting identity, recovery or a Worker `waitUntil` handler release their runtime after each operation and reject preconnection.
 
 A side question leaves the conversation history unchanged. While a turn is active, compaction returns `{ busy: true }`. Wait for the turn to finish before asking a side question, changing settings or warming the model.

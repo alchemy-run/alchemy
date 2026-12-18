@@ -101,6 +101,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
             _tag: "HarnessError",
           });
           const session = harness.session("settings");
+          yield* session.open();
           yield* session.settings({ thinking: "medium" });
           yield* session.settings({ thinking: "low" });
           expect(yield* Effect.flip(session.settings({ service_tier: "priority" }))).toMatchObject({
@@ -192,6 +193,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       expect(
         yield* Effect.flip(harness.session("issue", { as: Owner.context("bob") }).open()),
       ).toMatchObject({ _tag: "HarnessError" });
+      expect((yield* Effect.flip(session.preconnect)).message).toContain("cannot retain");
       const other = harness.session("issue", { as: Owner.context("bob") });
       for (const control of [
         Effect.asVoid(other.snapshot),
@@ -219,12 +221,24 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           );
         yield* Effect.gen(function* () {
           const harness = yield* Harness({ models: [Canned] });
-          expect(yield* harness.session("issue").snapshot).toEqual({ snapshot: false });
+          const unopened = harness.session("issue");
+          expect(yield* unopened.snapshot).toEqual({ snapshot: false });
+          for (const control of [
+            Effect.asVoid(unopened.compact),
+            Effect.asVoid(unopened.sideQuestion(" ")),
+            Effect.asVoid(unopened.sideQuestion("Anything?")),
+            unopened.preconnect,
+            unopened.settings({ thinking: "low" }),
+          ]) {
+            expect((yield* Effect.flip(control)).message).toContain("Open the session first");
+          }
+          expect(yield* unopened.exists).toBe(false);
           const session = harness.session("issue", {
             model: Canned,
             instructions: "Remember this.",
           });
           expect(yield* session.exists).toBe(false);
+          yield* session.open();
           expect((yield* Effect.flip(session.settings({ thinking: "low" }))).message).toContain(
             "native model",
           );

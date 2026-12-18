@@ -268,16 +268,21 @@ export const Harness = <
           if (!(yield* engine.values.get(configKey(name)))) return;
           return yield* getUnlocked(name, defaults);
         }).pipe(exclusive(name));
+        const opened = Effect.flatMap(existing, (session) =>
+          session
+            ? Effect.succeed(session)
+            : Effect.fail(new HarnessError({ message: "Open the session first" })),
+        );
         return {
           exists: Effect.flatMap(existing, (s) => s?.exists ?? Effect.succeed(false)),
           snapshot: Effect.flatMap(
             existing,
             (s) => s?.snapshot ?? Effect.succeed({ snapshot: false } as const),
           ),
-          compact: Effect.flatMap(get, (s) => s.compact),
-          preconnect: Effect.flatMap(get, (s) => s.preconnect),
-          sideQuestion: (question) => Effect.flatMap(get, (s) => s.sideQuestion(question)),
-          settings: (settings) => Effect.flatMap(get, (s) => s.settings(settings)),
+          compact: Effect.flatMap(opened, (s) => s.compact),
+          preconnect: Effect.flatMap(opened, (s) => s.preconnect),
+          sideQuestion: (question) => Effect.flatMap(opened, (s) => s.sideQuestion(question)),
+          settings: (settings) => Effect.flatMap(opened, (s) => s.settings(settings)),
           open: () => Effect.flatMap(get, (s) => s.open()),
           prompt: (text: string, opts?: MessageOptions) =>
             Effect.flatMap(get, (s) => s.prompt(...message(text, opts))),

@@ -913,7 +913,9 @@ function makeEngine(
         }
       };
       const idleSession = async () => {
-        if (inFlight || (await identity())?.active) return;
+        const entry = await identity();
+        if (!entry) throw new Error("Open the session first");
+        if (inFlight || entry.active) return;
         const session = await open();
         if (!(await session.runtime.pending(name)).length) return session;
       };
@@ -935,7 +937,12 @@ function makeEngine(
           session.reusable = false;
           return session.runtime.compact();
         }),
-        preconnect: task(async () => (await requireIdle()).runtime.preconnect()),
+        preconnect: task(async () => {
+          const session = await requireIdle();
+          if (!session.reusable || !session.runtime.reusable)
+            throw new Error("This session cannot retain a model connection");
+          await session.runtime.preconnect();
+        }),
         sideQuestion: (question) =>
           task(async () => {
             if (!question.trim()) throw new Error("Expected a nonempty side question");

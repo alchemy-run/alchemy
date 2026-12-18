@@ -61,9 +61,10 @@ grant file access. The SDK returns `{ snapshot: true }` when it writes a checkpo
 `{ snapshot: false }` when no checkpoint is due. If it returns
 `{ busy: true }`, wait until the turn finishes before trying again.
 
+Call `yield* session.open()` before using controls on a new session.
 For a native model, call `yield* session.settings({ thinking: "low" })` before
 the first turn. The session persists the selection across restarts. On an idle
-session, use `yield* session.preconnect` to warm the model and
+session that can retain its connection, use `yield* session.preconnect` to warm the model. Use
 `yield* session.sideQuestion("What did we decide?")` to ask about the conversation
 without adding a turn. `yield* session.compact` returns `{ compacted: true }` or
 `{ busy: true }`.
