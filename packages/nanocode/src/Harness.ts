@@ -41,6 +41,7 @@ import { modelCall, timings, type SessionMetric, type Metric } from "./internal/
 import { toolset } from "./internal/tools.ts";
 import { Native, ToolSession } from "./Native.ts";
 import { failure, open as openRuntime, sqlHost, Storage } from "./Runtime.ts";
+import { record } from "./Telemetry.ts";
 
 interface Identity {
   id: string;
@@ -67,6 +68,8 @@ export interface HarnessOptions {
   readonly pricing?: Readonly<
     Record<string, { readonly input: number; readonly cached?: number; readonly output: number }>
   >;
+  /** Emit Effect metrics and a span for each native drive attempt. Off by default. */
+  readonly telemetry?: boolean;
   /** Per-session counters and timings. No prompts, tool inputs or outputs are sent. */
   readonly onMetric?: (event: SessionMetric) => void;
   /** Reconcile an external call by session_id and call_id after a crash. */
@@ -115,7 +118,7 @@ async function denyCellFetch(): Promise<Response> {
 
 function makeEngine(
   { models, grants, resume: restore }: EngineOptions,
-  { recover, onMetric, pricing, fetch = denyCellFetch }: HarnessOptions,
+  { recover, onMetric, pricing, telemetry, fetch = denyCellFetch }: HarnessOptions,
   pool: Pool,
 ) {
   return Effect.gen(function* () {
@@ -123,7 +126,10 @@ function makeEngine(
     const { waitUntil } = storage;
     const sql = yield* sqlHost(storage);
     const { tables, values } = store(sql);
-    const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
+    const context = yield* Effect.context<RuntimeContext>();
+    const run = Effect.runPromiseWith(context);
+    const emitMetric = telemetry ? Effect.runSyncWith(context) : undefined;
+    const metered = emitMetric ?? onMetric;
     const sandboxes = Option.getOrUndefined(yield* Effect.serviceOption(Sandboxes));
     const sessions = new Map<string, EngineSession>();
 
@@ -149,19 +155,21 @@ function makeEngine(
       let current: Identity | undefined;
       let opened: Session | undefined;
       const metric = (event: Metric) => {
-        if (!onMetric || !current?.active) return;
+        if (!metered || !current?.active) return;
         try {
-          onMetric({
+          const sample = {
             ...event,
             sessionId: current.id,
             requestId: current.active,
             model: current.model,
-          });
+          };
+          emitMetric?.(record(sample));
+          onMetric?.(sample);
         } catch {
           // A telemetry sink cannot change the outcome of an external write.
         }
       };
-      const timing = onMetric && timings(metric);
+      const timing = metered && timings(metric);
       let state = idle;
       let driving = false;
       let wake = Deferred.makeUnsafe<void>();
@@ -538,7 +546,7 @@ function makeEngine(
           name,
           entry.size === undefined ? undefined : report.request_id,
           entry.size,
-          onMetric &&
+          metered &&
             ((event) => {
               if (event.request_id !== report.request_id) return;
               const call = modelCall(event, pricing?.[entry.model]);
@@ -650,7 +658,14 @@ function makeEngine(
               wake = Deferred.makeUnsafe<void>();
               interrupted = Deferred.makeUnsafe<void>();
               timing?.start();
-              inFlight = runtime.drive(entry.active);
+              const requestId = entry.active;
+              inFlight = telemetry
+                ? run(
+                    Effect.promise(() => runtime.drive(requestId)).pipe(
+                      Effect.withSpan("nanocode.drive"),
+                    ),
+                  )
+                : runtime.drive(requestId);
               return { session, result: inFlight };
             }),
           );
