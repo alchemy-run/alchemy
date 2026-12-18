@@ -18,7 +18,7 @@ import type { FunctionDeclaration } from "./Function.ts";
 import type { FunctionsTargetInput } from "./Functions.ts";
 import type { ServedHttp } from "./Http.ts";
 import { runtimeContext } from "./internal/runtime.ts";
-import { servers } from "./internal/server/registry.ts";
+import { register } from "./internal/server/registry.ts";
 import type { Providers } from "./Providers.ts";
 import type { SchemaInput } from "./Table.ts";
 
@@ -158,7 +158,7 @@ export const Server = <const Fns extends ReadonlyArray<ServerFunction>, R = neve
   Providers | ServerTarget | Exclude<R, PlatformServices | RuntimeContext>
 > &
   ServerFunctions<Fns> => {
-  servers.set(id, props);
+  register(id, props);
   return ServerPlatform(
     id,
     { main: props.main },
