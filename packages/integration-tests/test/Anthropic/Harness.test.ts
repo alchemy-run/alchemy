@@ -163,7 +163,8 @@ test.provider(
         `/prompt/gone?${text("What is the passphrase for the east door?")}`,
       );
       const sessionId = sessionIn(reply.text);
-      expect(yield* observe(sessionId)).toBeDefined();
+      const before = yield* observe(sessionId);
+      expect(before?.id).toBe(sessionId);
 
       yield* clean("gone");
       expect(yield* observe(sessionId)).toBeUndefined();
