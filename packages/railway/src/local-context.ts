@@ -336,10 +336,10 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
 // A flag value, which may quote all or part of itself.
 const flagValue = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s\\"'])+`;
 // A RUN instruction and its leading flags, which may span line continuations
-// with comment lines between them. The command after them is never touched:
+// with comment or blank lines between them. The command after them is never touched:
 // it may mention `--mount=` as data.
 const runFlags = new RegExp(
-  String.raw`^([ \t]*RUN)((?:(?:[ \t]|\\[ \t]*\r?\n(?:[ \t]*#[^\n]*\n)*)+--[\w-]+(?:=${flagValue})?)+)`,
+  String.raw`^([ \t]*RUN)((?:(?:[ \t]|\\[ \t]*\r?\n(?:[ \t]*(?:#[^\n]*)?\r?\n)*)+--[\w-]+(?:=${flagValue})?)+)`,
   "gim",
 );
 const mountFlag = new RegExp(String.raw`--mount=(${flagValue})`, "g");

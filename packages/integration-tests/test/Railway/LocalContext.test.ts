@@ -99,6 +99,8 @@ layer(BunServices.layer)("Railway local context", (test) => {
             "    # a comment line inside the continuation",
             "    --mount=type=cache,target=/second \\  ",
             "    --mount=type=cache,target=/third \\",
+            "",
+            "    --mount=type=cache,target=/fourth \\",
             "    npm ci",
           ].join("\n"),
         );
@@ -124,6 +126,7 @@ layer(BunServices.layer)("Railway local context", (test) => {
         expect(tar).toContain('--mount="type=cache,target=/root/.npm,id=s/svc-/root/.npm"');
         expect(tar).toContain("--mount=type=cache,target=/second,id=s/svc-/second");
         expect(tar).toContain("--mount=type=cache,target=/third,id=s/svc-/third");
+        expect(tar).toContain("--mount=type=cache,target=/fourth,id=s/svc-/fourth");
       }).pipe(Effect.scoped),
     { tags: ["unit", "provider:railway", "local"] },
   );
