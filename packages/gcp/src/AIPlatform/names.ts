@@ -12,7 +12,7 @@ import { resourceNameFromOperation as resourceNameFromOperationImpl } from "./op
 
 export const MAX_ID_LENGTH = 63;
 export const MAX_DISPLAY_NAME_LENGTH = 128;
-/** Locations `list` scans: the pre-`GCP.Region` default plus the stack region. */
+/** Locations `list` scans: the pre-`GCP.region` default plus the stack region. */
 export const listLocations = (region: string): string[] => [...new Set(["us-central1", region])];
 
 export const createInternalLabels = createInternalLabelsImpl;
