@@ -391,9 +391,9 @@ export type AlertPolicy = Resource<
  * ```
  *
  * ### Alerting on a Log-Based Metric
- * Cloud Monitoring rejects a new log-based metric for a few minutes after
- * it is created; the policy retries until the metric is visible, so both
- * deploy together.
+ * A condition can filter on a `GCP.Logging.Metric` from the same deploy.
+ * Cloud Monitoring can't see a new metric for a few seconds; the policy
+ * waits for it, so both deploy together.
  *
  * **Example:** Alert when a log-based metric counts an error
  * ```typescript
@@ -600,27 +600,20 @@ const withConditionNames = (
 };
 
 /**
- * Cloud Monitoring rejects a condition on a log-based metric
- * (`logging.googleapis.com/user/...`) for a few minutes after the metric is
- * created, with `NotFound: Cannot find metric(s) that match type = ...`.
- * Retry only that error, so a policy and its new `GCP.Logging.Metric`
- * deploy together; any other `NotFound` still fails at once.
+ * Cloud Monitoring answers `AlertPolicyMetricNotFound` for a condition on a
+ * log-based metric (`logging.googleapis.com/user/...`) until the metric,
+ * created moments earlier in the same deploy, becomes visible to it. Retry
+ * create and patch on that error alone, so a policy and its new
+ * `GCP.Logging.Metric` deploy together; any other error fails at once.
  */
-const retryWhileMetricPending = <
-  A,
-  E extends { readonly _tag: string; readonly message?: string },
-  R,
->(
-  effect: Effect.Effect<A, E, R>,
-) =>
-  effect.pipe(
-    Effect.retry({
-      while: (error) =>
-        error._tag === "NotFound" && /Cannot find metric\(s\)/.test(error.message ?? ""),
-      schedule: Schedule.spaced("30 seconds"),
-      times: 20,
-    }),
-  );
+const metricPendingRetry = {
+  while: (
+    error: monitoring.CreateProjectsAlertPoliciesError | monitoring.PatchProjectsAlertPoliciesError,
+  ) => error._tag === "AlertPolicyMetricNotFound",
+  // Observed visible within ~10s of the metric's creation; give it up to 50s.
+  schedule: Schedule.spaced("5 seconds"),
+  times: 10,
+} as const;
 
 const getByName = (name: string) =>
   monitoring
@@ -728,7 +721,7 @@ export const AlertPolicyProvider = () =>
             name: parentOf(env.project),
           })
           .pipe(
-            retryWhileMetricPending,
+            Effect.retry(metricPendingRetry),
             Effect.catchTag("Conflict", () => findOwned(env.project, id)),
           );
         current = created ?? undefined;
@@ -784,7 +777,7 @@ export const AlertPolicyProvider = () =>
             name,
             updateMask: updateMask.join(","),
           })
-          .pipe(retryWhileMetricPending);
+          .pipe(Effect.retry(metricPendingRetry));
       }
 
       return toAttrs(current, env.project);

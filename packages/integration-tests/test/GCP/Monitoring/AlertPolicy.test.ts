@@ -172,6 +172,6 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:gcp", "provider:gcp:monitoring", "live"],
-    timeout: 900_000,
+    timeout: 120_000,
   },
 );
