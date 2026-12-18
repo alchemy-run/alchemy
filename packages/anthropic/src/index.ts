@@ -28,6 +28,7 @@ export * from "./Environment.ts";
 export * from "./Errors.ts";
 export * from "./ExternalKey.ts";
 export * from "./ExternalStorage.ts";
+export * from "./Federation.ts";
 export * from "./FederationIssuer.ts";
 export * from "./FederationRule.ts";
 export * from "./Invite.ts";

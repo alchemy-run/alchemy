@@ -12,14 +12,13 @@
  * Give the stack a key from the workspace the host should act in: that key
  * is what the host can do.
  *
- * The platform does have a keyless path: workload identity federation
- * (`FederationIssuer` and `FederationRule`), where a host exchanges a token
- * its own platform signs for a short-lived Claude token. Bindings do not
- * build it for the host yet. Creating an issuer and a rule takes an OAuth
- * access token with the `org:admin` scope, which a stack deploying with an
- * API key does not hold, and the exchange has not been run against a real
- * organization. Until it has, a stack that wants no stored key declares the
- * issuer and rule itself and gives its host no Anthropic binding key.
+ * The platform also has a keyless path, workload identity federation: a
+ * host exchanges a token its own platform signs for a short-lived Claude
+ * token. It is opt-in, by providing `Anthropic.federated(...)` beside the
+ * bindings, because the trust it rests on (an issuer, a service account and
+ * a rule) can be archived but never deleted and takes an OAuth access token
+ * with the `org:admin` scope to declare, which a stack deploying with an API
+ * key does not hold. So a binding never creates that trust on its own.
  *
  * Bindings that create sessions at run time tag them with the host's
  * `alchemy::stack` / `alchemy::stage` / `alchemy::id`, computed at deploy
@@ -30,13 +29,14 @@ import {
   Credentials,
   DEFAULT_ANTHROPIC_VERSION,
   DEFAULT_API_BASE_URL,
+  makeFederationCredentials,
   type Config,
 } from "@distilled.cloud/anthropic/Credentials";
 import * as EffectConfig from "@distilled.cloud/core/config";
 import { orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { CurrentRuntimeContext, OidcTokenError, type RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
 import type * as ConfigValue from "effect/Config";
@@ -48,6 +48,11 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AdminCredentials } from "./Credentials.ts";
+import {
+  FEDERATION_AUDIENCE,
+  FederatedIdentity,
+  type FederatedIdentityConfig,
+} from "./Federation.ts";
 
 /** A plain value as an Output with no requirements (`asOutput` leaves them `any`). */
 const output = <A>(value: A) => Output.asOutput(value) as Output.Output<A, never>;
@@ -125,15 +130,93 @@ const bindKey = Effect.fn(function* (key: BoundKey) {
   } satisfies AnthropicAuth;
 });
 
-/**
- * Binds the stack's API key and base URL onto the current host, and returns
- * a runner that provides them to distilled calls. Call it in a binding's
- * construction; every binding on a host shares the one key.
- */
-export const bindAnthropic = bindKey({
+const bindStackKey = bindKey({
   ambient: Effect.serviceOption(Credentials),
   variable: "ANTHROPIC_API_KEY",
   binding: "ALCHEMY_ANTHROPIC_API_KEY",
+});
+
+/**
+ * The keyless path: the host is told to issue identity tokens for one
+ * audience, the rule's ids are bound into it (none of them a secret), and at
+ * run time each call exchanges a token for a short-lived Claude token.
+ * `undefined` when the host's platform issues no tokens in this run.
+ */
+const bindFederated = Effect.fn(function* (identity: FederatedIdentityConfig) {
+  const audience = identity.audience ?? FEDERATION_AUDIENCE;
+  const runtime = yield* CurrentRuntimeContext;
+  if (!globalThis.__ALCHEMY_RUNTIME__) {
+    const issued =
+      runtime?.oidcAudience === undefined
+        ? undefined
+        : yield* runtime.oidcAudience({ name: "Anthropic", audience });
+    if (issued === undefined) return undefined;
+  } else if (runtime?.oidcToken === undefined) {
+    return undefined;
+  }
+  const rule = yield* Output.named(
+    Output.asOutput(identity.rule) as Output.Output<string, never>,
+    "ALCHEMY_ANTHROPIC_FEDERATION_RULE",
+  ).asEffect();
+  const workspace = yield* Output.named(
+    Output.asOutput(identity.workspace ?? "") as Output.Output<string, never>,
+    "ALCHEMY_ANTHROPIC_FEDERATION_WORKSPACE",
+  ).asEffect();
+  const organization = yield* Output.named(
+    output(identity.organizationId),
+    "ALCHEMY_ANTHROPIC_FEDERATION_ORGANIZATION",
+  ).asEffect();
+  const mint = runtime?.oidcToken;
+
+  // One token cache per host instance, built on the first call.
+  let exchange:
+    | Effect.Effect<Config, { readonly _tag: string; readonly message: string }>
+    | undefined;
+  const credentials = Effect.gen(function* () {
+    if (exchange === undefined) {
+      const workspaceId = yield* workspace;
+      exchange = yield* makeFederationCredentials({
+        identityToken:
+          mint === undefined
+            ? Effect.fail(
+                new OidcTokenError({ message: "This host cannot issue identity tokens." }),
+              )
+            : mint(audience),
+        federationRuleId: yield* rule,
+        organizationId: yield* organization,
+        ...(workspaceId === "" ? {} : { workspaceId }),
+      }).pipe(Effect.provide(FetchHttpClient.layer));
+    }
+    return yield* exchange;
+  }).pipe(
+    // A host whose identity Anthropic does not accept can call nothing: the
+    // refusal is a deploy's mistake, kept whole as the defect's cause.
+    Effect.orDie,
+  );
+  const services = Layer.mergeAll(Layer.succeed(Credentials, credentials), FetchHttpClient.layer);
+  return {
+    authorize: (effect) => effect.pipe(Effect.provide(services)),
+    authorizeStream: (stream) => stream.pipe(Stream.provide(services)),
+  } satisfies AnthropicAuth;
+});
+
+/**
+ * Gives the current host what its bindings call the Claude API with, and
+ * returns a runner that provides it to distilled calls. Call it in a
+ * binding's construction.
+ *
+ * With `Anthropic.federated(...)` provided and a host whose platform issues
+ * identity tokens, that is no key at all: see {@link bindFederated}.
+ * Otherwise it is the stack's API key and base URL, bound as a secret, which
+ * every binding on the host shares.
+ */
+export const bindAnthropic = Effect.gen(function* () {
+  const identity = yield* Effect.serviceOption(FederatedIdentity);
+  if (Option.isSome(identity)) {
+    const federatedAuth = yield* bindFederated(identity.value);
+    if (federatedAuth !== undefined) return federatedAuth;
+  }
+  return yield* bindStackKey;
 });
 
 /**

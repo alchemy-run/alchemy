@@ -83,6 +83,26 @@ const sessions = yield* Anthropic.CreateSession(Writer, Sandbox);
 
 Because a key has no scopes and the API cannot create a narrower one, every binding on a host shares that one key, and the host can do anything in the key's workspace. Deploy with the key of the workspace the host should act in.
 
+## A host with no key
+
+A Cloudflare Worker can hold no Anthropic credential at all. Provide `Anthropic.federated` beside the bindings, and the Worker exchanges a token Cloudflare signs for a Claude token that lives minutes:
+
+```typescript
+Effect.provide(
+  Layer.mergeAll(
+    Anthropic.CreateMessageHttp,
+    Anthropic.federated({
+      rule: "fdrl_01WCz1FkmYMm4gnmykNKUu3Q",
+      organizationId: "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+    }),
+  ),
+)
+```
+
+The rule is a `FederationRule` you declare, with a `FederationIssuer` for `https://oidc.cloudflare.com/accounts/<account id>` and a `ServiceAccount` that has the workspace role the Worker needs. Match the Worker's own subject, `worker:<worker id>`, so no other Worker in the account can use the rule.
+
+A host whose platform issues no identity tokens, such as a Worker under `alchemy dev`, keeps the stack's key.
+
 `Anthropic.ReadOrganization`, `ReadUsage`, `ReadAnalytics`, `ReadPlugins`, `UpdateApiKey` and `CreateWorkspace` bind the Admin API key instead.
 
 :::caution
