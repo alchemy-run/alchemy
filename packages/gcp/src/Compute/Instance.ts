@@ -703,10 +703,8 @@ export const InstanceProvider = () =>
       if (previousName !== undefined && nextName !== undefined && previousName !== nextName) {
         return { action: "replace" as const, deleteFirst: true };
       }
-      // A machine type change is applied in place by reconcile (stop, set the
-      // type, start), so a deletion-protected VM and its attached disks survive.
-      // setServiceAccount and updateShieldedInstanceConfig are also only
-      // permitted on a TERMINATED VM, but they still replace.
+      // setServiceAccount and updateShieldedInstanceConfig are only permitted
+      // on a TERMINATED VM, so these replace rather than stop the VM.
       // When the previous props never declared them, diff against the
       // observed VM instead so spelling out what already runs is a no-op.
       // The observed account counts too: a VM whose account an update could
@@ -835,32 +833,22 @@ export const InstanceProvider = () =>
         return yield* new InstanceNotResolved({ instanceName, zone });
       }
 
+      // setMachineType needs a stopped VM: stop a running one, then restart it.
       const desiredType = lastSegment(news.machineType ?? DEFAULT_MACHINE_TYPE);
-      if (lastSegment(current.machineType ?? DEFAULT_MACHINE_TYPE) !== desiredType) {
-        current = yield* waitUntilSettled(env.project, zone, instanceName);
-        const running = current.status === "RUNNING";
-        if (running)
-          yield* applyZoneOp(
-            env.project,
-            zone,
-            compute.stopInstances({ project: env.project, zone, instance: instanceName }),
-          );
-        yield* applyZoneOp(
-          env.project,
-          zone,
+      if (lastSegment(current.machineType) !== desiredType) {
+        const target = { project: env.project, zone, instance: instanceName };
+        const apply = <E, R>(op: Effect.Effect<compute.Operation, E, R>) =>
+          applyZoneOp(env.project, zone, op);
+        const running =
+          (yield* waitUntilSettled(env.project, zone, instanceName)).status === "RUNNING";
+        if (running) yield* apply(compute.stopInstances(target));
+        yield* apply(
           compute.setMachineTypeInstances({
-            project: env.project,
-            zone,
-            instance: instanceName,
+            ...target,
             machineType: machineTypeUrl(zone, desiredType),
           }),
         );
-        if (running)
-          yield* applyZoneOp(
-            env.project,
-            zone,
-            compute.startInstances({ project: env.project, zone, instance: instanceName }),
-          );
+        if (running) yield* apply(compute.startInstances(target));
         current = yield* waitUntilSettled(env.project, zone, instanceName);
       }
 
