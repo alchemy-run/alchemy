@@ -19,6 +19,12 @@ import type { Providers } from "../Providers.ts";
 export type QuotaSafetyCheck =
   serviceusage.CreateServicesConsumerQuotaMetricsLimitsConsumerOverridesForceOnlyEnum;
 
+/**
+ * A quota limit value: a nonnegative integer as a number, bigint or integer
+ * string.
+ */
+export type ConsumerQuotaOverrideValue = number | bigint | `${bigint}`;
+
 export type ConsumerQuotaOverrideProps = {
   /**
    * Project to apply the consumer quota override in. Defaults to the current
@@ -43,10 +49,13 @@ export type ConsumerQuotaOverrideProps = {
    */
   limit: string;
   /**
-   * Overriding quota limit value. Must be a nonnegative integer string (such
-   * as `"0"` or `"100"`) or `"-1"` for unlimited quota. Updates in place.
+   * Overriding quota limit value: a nonnegative integer (`5000`, `5000n` or
+   * `"5000"`), at most the limit's ceiling. The forms are interchangeable, so
+   * switching `5000` to `"5000"` plans no update. A consumer override can only
+   * lower a quota: there is no unlimited value, and removing the resource
+   * lifts the cap. Any other value fails the plan. Updates in place.
    */
-  overrideValue: string;
+  overrideValue: ConsumerQuotaOverrideValue;
   /**
    * Dimension key-value pairs scoping the override to specific values defined
    * in the limit unit, such as `{ region: "us-central1" }`. Leave unset for a
@@ -87,7 +96,7 @@ export type ConsumerQuotaOverride = Resource<
     /** Unencoded quota limit ID, such as `/d/project` or `/project/region`. */
     limit: string;
     /** Active overriding quota limit value. */
-    overrideValue: string;
+    overrideValue: number;
     /** Dimension map scoping this override (`{}` when limit-wide). */
     dimensions: Record<string, string>;
     /** Limit unit reported by GCP, such as `1/d/{project}` or `1/{project}/{region}`. */
@@ -154,18 +163,18 @@ export interface ConsumerQuotaOverrideLookup {
  *   service: "places.googleapis.com",
  *   metric: "places.googleapis.com/text_search_requests",
  *   limit: "/d/project",
- *   overrideValue: "5000",
+ *   overrideValue: 5000,
  *   force: true,
  * });
  * ```
- *
+ * *
  * **Example:** Override a regional quota dimension
  * ```typescript
  * const regionalCpuCap = yield* GCP.ServiceUsage.ConsumerQuotaOverride("RegionalCpuCap", {
  *   service: "compute.googleapis.com",
  *   metric: "compute.googleapis.com/cpus",
  *   limit: "/project/region",
- *   overrideValue: "16",
+ *   overrideValue: 16,
  *   dimensions: { region: "us-central1" },
  *   force: true,
  * });
@@ -193,6 +202,32 @@ export interface ConsumerQuotaOverrideLookup {
 export const ConsumerQuotaOverride = Resource<ConsumerQuotaOverride>(
   "GCP.ServiceUsage.ConsumerQuotaOverride",
 );
+
+export class InvalidConsumerQuotaOverrideValue extends Data.TaggedError(
+  "GCP.ServiceUsage.InvalidConsumerQuotaOverrideValue",
+)<{
+  value: string;
+  message: string;
+}> {}
+
+/**
+ * The int64 string GCP takes for a quota value, failing on anything that is
+ * not a nonnegative integer. GCP's `-1` (unlimited) is for admin overrides
+ * only; a consumer override refuses it.
+ */
+const wireOverrideValue = (value: ConsumerQuotaOverrideValue) =>
+  Effect.suspend(() => {
+    const text = String(value);
+    return (typeof value !== "number" || Number.isSafeInteger(value)) &&
+      /^(?:0|[1-9]\d*)$/.test(text)
+      ? Effect.succeed(text)
+      : Effect.fail(
+          new InvalidConsumerQuotaOverrideValue({
+            value: text,
+            message: `overrideValue must be a nonnegative integer, got ${text}. A consumer override can only lower a quota; remove the override to lift the cap.`,
+          }),
+        );
+  });
 
 export class ConsumerQuotaOverrideNotResolved extends Data.TaggedError(
   "GCP.ServiceUsage.ConsumerQuotaOverrideNotResolved",
@@ -366,7 +401,7 @@ const toAttrs = (
     service: scope.service,
     metric: override.metric && override.metric.length > 0 ? override.metric : scope.metric,
     limit: scope.limit,
-    overrideValue: observedOverrideValue(override),
+    overrideValue: Number(observedOverrideValue(override)),
     dimensions: normalizeDimensions(override.dimensions),
     unit: override.unit,
   };
@@ -378,6 +413,7 @@ export const ConsumerQuotaOverrideProvider = () =>
 
     diff: Effect.fn(function* ({ news, olds, output }) {
       if (!isResolved(news)) return undefined;
+      const overrideValue = yield* wireOverrideValue(news.overrideValue);
       const hasPrior = olds !== undefined || output !== undefined;
       const previousProject = olds?.project ?? output?.project;
       const previousService = olds?.service ?? output?.service;
@@ -395,6 +431,18 @@ export const ConsumerQuotaOverrideProvider = () =>
         (hasPrior && !dimensionsEqual(news.dimensions, previousDimensions))
       ) {
         return { action: "replace" as const, deleteFirst: false };
+      }
+      // `5000`, `5000n` and `"5000"` are the same quota: a change of spelling
+      // alone is not an update.
+      if (
+        olds !== undefined &&
+        output !== undefined &&
+        overrideValue === String(output.overrideValue) &&
+        news.project === olds.project &&
+        news.force === olds.force &&
+        JSON.stringify(news.forceOnly) === JSON.stringify(olds.forceOnly)
+      ) {
+        return { action: "noop" as const };
       }
       return undefined;
     }),
@@ -460,6 +508,7 @@ export const ConsumerQuotaOverrideProvider = () =>
       const dimensions = normalizeDimensions(news.dimensions);
       const scope: OverrideScope = { project, service, metric, limit };
       const force = news.force === true ? true : undefined;
+      const overrideValue = yield* wireOverrideValue(news.overrideValue);
 
       // Observe
       let current = yield* findOverride(scope, {
@@ -472,7 +521,7 @@ export const ConsumerQuotaOverrideProvider = () =>
         const operation = yield* serviceusage
           .createServicesConsumerQuotaMetricsLimitsConsumerOverrides({
             parent: limitName(scope),
-            overrideValue: news.overrideValue,
+            overrideValue,
             dimensions: Object.keys(dimensions).length > 0 ? dimensions : undefined,
             force,
             forceOnly: news.forceOnly,
@@ -491,11 +540,11 @@ export const ConsumerQuotaOverrideProvider = () =>
       }
 
       // Sync
-      if (observedOverrideValue(current) !== news.overrideValue) {
+      if (observedOverrideValue(current) !== overrideValue) {
         const operation =
           yield* serviceusage.patchServicesConsumerQuotaMetricsLimitsConsumerOverrides({
             name,
-            overrideValue: news.overrideValue,
+            overrideValue,
             updateMask: "overrideValue",
             force,
             forceOnly: news.forceOnly,
@@ -504,7 +553,7 @@ export const ConsumerQuotaOverrideProvider = () =>
         current = yield* waitForOverride(scope, {
           overrideId,
           dimensions,
-          expectedValue: news.overrideValue,
+          expectedValue: overrideValue,
         });
       }
 

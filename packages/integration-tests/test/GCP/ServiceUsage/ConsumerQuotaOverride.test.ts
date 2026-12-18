@@ -72,7 +72,7 @@ test.provider(
           service: TEST_SERVICE,
           metric: TEST_METRIC,
           limit: TEST_LIMIT,
-          overrideValue: "95",
+          overrideValue: 95,
           force: true,
         }),
       );
@@ -81,7 +81,7 @@ test.provider(
       expect(created.service).toEqual(TEST_SERVICE);
       expect(created.metric).toEqual(TEST_METRIC);
       expect(created.limit).toEqual(TEST_LIMIT);
-      expect(created.overrideValue).toEqual("95");
+      expect(created.overrideValue).toEqual(95);
       expect(created.dimensions).toEqual({});
       expect(created.overrideId.length).toBeGreaterThan(0);
       expect(created.name).toContain(`/consumerOverrides/${created.overrideId}`);
@@ -115,19 +115,35 @@ test.provider(
         created,
       );
 
-      // Idempotent redeploy
-      const redeployed = yield* stack.deploy(
-        GCP.ServiceUsage.ConsumerQuotaOverride("DefaultRequestsCap", {
-          service: TEST_SERVICE,
-          metric: TEST_METRIC,
-          limit: TEST_LIMIT,
-          overrideValue: "95",
-          force: true,
-        }),
-      );
-      expect(redeployed.overrideId).toEqual(created.overrideId);
-      expect(redeployed.name).toEqual(created.name);
-      expect(redeployed.overrideValue).toEqual("95");
+      // The same value spelled as a string or bigint plans no update
+      for (const overrideValue of ["95", 95n] as const) {
+        const plan = yield* stack.plan(
+          GCP.ServiceUsage.ConsumerQuotaOverride("DefaultRequestsCap", {
+            service: TEST_SERVICE,
+            metric: TEST_METRIC,
+            limit: TEST_LIMIT,
+            overrideValue,
+            force: true,
+          }),
+        );
+        expect(plan.resources.DefaultRequestsCap?.action).toBe("noop");
+      }
+
+      // A fraction, or GCP's admin-only -1 (unlimited), fails the plan
+      for (const overrideValue of [9.5, -1]) {
+        const invalid = yield* stack
+          .plan(
+            GCP.ServiceUsage.ConsumerQuotaOverride("DefaultRequestsCap", {
+              service: TEST_SERVICE,
+              metric: TEST_METRIC,
+              limit: TEST_LIMIT,
+              overrideValue,
+              force: true,
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(invalid._tag).toBe("GCP.ServiceUsage.InvalidConsumerQuotaOverrideValue");
+      }
 
       // In-place update of overrideValue
       const updated = yield* stack.deploy(
@@ -141,7 +157,7 @@ test.provider(
       );
       expect(updated.overrideId).toEqual(created.overrideId);
       expect(updated.name).toEqual(created.name);
-      expect(updated.overrideValue).toEqual("90");
+      expect(updated.overrideValue).toEqual(90);
 
       const fetchedUpdated = yield* findById(
         project,
