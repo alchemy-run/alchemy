@@ -17,7 +17,9 @@ export const localArt = (called: (key: string) => void, connected?: () => void) 
         Effect.gen(function* () {
           const web = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie);
           if (web.headers.get("mcp-method") === "tools/call") {
-            const body = yield* Effect.promise(() => web.clone().json());
+            const body = (yield* Effect.promise(() => web.clone().json())) as {
+              params: { _meta: { "alchemy.run/idempotencyKey": string } };
+            };
             called(body.params._meta["alchemy.run/idempotencyKey"]);
           }
           const response = yield* Effect.promise(() => handler(web));

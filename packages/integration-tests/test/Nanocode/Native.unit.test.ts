@@ -137,11 +137,11 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       web_search: false,
       apiKey: Redacted.make("test-key"),
       fetch: async (request) => {
-        const body = await request.json();
-        expect(body.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
-          "grep",
-          "read",
-        ]);
+        const body = (await request.json()) as {
+          tools: { name: string }[];
+          messages: unknown;
+        };
+        expect(body.tools.map((tool) => tool.name).sort()).toEqual(["grep", "read"]);
         if (++calls === 1) return stream(messages("read", { path: "README.md" }));
         result = JSON.stringify(body.messages);
         return stream(claude);
@@ -288,8 +288,12 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
         mcp_servers: [{ name: "catalog", url, bearer_token: "catalog-key" }],
         apiKey: Redacted.make("model-key"),
         fetch: async (request) => {
-          const body = await request.json();
           if (request.url === url) {
+            const body = (await request.json()) as {
+              id?: number | string;
+              method: string;
+              params: { protocolVersion: string };
+            };
             expect(request.headers.get("authorization")).toBe("Bearer catalog-key");
             expect(request.headers.has("x-api-key")).toBe(false);
             expect(request.redirect).toBe("manual");
@@ -317,6 +321,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           }
           expect(request.headers.get("x-api-key")).toBe("model-key");
           expect(request.headers.has("authorization")).toBe(false);
+          const body = (await request.json()) as { tools: unknown; messages: unknown };
           const done = methods.includes("tools/call");
           if (done) expect(JSON.stringify(body.messages)).toContain("found-record");
           else

@@ -111,11 +111,15 @@ test.effect(
         request(path, body).pipe(
           Effect.flatMap((response) => Effect.promise(() => response.json())),
         );
-      const catalog = yield* json("declaration");
+      const catalog = (yield* json("declaration")) as {
+        instructions: string;
+        tools: { name: string }[];
+        limits: { vision: { maxTokens: number } };
+      };
       expect(catalog.instructions).toContain("git push");
       expect(catalog.instructions).toContain("Consult `art`");
       expect(JSON.stringify(catalog)).not.toContain("private");
-      expect(catalog.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      expect(catalog.tools.map((tool) => tool.name).sort()).toEqual([
         "bash",
         "follow_engineer",
         "read",
@@ -184,7 +188,7 @@ test.effect(
       },
       NotesNanocodeRunnerStart: {
         fetch: async (request: globalThis.Request) => {
-          const body = await request.json();
+          const body = (await request.json()) as { check?: boolean };
           starts.push(body);
           return new globalThis.Response(null, { status: body.check ? 403 : 204 });
         },

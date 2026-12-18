@@ -71,7 +71,9 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
             Effect.map((response) => Response.toWeb(response)),
           );
         const catalog = yield* send("declaration");
-        const { limits } = yield* Effect.promise(() => catalog.json());
+        const { limits } = (yield* Effect.promise(() => catalog.json())) as {
+          limits: Record<string, unknown>;
+        };
         const [model] = Object.keys(limits);
         expect(Contracts.wireProvider("claude", model)).toBe("claude");
         const response = yield* send(
