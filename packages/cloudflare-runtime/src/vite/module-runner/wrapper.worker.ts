@@ -1,3 +1,4 @@
+import * as DurableObjects from "cloudflare:durable-objects";
 import { DurableObject, WorkerEntrypoint, WorkflowEntrypoint } from "cloudflare:workers";
 import { HEADER_ERROR_STACK, INIT_PATH } from "./constants.shared.ts";
 import type { Env as WrapperEnv } from "./env.worker.ts";
@@ -200,7 +201,16 @@ const kEnsureInstance = Symbol("kEnsureInstance");
 interface DurableObjectInstance {
   ctor: DurableObjectConstructor;
   instance: DurableObject;
+  onHibernateHandler?: (info: unknown) => unknown;
 }
+
+/**
+ * The `[onHibernate]` lifecycle symbol, or `undefined` where the runtime has
+ * none (it is only exported under the `experimental` compatibility flag).
+ * Read through the namespace because `@cloudflare/workers-types` does not
+ * declare it yet.
+ */
+const onHibernate = (DurableObjects as Record<string, unknown>).onHibernate as symbol | undefined;
 
 /**
  * Extended `DurableObject` interface that includes instance management methods.
@@ -292,8 +302,23 @@ export function createDurableObjectWrapper(
       if (!this[kInstance] || this[kInstance].ctor !== ctor) {
         const userEnv = stripInternalEnv(this.env);
         const instance = new ctor(this.ctx, userEnv);
+        // Capture `[onHibernate]` once right after construction, as workerd's
+        // `readOnHibernateHandler()` does: later changes to the property don't
+        // take effect, and a throwing lookup is logged without failing
+        // construction.
+        let onHibernateHandler: ((info: unknown) => unknown) | undefined;
+        if (typeof onHibernate === "symbol") {
+          try {
+            const maybeOnHibernate = (instance as unknown as Record<symbol, unknown>)[onHibernate];
+            if (typeof maybeOnHibernate === "function") {
+              onHibernateHandler = maybeOnHibernate as (info: unknown) => unknown;
+            }
+          } catch (error) {
+            console.error(error);
+          }
+        }
 
-        this[kInstance] = { ctor, instance };
+        this[kInstance] = { ctor, instance, onHibernateHandler };
 
         // Wait for `blockConcurrencyWhile()`s in the constructor to complete
         await this.ctx.blockConcurrencyWhile(async () => {});
@@ -315,6 +340,23 @@ export function createDurableObjectWrapper(
       }
 
       return (maybeFn as (...args: Array<unknown>) => any).apply(instance, args);
+    };
+  }
+
+  // Forward `[onHibernate]` without `[kEnsureInstance]()`: the runtime only
+  // calls it on an already-constructed object during idle eviction. workerd
+  // reads the hook synchronously right after constructing `Wrapper`, before
+  // the user class is imported, so it is registered on the prototype up front
+  // and is a no-op for objects that don't define one (cloudflare/workers-sdk#17498).
+  if (typeof onHibernate === "symbol") {
+    (Wrapper.prototype as unknown as Record<symbol, unknown>)[onHibernate] = function (
+      this: DurableObjectWrapper,
+      info: unknown,
+    ) {
+      const entry = this[kInstance];
+      if (entry?.onHibernateHandler !== undefined) {
+        return Reflect.apply(entry.onHibernateHandler, entry.instance, [info]);
+      }
     };
   }
 

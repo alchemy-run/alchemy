@@ -68,8 +68,8 @@ const rebuilt = Effect.fn(function* (model: Model.Any, probed: Probed) {
 });
 
 const look = (model: Model.Any, into: (seen: Seen) => void) =>
-  probe((probed) =>
-    Effect.gen(function* () {
+  probe(
+    Effect.fn(function* (probed) {
       const states = new Map<string, Json>();
       for (const { aggregate, id } of probed.instances) {
         const store = probed.internals.aggregates.get(aggregate);

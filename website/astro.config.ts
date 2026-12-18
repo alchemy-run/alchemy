@@ -598,6 +598,10 @@ export default defineConfig({
                   link: "/cloudflare/security/secrets-store",
                 },
                 { label: "Access", link: "/cloudflare/security/access" },
+                {
+                  label: "Federated identity",
+                  link: "/cloudflare/security/federated-identity",
+                },
               ],
             },
             {

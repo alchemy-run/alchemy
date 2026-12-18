@@ -20,19 +20,25 @@ type Leaf =
   | ((...args: any[]) => any);
 
 /**
- * A prop value, or the declaration of a resource that has it: `template: Node`
- * instead of `template: yield* Node`, at any depth. `Providers` is the
- * provider package's own services, which the declaration needs.
+ * A prop value, or an Effect that produces it: the declaration of a resource
+ * (`template: Node` instead of `template: yield* Node`) or any plan-time
+ * Effect (`name: Stack.useSync((s) => s.stage)`), at any depth. Each is
+ * yielded with the resource, where the stack's services are available, so
+ * the Effect may require any of them. `Providers` is kept for compatibility.
  */
-export type Declared<T, Providers> = T extends Leaf
+// The Effect sits outside the distributive `DeclaredShape`, so it keeps a
+// union whole: `Effect<boolean>` fits a `boolean` field at any depth.
+export type Declared<T, Providers> = DeclaredShape<T, Providers> | Effect.Effect<T, never, any>;
+
+type DeclaredShape<T, Providers> = T extends Leaf
   ? T
   : T extends Output.Output<any>
     ? T
     : T extends ReadonlyArray<infer U>
-      ? Declared<U, Providers>[] | Effect.Effect<T, never, Providers>
-      : { [K in keyof T]: Declared<T[K], Providers> } | Effect.Effect<T, never, Providers>;
+      ? Declared<U, Providers>[]
+      : { [K in keyof T]: Declared<T[K], Providers> };
 
-/** Props where any value may be a resource declaration. */
+/** Props where any value may be a resource declaration or a plan-time Effect. */
 export type DeclaredProps<P, Providers> = {
   [K in keyof PropsInput<P>]: Declared<PropsInput<P>[K], Providers>;
 };

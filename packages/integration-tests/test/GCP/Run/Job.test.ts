@@ -24,6 +24,8 @@ const { test } = Test.make({ providers: GCP.providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const IMAGE = "us-docker.pkg.dev/cloudrun/container/job:latest";
+// The same image under another reference, to tell the `image` shorthand apart.
+const SHORTHAND_IMAGE = "us-docker.pkg.dev/cloudrun/container/job";
 
 class JobRunNotReady extends Data.TaggedError("JobRunNotReady")<{
   reason: string;
@@ -159,6 +161,41 @@ test.provider(
       const unmounted = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
       expect(unmounted.template?.template?.volumes ?? []).toEqual([]);
       expect(unmounted.template?.template?.containers?.[0]?.volumeMounts ?? []).toEqual([]);
+
+      // `maxRetries: 0` is omitted by Cloud Run v2's proto3 JSON, so a forced
+      // re-reconcile with `maxRetries: 0` must not PATCH the job again.
+      const zeroRetries = (jobId: string) =>
+        Effect.gen(function* () {
+          return yield* GCP.Run.Job("Migrate", {
+            jobId,
+            location: "us-central1",
+            labels: { env: "prod", role: "migrate" },
+            maxRetries: 0,
+            timeout: "120s",
+            volumes: [],
+            containers: [{ image: IMAGE, env: [{ name: "STAGE", value: "prod" }] }],
+          });
+        });
+      const noRetries = yield* stack.deploy(zeroRetries(created.jobId));
+      expect(noRetries.maxRetries).toEqual(0);
+      const beforeForce = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      yield* stack.deploy(zeroRetries(created.jobId), { force: true });
+      const afterForce = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      expect(afterForce.generation).toEqual(beforeForce.generation);
+
+      // `image` alone is shorthand for `containers: [{ image }]`.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.Job("Migrate", {
+            jobId: created.jobId,
+            location: "us-central1",
+            labels: { env: "prod", role: "migrate" },
+            image: SHORTHAND_IMAGE,
+          });
+        }),
+      );
+      const shorthand = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      expect(shorthand.template?.template?.containers?.[0]?.image).toEqual(SHORTHAND_IMAGE);
 
       yield* stack.destroy();
 

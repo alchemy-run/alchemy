@@ -186,23 +186,57 @@ export const sanitizeFlyVolumeName = (name: string): string => {
  * True when `name` matches the `createPhysicalName` + leading-letter shape
  * used for alchemy-owned Fly Apps / Volumes / Secrets / SecretKeys.
  *
- * Untruncated names end with a hyphen (App) or underscore (Volume) plus
- * an 8–16 char RFC4648 base32 instance suffix. Truncated names (30 chars,
- * or 63 for Apps) keep that suffix (the human prefix is what gets cut).
+ * Untruncated names have at least four segments (`{stack}-{id}-{stage}-{suffix}`
+ * or `_`-delimited for Volumes/Secrets) with a 16-char RFC4648 base32 instance
+ * suffix (15 chars only when a leading digit or delimiter forced an `f` prefix
+ * at the max length boundary). Truncated names keep an unbroken 24-char base32
+ * hash+suffix tail (23 chars if `f`-clipped at max length) with at most one
+ * delimiter kind.
  */
 export const matchesAlchemyPhysicalName = (name: string | undefined): boolean => {
   if (name === undefined || name.length === 0 || name.length > FLY_APP_NAME_MAX_LENGTH) {
     return false;
   }
   if (!/^[a-z][a-z0-9_-]*$/.test(name)) return false;
-  const parts = name.split(/[-_]/);
-  const last = parts.at(-1) ?? "";
-  if (parts.length >= 2 && last.length >= 8 && last.length <= 16 && /^[a-z2-7]+$/.test(last)) {
-    return true;
+
+  const hasHyphen = name.includes("-");
+  const hasUnderscore = name.includes("_");
+  if (hasHyphen && hasUnderscore) return false;
+  if (hasUnderscore && name.length > FLY_RESOURCE_NAME_MAX_LENGTH) return false;
+
+  const fPrefixed = /^f[0-9_-]/.test(name);
+  const atMaxLength =
+    name.length === FLY_RESOURCE_NAME_MAX_LENGTH ||
+    (!hasUnderscore && name.length === FLY_APP_NAME_MAX_LENGTH);
+
+  if (hasHyphen || hasUnderscore) {
+    const delimiter = hasHyphen ? "-" : "_";
+    const parts = name.split(delimiter);
+    const last = parts.at(-1) ?? "";
+    if (
+      parts.length >= 4 &&
+      parts[0]!.length > 0 &&
+      /^[a-z2-7]+$/.test(last) &&
+      (last.length === 16 || (last.length === 15 && atMaxLength && fPrefixed))
+    ) {
+      return true;
+    }
   }
-  const compact = name.replaceAll("-", "").replaceAll("_", "");
+
+  // Truncated names append an unbroken 8-char hash + 16-char instance suffix
+  // (24 base32 chars; 23 if prepending `f` clipped the last character).
+  const hasTruncatedTail =
+    /[a-z2-7]{24}$/.test(name) || (atMaxLength && fPrefixed && /[a-z2-7]{23}$/.test(name));
+  if (!hasTruncatedTail) return false;
+
+  if (hasHyphen) {
+    return atMaxLength;
+  }
+  // Underscore-delimited (`createFlyVolumeName`) and delimiter-less truncated
+  // names can be 24..30 chars (when `sanitizeFlyVolumeName` collapses or strips
+  // underscores in the 6-char prefix) or 63 chars (for a delimiter-less App name).
   return (
-    (name.length === FLY_RESOURCE_NAME_MAX_LENGTH || name.length === FLY_APP_NAME_MAX_LENGTH) &&
-    /[a-z2-7]{16}$/.test(compact)
+    (name.length >= 24 && name.length <= FLY_RESOURCE_NAME_MAX_LENGTH) ||
+    (!hasUnderscore && name.length === FLY_APP_NAME_MAX_LENGTH)
   );
 };

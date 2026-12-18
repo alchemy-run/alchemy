@@ -720,23 +720,22 @@ export const agree = Effect.fn(function* (
  * path read them in. Where one does not, the real code took another path,
  * which the prover read too.
  */
-const inOrder = <E>(
+const inOrder = Effect.fn(function* <E>(
   run: Run,
   build: (value: V) => Effect.Effect<unknown, E>,
-): Effect.Effect<boolean, E> =>
-  Effect.gen(function* () {
-    for (const order of run.orders) {
-      const read: Array<unknown> = [];
-      for (const item of order.items) read.push(yield* build(item));
-      const real =
-        order.kind === "HashSet"
-          ? [...HashSet.fromIterable(read)]
-          : [...HashMap.fromIterable(read as ReadonlyArray<readonly [unknown, unknown]>)];
-      if (real.length !== read.length || real.some((item, i) => canon(item) !== canon(read[i])))
-        return false;
-    }
-    return true;
-  });
+): Effect.fn.Return<boolean, E> {
+  for (const order of run.orders) {
+    const read: Array<unknown> = [];
+    for (const item of order.items) read.push(yield* build(item));
+    const real =
+      order.kind === "HashSet"
+        ? [...HashSet.fromIterable(read)]
+        : [...HashMap.fromIterable(read as ReadonlyArray<readonly [unknown, unknown]>)];
+    if (real.length !== read.length || real.some((item, i) => canon(item) !== canon(read[i])))
+      return false;
+  }
+  return true;
+});
 
 /**
  * Whether an invariant, or the state's schema, can be false at the end of one
