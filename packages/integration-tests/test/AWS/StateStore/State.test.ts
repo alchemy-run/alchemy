@@ -39,9 +39,7 @@ const expectDefaultEncryption = (rule: s3.ServerSideEncryptionRule) =>
   Effect.gen(function* () {
     const keyId = rule.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
     expect(rule.ApplyServerSideEncryptionByDefault?.SSEAlgorithm).toBe("aws:kms");
-    expect(Redacted.isRedacted(keyId) ? Redacted.value(keyId) : keyId).toBe(
-      yield* defaultStateKeyArn,
-    );
+    expect(keyId?.pipe(Redacted.value)).toBe(yield* defaultStateKeyArn);
     expect(rule.BucketKeyEnabled).toBe(true);
     expect(rule.BlockedEncryptionTypes?.EncryptionType).toEqual(["NONE"]);
   });
@@ -62,7 +60,7 @@ test.provider(
           const bucket = yield* AWS.S3.Bucket("IdentityStateBucket", {
             encryption: {
               sseAlgorithm: "aws:kms",
-              kmsMasterKeyId: first.keyArn,
+              kmsMasterKeyId: Redacted.make(first.keyArn),
             },
           });
           return { bucket, first, second };
@@ -75,7 +73,7 @@ test.provider(
             prefix: "pr1587",
             encryption: {
               sseAlgorithm: "aws:kms",
-              kmsMasterKeyId: key,
+              kmsMasterKeyId: Redacted.make(key),
               bucketKeyEnabled,
             },
           });
@@ -89,7 +87,7 @@ test.provider(
         observed.ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
           .KMSMasterKeyID;
       expect(Redacted.isRedacted(decoded)).toBe(true);
-      expect(Redacted.isRedacted(decoded) ? Redacted.value(decoded) : decoded).toBe(first.keyArn);
+      expect(decoded?.pipe(Redacted.value)).toBe(first.keyArn);
       const write = s3.putBucketEncryption({
         Bucket: bucket.bucketName,
         ServerSideEncryptionConfiguration: observed.ServerSideEncryptionConfiguration!,
@@ -142,7 +140,7 @@ test.provider(
         Bucket: bucket.bucketName,
       })).ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
         .KMSMasterKeyID;
-      expect(Redacted.isRedacted(changed) ? Redacted.value(changed) : changed).toBe(second.keyArn);
+      expect(changed?.pipe(Redacted.value)).toBe(second.keyArn);
       yield* initialize(second.keyArn, true);
       expect(
         (yield* s3.getBucketEncryption({ Bucket: bucket.bucketName }))
@@ -494,7 +492,7 @@ test.provider(
           const id =
             result.ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault
               ?.KMSMasterKeyID;
-          return Redacted.isRedacted(id) ? Redacted.value(id) : id;
+          return id?.pipe(Redacted.value);
         }),
         Effect.repeat({
           until: (id) => id === key.keyArn,

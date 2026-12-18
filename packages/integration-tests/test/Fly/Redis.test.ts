@@ -180,19 +180,19 @@ describe.sequential("Redis", () => {
         const replaced = yield* stack.deploy(
           Effect.gen(function* () {
             return yield* Fly.Redis("ReplaceRegion", {
-              primaryRegion: "ewr",
+              primaryRegion: "fra",
             });
           }),
         );
 
-        expect(replaced.primaryRegion).toEqual("ewr");
+        expect(replaced.primaryRegion).toEqual("fra");
         expect(replaced.redisId).not.toEqual(created.redisId);
 
         const fetched = yield* Fly.findRedisAddOn({
           id: replaced.redisId,
           name: replaced.name,
         });
-        expect(fetched?.primaryRegion).toEqual("ewr");
+        expect(fetched?.primaryRegion).toEqual("fra");
 
         yield* stack.destroy();
 

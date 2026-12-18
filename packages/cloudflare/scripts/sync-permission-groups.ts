@@ -40,7 +40,7 @@ const CATALOG = "src/ApiToken/PermissionGroups.ts";
 
 const fetchGroups = Effect.gen(function* () {
   const accountId = yield* Config.String("CLOUDFLARE_ACCOUNT_ID");
-  const groups = yield* accounts.listTokensPermissionGroups({ accountId });
+  const groups = yield* accounts.listTokenPermissionGroups({ accountId });
   return groups.map((group): Group => ({
     id: group.id ?? "",
     name: group.name ?? "",

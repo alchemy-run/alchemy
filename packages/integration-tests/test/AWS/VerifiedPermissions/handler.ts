@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import path from "pathe";
 
@@ -26,11 +27,11 @@ export default VerifiedPermissionsTestFunction.make(
     // permit only alice to view photos
     const allowAlice = yield* AWS.VerifiedPermissions.Policy("AllowAlice", {
       policyStoreId: store.policyStoreId,
-      statement: `permit(
+      statement: Redacted.make(`permit(
         principal == PhotoApp::User::"alice",
         action == PhotoApp::Action::"viewPhoto",
         resource
-      );`,
+      );`),
     });
 
     const authz = yield* AWS.VerifiedPermissions.IsAuthorized(store);
@@ -53,14 +54,17 @@ export default VerifiedPermissionsTestFunction.make(
         if (request.method === "GET" && pathname === "/authorize") {
           const user = url.searchParams.get("user") ?? "alice";
           const result = yield* authz.isAuthorized({
-            principal: { entityType: "PhotoApp::User", entityId: user },
+            principal: {
+              entityType: Redacted.make("PhotoApp::User"),
+              entityId: Redacted.make(user),
+            },
             action: {
-              actionType: "PhotoApp::Action",
-              actionId: "viewPhoto",
+              actionType: Redacted.make("PhotoApp::Action"),
+              actionId: Redacted.make("viewPhoto"),
             },
             resource: {
-              entityType: "PhotoApp::Photo",
-              entityId: "vacation.jpg",
+              entityType: Redacted.make("PhotoApp::Photo"),
+              entityId: Redacted.make("vacation.jpg"),
             },
           });
           return yield* HttpServerResponse.json({
@@ -73,25 +77,31 @@ export default VerifiedPermissionsTestFunction.make(
           const result = yield* authz.batchIsAuthorized({
             requests: [
               {
-                principal: { entityType: "PhotoApp::User", entityId: "alice" },
+                principal: {
+                  entityType: Redacted.make("PhotoApp::User"),
+                  entityId: Redacted.make("alice"),
+                },
                 action: {
-                  actionType: "PhotoApp::Action",
-                  actionId: "viewPhoto",
+                  actionType: Redacted.make("PhotoApp::Action"),
+                  actionId: Redacted.make("viewPhoto"),
                 },
                 resource: {
-                  entityType: "PhotoApp::Photo",
-                  entityId: "vacation.jpg",
+                  entityType: Redacted.make("PhotoApp::Photo"),
+                  entityId: Redacted.make("vacation.jpg"),
                 },
               },
               {
-                principal: { entityType: "PhotoApp::User", entityId: "bob" },
+                principal: {
+                  entityType: Redacted.make("PhotoApp::User"),
+                  entityId: Redacted.make("bob"),
+                },
                 action: {
-                  actionType: "PhotoApp::Action",
-                  actionId: "viewPhoto",
+                  actionType: Redacted.make("PhotoApp::Action"),
+                  actionId: Redacted.make("viewPhoto"),
                 },
                 resource: {
-                  entityType: "PhotoApp::Photo",
-                  entityId: "vacation.jpg",
+                  entityType: Redacted.make("PhotoApp::Photo"),
+                  entityId: Redacted.make("vacation.jpg"),
                 },
               },
             ],
@@ -120,16 +130,16 @@ export default VerifiedPermissionsTestFunction.make(
         if (request.method === "GET" && pathname === "/batch-token") {
           const result = yield* Effect.result(
             authz.batchIsAuthorizedWithToken({
-              accessToken: "not-a-jwt",
+              accessToken: Redacted.make("not-a-jwt"),
               requests: [
                 {
                   action: {
-                    actionType: "PhotoApp::Action",
-                    actionId: "viewPhoto",
+                    actionType: Redacted.make("PhotoApp::Action"),
+                    actionId: Redacted.make("viewPhoto"),
                   },
                   resource: {
-                    entityType: "PhotoApp::Photo",
-                    entityId: "vacation.jpg",
+                    entityType: Redacted.make("PhotoApp::Photo"),
+                    entityId: Redacted.make("vacation.jpg"),
                   },
                 },
               ],

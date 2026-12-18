@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../Utils/SourceChange.ts";
 import RuntimeFunction from "./fixtures/runtime-function.ts";
 import { hostIdentity } from "./hostIdentity.ts";
 
@@ -154,4 +155,19 @@ test.provider(
       expect(byName.user).toBe("u1");
     }),
   { tags, timeout: 600_000 },
+);
+
+test.provider(
+  "a sandbox program updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-sandbox", import.meta.url),
+        resource: "SourceChangeSandbox",
+      });
+      expect(updated.hash).not.toBe(created.hash);
+      yield* stack.destroy();
+    }).pipe(Effect.asVoid),
+  { tags: tags, timeout: 600_000 },
 );

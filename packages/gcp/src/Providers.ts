@@ -1330,8 +1330,13 @@ import {
   OrganizationStoredInfoTypeProvider,
 } from "./DLP/OrganizationStoredInfoType.ts";
 import { StoredInfoType, StoredInfoTypeProvider } from "./DLP/StoredInfoType.ts";
+import { AdapterLive as DnsAdapterLive } from "./DNS/Adapter.ts";
 import { ManagedZone, ManagedZoneProvider } from "./DNS/ManagedZone.ts";
 import { Policy as DnsPolicy, PolicyProvider as DnsPolicyProvider } from "./DNS/Policy.ts";
+import {
+  RecordList as DnsRecordList,
+  RecordListProvider as DnsRecordListProvider,
+} from "./DNS/RecordList.ts";
 import { ResourceRecordSet, ResourceRecordSetProvider } from "./DNS/ResourceRecordSet.ts";
 import { ResponsePolicy, ResponsePolicyProvider } from "./DNS/ResponsePolicy.ts";
 import { ResponsePolicyRule, ResponsePolicyRuleProvider } from "./DNS/ResponsePolicyRule.ts";
@@ -1510,6 +1515,7 @@ import {
   ProjectAuditConfig as IamProjectAuditConfig,
   ProjectAuditConfigProvider as IamProjectAuditConfigProvider,
 } from "./IAM/ProjectAuditConfig.ts";
+import { Role as IamRole, RoleProvider as IamRoleProvider } from "./IAM/Role.ts";
 import {
   ServiceAccount as IamServiceAccount,
   ServiceAccountProvider as IamServiceAccountProvider,
@@ -1518,6 +1524,10 @@ import {
   ServiceAccountKey as IamServiceAccountKey,
   ServiceAccountKeyProvider as IamServiceAccountKeyProvider,
 } from "./IAM/ServiceAccountKey.ts";
+import {
+  ServiceAccountPublicKey as IamServiceAccountPublicKey,
+  ServiceAccountPublicKeyProvider as IamServiceAccountPublicKeyProvider,
+} from "./IAM/ServiceAccountPublicKey.ts";
 import { WorkloadIdentityPool, WorkloadIdentityPoolProvider } from "./IAM/WorkloadIdentityPool.ts";
 import {
   WorkloadIdentityProvider,
@@ -1975,6 +1985,7 @@ import {
   BucketsDatasetsLinkProvider,
 } from "./Observability/BucketsDatasetsLink.ts";
 import { TraceScope, TraceScopeProvider } from "./Observability/TraceScope.ts";
+import { withTransientOperationRetry } from "./Operation.ts";
 import {
   AutonomousDatabase,
   AutonomousDatabaseProvider,
@@ -2351,6 +2362,10 @@ import {
   ServiceProvider as ServicemanagementServiceProvider,
 } from "./ServiceManagement/Service.ts";
 import { Connection, ConnectionProvider } from "./ServiceNetworking/Connection.ts";
+import {
+  ConsumerQuotaOverride,
+  ConsumerQuotaOverrideProvider,
+} from "./ServiceUsage/ConsumerQuotaOverride.ts";
 import { ProjectService, ProjectServiceProvider } from "./ServiceUsage/ProjectService.ts";
 import { WebResource, WebResourceProvider } from "./SiteVerification/WebResource.ts";
 import {
@@ -2819,6 +2834,7 @@ const makeProviders = () =>
           ManagedZone,
           DnsPolicy,
           ResourceRecordSet,
+          DnsRecordList,
           ResponsePolicy,
           ResponsePolicyRule,
           Address,
@@ -3577,6 +3593,7 @@ const makeProviders = () =>
           HostServiceAccount,
           IamMember,
           IamProjectAuditConfig,
+          IamRole,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       Object.assign(
@@ -3587,15 +3604,27 @@ const makeProviders = () =>
           JobTemplate,
           IamServiceAccount,
           IamServiceAccountKey,
+          IamServiceAccountPublicKey,
           WorkloadIdentityPool,
           WorkloadIdentityProvider,
           ProjectService,
+          ConsumerQuotaOverride,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
+      );
+      // An operation Google ends with a transient code (INTERNAL, UNAVAILABLE,
+      // …) re-runs the whole reconcile/delete, a bounded number of times.
+      const providers: Record<string, any> = Object.fromEntries(
+        Object.entries(merged).map(([type, provider]) => [
+          type,
+          Provider.isProviderService(provider)
+            ? withTransientOperationRetry(type, provider)
+            : provider,
+        ]),
       );
       return {
         kind: "ProviderCollection" as const,
-        get: (service: string) => merged[service],
-        providers: merged,
+        get: (service: string) => providers[service],
+        providers,
       };
     }),
   ).pipe(
@@ -3683,6 +3712,7 @@ const makeProviders = () =>
         Layer.mergeAll(
           ManagedZoneProvider(),
           ResourceRecordSetProvider(),
+          DnsRecordListProvider(),
           DnsPolicyProvider(),
           ResponsePolicyProvider(),
           ResponsePolicyRuleProvider(),
@@ -4703,11 +4733,14 @@ const makeProviders = () =>
                 HostServiceAccountProvider(),
                 IamMemberProvider(),
                 IamProjectAuditConfigProvider(),
+                IamRoleProvider(),
                 IamServiceAccountProvider(),
                 IamServiceAccountKeyProvider(),
+                IamServiceAccountPublicKeyProvider(),
                 WorkloadIdentityPoolProvider(),
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),
+                ConsumerQuotaOverrideProvider(),
                 SasportalSignedCustomersDeploymentsDeviceProvider(),
                 SasportalSignedNodesDeploymentsDeviceProvider(),
               ),
@@ -4917,6 +4950,8 @@ const makeProviders = () =>
     // The `gcp-gke` Kubernetes cluster adapter is provideMerged (not just
     // provided) so the cluster-agnostic `Kubernetes.*` workload providers
     // can resolve it from the ambient stack context.
+    // `domain.dns: GCP.DNS.Adapter()` on any platform's custom domain.
+    Layer.provideMerge(DnsAdapterLive),
     Layer.provideMerge(
       GkeKubernetesAdapter().pipe(Layer.provide(gcpLive), Layer.provide(DockerLive)),
     ),

@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { Checks, List, Provides } from "./Middleware.ts";
 import type { Sandbox, Sandboxes } from "./Sandbox.ts";
+import type { ThreadStateStore } from "./ThreadState.ts";
 
 const ToolTypeId = "~alchemy/AI/Tool" as const;
 
@@ -73,8 +74,9 @@ type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
 
 /**
  * A tool's implementation: one call's arguments in, its result out. A
- * handler runs in its harness and may use the call (`AI.ToolCall`) and the
- * sandbox of the call's conversation (`AI.Sandbox`).
+ * handler runs in its harness and may use the call (`AI.ToolCall`), the
+ * sandbox of the call's conversation (`AI.Sandbox`) and that session's
+ * state (`AI.ThreadState`).
  */
 export type ToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
@@ -84,12 +86,16 @@ export type ToolHandler<Spec extends ToolSpec> = (
 export type SandboxesFor<Uses> = [Uses] extends [never] ? never : Sandboxes;
 
 /** What a handler may require. */
-export type ToolServices = ToolCall | RuntimeContext | Sandbox;
+export type ToolServices = ToolCall | RuntimeContext | Sandbox | ThreadStateStore;
 
 /** A handler that leaves the conversation's sandbox alone. */
 export type PlainToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolCall | RuntimeContext | ProvidesOf<Spec>>;
+) => Effect.Effect<
+  SuccessOf<Spec>,
+  FailureOf<Spec>,
+  ToolCall | RuntimeContext | ThreadStateStore | ProvidesOf<Spec>
+>;
 
 /**
  * What `make` takes: the handler, or an Effect that builds it. A handler
@@ -559,7 +565,7 @@ export interface ToolTagClass<Self, Name extends string> extends Context.Service
    */
   make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
-    impl: ToolImpl<Spec, ToolCall | RuntimeContext, R>,
+    impl: ToolImpl<Spec, ToolCall | RuntimeContext | ThreadStateStore, R>,
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope>>;
   make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
@@ -620,7 +626,19 @@ export interface ToolGroup<Tools extends ReadonlyArray<unknown> = ReadonlyArray<
 export const isToolGroup = (u: unknown): u is ToolGroup =>
   typeof u === "object" && u !== null && ToolGroupTypeId in u;
 
-/** Group tools so one name lists them all. */
+/**
+ * Group tools so one name lists them all. In an `AI.Process` prompt,
+ * Domain commands and views expand to their tools, even inside nested groups.
+ *
+ * ### Reusing a group in a process
+ * **Example:** Offer the same tools directly and from a program
+ * ```typescript
+ * const notes = AI.ToolGroup(Pads.Note, Add);
+ * const ScribeLive = Scribe.toLayer({ description: "Take notes." })`
+ *   Use ${notes} for one note or ${AI.CodeMode(notes)} for a batch.
+ * `;
+ * ```
+ */
 export const ToolGroup = <const Tools extends ReadonlyArray<unknown>>(
   ...tools: Tools
 ): ToolGroup<Tools> => ({ [ToolGroupTypeId]: true, tools });

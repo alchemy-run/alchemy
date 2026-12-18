@@ -16,12 +16,25 @@ export class RulesetInvalidProps extends Data.TaggedError("RulesetInvalidProps")
   readonly cause?: unknown;
 }> {}
 
-export type Phase = NonNullable<rulesets.CreateRulesetForZoneRequest["phase"]>;
-export type Rule = NonNullable<rulesets.PutPhasForZoneRequest["rules"]>[number];
-export type OutputRule = Omit<
-  NonNullable<rulesets.GetPhasResponse["rules"]>[number],
-  "lastUpdated" | "version"
->;
+/** A ruleset write that Cloudflare answered with `result: null`. */
+export class RulesetUnexpectedResponse extends Data.TaggedError("RulesetUnexpectedResponse")<{
+  readonly message: string;
+}> {}
+
+/**
+ * The ruleset a create or update returned. Cloudflare answers `result: null`
+ * only for a dry run, which Alchemy never requests.
+ */
+export const requireRuleset = <R>(ruleset: R | null) =>
+  ruleset === null
+    ? Effect.fail(
+        new RulesetUnexpectedResponse({ message: "Cloudflare returned no ruleset for the write" }),
+      )
+    : Effect.succeed(ruleset);
+
+export type Phase = rulesets.RulesetPhase | (string & {});
+export type Rule = rulesets.RequestRuleInput;
+export type OutputRule = Omit<rulesets.ResponseRule, "lastUpdated" | "version">;
 
 export type RulesetProps = {
   /**
@@ -146,6 +159,11 @@ export const RulesetProvider = () =>
       ) {
         return { action: "update" } as const;
       }
+      // Every prop the ruleset uses matched. Don't fall through to the
+      // engine's whole-props comparison: `zone` carries the zone's volatile
+      // fields (`modifiedOn`, `developmentMode`, ...), which change between
+      // plans while the zone id stays the same.
+      return { action: "noop" } as const;
     }),
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const zoneId = output?.zoneId ?? zoneIdOf(news.zone);
@@ -155,20 +173,22 @@ export const RulesetProvider = () =>
         });
       }
       const name = yield* createRulesetName(id, news.name ?? output?.name);
-      const ruleset = yield* rulesets.putPhasForZone({
-        zoneId,
-        rulesetPhase: news.phase,
-        name,
-        description: news.description,
-        rules: news.rules,
-      });
+      const ruleset = yield* rulesets
+        .updateEntrypointForZone({
+          zoneId,
+          rulesetPhase: news.phase,
+          name,
+          description: news.description,
+          rules: news.rules,
+        })
+        .pipe(Effect.flatMap(requireRuleset));
       return toRulesetAttributes(zoneId, ruleset);
     }),
     delete: Effect.fn(function* ({ olds, output }) {
       // Remove only the rules this resource deployed. The entrypoint is the
       // zone's shared WAF phase — rules added elsewhere must survive.
       const entrypoint = yield* rulesets
-        .getPhasForZone({
+        .getEntrypointForZone({
           zoneId: output.zoneId,
           rulesetPhase: output.phase ?? olds.phase,
         })
@@ -190,7 +210,7 @@ export const RulesetProvider = () =>
       const zoneId = output?.zoneId ?? zoneIdOf(olds.zone);
       if (zoneId === undefined) return undefined;
       return yield* rulesets
-        .getPhasForZone({
+        .getEntrypointForZone({
           zoneId,
           rulesetPhase: output?.phase ?? olds.phase,
         })
@@ -222,7 +242,7 @@ export const RulesetProvider = () =>
                 entrypoints,
                 (entry) =>
                   rulesets
-                    .getPhasForZone({
+                    .getEntrypointForZone({
                       zoneId: zone.id,
                       rulesetPhase: entry.phase,
                     })
@@ -260,7 +280,7 @@ const createRulesetName = (id: string, name: string | undefined) =>
 
 export const toRulesetAttributes = (
   zoneId: string,
-  ruleset: rulesets.GetPhasResponse | rulesets.PutPhasResponse,
+  ruleset: rulesets.GetEntrypointForZoneResponse | rulesets.UpdateEntrypointForZoneResponseResult,
 ): Ruleset["Attributes"] => ({
   rulesetId: ruleset.id,
   zoneId,

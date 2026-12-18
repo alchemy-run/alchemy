@@ -78,8 +78,8 @@ export interface ListenerRule extends Resource<
      * detect out-of-band changes.
      */
     configuration?: {
-      conditions: unknown[];
-      actions: unknown[];
+      conditions: elbv2.RuleCondition[];
+      actions: elbv2.Action[];
       tags: Record<string, string>;
     };
   },

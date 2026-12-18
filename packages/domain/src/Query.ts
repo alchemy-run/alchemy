@@ -523,8 +523,8 @@ export const host = (
   const max = Math.max(1, Math.floor(take?.max ?? 500));
   const fallback = Math.min(max, Math.max(1, Math.floor(take?.default ?? 50)));
   return {
-    run: (input, { after, take, atLeast }) =>
-      Effect.gen(function* () {
+    run: Effect.fn(
+      function* (input, { after, take, atLeast }) {
         const receipts = receiptsOf(atLeast);
         // Every receipt, through every projection: each command's events name its own keys.
         for (const receipt of receipts) {
@@ -550,27 +550,28 @@ export const host = (
         })) as Page<unknown>;
         yield* Effect.annotateCurrentSpan("domain.query.rows", page.entries.length);
         return page;
-      }).pipe(
-        // The model's members fill in under the request's own services.
-        Effect.updateContext((context: Context.Context<never>) =>
-          Context.merge(model as Context.Context<never>, context),
-        ),
-        Effect.onExit((exit) => {
-          const outcome = Exit.isSuccess(exit)
-            ? "ok"
-            : Option.match(Cause.findErrorOption(exit.cause), {
-                onNone: () => "defect",
-                onSome: Telemetry.outcomeOf,
-              });
-          return Effect.andThen(
-            Effect.annotateCurrentSpan("domain.outcome", outcome),
-            Telemetry.record(Telemetry.queries, {
-              "domain.query": name,
-              "domain.outcome": outcome,
-            }),
-          );
-        }),
-        Effect.withSpan(`Domain.query ${name}`, { attributes: { "domain.query": name } }),
-      ) as Effect.Effect<unknown, unknown>,
+      },
+      // The model's members fill in under the request's own services.
+      Effect.updateContext((context: Context.Context<never>) =>
+        Context.merge(model as Context.Context<never>, context),
+      ),
+      Effect.onExit((exit) => {
+        const outcome = Exit.isSuccess(exit)
+          ? "ok"
+          : Option.match(Cause.findErrorOption(exit.cause), {
+              onNone: () => "defect",
+              onSome: Telemetry.outcomeOf,
+            });
+        return Effect.andThen(
+          Effect.annotateCurrentSpan("domain.outcome", outcome),
+          Telemetry.record(Telemetry.queries, {
+            "domain.query": name,
+            "domain.outcome": outcome,
+          }),
+        );
+      }),
+      Effect.withSpan(`Domain.query ${name}`, { attributes: { "domain.query": name } }),
+      (effect) => effect as Effect.Effect<unknown, unknown>,
+    ),
   };
 };

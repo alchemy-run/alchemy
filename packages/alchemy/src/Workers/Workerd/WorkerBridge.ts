@@ -32,7 +32,7 @@ import {
 import { dispatchRpcMethod, processEvent } from "../WorkerBridge.ts";
 import { makeRequestEffect } from "./HttpServer.ts";
 import workerdModule from "./Module.ts";
-import { fromWorkerdSocket, type TcpSocket } from "./Socket.ts";
+import { fromInboundSocket, type InboundSocket } from "./Socket.ts";
 
 /** workerd's `WorkerEntrypoint` (or `DurableObject`) base class. */
 export type WorkerdEntrypointClass = abstract new (ctx: any, env: any) => object;
@@ -174,12 +174,6 @@ export interface EntrypointExport {
  * handlers a `{ kind: "entrypoint" }` export registered under its name.
  * Every class shares the Worker's one instance build.
  */
-/**
- * The JSRPC method of every Effect entrypoint that makes a call on the same
- * entrypoint with the given `ctx.props`.
- */
-export const ENTRYPOINT_WITH_PROPS = "__alchemy_with_props__";
-
 export const makeEntrypointBridge =
   <Runtime extends WorkerRuntimeContextLike>(
     Base: WorkerdEntrypointClass,
@@ -234,14 +228,6 @@ export const makeEntrypointBridge =
         });
       }
 
-      // A caller picks the props of each call: a service binding's own props
-      // are fixed when the caller deploys. The call is forwarded here rather
-      // than made on a stub handed back, which local workerd cannot return
-      // across Workers.
-      [ENTRYPOINT_WITH_PROPS](props: Record<string, unknown>, method: string, args: unknown[]) {
-        return this.ctx.exports[exportName]({ props })[method](...args);
-      }
-
       fetch(request: cf.Request) {
         return this.event(
           (built) =>
@@ -260,7 +246,9 @@ export const makeEntrypointBridge =
           const connect = built.export.shape.connect;
           return [
             typeof connect === "function"
-              ? (connect as (socket: TcpSocket) => Effect.Effect<void>)(fromWorkerdSocket(socket))
+              ? (connect as (socket: InboundSocket) => Effect.Effect<void>)(
+                  fromInboundSocket(socket),
+                )
               : missingHandler(exportName, "connect"),
             built.export.services,
           ] as const;

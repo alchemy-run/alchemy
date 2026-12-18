@@ -57,7 +57,7 @@ export interface VpcAssociationAuthorization extends Resource<
  * **Example:** Authorize a VPC
  * ```typescript
  * const authorization = yield* VpcAssociationAuthorization("PeerVpcAuth", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   vpcId: "vpc-0123456789abcdef0", // VPC in the other account
  *   vpcRegion: "us-west-2",
  * });

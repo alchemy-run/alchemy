@@ -73,7 +73,7 @@ describe.concurrent(
         const { asyncWorkerName } = yield* stack;
         const { accountId } = yield* yield* CloudflareEnvironment;
 
-        const settings = yield* workers.getScriptScriptAndVersionSetting({
+        const settings = yield* workers.getLegacyScriptAndVersionSettings({
           accountId,
           scriptName: asyncWorkerName,
         });

@@ -688,7 +688,7 @@ describe
               Effect.provide(stack.state),
               Effect.provide(
                 fromToken({
-                  tokenId: token.id,
+                  tokenId: Redacted.make(token.id),
                   token: token.token,
                   organization: token.organization,
                 }),

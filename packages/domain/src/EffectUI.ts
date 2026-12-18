@@ -10,6 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { Command, Query, Subscription } from "effect/ui";
 import type * as Aggregate from "./Aggregate.ts";
@@ -347,6 +348,12 @@ export interface QueryConfig<Q extends DomainQuery.Any> {
   readonly key?: ((entry: Api.EntryOf<Q>) => string) | undefined;
   /** Entries per page, capped by the query Layer's `take.max`. */
   readonly take?: number | undefined;
+  /**
+   * Restore successful results, including loaded pages, across reloads when the app provides
+   * `QueryPersistence.layerKvs`.
+   * @default false
+   */
+  readonly persist?: boolean | undefined;
 }
 
 /** Options for one View's stream query. */
@@ -356,6 +363,12 @@ export interface ViewConfig {
    * subscription per key stays open that long after its last component leaves.
    */
   readonly idleTimeToLive?: Duration.Input | undefined;
+  /**
+   * Restore the last snapshot before the live stream catches up when the app provides
+   * `QueryPersistence.layerKvs`.
+   * @default false
+   */
+  readonly persist?: boolean | undefined;
 }
 
 /** Options for `make`. */
@@ -366,7 +379,7 @@ export interface MakeOptions<A extends Api.Any = Api.Any> {
   readonly commands?:
     | { readonly [C in Api.CommandsOf<A> as C["tag"]]?: CommandConfig<A, C> }
     | undefined;
-  /** Per-query paging options, by query name. */
+  /** Per-query paging and persistence options, by query name. */
   readonly queries?:
     | { readonly [Q in Api.QueriesOf<A> as Q["queryName"]]?: QueryConfig<Q> }
     | undefined;
@@ -434,7 +447,13 @@ type QueryCall = (
   options: DomainQuery.RunOptions & { readonly headers?: Headers.Input | undefined },
 ) => Effect.Effect<unknown, unknown>;
 
-/** Look the headers up on each call: under `layer`, else where the Command runs. */
+// Keep middleware and CommandHeaders as defaults. The build scope can close before
+// a call runs, and the calling fiber owns its scope and any per-request overrides.
+const captureDefaults = Effect.gen(function* () {
+  const defaults = Context.omit(Scope.Scope)(yield* Effect.context<never>());
+  return (current: Context.Context<never>) => Context.merge(defaults, current);
+});
+
 const headersFor = (name: string) =>
   Effect.serviceOption(CommandHeaders).pipe(
     Effect.flatMap((headers) =>
@@ -534,11 +553,9 @@ const commandService = (
     Effect.gen(function* () {
       const client = (yield* Effect.service(api.Client)) as AnyClient;
       const held = yield* Held;
-      // The context, not the headers, is captured once per Layer build: the services the command
-      // client needs (its middleware), and `CommandHeaders` when it is provided under `layer`.
-      const context = yield* Effect.context<never>();
-      return (args: CommandArgs<DomainCommand.Any>) =>
-        Effect.gen(function* () {
+      const withDefaults = yield* captureDefaults;
+      return Effect.fn(
+        function* (args: CommandArgs<DomainCommand.Any>) {
           const commandId = args.commandId ?? (yield* yield* NewCommandId);
           return yield* Effect.gen(function* () {
             const callHeaders = Headers.fromInput(yield* headersFor(command.tag));
@@ -595,7 +612,10 @@ const commandService = (
               },
             ),
           );
-        }).pipe(Effect.provide(context)) as Effect.Effect<any, any>;
+        },
+        Effect.updateContext(withDefaults),
+        (effect) => effect as Effect.Effect<any, any>,
+      );
     }) as Effect.Effect<any, never, any>,
   );
   return { service, layer };
@@ -671,6 +691,7 @@ const queryService = (
     args: { input: inputOf(query.rpc) },
     error: readError(guards),
     staleTime: options.staleTime ?? 0,
+    ...(config.persist === undefined ? {} : { persist: config.persist }),
   };
   // The cast skips Effect UI's NoServices check: a success Schema that needs services to decode
   // fails only at runtime.
@@ -694,17 +715,17 @@ const queryService = (
   const build = Effect.gen(function* () {
     const client = (yield* Effect.service(api.Client)) as Record<string, QueryCall>;
     const held = yield* Held;
-    // The context, not the headers, is captured once per Layer build: `CommandHeaders` when it
-    // is provided under `layer`.
-    const context = yield* Effect.context<never>();
+    const withDefaults = yield* captureDefaults;
     return query.definition.paged
       ? ({ input }: QueryArgs<DomainQuery.Any>, cursor: Option.Option<string>) =>
           fetchQuery(query, client[name]!, held, input, {
             ...(Option.isSome(cursor) ? { after: cursor.value } : {}),
             ...(config.take === undefined ? {} : { take: config.take }),
-          }).pipe(Effect.provide(context))
+          }).pipe(Effect.updateContext(withDefaults))
       : ({ input }: QueryArgs<DomainQuery.Any>) =>
-          fetchQuery(query, client[name]!, held, input, {}).pipe(Effect.provide(context));
+          fetchQuery(query, client[name]!, held, input, {}).pipe(
+            Effect.updateContext(withDefaults),
+          );
   }) as Effect.Effect<any, never, any>;
   return { service, layer: (service as any).toLayer(build) as Layer.Layer<any, never, any> };
 };
@@ -774,12 +795,12 @@ const viewQuery = (api: Api.Any, view: View.Any, name: string, config: ViewConfi
     ),
     error: readError(guards),
     ...(config.idleTimeToLive === undefined ? {} : { idleTimeToLive: config.idleTimeToLive }),
+    ...(config.persist === undefined ? {} : { persist: config.persist }),
   } as any);
   const build = Effect.gen(function* () {
     const client = (yield* Effect.service(api.Client)) as Record<string, Api.ViewClient<View.Any>>;
     const held = yield* Held;
-    // The context, not the headers, is captured once per Layer build, as for queries.
-    const context = yield* Effect.context<never>();
+    const withDefaults = yield* captureDefaults;
     return ({ key }: { readonly key: string }) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -813,7 +834,7 @@ const viewQuery = (api: Api.Any, view: View.Any, name: string, config: ViewConfi
             ? Stream.fail(readFailure(guards, cause))
             : Stream.failCause(cause),
         ),
-        Stream.provideContext(context),
+        Stream.updateContext(withDefaults),
       );
   }) as Effect.Effect<any, never, any>;
   return { service, layer: (service as any).toLayer(build) as Layer.Layer<any, never, any> };
@@ -892,6 +913,16 @@ const readClient = (api: Api.Any, entry: ReadEntry, name: string) => ({
  * other query: a query without `waitsFor` refetches only when a command's `invalidates` names it.
  * A View's stream query is never invalidated by default: its open stream pushes the change. Its
  * optimistic patch reopens it once the run succeeds (see `viewQuery`).
+ *
+ * ### Restoring cached data across reloads
+ * **Example:** Save ledger pages and the latest account snapshot
+ * ```typescript
+ * const Bank = DomainEffectUI.make(CustomerApi, {
+ *   queries: { AccountLedger: { take: 20, persist: true } },
+ *   views: { AccountSummary: { persist: true } },
+ * });
+ * ```
+ * Provide `QueryPersistence.layerKvs` at mount with a separate prefix per signed-in user.
  */
 export function make<A extends Api.Any>(
   api: A & ("layer" extends keyof Api.ClientOf<A> ? never : unknown),

@@ -161,6 +161,8 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
           }),
           (harness): Engine => ({
             values,
+            // The same store the harness gives its tool calls.
+            state: harness["~state"],
             toolName: (tool) => (tool as { readonly toolName: string }).toolName,
             session: (name, session): EngineSession => {
               const found = harness.conversationByName(name).pipe(
