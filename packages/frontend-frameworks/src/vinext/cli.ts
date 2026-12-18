@@ -84,6 +84,7 @@ export const runVinextBuild = (options: {
           precompress?: boolean;
           __skipBuildLifecycle?: boolean;
           __pagesClientAssetsModule?: string | null;
+          __buildOutDir?: string;
         },
       ) => PluginOption;
     }>(root, "index.js");
@@ -220,6 +221,9 @@ export const runVinextBuild = (options: {
                     precompress: false,
                     __skipBuildLifecycle: true,
                     __pagesClientAssetsModule: pagesClientAssetsModule,
+                    // vinext >= 1.4 derives its output root from `build.outDir` (here
+                    // `dist/server`) unless told the App build's; older versions ignore it.
+                    __buildOutDir: "dist",
                   }),
                   cache,
                   ...(options.plugins ?? []),

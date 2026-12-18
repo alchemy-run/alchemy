@@ -8,6 +8,7 @@ export * from "./SandboxSigner.ts";
 export * from "./StateStore/index.ts";
 
 export { Region } from "@distilled.cloud/aws/Region";
+export { region } from "./Region.ts";
 
 export * as AccessAnalyzer from "./AccessAnalyzer/index.ts";
 export * as Account from "./Account/index.ts";
