@@ -19,12 +19,13 @@ A failed apply keeps dev alive so healthy resources keep serving — fix the err
 
 ## Filter resource logs
 
-As matching lines leave the live view, they enter normal terminal scrollback. Changing filters leaves previously printed scrollback intact. Interactive dev sessions also keep the latest 2,000 resource log lines in memory. Both filters apply to history and incoming lines. Hidden lines stay in the buffer until newer lines replace them.
+Interactive dev sessions keep the latest 2,000 resource log lines in memory. On supported terminals, the viewer uses the alternate screen and restores your shell when you exit. Both filters apply to history and incoming lines. Hidden lines stay in the buffer until newer lines replace them.
 
 - Press `/` to type part of a resource path, such as `api` or `Site/Worker`. Matching ignores case. Enter applies the query and Escape cancels the edit.
 - Press `l` to cycle through All, Debug, Info, Warn, Error and Fatal. Each level includes more severe messages. For example, choose Warn with `api` to see warnings and errors from matching resources. The viewer can only show records admitted by `--log-level`.
 - Press Escape outside the editor to clear both filters and show all retained lines again.
-- Press `p` to hide the plan and scroll logs with the arrow keys or Page Up and Page Down. End resumes following new matches.
+- Scroll with a trackpad or mouse wheel to read older matches. The view stays on the lines you’re reading while new logs arrive. Scroll to the bottom to follow new matches again.
+- Press `p` to hide the plan and navigate logs with the arrow keys, Page Up, Page Down, Home and End. End resumes following. These keys also work when a parent terminal application intercepts wheel events and forwards keyboard input.
 
 Filtering leaves the saved run log unchanged.
 
