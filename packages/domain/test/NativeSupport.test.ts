@@ -21,7 +21,9 @@ interface Row {
 }
 
 const table: ReadonlyArray<Row> = JSON.parse(
-  execFileSync(Native.binary() ?? "formal-effect", ["--support"], { encoding: "utf8" }),
+  execFileSync(Native.binary(process.env.FORMAL_EFFECT_BINARY) ?? "formal-effect", ["--support"], {
+    encoding: "utf8",
+  }),
 );
 const idOf = (row: Row) => `${row.kind}:${row.name}`;
 

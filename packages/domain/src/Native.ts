@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
  * engine reads the code from the model's file itself, runs it, and gives one
  * report back. Nothing passes between the two while it runs.
  */
+import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -723,13 +724,21 @@ const packaged = (): string | undefined => {
   }
 };
 
+/** A setting read from the environment, through whatever provides configuration: none where it is not set. */
+const setting = (name: string): Effect.Effect<string | undefined> =>
+  Config.String(name).pipe(
+    Config.withDefault(""),
+    Effect.orElseSucceed(() => ""),
+    Effect.map((value) => (value === "" ? undefined : value)),
+  );
+
 /**
- * The engine's program: `FORMAL_EFFECT_BINARY` where it is set, then the one
- * built in this repository, then the one `@alchemy.run/formal-effect` ships
- * for this platform. `undefined` where there is none.
+ * The engine's program: the one named, which `check` reads from
+ * `FORMAL_EFFECT_BINARY`, then the one built in this repository, then the one
+ * `@alchemy.run/formal-effect` ships for this platform. `undefined` where
+ * there is none.
  */
-export const binary = (): string | undefined => {
-  const named = process.env.FORMAL_EFFECT_BINARY;
+export const binary = (named?: string): string | undefined => {
   if (named !== undefined && named !== "") return named;
   const program = process.platform === "win32" ? "formal-effect.exe" : "formal-effect";
   const local = fileURLToPath(
@@ -744,11 +753,13 @@ export const binary = (): string | undefined => {
   return shipped !== undefined && existsSync(shipped) ? shipped : undefined;
 };
 
-/** Where the solver's answers are kept from one run to the next: see `Options.cache`. */
-const cacheOf = (given: string | false | undefined): string | undefined => {
+/**
+ * Where the solver's answers are kept from one run to the next: see
+ * `Options.cache`. `named` is what `FORMAL_EFFECT_CACHE` says.
+ */
+const cacheOf = (given: string | false | undefined, named?: string): string | undefined => {
   if (given === false) return undefined;
   if (given !== undefined) return given;
-  const named = process.env.FORMAL_EFFECT_CACHE;
   if (named !== undefined && named !== "") return named;
   const modules = join(process.cwd(), "node_modules");
   return existsSync(modules) ? join(modules, ".cache", "formal-effect") : undefined;
@@ -772,7 +783,7 @@ export const fallback = (): { readonly fallback?: Array<string> } => {
 };
 
 /** What the engine is started with: see `crates/formal-effect/src/model.rs`. */
-export const request = (model: Model.Any, options: Options) => {
+export const request = (model: Model.Any, options: Options, kept?: string) => {
   // No values are named: the engine makes them from what each schema says.
   const derive = options.scope === undefined;
   const contexts = (options.contexts ?? []).map((given) =>
@@ -962,7 +973,7 @@ export const request = (model: Model.Any, options: Options) => {
     ...(options.passes === undefined ? {} : { passes: options.passes }),
     ...(options.exact === true ? { exact: true } : {}),
     ...(options.solver === undefined ? fallback() : { solver: options.solver }),
-    ...(cacheOf(options.cache) === undefined ? {} : { cache: cacheOf(options.cache) }),
+    ...(cacheOf(options.cache, kept) === undefined ? {} : { cache: cacheOf(options.cache, kept) }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),
     decisions: definitions.definitions.decisions.map((decision) => ({
       name: decision.name,
@@ -1059,9 +1070,24 @@ export const request = (model: Model.Any, options: Options) => {
 const ANY = 4_294_967_295;
 
 /** Check a model natively: one request in, one report out. */
-export const check = (model: Model.Any, options: Options): Effect.Effect<Report, NativeError> =>
+export const check = Effect.fn(function* (
+  model: Model.Any,
+  options: Options,
+): Effect.fn.Return<Report, NativeError> {
+  const named = yield* setting("FORMAL_EFFECT_BINARY");
+  const kept = yield* setting("FORMAL_EFFECT_CACHE");
+  return yield* run(model, options, named, kept);
+});
+
+/** Start the engine, hand it the request, and read its report. */
+const run = (
+  model: Model.Any,
+  options: Options,
+  named: string | undefined,
+  kept: string | undefined,
+): Effect.Effect<Report, NativeError> =>
   Effect.callback<Report, NativeError>((resume) => {
-    const program = options.binary ?? binary();
+    const program = options.binary ?? binary(named);
     if (program === undefined || !existsSync(program))
       return resume(
         Effect.fail(
@@ -1092,7 +1118,7 @@ export const check = (model: Model.Any, options: Options): Effect.Effect<Report,
     });
     // JSON has no way to write `NaN` or an infinity: a value given to try is named instead.
     child.stdin.end(
-      JSON.stringify(request(model, options), (_, value: unknown) =>
+      JSON.stringify(request(model, options, kept), (_, value: unknown) =>
         typeof value === "number" && !Number.isFinite(value) ? { $number: String(value) } : value,
       ),
     );

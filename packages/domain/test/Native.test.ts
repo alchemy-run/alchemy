@@ -4,6 +4,7 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { Board, BoardApi } from "./fixtures/Board.model.ts";
@@ -1754,32 +1755,23 @@ it.effect(
 
 it.effect("the engine's program is the one named, and a missing one says so", () =>
   Effect.gen(function* () {
-    const named = process.env.FORMAL_EFFECT_BINARY;
-    const failed = yield* Effect.acquireUseRelease(
-      Effect.sync(() => {
-        process.env.FORMAL_EFFECT_BINARY = "/nowhere/formal-effect";
-      }),
-      () =>
-        Effect.gen(function* () {
-          expect(Native.binary()).toBe("/nowhere/formal-effect");
-          const failed = yield* Native.check(Depots, {
-            exact: true,
-            source: new URL("./fixtures/Depot.model.ts", import.meta.url),
-            apis: [DepotsApi],
-          }).pipe(Effect.flip);
-          // Left unnamed, it is the one built here.
-          delete process.env.FORMAL_EFFECT_BINARY;
-          // The one built here, or the one the package ships: no longer the one named.
-          expect(Native.binary()).not.toBe("/nowhere/formal-effect");
-          return failed;
-        }),
-      () =>
-        Effect.sync(() => {
-          if (named === undefined) delete process.env.FORMAL_EFFECT_BINARY;
-          else process.env.FORMAL_EFFECT_BINARY = named;
-        }),
+    // Named in the environment, as whatever provides configuration gives it.
+    const failed = yield* Native.check(Depots, {
+      exact: true,
+      source: new URL("./fixtures/Depot.model.ts", import.meta.url),
+      apis: [DepotsApi],
+    }).pipe(
+      Effect.flip,
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({ FORMAL_EFFECT_BINARY: "/nowhere/formal-effect" }),
+        ),
+      ),
     );
     expect(failed.reason).toBe("/nowhere/formal-effect is not there: the engine's program");
+    expect(Native.binary("/nowhere/formal-effect")).toBe("/nowhere/formal-effect");
+    // Left unnamed, it is the one built here, or the one the package ships.
+    expect(Native.binary()).not.toBe("/nowhere/formal-effect");
   }),
 );
 

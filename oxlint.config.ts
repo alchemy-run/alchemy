@@ -203,6 +203,7 @@ export default defineConfig({
         "test/**",
         "website/**",
         "packages/*/scripts/**",
+        "packages/*/bench/**",
         "packages/*/bin/**",
         "packages/*/vitest.config.ts",
       ],
