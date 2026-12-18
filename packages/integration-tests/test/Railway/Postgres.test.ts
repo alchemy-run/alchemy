@@ -367,6 +367,43 @@ test.provider(
 );
 
 test.provider(
+  "a postgres pinned to a region is not replaced on redeploy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const region = "europe-west4-drams3a";
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.Postgres("Db", { project, environment, region });
+        return { db };
+      });
+      const created = yield* stack.deploy(program);
+      expect(created.db.region).toEqual(region);
+
+      expect((yield* stack.plan(program)).resources.Db?.action).toEqual("noop");
+      const redeployed = yield* stack.deploy(program);
+      expect(redeployed.db.serviceId).toEqual(created.db.serviceId);
+      expect(redeployed.db.volumeId).toEqual(created.db.volumeId);
+      expect(redeployed.db.region).toEqual(region);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(created.db.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(created.db.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:postgres",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
   "a postgres another environment created gets its instance in this one",
   (stack) =>
     Effect.gen(function* () {

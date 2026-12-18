@@ -193,7 +193,7 @@ export type JobProps = PlatformProps & {
    */
   executionAnnotations?: Record<string, string>;
   /**
-   * Containers that run as each task. Required unless `main` is set.
+   * Containers that run as each task. Required unless `main` or `image` is set.
    */
   containers?: JobContainer[];
   /**
@@ -214,6 +214,17 @@ export type JobProps = PlatformProps & {
    * @default "node" (`node:26-slim`)
    */
   runtime?: ContainerRuntime;
+  /**
+   * Container image. Beside `main`, the base the bundled program is built
+   * on, in place of the {@link runtime}'s own (`node:26-slim`, `oven/bun:1`):
+   * use it for system packages or native modules the bundle can't carry
+   * (ffmpeg, sharp); it needs the runtime's binary (`node` or `bun`) on its
+   * `PATH`. Without `main`, the image the first container runs as is —
+   * shorthand for `containers: [{ image }]`. Set this, `containers`, or
+   * `main`.
+   * @default the runtime's base image with `main`
+   */
+  image?: string;
   /**
    * Additional environment variables for the Effect-native container.
    * A `Redacted` value (here, or bound by a capability) is kept out of the
@@ -907,6 +918,7 @@ const makeJobProvider = () =>
           source: {
             main: news.main,
             runtime: news.runtime,
+            image: news.image,
             handler: news.handler,
             build: news.build,
           },
@@ -987,7 +999,11 @@ const makeJobProvider = () =>
       const desiredAnnotations = userAnnotations(news.annotations);
       const hostBindings = bindings as ResourceBinding<GcpHostBinding>[];
       const bindingEnv = collectHostBindings(hostBindings).env;
-      let containers = news.containers;
+      // Without `main`, `image` is shorthand for the first container's image.
+      let containers: JobContainer[] | undefined =
+        news.image !== undefined && news.main === undefined
+          ? [{ ...news.containers?.[0], image: news.image }, ...(news.containers?.slice(1) ?? [])]
+          : news.containers;
       let codeHash: string | undefined;
       if (news.main !== undefined) {
         const images = yield* makeCloudRunImageSource("job");
@@ -996,6 +1012,7 @@ const makeJobProvider = () =>
           source: {
             main: news.main,
             runtime: news.runtime,
+            image: news.image,
             handler: news.handler ?? "default",
             build: news.build,
           },
