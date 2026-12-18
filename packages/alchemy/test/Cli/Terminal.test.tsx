@@ -721,7 +721,7 @@ it.effect(
 );
 
 it.effect(
-  "scrolls filtered dev history with the wheel and restores the primary screen",
+  "writes bursts longer than the dev viewport to terminal scrollback exactly once",
   () =>
     Effect.gen(function* () {
       const stdin = new InputStream();
@@ -732,37 +732,31 @@ it.effect(
         const session = yield* startApplySession(planWith([]), { dev: true });
         yield* session.done("success");
         yield* Effect.promise(() => stdout.waitFor("All levels"));
-        yield* Effect.promise(() => stdin.ready);
-        expect(stdout.output).toContain("\x1b[?1049h");
-        expect(stdout.output).toContain("\x1b[?1006h");
         const api = yield* makeResourceOutput("Api");
-        const web = yield* makeResourceOutput("Web");
         api.stdout.push(Array.from({ length: 60 }, (_, i) => `burst-${i}\n`).join(""));
         yield* Effect.promise(() => stdout.waitFor("burst-59"));
-        expect(stdout.output).not.toContain("burst-0");
+        expect(stripVTControlCharacters(stdout.output).match(/burst-\d+/g)).toEqual(
+          Array.from({ length: 60 }, (_, i) => `burst-${i}`),
+        );
+        yield* Effect.promise(() => stdin.ready);
+        stdout.output = "";
         stdin.write("/");
         yield* Effect.promise(() => stdout.waitFor("filter by resource"));
+        expect(stdout.output).not.toContain("burst-59");
         stdin.write("api");
         yield* Effect.promise(() => stdout.waitFor("/ api"));
         stdin.write("\r");
         yield* Effect.promise(() => stdout.waitFor("Esc clear"));
         stdout.output = "";
+        const web = yield* makeResourceOutput("Web");
         web.stdout.push("hidden from scrollback\n");
-        stdin.write("\x1b[<64;");
-        stdin.write("5;3M" + "\x1b[<64;5;3M".repeat(59));
-        yield* Effect.promise(() => stdout.waitFor("burst-0"));
+        api.stdout.push(Array.from({ length: 60 }, (_, i) => `filtered-${i}\n`).join(""));
+        yield* Effect.promise(() => stdout.waitFor("filtered-59"));
         expect(stdout.output).not.toContain("hidden from scrollback");
-        stdout.output = "";
-        api.stdout.push("arrived while reading\n");
-        yield* Effect.promise(() => stdout.waitFor("61 matching"));
-        expect(stdout.output).not.toContain("arrived while reading");
-        stdin.write("\x1b[<65;5;3M".repeat(60));
-        yield* Effect.promise(() => stdout.waitFor("arrived while reading"));
-        expect(stdout.output).not.toContain("hidden from scrollback");
+        expect(stripVTControlCharacters(stdout.output).match(/filtered-\d+/g)).toEqual(
+          Array.from({ length: 60 }, (_, i) => `filtered-${i}`),
+        );
         yield* session.close!;
-        expect(stdout.output).toContain("\x1b[?1000l");
-        expect(stdout.output).toContain("\x1b[?1049l");
-        expect(stdout.output).not.toContain("\x1b[3J");
       }).pipe(Effect.provide(cli));
     }).pipe(
       Effect.provide(Logger.layer([makePlainConsoleSink({ colors: false })])),
@@ -843,7 +837,6 @@ it.effect(
         yield* Effect.promise(() => stdout.waitFor("No matching logs"));
         const replay = yield* press("\x1b", "last line");
         expect(replay).toContain("retained line");
-        expect(replay.match(/retained line/g)!.length).toBeLessThan(24);
         expect(replay).not.toContain("expired line");
         yield* session.close!;
       }).pipe(Effect.provide(cli));

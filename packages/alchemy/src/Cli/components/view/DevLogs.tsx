@@ -1,22 +1,16 @@
-import { AnsiText, getCapabilities, useStdin, useStdout } from "@alchemy.run/sigil";
-import {
-  useEffectEvent,
-  useLayoutEffect,
-  useState,
-  useSyncExternalStore,
-} from "@alchemy.run/sigil/react";
 /** @jsxRuntime automatic */
 /** @jsxImportSource @alchemy.run/sigil */
-import { TerminalInput } from "@alchemy.run/sigil/terminal";
+import { AnsiText } from "@alchemy.run/sigil";
+import { useLayoutEffect, useState, useSyncExternalStore } from "@alchemy.run/sigil/react";
 import * as LogLevel from "effect/LogLevel";
 import {
   Box,
   KeyBar,
   Text,
   TextField,
-  useCliEnvironment,
   useKeyGlyphs,
   useTerminalInput,
+  useTerminalSize,
 } from "../ui/index.ts";
 
 interface Line {
@@ -33,12 +27,46 @@ export class DevLogHistory {
   private sequence = 0;
   private readonly listeners = new Set<() => void>();
 
-  append = (fqn: string, level: LogLevel.Severity, text: string) => {
+  // The terminal owns rows above the live window. Keep a high-water mark
+  // so widening the window or clearing a filter never prints them twice.
+  private printed = 0;
+  private write: ((text: string) => void) | undefined;
+  private view: { matches: (line: Line) => boolean; pending: Line[]; height: number } | undefined;
+
+  follow(query: string, minimum: LogLevel.LogLevel, height: number) {
+    const matches = logFilter(query, minimum);
+    const pending = this.lines.filter((line) => line.id > this.printed && matches(line));
+    this.view = { matches, pending, height };
+    this.flush();
+    return () => {
+      this.view = undefined;
+    };
+  }
+
+  private flush() {
+    if (!this.view || !this.write) return;
+    const { pending, height } = this.view;
+    if (pending.length <= height) return;
+    const outgoing = pending.splice(0, pending.length - height);
+    this.printed = outgoing[outgoing.length - 1]!.id;
+    this.write(outgoing.map((line) => line.text).join("\n"));
+  }
+
+  append = (fqn: string, level: LogLevel.Severity, text: string, write: (text: string) => void) => {
     const resource = fqn.toLowerCase();
     for (const line of text.split(/\r?\n/)) {
-      this.lines.push({ id: ++this.sequence, resource, level, text: line });
+      const entry = { id: ++this.sequence, resource, level, text: line };
+      this.lines.push(entry);
+      if (this.view?.matches(entry)) this.view.pending.push(entry);
     }
-    if (this.lines.length > 2000) this.lines.splice(0, this.lines.length - 2000);
+    this.write = write;
+    // Flush before eviction, even when one burst exceeds the entire buffer.
+    this.flush();
+    if (this.lines.length > 2000) {
+      this.lines.splice(0, this.lines.length - 2000);
+      const pending = this.view?.pending;
+      while (pending?.[0] && pending[0].id <= this.sequence - 2000) pending.shift();
+    }
     for (const notify of this.listeners) notify();
     return true;
   };
@@ -54,48 +82,24 @@ export class DevLogHistory {
 
   matching(query: string, minimum: LogLevel.LogLevel) {
     if (!query && minimum === "All") return this.lines;
-    const needle = query.trim().toLowerCase();
-    return this.lines.filter(
-      (line) =>
-        LogLevel.isGreaterThanOrEqualTo(line.level, minimum) && line.resource.includes(needle),
-    );
+    return this.lines.filter(logFilter(query, minimum));
   }
 }
 
-// Sigil consumes mouse reports before useInput runs. Observe the same bytes
-// without reading from stdin, using its decoder for split reports and paste.
-function useLogWheel(scroll: (delta: number) => void) {
-  const { stdin } = useStdin();
-  const { stdout } = useStdout();
-  const { alternateScreen } = useCliEnvironment();
-  const onScroll = useEffectEvent(scroll);
-  useLayoutEffect(() => {
-    if (!alternateScreen) return;
-    const input = new TerminalInput(getCapabilities(stdin, stdout));
-    const unsubscribe = input.subscribeMouse((event) => {
-      if (event.type === "wheel") onScroll(event.button === "wheel-up" ? -1 : 1);
-    });
-    const observe = (chunk: string | Buffer) => input.push(chunk.toString());
-    stdin.on("data", observe);
-    stdout.write("\x1b[?1000h\x1b[?1006h");
-    return () => {
-      stdout.write("\x1b[?1006l\x1b[?1000l");
-      stdin.off("data", observe);
-      unsubscribe();
-    };
-  }, [stdin, stdout, alternateScreen]);
+function logFilter(query: string, minimum: LogLevel.LogLevel) {
+  const needle = query.trim().toLowerCase();
+  return (line: Line) =>
+    LogLevel.isGreaterThanOrEqualTo(line.level, minimum) && line.resource.includes(needle);
 }
 
 const levels = ["All", "Debug", "Info", "Warn", "Error", "Fatal"] as const;
 
 export function LogViewer({
-  height,
   history,
   expanded,
   editing,
   setEditing,
 }: {
-  height: number;
   history: DevLogHistory;
   expanded: boolean;
   editing: boolean;
@@ -106,31 +110,22 @@ export function LogViewer({
   const [level, setLevel] = useState(0);
   const minimum = levels[level] ?? "All";
   const [anchor, setAnchor] = useState<number>();
+  const { rows } = useTerminalSize();
   const keys = useKeyGlyphs();
   useSyncExternalStore(history.subscribe, history.snapshot);
   const resource = editing ? draft : query;
   const lines = history.matching(resource, minimum);
+  const height = Math.max(1, expanded ? Math.floor((rows - 8) / 2) : rows - 5);
+  useLayoutEffect(
+    () => (anchor === undefined ? history.follow(resource, minimum, height) : undefined),
+    [history, resource, minimum, height, anchor],
+  );
   const tail = Math.max(0, lines.length - height);
   // Anchor to a line, not a distance from the tail, as the buffer rolls over.
-  const position = (id: number | undefined) =>
-    id === undefined
-      ? tail
-      : Math.max(
-          0,
-          Math.min(
-            tail,
-            lines.findIndex((line) => line.id >= id),
-          ),
-        );
-  const start = position(anchor);
-  const anchorAt = (offset: number) =>
-    offset >= tail ? undefined : lines[Math.max(0, offset)]?.id;
-  const move = (offset: number) => setAnchor(anchorAt(offset));
-  useLayoutEffect(() => {
-    if (anchor !== undefined && start === tail) setAnchor(undefined);
-  }, [anchor, start, tail]);
-  // Multiple trackpad ticks can arrive before React commits a frame.
-  useLogWheel((delta) => setAnchor((current) => anchorAt(position(current) + delta)));
+  const anchored = anchor === undefined ? tail : lines.findIndex((line) => line.id >= anchor);
+  const start = Math.max(0, Math.min(tail, anchored));
+  const move = (offset: number) =>
+    setAnchor(offset >= tail ? undefined : lines[Math.max(0, offset)]?.id);
   useTerminalInput((input, key) => {
     if (editing || key.ctrl || key.meta) return;
     if (input === "/") {

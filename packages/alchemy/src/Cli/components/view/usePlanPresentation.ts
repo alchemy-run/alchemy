@@ -9,7 +9,6 @@ export const usePlanPresentation = (options: {
   readonly busy: boolean;
   readonly collapsible: boolean;
   readonly hasFooter: boolean;
-  readonly hasLogs: boolean;
 }) => {
   const { tree, state, busy, collapsible, hasFooter } = options;
   const { mode } = tree;
@@ -44,8 +43,6 @@ export const usePlanPresentation = (options: {
         : { state: failed ? "error" : "done", msg: `${label}${titleDetail}` },
   );
 
-  const planRef = useRef<DOMElement>(null);
-  const [planRows, setPlanRows] = useState(0);
   const beforeRef = useRef<DOMElement>(null);
   const summaryRef = useRef<DOMElement>(null);
   const controlsRef = useRef<DOMElement>(null);
@@ -55,16 +52,9 @@ export const usePlanPresentation = (options: {
   const showControls = mode === "apply" || (!collapsed && (collapsible || hasFooter));
 
   useLayoutEffect(() => {
-    if (viewport !== "virtual") return;
+    if (collapsed || viewport !== "virtual") return;
     const height = (ref: { readonly current: DOMElement | null }) =>
       ref.current === null ? 0 : measureElement(ref.current).height;
-    if (options.hasLogs) {
-      // Cap the plan independently so expanding the logs to fill unused
-      // space never changes the number of plan rows on the next render.
-      setPlanRows(height(planRef) - height(beforeRef));
-      return;
-    }
-    if (collapsed) return;
     const measured =
       height(beforeRef) +
       height(summaryRef) +
@@ -84,9 +74,7 @@ export const usePlanPresentation = (options: {
     progress: { completed, failures, total },
     collapsed,
     showControls,
-    lineBudget: options.hasLogs ? Math.max(1, Math.floor((terminalRows - 8) / 2)) : lineBudget,
-    logRows: Math.max(1, terminalRows - planRows - 3),
-    planRef,
+    lineBudget,
     refs: { beforeRef, summaryRef, controlsRef, afterRef },
   } as const;
 };
