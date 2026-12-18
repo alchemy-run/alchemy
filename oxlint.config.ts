@@ -276,6 +276,7 @@ export default defineConfig({
       // still marks experimental. There is no stable client to use instead.
       files: [
         "packages/ai/src/McpServer.ts",
+        "packages/anthropic/src/AI/Harness.ts",
         "packages/opencode/src/Harness.ts",
         "packages/pi/src/Harness.ts",
         "packages/pi/src/internal/mcp.ts",

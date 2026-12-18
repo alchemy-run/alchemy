@@ -238,6 +238,7 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
       const service = yield* Effect.service(
         tool as unknown as Context.Key<never, McpServerService>,
       );
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client Layer fails with whatever its transport does; the failure is mapped where the Layer is built
       servers.set(tool.serverName, service.client);
     }
 
@@ -321,8 +322,9 @@ const makeEngine = (sessions: SessionsClient, options: EngineOptions) =>
           }
         }
         return found as ReadonlyMap<string, McpTool>;
-      }).pipe(Effect.provideContext(runtime));
-      connected ??= Effect.runPromise(connect);
+      });
+      // Shared by every call of this instance, so it runs once, outside any one call.
+      connected ??= Effect.runPromiseWith(runtime)(connect);
       return yield* Effect.tryPromise({
         try: () => connected as Promise<ReadonlyMap<string, McpTool>>,
         catch: (cause) => {
