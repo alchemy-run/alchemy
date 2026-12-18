@@ -21,6 +21,7 @@ const packages = [
   "drizzle",
   "acme",
   "axiom",
+  "google-workspace",
   "doppler",
   "infisical",
   "1password",

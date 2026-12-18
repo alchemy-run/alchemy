@@ -20,6 +20,8 @@ export AWS_DEFAULT_REGION="$AWS_REGION"
 export AXIOM_TOKEN=alchemy-fake-local-axiom-token
 export AXIOM_API_KEY="$AXIOM_TOKEN"
 export AXIOM_ORG_ID=alchemy-local
+export GOOGLE_WORKSPACE_SERVICE_ACCOUNT=alchemy-local@alchemy-local.iam.gserviceaccount.com
+export GOOGLE_WORKSPACE_SUBJECT=admin@example.com
 
 export AZURE_TENANT_ID=00000000-0000-0000-0000-000000000000
 export AZURE_CLIENT_ID=00000000-0000-0000-0000-000000000000

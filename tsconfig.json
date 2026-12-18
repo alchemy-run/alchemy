@@ -133,6 +133,9 @@
       "path": "./packages/axiom/tsconfig.json"
     },
     {
+      "path": "./packages/google-workspace/tsconfig.json"
+    },
+    {
       "path": "./packages/azure/tsconfig.json"
     },
     {

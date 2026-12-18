@@ -64,6 +64,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/axiom/src",
   },
   {
+    srcRoot: "packages/google-workspace/src",
+    providerPrefix: "GoogleWorkspace",
+    sourceDisplayPrefix: "packages/google-workspace/src",
+  },
+  {
     srcRoot: "packages/e2b/src",
     providerPrefix: "E2B",
     sourceDisplayPrefix: "packages/e2b/src",

@@ -32,6 +32,7 @@
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/git": "workspace:*",
     "@alchemy.run/github": "workspace:*",
+    "@alchemy.run/google-workspace": "workspace:*",
     "@alchemy.run/hetzner": "workspace:*",
     "@alchemy.run/infisical": "workspace:*",
     "@alchemy.run/kubernetes": "workspace:*",

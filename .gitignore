@@ -92,6 +92,7 @@ build:*
 !packages/git/src/worker-module.d.ts
 !packages/cloudflare/src/globals.d.ts
 !packages/gcp/src/globals.d.ts
+!packages/google-workspace/src/globals.d.ts
 !packages/aws/src/globals.d.ts
 !packages/kubernetes/src/globals.d.ts
 !packages/fly/src/globals.d.ts
