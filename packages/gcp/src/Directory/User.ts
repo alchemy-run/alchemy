@@ -222,7 +222,7 @@ const changedFields = (current: directory.User, news: UserProps): directory.User
 const createBody = (news: UserProps): directory.User => ({
   primaryEmail: news.primaryEmail,
   name: { givenName: news.givenName, familyName: news.familyName },
-  ...(news.password !== undefined ? { password: Redacted.value(news.password) } : {}),
+  ...(news.password !== undefined ? { password: news.password } : {}),
   ...(news.changePasswordAtNextLogin !== undefined
     ? { changePasswordAtNextLogin: news.changePasswordAtNextLogin }
     : {}),

@@ -18,6 +18,38 @@ const { test } = Test.make({ providers: GCP.providers() });
 
 const password = Redacted.make("Alchemy-Directory-Test-Password-1");
 
+// The testing profile mints cloud-platform tokens without a delegation
+// subject, which the Directory API refuses. This pins that refusal as a
+// typed error, so the gated lifecycle below fails loudly rather than
+// silently once an account with domain-wide delegation runs it.
+test.provider.skipIf(runLifecycle)(
+  "a cloud-platform token is refused with a typed error",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const error = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            return yield* GCP.Directory.User("Probe", {
+              primaryEmail: userEmail(`alchemy-dir-probe-${stack.stage}`),
+              givenName: "Probe",
+              familyName: "User",
+              password,
+            });
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(error._tag).toEqual("Forbidden");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:gcp", "provider:gcp:directory", "live"],
+    timeout: 120_000,
+  },
+);
+
 test.provider.skipIf(!runLifecycle)(
   "create, rename, update, and delete a user",
   (stack) =>
