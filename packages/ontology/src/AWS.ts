@@ -304,7 +304,7 @@ export const DataZoneGlossary = Effect.fn(function* (
      * The glossary's name.
      * @default the ontology's name
      */
-    readonly name?: string;
+    readonly name?: Redacted.Redacted<string>;
     /** What the glossary covers. */
     readonly description?: Redacted.Redacted<string>;
   },
@@ -313,16 +313,16 @@ export const DataZoneGlossary = Effect.fn(function* (
   const glossary = yield* ZoneGlossary(`${name}DataZoneGlossary`, {
     domainId: props.domainId,
     projectId: props.projectId,
-    name: props.name ?? name,
+    name: props.name ?? Redacted.make(name),
     description: props.description,
   });
   for (const term of [...classes.values(), ...properties.values()]) {
     yield* ZoneGlossaryTerm(`${name}-DataZone-${term.name}`, {
       domainId: props.domainId,
       glossaryId: glossary.glossaryId,
-      // DataZone marks a term's definitions sensitive; they come from the
-      // ontology here.
-      name: term.name,
+      // DataZone marks a term's name and definitions sensitive; they come
+      // from the ontology here.
+      name: Redacted.make(term.name),
       shortDescription:
         term.annotations.description === undefined
           ? undefined
@@ -499,9 +499,12 @@ export const Athena = (options: {
           Effect.map(([database, name]) => `"${database}"."${name}"`),
         ),
         query: Effect.fn(function* (sql: string) {
-          const result = yield* runQuery({
-            QueryString: sql,
-            QueryExecutionContext: { Database: yield* database },
+          const { columns, rows } = yield* Effect.gen(function* () {
+            const result = yield* runQuery({
+              QueryString: sql,
+              QueryExecutionContext: { Database: yield* database },
+            });
+            return { columns: result.columns, rows: yield* Stream.runCollect(result.rows) };
           }).pipe(
             Effect.mapError(
               (cause) =>
@@ -511,11 +514,6 @@ export const Athena = (options: {
                 }),
             ),
           );
-          const { columns } = result;
-          // A SELECT's first row repeats its column names.
-          const rows = result.rows[0]?.every((cell, i) => cell === columns[i])
-            ? result.rows.slice(1)
-            : result.rows;
           return rows.map((row) =>
             Object.fromEntries(columns.map((column, i) => [column, row[i]])),
           );

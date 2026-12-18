@@ -19,7 +19,7 @@ const TEST_NAME = "alchemy-test-account-name";
 // (bounded) until the expected name is observed.
 const readNameUntil = (expected: string | undefined) =>
   account.getAccountInformation({}).pipe(
-    Effect.map((info) => info.AccountName),
+    Effect.map((info) => info.AccountName?.pipe(Redacted.value)),
     Effect.repeat({
       schedule: Schedule.spaced("3 seconds"),
       until: (name): boolean => name === expected,
@@ -42,11 +42,11 @@ describe.sequential(
           yield* stack.destroy();
 
           const info = yield* account.getAccountInformation({});
-          const originalName = info.AccountName;
+          const originalName = info.AccountName?.pipe(Redacted.value);
 
           const restore = Effect.gen(function* () {
             if (originalName !== undefined) {
-              yield* account.putAccountName({ AccountName: originalName });
+              yield* account.putAccountName({ AccountName: Redacted.make(originalName) });
             }
           });
 
@@ -54,12 +54,12 @@ describe.sequential(
             const name = yield* stack.deploy(
               Effect.gen(function* () {
                 return yield* AccountName("Name", {
-                  accountName: TEST_NAME,
+                  accountName: Redacted.make(TEST_NAME),
                 });
               }),
             );
 
-            expect(name.accountName).toBe(TEST_NAME);
+            expect(Redacted.value(name.accountName)).toBe(TEST_NAME);
             expect(name.accountId).toBe(info.AccountId);
 
             // Out-of-band verification (bounded poll through the rename's

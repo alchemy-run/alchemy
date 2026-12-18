@@ -89,7 +89,7 @@ export interface AssessmentProps {
    * Name of the assessment.
    * @default ${app}-${stage}-${id}
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description of the assessment.
    */
@@ -133,7 +133,7 @@ export interface Assessment extends Resource<
     /**
      * The assessment's name.
      */
-    name: string;
+    name: Redacted.Redacted<string>;
     /**
      * Current status of the assessment (`ACTIVE` or `INACTIVE`).
      */
@@ -211,13 +211,18 @@ export interface AssessmentLookup {
  */
 export const Assessment = Resource<Assessment>("AWS.AuditManager.Assessment");
 
-const createAssessmentName = (id: string, props: { name?: string | undefined }) =>
-  props.name ? Effect.succeed(props.name) : createPhysicalName({ id, maxLength: 100 });
+const createAssessmentName = (
+  id: string,
+  props: { name?: Redacted.Redacted<string> | undefined },
+) =>
+  props.name
+    ? Effect.succeed(props.name)
+    : createPhysicalName({ id, maxLength: 100 }).pipe(Effect.map(Redacted.make));
 
 const toAttributes = (assessment: auditmanager.Assessment): Assessment["Attributes"] => ({
   assessmentId: assessment.metadata?.id ?? "",
   arn: assessment.arn ?? "",
-  name: assessment.metadata?.name ?? "",
+  name: assessment.metadata?.name ?? Redacted.make(""),
   status: assessment.metadata?.status,
   frameworkId: assessment.framework?.id ?? "",
   tags: toTagRecord(assessment.tags),
@@ -230,7 +235,7 @@ const readAssessmentById = Effect.fn(function* (assessmentId: string) {
   return response?.assessment;
 });
 
-const findAssessmentByName = Effect.fn(function* (name: string) {
+const findAssessmentByName = Effect.fn(function* (name: Redacted.Redacted<string>) {
   const pages = yield* auditmanager.listAssessments.pages({}).pipe(EffectStream.runCollect);
   const match = Array.from(pages)
     .flatMap((page) => page.assessmentMetadata ?? [])
@@ -243,7 +248,7 @@ const findAssessmentByName = Effect.fn(function* (name: string) {
  * Projection of the mutable assessment surface used for drift detection.
  */
 const projectAssessment = (input: {
-  name: string | undefined;
+  name: Redacted.Redacted<string> | undefined;
   description: Redacted.Redacted<string> | undefined;
   destinationType: string;
   destination: string;

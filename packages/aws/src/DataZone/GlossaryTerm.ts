@@ -22,7 +22,7 @@ export interface GlossaryTermProps {
    * The term, unique in its glossary. Changing it renames the term in place.
    * @default the resource's logical id
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /** A one-line definition, up to 1024 characters. */
   shortDescription?: Redacted.Redacted<string>;
   /** The full definition, up to 4096 characters. Markdown is rendered. */
@@ -49,7 +49,7 @@ export interface GlossaryTerm extends Resource<
     /** The identifier of the glossary the term belongs to. */
     glossaryId: string;
     /** The term. */
-    name: string;
+    name: Redacted.Redacted<string>;
     /** `ENABLED` or `DISABLED`. */
     status: string;
   }
@@ -106,13 +106,17 @@ export const GlossaryTermProvider = () =>
       });
 
       // The search index follows a write by a few seconds.
-      const findByName = Effect.fn(function* (domainId: string, glossaryId: string, name: string) {
+      const findByName = Effect.fn(function* (
+        domainId: string,
+        glossaryId: string,
+        name: Redacted.Redacted<string>,
+      ) {
         const found = yield* datazone
           .search({
             domainIdentifier: domainId,
             searchScope: "GLOSSARY_TERM",
             // The search API takes its text as a plain string.
-            searchText: name,
+            searchText: Redacted.value(name),
             maxResults: 50,
           })
           .pipe(Effect.catchTag("AccessDeniedException", () => Effect.undefined));
@@ -142,7 +146,8 @@ export const GlossaryTermProvider = () =>
           const glossaryId = output?.glossaryId ?? olds?.glossaryId;
           if (domainId === undefined || glossaryId === undefined) return undefined;
           const termId =
-            output?.termId ?? (yield* findByName(domainId, glossaryId, olds?.name ?? id));
+            output?.termId ??
+            (yield* findByName(domainId, glossaryId, olds?.name ?? Redacted.make(id)));
           if (termId === undefined) return undefined;
           const term = yield* getOrUndefined(domainId, termId);
           return term === undefined ? undefined : toAttributes(term);
@@ -160,7 +165,7 @@ export const GlossaryTermProvider = () =>
 
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const { domainId, glossaryId } = news;
-          const name = news.name ?? id;
+          const name = news.name ?? Redacted.make(id);
           const status = news.enabled === false ? "DISABLED" : "ENABLED";
           // DataZone takes no empty list: a relation with no terms is left out.
           const termRelations = {

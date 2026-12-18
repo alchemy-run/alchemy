@@ -66,11 +66,7 @@ export const expectAllMissing = Effect.fn(function* (
   const mismatches: Record<string, string> = {};
   for (const [id, value] of Object.entries(lookups)) {
     const exit = yield* Effect.exit(
-      stack.deploy(
-        AWS.SSM.Parameter(id, {
-          value: Output.interpolate`${value}`.pipe(Output.map(Redacted.make)),
-        }),
-      ),
+      stack.deploy(AWS.SSM.Parameter(id, { value: Redacted.make(Output.interpolate`${value}`) })),
     );
     const pretty = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "deploy succeeded";
     if (!pretty.includes("LookupNotFoundError")) {

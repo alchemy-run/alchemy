@@ -25,7 +25,7 @@ test.provider(
         }).environmentId,
         "missing-project": AWS.DataZone.Project.lookup({
           domainId: "dzd_aaaaaaaaaaaaaa",
-          name: name,
+          name: Redacted.make(name),
         }).projectId,
       });
     }),

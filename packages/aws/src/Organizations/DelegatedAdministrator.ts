@@ -41,7 +41,7 @@ export interface DelegatedAdministrator extends Resource<
     /**
      * Friendly name of the delegated administrator account.
      */
-    accountName: string | undefined;
+    accountName: Redacted.Redacted<string> | undefined;
     /**
      * Email address of the delegated administrator account.
      */

@@ -144,7 +144,7 @@ test.provider.skipIf(!RUN_SLOW)(
       //    for it yet) and deploy the Environment from it.
       const profile = yield* datazone.createEnvironmentProfile({
         domainIdentifier: base.domainId,
-        name: "alchemy-env-test-profile",
+        name: Redacted.make("alchemy-env-test-profile"),
         environmentBlueprintIdentifier: base.environmentBlueprintId,
         projectIdentifier: base.projectId,
         awsAccountId: base.accountId,

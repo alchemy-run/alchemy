@@ -12,6 +12,12 @@ import type { Providers } from "../Providers.ts";
 const sortedOrUndefined = (vs: readonly string[] | undefined) =>
   vs === undefined || vs.length === 0 ? undefined : [...vs].sort();
 
+/** {@link sortedOrUndefined} for sensitive values, ordered by their plain text. */
+const sortedRedactedOrUndefined = (vs: readonly Redacted.Redacted<string>[] | undefined) =>
+  vs === undefined || vs.length === 0
+    ? undefined
+    : [...vs].sort((a, b) => Redacted.value(a).localeCompare(Redacted.value(b)));
+
 /**
  * Identity-source configuration backed by an Amazon Cognito user pool.
  */
@@ -25,7 +31,7 @@ export interface CognitoUserPoolConfiguration {
    * The user pool app client IDs to accept tokens from. When omitted, tokens
    * from any of the pool's app clients are accepted.
    */
-  clientIds?: string[];
+  clientIds?: Redacted.Redacted<string>[];
   /**
    * The Cedar entity type to map Cognito groups to (e.g.
    * `PhotoApp::UserGroup`). Enables group claims in policies.
@@ -85,7 +91,7 @@ export type OpenIdConnectTokenSelection =
         /** The claim to derive the principal entity ID from. @default "sub" */
         principalIdClaim?: Redacted.Redacted<string>;
         /** The client IDs (`aud`) to accept tokens for. */
-        clientIds?: string[];
+        clientIds?: Redacted.Redacted<string>[];
       };
     };
 
@@ -175,7 +181,7 @@ export interface IdentitySourceLookup {
  *   openIdConnect: {
  *     issuer: "https://accounts.google.com",
  *     tokenSelection: {
- *       identityTokenOnly: { clientIds: ["my-oauth-client-id"] },
+ *       identityTokenOnly: { clientIds: [Redacted.make("my-oauth-client-id")] },
  *     },
  *   },
  * });
@@ -297,7 +303,7 @@ const normalize = (config: IdentitySourceConfiguration) => {
       ? {
           cognito: {
             userPoolArn: config.cognito.userPoolArn,
-            clientIds: sortedOrUndefined(config.cognito.clientIds),
+            clientIds: sortedRedactedOrUndefined(config.cognito.clientIds),
             groupEntityType: config.cognito.groupEntityType,
           },
         }
@@ -323,7 +329,7 @@ const normalize = (config: IdentitySourceConfiguration) => {
                       principalIdClaim:
                         config.openIdConnect.tokenSelection.identityTokenOnly.principalIdClaim ??
                         Redacted.make("sub"),
-                      clientIds: sortedOrUndefined(
+                      clientIds: sortedRedactedOrUndefined(
                         config.openIdConnect.tokenSelection.identityTokenOnly.clientIds,
                       ),
                     },

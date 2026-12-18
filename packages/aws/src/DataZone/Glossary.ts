@@ -24,7 +24,7 @@ export interface GlossaryProps {
    * glossary in place.
    * @default a generated physical name
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /** What the glossary covers, up to 4096 characters. */
   description?: Redacted.Redacted<string>;
   /**
@@ -46,7 +46,7 @@ export interface Glossary extends Resource<
     /** The identifier of the project that owns the glossary. */
     projectId: string;
     /** The glossary's name. */
-    name: string;
+    name: Redacted.Redacted<string>;
     /** `ENABLED` or `DISABLED`. */
     status: string;
   },
@@ -65,7 +65,7 @@ export interface GlossaryLookup {
   /** The project that owns the glossary. */
   projectId: string;
   /** The name of the existing glossary. */
-  name: string;
+  name: Redacted.Redacted<string>;
 }
 
 /**
@@ -98,7 +98,7 @@ export interface GlossaryLookup {
  *
  * **Example:** Reference an existing glossary
  * ```typescript
- * const glossary = AWS.DataZone.Glossary.lookup({ domainId, projectId, name: "Finance" });
+ * const glossary = AWS.DataZone.Glossary.lookup({ domainId, projectId, name: Redacted.make("Finance") });
  * ```
  *
  * @resource
@@ -109,8 +109,11 @@ export const GlossaryProvider = () =>
   Provider.effect(
     Glossary,
     Effect.gen(function* () {
-      const createName = Effect.fn(function* (id: string, props: { readonly name?: string }) {
-        return props.name ?? (yield* createPhysicalName({ id, maxLength: 256 }));
+      const createName = Effect.fn(function* (
+        id: string,
+        props: { readonly name?: Redacted.Redacted<string> },
+      ) {
+        return props.name ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 256 }));
       });
 
       // A glossary that is gone, or whose domain is, is reported as either:
@@ -128,14 +131,18 @@ export const GlossaryProvider = () =>
 
       // The search index follows a write by a few seconds: a name that was
       // just given may not be found yet, which the create's conflict covers.
-      const findByName = Effect.fn(function* (domainId: string, projectId: string, name: string) {
+      const findByName = Effect.fn(function* (
+        domainId: string,
+        projectId: string,
+        name: Redacted.Redacted<string>,
+      ) {
         const found = yield* datazone
           .search({
             domainIdentifier: domainId,
             owningProjectIdentifier: projectId,
             searchScope: "GLOSSARY",
             // The search API takes its text as a plain string.
-            searchText: name,
+            searchText: Redacted.value(name),
             maxResults: 50,
           })
           .pipe(Effect.catchTag("AccessDeniedException", () => Effect.undefined));

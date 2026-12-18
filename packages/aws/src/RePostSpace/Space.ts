@@ -39,7 +39,7 @@ export interface SpaceProps {
    * Changing the name replaces the space.
    * @default a deterministic physical name derived from app, stage, and id
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * Subdomain the private re:Post is served from
    * (`https://{subdomain}-{random}.private.repost.aws`). Must be globally
@@ -95,7 +95,7 @@ export interface Space extends Resource<
     /**
      * Display name of the space.
      */
-    name: string;
+    name: Redacted.Redacted<string>;
     /**
      * Current space status (e.g. `"CREATE_COMPLETED"`).
      */
@@ -171,7 +171,7 @@ export type SpaceLookup =
     }
   | {
       /** The name of the existing space. */
-      name: string;
+      name: Redacted.Redacted<string>;
     };
 
 /**
@@ -196,7 +196,7 @@ export type SpaceLookup =
  * **Example:** Space with Description and Tags
  * ```typescript
  * const space = yield* RePostSpace.Space("Engineering", {
- *   name: "Engineering Knowledge Base",
+ *   name: Redacted.make("Engineering Knowledge Base"),
  *   subdomain: "my-org-engineering",
  *   tier: "STANDARD",
  *   description: Redacted.make("Internal Q&A for the engineering org"),
@@ -220,7 +220,7 @@ export type SpaceLookup =
  *
  * **Example:** Reference an existing re:Post space
  * ```typescript
- * const community = AWS.RePostSpace.Space.lookup({ name: "community" });
+ * const community = AWS.RePostSpace.Space.lookup({ name: Redacted.make("community") });
  * ```
  *
  * @resource
@@ -258,7 +258,9 @@ export const SpaceProvider = () =>
     Space,
     Effect.gen(function* () {
       const toName = (id: string, props: Partial<SpaceProps>) =>
-        props.name ? Effect.succeed(props.name) : createPhysicalName({ id, maxLength: 30 });
+        props.name
+          ? Effect.succeed(props.name)
+          : createPhysicalName({ id, maxLength: 30 }).pipe(Effect.map(Redacted.make));
 
       const toSubdomain = (id: string, props: Partial<SpaceProps>) =>
         props.subdomain
@@ -274,7 +276,7 @@ export const SpaceProvider = () =>
       // Locate a live (not deleting/deleted) space by display name. Space
       // IDs are auto-assigned, so this is the fallback when the state
       // output cache is absent (e.g. after a past persistence failure).
-      const findByName = Effect.fn(function* (name: string) {
+      const findByName = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const chunk = yield* repostspace.listSpaces.items({}).pipe(Stream.runCollect);
         return Array.from(chunk).find(
           (space) => sameValue(space.name, name) && !space.status.startsWith("DELETE"),

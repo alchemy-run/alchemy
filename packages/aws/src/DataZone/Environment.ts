@@ -8,6 +8,7 @@ import { Resource } from "alchemy/Resource";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { deleteGlueDatabase } from "../Glue/internal.ts";
 
@@ -225,7 +226,7 @@ export const EnvironmentProvider = () =>
             }),
           );
         const summary = (found?.items ?? []).find(
-          (s) => s.name === name && s.status !== "DELETING",
+          (s) => Redacted.value(s.name) === name && s.status !== "DELETING",
         );
         return summary?.id;
       });
@@ -300,7 +301,7 @@ export const EnvironmentProvider = () =>
         environmentId,
         domainId: env.domainId,
         projectId: env.projectId,
-        name: env.name,
+        name: Redacted.value(env.name),
         status: env.status,
         provider: env.provider,
         awsAccountId: env.awsAccountId,
@@ -412,7 +413,8 @@ export const EnvironmentProvider = () =>
             //    mutable aspects by diffing OBSERVED state against desired.
             env = (yield* waitForSettled(domainId, environmentId!)) ?? env;
             const drifted =
-              env.name !== name || reveal(env.description) !== (news.description ?? undefined);
+              Redacted.value(env.name) !== name ||
+              reveal(env.description) !== (news.description ?? undefined);
             if (drifted) {
               yield* datazone.updateEnvironment({
                 domainIdentifier: domainId,

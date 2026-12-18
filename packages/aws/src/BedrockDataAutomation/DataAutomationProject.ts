@@ -32,7 +32,7 @@ export interface DataAutomationProjectProps {
    * characters. Changing the name replaces the project.
    * @default ${app}-${stage}-${id}
    */
-  projectName?: string;
+  projectName?: Redacted.Redacted<string>;
   /**
    * Human-readable description of the project.
    */
@@ -90,7 +90,7 @@ export interface DataAutomationProject extends Resource<
     /**
      * Name of the project.
      */
-    projectName: string;
+    projectName: Redacted.Redacted<string>;
     /**
      * The stage (`DEVELOPMENT` or `LIVE`) of the project.
      */
@@ -116,7 +116,7 @@ export type DataAutomationProjectLookup =
     }
   | {
       /** The name of the existing project. */
-      projectName: string;
+      projectName: Redacted.Redacted<string>;
     };
 
 /**
@@ -177,7 +177,7 @@ export type DataAutomationProjectLookup =
  *
  * **Example:** Reference an existing data automation project
  * ```typescript
- * const intake = AWS.BedrockDataAutomation.DataAutomationProject.lookup({ projectName: "intake" });
+ * const intake = AWS.BedrockDataAutomation.DataAutomationProject.lookup({ projectName: Redacted.make("intake") });
  * ```
  *
  * @resource
@@ -203,7 +203,9 @@ export const DataAutomationProjectProvider = () =>
         id: string,
         props: Pick<DataAutomationProjectProps, "projectName">,
       ) {
-        return props.projectName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
+        return (
+          props.projectName ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }))
+        );
       });
 
       const toAttributes = (project: bda.DataAutomationProject) => ({
@@ -223,7 +225,7 @@ export const DataAutomationProjectProvider = () =>
         );
       });
 
-      const findProjectArn = Effect.fn(function* (name: string) {
+      const findProjectArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summaries = yield* bda.listDataAutomationProjects
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);

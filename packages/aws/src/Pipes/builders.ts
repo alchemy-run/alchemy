@@ -69,11 +69,11 @@ export interface QueueTargetOptions extends PipeTargetOptions {
   /**
    * Message group ID for FIFO target queues.
    */
-  messageGroupId?: string;
+  messageGroupId?: Redacted.Redacted<string>;
   /**
    * Message deduplication ID for FIFO target queues.
    */
-  messageDeduplicationId?: string;
+  messageDeduplicationId?: Redacted.Redacted<string>;
 }
 
 interface PipeBuilderState {

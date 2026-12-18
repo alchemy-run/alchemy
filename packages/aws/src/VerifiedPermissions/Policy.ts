@@ -17,13 +17,13 @@ export class VerifiedPermissionsPolicyInvalidProps extends Data.TaggedError(
 
 /**
  * Identifies a Cedar entity, e.g.
- * `{ entityType: Redacted.make("PhotoApp::User"), entityId: "alice" }`.
+ * `{ entityType: Redacted.make("PhotoApp::User"), entityId: Redacted.make("alice") }`.
  */
 export interface EntityIdentifier {
   /** The Cedar entity type, e.g. `PhotoApp::User`. */
   entityType: Redacted.Redacted<string>;
   /** The entity ID, e.g. `alice`. */
-  entityId: string;
+  entityId: Redacted.Redacted<string>;
 }
 
 export interface PolicyProps {
@@ -119,7 +119,7 @@ export interface Policy extends Resource<
  * yield* AWS.VerifiedPermissions.Policy("AliceCanView", {
  *   policyStoreId: store.policyStoreId,
  *   templateId: template.policyTemplateId,
- *   principal: { entityType: Redacted.make("PhotoApp::User"), entityId: "alice" },
+ *   principal: { entityType: Redacted.make("PhotoApp::User"), entityId: Redacted.make("alice") },
  * });
  * ```
  *

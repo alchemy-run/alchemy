@@ -21,13 +21,13 @@ test.provider(
       const { accountId, region } = yield* AWSEnvironment.current;
       yield* expectAllMissing(stack, {
         "missing-blueprint": AWS.BedrockDataAutomation.Blueprint.lookup({
-          blueprintName: name,
+          blueprintName: Redacted.make(name),
         }).blueprintArn,
         "missing-data-automation-library": AWS.BedrockDataAutomation.DataAutomationLibrary.lookup({
           libraryArn: `arn:aws:bedrock:${region}:${accountId}:data-automation-library/11111111-1111-4111-8111-111111111111`,
         }).libraryArn,
         "missing-data-automation-project": AWS.BedrockDataAutomation.DataAutomationProject.lookup({
-          projectName: name,
+          projectName: Redacted.make(name),
         }).projectArn,
       });
     }),

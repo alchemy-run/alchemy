@@ -62,7 +62,10 @@ const findDomainId = Effect.gen(function* () {
   const summary = Array.from(pages)
     .flatMap((page) => page.items ?? [])
     .find(
-      (s) => s.name === BINDINGS_DOMAIN_NAME && s.status !== "DELETING" && s.status !== "DELETED",
+      (s) =>
+        Redacted.value(s.name) === BINDINGS_DOMAIN_NAME &&
+        s.status !== "DELETING" &&
+        s.status !== "DELETED",
     );
   return summary?.id;
 });
@@ -138,7 +141,9 @@ describe.sequential(
           // Inventory search is project-scoped: the function's user profile
           // must be a member of the fixture project.
           const projects = yield* datazone.listProjects({ domainIdentifier: domainId! });
-          const project = (projects.items ?? []).find((p) => p.name === BINDINGS_PROJECT_NAME);
+          const project = (projects.items ?? []).find(
+            (p) => Redacted.value(p.name) === BINDINGS_PROJECT_NAME,
+          );
           expect(project).toBeTruthy();
           yield* datazone
             .createProjectMembership({

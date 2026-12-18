@@ -50,7 +50,7 @@ test.provider(
       // out-of-band: project exists inside the domain.
       const created = yield* findProject(result.domainId, result.projectId);
       expect(created).toBeDefined();
-      expect(created!.name).toBe(result.projectName);
+      expect(Redacted.value(created!.name)).toBe(result.projectName);
       expect(reveal(created!.description)).toBe("analytics project");
 
       // 2. Update the description — converges via updateProject, same project.

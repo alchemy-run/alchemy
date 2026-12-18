@@ -32,7 +32,7 @@ export interface DataAutomationLibraryProps {
    * no rename operation).
    * @default ${app}-${stage}-${id}
    */
-  libraryName?: string;
+  libraryName?: Redacted.Redacted<string>;
   /**
    * Human-readable description of the library. Mutable in place.
    */
@@ -60,7 +60,7 @@ export interface DataAutomationLibrary extends Resource<
     /**
      * Name of the library.
      */
-    libraryName: string;
+    libraryName: Redacted.Redacted<string>;
     /**
      * Current status of the library (`ACTIVE` or `DELETING`).
      */
@@ -131,7 +131,7 @@ export const DataAutomationLibrary = Resource<DataAutomationLibrary>(
  */
 export class DataAutomationLibraryNotObservable extends Data.TaggedError(
   "DataAutomationLibraryNotObservable",
-)<{ libraryName: string; message: string }> {}
+)<{ libraryName: Redacted.Redacted<string>; message: string }> {}
 
 export const DataAutomationLibraryProvider = () =>
   Provider.effect(
@@ -141,7 +141,9 @@ export const DataAutomationLibraryProvider = () =>
         id: string,
         props: Pick<DataAutomationLibraryProps, "libraryName">,
       ) {
-        return props.libraryName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
+        return (
+          props.libraryName ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }))
+        );
       });
 
       const toAttributes = (library: bda.DataAutomationLibrary) => ({
@@ -157,7 +159,7 @@ export const DataAutomationLibraryProvider = () =>
         );
       });
 
-      const findLibraryArn = Effect.fn(function* (name: string) {
+      const findLibraryArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summaries = yield* bda.listDataAutomationLibraries.items({}).pipe(Stream.runCollect);
         return Array.from(summaries).find((s) => sameValue(s.libraryName, name))?.libraryArn;
       });

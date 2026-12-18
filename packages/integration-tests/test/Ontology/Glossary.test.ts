@@ -119,7 +119,7 @@ test.provider(
                 (found.items ?? [])
                   .flatMap((item) => (item.glossaryTermItem ? [item.glossaryTermItem] : []))
                   .filter((term) => term.glossaryId === glossaryId)
-                  .map((term) => [term.name!, term] as const),
+                  .map((term) => [Redacted.value(term.name)!, term] as const),
               ),
             ),
             Effect.repeat({
@@ -134,7 +134,7 @@ test.provider(
         domainIdentifier: first.domainId,
         identifier: first.glossaryId,
       });
-      expect(glossary.name).toEqual("Bank");
+      expect(Redacted.value(glossary.name)).toEqual("Bank");
       expect(glossary.description?.pipe(Redacted.value)).toEqual("What the bank's words mean.");
       const published = yield* termsOf(first.domainId, first.glossaryId, 5);
       expect(Object.keys(published).sort()).toEqual(

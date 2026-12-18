@@ -52,7 +52,7 @@ test.provider.skipIf(!process.env.AWS_TEST_GRAFANA)(
       const created = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Workspace("Dashboards", {
-            name: "alchemy-test-grafana",
+            name: Redacted.make("alchemy-test-grafana"),
             description: Redacted.make("initial"),
             accountAccessType: "CURRENT_ACCOUNT",
             authenticationProviders: ["AWS_SSO"],
@@ -75,7 +75,7 @@ test.provider.skipIf(!process.env.AWS_TEST_GRAFANA)(
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Workspace("Dashboards", {
-            name: "alchemy-test-grafana",
+            name: Redacted.make("alchemy-test-grafana"),
             description: Redacted.make("updated"),
             accountAccessType: "CURRENT_ACCOUNT",
             authenticationProviders: ["AWS_SSO"],

@@ -43,7 +43,7 @@ export interface AccountProps {
   /**
    * Friendly account name.
    */
-  name: string;
+  name: Redacted.Redacted<string>;
   /**
    * Parent root or OU ID.
    */
@@ -77,7 +77,7 @@ export interface Account extends Resource<
     /**
      * Friendly account name.
      */
-    name: string | undefined;
+    name: Redacted.Redacted<string> | undefined;
     /**
      * Email address associated with the account.
      */
@@ -139,7 +139,7 @@ export type AccountLookup =
  * const root = yield* Root("Root", {});
  *
  * const dev = yield* Account("Dev", {
- *   name: "dev",
+ *   name: Redacted.make("dev"),
  *   email: Redacted.make("aws-dev@example.com"),
  *   parentId: root.rootId,
  * });
@@ -153,7 +153,7 @@ export type AccountLookup =
  * });
  *
  * const prod = yield* Account("Prod", {
- *   name: "prod",
+ *   name: Redacted.make("prod"),
  *   email: Redacted.make("aws-prod@example.com"),
  *   parentId: workloads.ouId,
  *   roleName: "OrganizationAccountAccessRole",
@@ -397,7 +397,7 @@ const readAccountByNameOrEmail = Effect.fn(function* ({
   name,
   email,
 }: {
-  name: string | undefined;
+  name: Redacted.Redacted<string> | undefined;
   email: Redacted.Redacted<string>;
 }) {
   const accounts = yield* listAccounts();

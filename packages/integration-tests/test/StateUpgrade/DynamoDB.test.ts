@@ -221,7 +221,7 @@ test.provider.skipIf(!!process.env.FAST)(
       const rule = (yield* s3.getBucketEncryption({ Bucket: bucket }))
         .ServerSideEncryptionConfiguration?.Rules?.[0]?.ApplyServerSideEncryptionByDefault;
       expect(rule?.SSEAlgorithm).toBe("aws:kms");
-      expect(rule?.KMSMasterKeyID).toBe(keyArn);
+      expect(rule?.KMSMasterKeyID?.pipe(Redacted.value)).toBe(keyArn);
       const format = yield* dynamodb.getItem({
         TableName: table,
         Key: { PK: { S: "STORE" }, SK: { S: "FORMAT" } },
@@ -237,7 +237,7 @@ test.provider.skipIf(!!process.env.FAST)(
       const [ref] = yield* overflowRefs(table, "one");
       const head = yield* s3.headObject({ Bucket: bucket, Key: ref! });
       expect(head.ServerSideEncryption).toBe("aws:kms");
-      expect(head.SSEKMSKeyId).toBe(keyArn);
+      expect(head.SSEKMSKeyId?.pipe(Redacted.value)).toBe(keyArn);
       // A stage nobody has deployed yet is left as the released version wrote it.
       expect(yield* stageTexts(table, bucket, "two")).toEqual(two);
 
@@ -326,8 +326,9 @@ test.provider(
       expect(yield* keyArnOf(`alias/alchemy-state-${name}`)).toBeUndefined();
       const overflowDefault = yield* s3.getBucketEncryption({ Bucket: bucket });
       expect(
-        overflowDefault.ServerSideEncryptionConfiguration?.Rules?.[0]
-          ?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID,
+        overflowDefault.ServerSideEncryptionConfiguration?.Rules?.[0]?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID?.pipe(
+          Redacted.value,
+        ),
       ).toBe(key.keyArn);
 
       // The option is gone; deploying without a layer keeps the table on

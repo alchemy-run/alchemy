@@ -63,7 +63,7 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV !== "1")(
       expect(created.managementAccountId).toBe("000000000000");
 
       const member = yield* organizations.createAccount({
-        AccountName: "floci-local-member",
+        AccountName: Redacted.make("floci-local-member"),
         Email: Redacted.make("floci-local-member@example.com"),
       });
       const accountId = member.CreateAccountStatus?.AccountId;

@@ -80,19 +80,19 @@ export default RePostSpaceBindingsFunction.make(
           // Create → read → rename round-trip; channels cannot be deleted,
           // but the whole space is destroyed at teardown so nothing leaks.
           const { channelId } = yield* createChannel({
-            channelName: "alchemy-bindings-channel",
+            channelName: Redacted.make("alchemy-bindings-channel"),
             channelDescription: Redacted.make("created by the alchemy bindings fixture"),
           });
           const read = yield* getChannel({ channelId });
           yield* updateChannel({
             channelId,
-            channelName: "alchemy-bindings-channel-renamed",
+            channelName: Redacted.make("alchemy-bindings-channel-renamed"),
           });
           const reread = yield* getChannel({ channelId });
           return yield* HttpServerResponse.json({
             channelId,
-            name: read.channelName,
-            renamed: reread.channelName,
+            name: Redacted.value(read.channelName),
+            renamed: Redacted.value(reread.channelName),
           });
         }
 

@@ -281,7 +281,7 @@ test.provider(
                 ? undefined
                 : {
                     sseAlgorithm: "aws:kms",
-                    kmsMasterKeyId: key === "first" ? first.keyArn : second.keyArn,
+                    kmsMasterKeyId: Redacted.make(key === "first" ? first.keyArn : second.keyArn),
                     bucketKeyEnabled,
                   },
           });
@@ -293,8 +293,8 @@ test.provider(
       const decoded =
         observed.ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
           .KMSMasterKeyID;
-      expect(typeof decoded).toBe("string");
-      expect(decoded).toBe(first.keyArn);
+      expect(Redacted.isRedacted(decoded)).toBe(true);
+      expect(decoded?.pipe(Redacted.value)).toBe(first.keyArn);
       const probeWrite = S3.putBucketEncryption({
         Bucket: bucket.bucketName,
         ServerSideEncryptionConfiguration: observed.ServerSideEncryptionConfiguration!,
@@ -349,7 +349,7 @@ test.provider(
       const changed = (yield* S3.getBucketEncryption({ Bucket: bucket.bucketName }))
         .ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
         .KMSMasterKeyID;
-      expect(changed).toBe(second.keyArn);
+      expect(changed?.pipe(Redacted.value)).toBe(second.keyArn);
       yield* stack.deploy(definition("bucket-key", "second", true));
       expect(
         (yield* S3.getBucketEncryption({ Bucket: bucket.bucketName }))

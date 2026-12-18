@@ -36,7 +36,7 @@ export interface TenantAccountSpec extends Omit<AccountProps, "parentId" | "name
   /** Stable key identifying the account within the tenant (used in logical IDs and `targetKeys`). */
   key: string;
   /** Friendly account name. */
-  name: string;
+  name: Redacted.Redacted<string>;
   /** Globally unique email address for the account. */
   email: Redacted.Redacted<string>;
 }
@@ -194,12 +194,12 @@ const defaultTenantOrganizationalUnits = (): TenantOrganizationalUnitSpec[] => [
     accounts: [
       {
         key: "security",
-        name: "security",
+        name: Redacted.make("security"),
         email: Redacted.make("security@example.com"),
       },
       {
         key: "log-archive",
-        name: "log-archive",
+        name: Redacted.make("log-archive"),
         email: Redacted.make("log-archive@example.com"),
       },
     ],
@@ -210,7 +210,7 @@ const defaultTenantOrganizationalUnits = (): TenantOrganizationalUnitSpec[] => [
     accounts: [
       {
         key: "shared-services",
-        name: "shared-services",
+        name: Redacted.make("shared-services"),
         email: Redacted.make("shared-services@example.com"),
       },
     ],
@@ -221,7 +221,7 @@ const defaultTenantOrganizationalUnits = (): TenantOrganizationalUnitSpec[] => [
     accounts: [
       {
         key: "prod",
-        name: "prod",
+        name: Redacted.make("prod"),
         email: Redacted.make("prod@example.com"),
       },
     ],

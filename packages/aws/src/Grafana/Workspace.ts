@@ -25,7 +25,7 @@ export interface WorkspaceProps {
    * A name for the workspace. If omitted, a deterministic physical name is
    * generated.
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description for the workspace.
    */
@@ -55,7 +55,7 @@ export interface WorkspaceProps {
    * notification channels. Required when `permissionType` is
    * `CUSTOMER_MANAGED`.
    */
-  workspaceRoleArn?: string;
+  workspaceRoleArn?: Redacted.Redacted<string>;
   /**
    * AWS services the workspace can query as data sources (e.g.
    * `PROMETHEUS`, `CLOUDWATCH`, `XRAY`).

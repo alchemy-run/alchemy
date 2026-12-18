@@ -85,7 +85,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findBlueprint(blueprint.blueprintArn);
       expect(created).toBeDefined();
-      expect(created!.blueprintName).toBe(blueprint.blueprintName);
+      expect(Redacted.value(created!.blueprintName)).toBe(blueprint.blueprintName);
       expect(JSON.parse(Redacted.value(created!.schema)).properties.invoice_number).toBeDefined();
       const tags = yield* bda
         .listTagsForResource({ resourceARN: blueprint.blueprintArn })
@@ -125,25 +125,25 @@ test.provider(
       const first = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Blueprint("NamedBlueprint", {
-            blueprintName: "alchemy-test-blueprint-a",
+            blueprintName: Redacted.make("alchemy-test-blueprint-a"),
             type: "DOCUMENT",
             schema: Redacted.make(invoiceSchema("The invoice number")),
           });
         }),
       );
-      expect(first.blueprintName).toBe("alchemy-test-blueprint-a");
+      expect(Redacted.value(first.blueprintName)).toBe("alchemy-test-blueprint-a");
 
       // renaming triggers a replacement: new physical blueprint, old one gone
       const second = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Blueprint("NamedBlueprint", {
-            blueprintName: "alchemy-test-blueprint-b",
+            blueprintName: Redacted.make("alchemy-test-blueprint-b"),
             type: "DOCUMENT",
             schema: Redacted.make(invoiceSchema("The invoice number")),
           });
         }),
       );
-      expect(second.blueprintName).toBe("alchemy-test-blueprint-b");
+      expect(Redacted.value(second.blueprintName)).toBe("alchemy-test-blueprint-b");
       expect(second.blueprintArn).not.toBe(first.blueprintArn);
 
       yield* assertBlueprintDeleted(first.blueprintArn);

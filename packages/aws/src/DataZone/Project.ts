@@ -19,7 +19,7 @@ export interface ProjectProps {
    * generated from the app, stage, and logical ID. The name is mutable — it
    * converges via `UpdateProject` without replacement.
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description of the project.
    */
@@ -39,7 +39,7 @@ export interface Project extends Resource<
     /** The identifier of the domain the project lives in. */
     domainId: string;
     /** The name of the project. */
-    name: string;
+    name: Redacted.Redacted<string>;
     /** The status of the project (`ACTIVE` once settled). */
     projectStatus: string | undefined;
     /** The identifier of the domain unit the project belongs to. */
@@ -67,7 +67,7 @@ export type ProjectLookup =
       /** The domain the project belongs to. */
       domainId: string;
       /** The name of the existing project. */
-      name: string;
+      name: Redacted.Redacted<string>;
     };
 
 /**
@@ -95,7 +95,7 @@ export type ProjectLookup =
  * ```typescript
  * const project = yield* DataZone.Project("analytics", {
  *   domainId: domain.domainId,
- *   name: "analytics-team",
+ *   name: Redacted.make("analytics-team"),
  *   glossaryTerms: [term.id],
  * });
  * ```
@@ -107,7 +107,7 @@ export type ProjectLookup =
  *
  * **Example:** Reference an existing project
  * ```typescript
- * const sales = AWS.DataZone.Project.lookup({ domainId, name: "sales" });
+ * const sales = AWS.DataZone.Project.lookup({ domainId, name: Redacted.make("sales") });
  * ```
  *
  * @resource
@@ -137,7 +137,7 @@ export const ProjectProvider = () =>
     Project,
     Effect.gen(function* () {
       const createName = Effect.fn(function* (id: string, props: ProjectProps) {
-        return props.name ?? (yield* createPhysicalName({ id, maxLength: 64 }));
+        return props.name ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 64 }));
       });
 
       // A deleted project — or a project inside a deleted domain — is
@@ -155,7 +155,7 @@ export const ProjectProvider = () =>
           );
       });
 
-      const findByName = Effect.fn(function* (domainId: string, name: string) {
+      const findByName = Effect.fn(function* (domainId: string, name: Redacted.Redacted<string>) {
         const found = yield* datazone.listProjects({ domainIdentifier: domainId, name }).pipe(
           Effect.catchTags({
             ResourceNotFoundException: () => Effect.undefined,

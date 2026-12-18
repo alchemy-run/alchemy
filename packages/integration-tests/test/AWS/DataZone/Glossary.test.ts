@@ -48,7 +48,7 @@ test.provider(
           const overdrawn = yield* GlossaryTerm("Overdrawn", {
             domainId: domain.domainId,
             glossaryId: glossary.glossaryId,
-            name: version.overdrawn.name,
+            name: Redacted.make(version.overdrawn.name),
             shortDescription: Redacted.make("An account whose balance is below zero."),
             longDescription: Redacted.make(version.overdrawn.long),
             isA: [account.termId],
@@ -79,16 +79,16 @@ test.provider(
         domainIdentifier: created.domainId,
         identifier: created.glossaryId,
       });
-      expect(glossary.name).toEqual(created.glossaryName);
+      expect(Redacted.value(glossary.name)).toEqual(created.glossaryName);
       expect(glossary.description?.pipe(Redacted.value)).toEqual(v1.description);
       expect(glossary.status).toEqual("ENABLED");
       const term = yield* findTerm(created.domainId, created.overdrawnId);
-      expect(term?.name).toEqual("Overdrawn");
+      expect(term?.name?.pipe(Redacted.value)).toEqual("Overdrawn");
       expect(term?.longDescription?.pipe(Redacted.value)).toEqual(v1.overdrawn.long);
       expect(term?.termRelations?.isA).toEqual([created.accountId]);
-      expect((yield* findTerm(created.domainId, created.savingsId!))?.name).toEqual(
-        "SavingsAccount",
-      );
+      expect(
+        (yield* findTerm(created.domainId, created.savingsId!))?.name?.pipe(Redacted.value),
+      ).toEqual("SavingsAccount");
 
       // Nothing changed: nothing to do.
       const unchanged = yield* stack.plan(bank(v1));
@@ -112,7 +112,7 @@ test.provider(
         })).description?.pipe(Redacted.value),
       ).toEqual(v2.description);
       const renamed = yield* findTerm(created.domainId, created.overdrawnId);
-      expect(renamed?.name).toEqual("In the red");
+      expect(renamed?.name?.pipe(Redacted.value)).toEqual("In the red");
       // What was not asked to change is as it was.
       expect(renamed?.shortDescription?.pipe(Redacted.value)).toEqual(
         "An account whose balance is below zero.",

@@ -39,7 +39,7 @@ const sweepLeakedProbeLibraries = Effect.gen(function* () {
   const summaries = yield* bda.listDataAutomationLibraries.items({}).pipe(Stream.runCollect);
   yield* Effect.forEach(
     Array.from(summaries).filter(
-      (s) => s.libraryName !== undefined && s.libraryName === "alchemy-probe-lib",
+      (s) => s.libraryName !== undefined && Redacted.value(s.libraryName) === "alchemy-probe-lib",
     ),
     (s) =>
       bda
@@ -89,7 +89,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findLibrary(library.libraryArn);
       expect(created).toBeDefined();
-      expect(created!.libraryName).toBe(library.libraryName);
+      expect(Redacted.value(created!.libraryName)).toBe(library.libraryName);
       expect(created!.libraryDescription?.pipe(Redacted.value) ?? "").toBe("alchemy test library");
       const tags = yield* bda
         .listTagsForResource({ resourceARN: library.libraryArn })
@@ -131,21 +131,21 @@ test.provider(
       const first = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("NamedLibrary", {
-            libraryName: "alchemy-test-library-a",
+            libraryName: Redacted.make("alchemy-test-library-a"),
           });
         }),
       );
-      expect(first.libraryName).toBe("alchemy-test-library-a");
+      expect(Redacted.value(first.libraryName)).toBe("alchemy-test-library-a");
 
       // renaming triggers a replacement: new physical library, old one gone
       const second = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("NamedLibrary", {
-            libraryName: "alchemy-test-library-b",
+            libraryName: Redacted.make("alchemy-test-library-b"),
           });
         }),
       );
-      expect(second.libraryName).toBe("alchemy-test-library-b");
+      expect(Redacted.value(second.libraryName)).toBe("alchemy-test-library-b");
       expect(second.libraryArn).not.toBe(first.libraryArn);
 
       yield* assertLibraryDeleted(first.libraryArn);
