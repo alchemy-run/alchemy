@@ -1,4 +1,6 @@
+import { ConfigError } from "@distilled.cloud/core/errors";
 import * as Apps from "@distilled.cloud/slack/apps";
+import * as Auth from "@distilled.cloud/slack/auth";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -6,7 +8,13 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { withAppConfigToken } from "./Credentials.ts";
+import {
+  Credentials,
+  developer,
+  missingDeveloperToken,
+  tokenConfig,
+  withAppConfigToken,
+} from "./Credentials.ts";
 import type { Providers } from "./Providers.ts";
 
 /**
@@ -90,6 +98,14 @@ export interface AppProps {
    * in the app's settings page are reset to what the manifest says.
    */
   manifest: AppManifest;
+  /**
+   * Install the app to the workspace or Enterprise org the profile signed in
+   * to, and again whenever the manifest's scopes change. The install returns
+   * the app's tokens (`botToken`, `userToken`, `appToken`). Needs a signed-in
+   * profile; set `false` to only manage the app's configuration.
+   * @default true when the profile signed in, false when it only holds pasted tokens
+   */
+  install?: boolean;
 }
 
 export interface AppAttributes {
@@ -112,12 +128,29 @@ export interface AppAttributes {
   /** Legacy verification token (prefer `signingSecret`). */
   verificationToken: Redacted.Redacted<string> | undefined;
   /**
-   * URL that installs the app to a workspace with the manifest's scopes. Open
-   * it once: Slack only issues a bot token after a person approves the install.
+   * URL that installs the app to a workspace with the manifest's scopes, for
+   * an app that Alchemy did not install (`install: false`).
    */
   oauthAuthorizeUrl: string;
   /** The manifest as deployed. */
   manifest: AppManifest;
+  /**
+   * Bot token (`xoxb-`) the install issued. `undefined` when the app is not
+   * installed or has no bot scopes.
+   */
+  botToken: Redacted.Redacted<string> | undefined;
+  /** User token (`xoxp-`) the install issued, when the manifest asks for user scopes. */
+  userToken: Redacted.Redacted<string> | undefined;
+  /** App-level token (`xapp-`) the install issued, when Slack returns one. */
+  appToken: Redacted.Redacted<string> | undefined;
+  /** The bot's user ID (`U…`), the author of the messages it posts. */
+  botUserId: string | undefined;
+  /** The bot ID (`B…`). */
+  botId: string | undefined;
+  /** Workspace or Enterprise org the app is installed to. */
+  installedTeamId: string | undefined;
+  /** The scopes the current tokens were issued with, bot scopes first. */
+  installedScopes: { bot: string[]; user: string[] } | undefined;
 }
 
 export type App = Resource<"Slack.App", AppProps, AppAttributes, never, Providers>;
@@ -126,15 +159,20 @@ export type App = Resource<"Slack.App", AppProps, AppAttributes, never, Provider
  * A Slack app, managed through the App Manifest API: its name, bot user,
  * scopes, slash commands, event subscriptions and interactivity URLs.
  *
- * The App Manifest API needs an **app configuration token**, which the Slack
- * profile keeps as a refresh token (`alchemy profile edit --add Slack`);
- * Alchemy rotates it as it expires. The app is created in the workspace the
- * configuration token belongs to.
+ * With a signed-in profile (`alchemy profile edit --add Slack`, "Sign in"),
+ * Alchemy creates the app, installs it to the workspace or Enterprise org you
+ * signed in to, and keeps the tokens the install returns as attributes:
+ * nobody opens a consent screen or pastes a token. Changing the manifest's
+ * scopes reinstalls the app, and Slack keeps the same bot token. Destroying
+ * the app uninstalls and deletes it.
  *
- * Creating an app does not install it: Slack issues a bot token only after a
- * person approves the install. Open `oauthAuthorizeUrl` once, then capture
- * the token with {@link BotToken}. Slack apps carry no tags, and there is no
- * API to list them, so `alchemy unsafe nuke` can't find leaked apps.
+ * The install uses the methods of Slack's own CLI, which Slack does not
+ * document. A profile that holds only an app configuration token can still
+ * manage the manifest: the app is then created but not installed, and a
+ * person installs it once through `oauthAuthorizeUrl`.
+ *
+ * Slack apps carry no tags, and there is no API to list them, so
+ * `alchemy unsafe nuke` can't find leaked apps.
  *
  * ### Creating an App
  * **Example:** A bot that can post and read mentions
@@ -148,6 +186,19 @@ export type App = Resource<"Slack.App", AppProps, AppAttributes, never, Provider
  *     },
  *   },
  * });
+ * // app.botToken is the installed bot's token (a secret)
+ * ```
+ *
+ * **Example:** Manage the configuration only
+ * ```typescript
+ * const app = yield* Slack.App("Bot", {
+ *   install: false,
+ *   manifest: {
+ *     features: { bot_user: { display_name: "deploy-bot" } },
+ *     oauth_config: { scopes: { bot: ["chat:write"] } },
+ *   },
+ * });
+ * // a person opens app.oauthAuthorizeUrl once to install it
  * ```
  *
  * **Example:** A slash command served by your own endpoint
@@ -234,6 +285,100 @@ const verificationRetry = {
   schedule: Schedule.exponential(Duration.seconds(2), 1.5),
 } as const;
 
+const scopesOf = (manifest: AppManifest) => ({
+  bot: [...(manifest.oauth_config?.scopes?.bot ?? [])].sort(),
+  user: [...(manifest.oauth_config?.scopes?.user ?? [])].sort(),
+});
+
+const sameScopes = (
+  a: { bot: string[]; user: string[] } | undefined,
+  b: { bot: string[]; user: string[] },
+) => a !== undefined && a.bot.join() === b.bot.join() && a.user.join() === b.user.join();
+
+const notInstalled = {
+  botToken: undefined,
+  userToken: undefined,
+  appToken: undefined,
+  botUserId: undefined,
+  botId: undefined,
+  installedTeamId: undefined,
+  installedScopes: undefined,
+} satisfies Partial<AppAttributes>;
+
+/**
+ * Install the app when it isn't installed with the manifest's scopes, and
+ * return the install's attributes. Slack's install is idempotent: with the
+ * same scopes it returns the tokens it already issued, so an adopted app
+ * (one with no token in state) gets its token back the same way.
+ */
+const syncInstall = Effect.fn(function* (
+  appId: string,
+  manifest: AppManifest,
+  install: boolean | undefined,
+  output: AppAttributes | undefined,
+) {
+  const signedIn = yield* developer;
+  if (install === false || (install === undefined && signedIn === undefined)) {
+    return output?.botToken === undefined ? notInstalled : pickInstall(output);
+  }
+  if (signedIn === undefined) {
+    return yield* new ConfigError({ message: missingDeveloperToken() });
+  }
+  const desired = scopesOf(manifest);
+  // Nothing to grant: Slack has no token to issue for an app without scopes.
+  if (desired.bot.length === 0 && desired.user.length === 0) return notInstalled;
+
+  const asDeveloper = Effect.provideService(
+    Credentials,
+    Effect.succeed(tokenConfig(signedIn.token, signedIn.apiBaseUrl)),
+  );
+  const teamId =
+    signedIn.teamId ?? (yield* Auth.testAuth({}).pipe(asDeveloper)).team_id ?? undefined;
+  const installed =
+    teamId === undefined
+      ? false
+      : yield* Apps.getAppStatus({ app_ids: [appId], team_id: teamId }).pipe(
+          asDeveloper,
+          Effect.map((status) => status.apps.some((app) => app.is_installed === true)),
+        );
+  if (installed && output?.botToken !== undefined && sameScopes(output.installedScopes, desired)) {
+    return pickInstall(output);
+  }
+
+  const result = yield* Apps.installDeveloperApp({ app_id: appId, bot_scopes: desired.bot }).pipe(
+    asDeveloper,
+  );
+  const botToken = asRedacted(result.api_access_tokens?.bot);
+  const identity =
+    botToken === undefined
+      ? undefined
+      : yield* Auth.testAuth({}).pipe(
+          Effect.provideService(
+            Credentials,
+            Effect.succeed(tokenConfig(botToken, signedIn.apiBaseUrl)),
+          ),
+        );
+  return {
+    botToken,
+    userToken: asRedacted(result.api_access_tokens?.user),
+    appToken: asRedacted(result.api_access_tokens?.app_level),
+    botUserId: identity?.user_id ?? undefined,
+    botId: identity?.bot_id ?? undefined,
+    installedTeamId: result.team_id ?? teamId,
+    installedScopes: desired,
+  } satisfies Partial<AppAttributes>;
+});
+
+const pickInstall = (output: AppAttributes) => ({
+  botToken: output.botToken,
+  userToken: output.userToken,
+  appToken: output.appToken,
+  botUserId: output.botUserId,
+  botId: output.botId,
+  installedTeamId: output.installedTeamId,
+  installedScopes: output.installedScopes,
+});
+
 export const AppProvider = () =>
   Provider.succeed(App, {
     stables: ["appId", "teamId", "clientId", "clientSecret", "signingSecret", "verificationToken"],
@@ -270,6 +415,9 @@ export const AppProvider = () =>
               verificationToken: asRedacted(created.credentials.verification_token),
               oauthAuthorizeUrl: created.oauth_authorize_url ?? "",
               manifest: (yield* exportManifest(created.app_id)) ?? manifest,
+              // A crash after this point leaves an uninstalled app in state;
+              // the next deploy's sync installs it.
+              ...(yield* syncInstall(created.app_id, manifest, news.install, undefined)),
             } satisfies AppAttributes;
           }
 
@@ -283,16 +431,34 @@ export const AppProvider = () =>
           return {
             ...output,
             manifest: (yield* exportManifest(output.appId)) ?? manifest,
+            ...(yield* syncInstall(output.appId, manifest, news.install, output)),
           } satisfies AppAttributes;
         }),
       );
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* withAppConfigToken(
-        Apps.deleteManifest({ app_id: output.appId }).pipe(
-          Effect.catchTag(["AppNotFound", "InvalidAppId"], () => Effect.void),
+      const signedIn = yield* developer;
+      if (signedIn === undefined) {
+        // `apps.manifest.delete` answers `no_permission` for an app that is
+        // already gone, so look first.
+        yield* withAppConfigToken(
+          Effect.gen(function* () {
+            if ((yield* exportManifest(output.appId)) === undefined) return;
+            yield* Apps.deleteManifest({ app_id: output.appId }).pipe(
+              Effect.catchTag(["AppNotFound", "InvalidAppId"], () => Effect.void),
+            );
+          }),
+        );
+        return;
+      }
+      // Deleting an installed app uninstalls it and revokes its tokens.
+      yield* Apps.deleteApp({ app_id: output.appId }).pipe(
+        Effect.provideService(
+          Credentials,
+          Effect.succeed(tokenConfig(signedIn.token, signedIn.apiBaseUrl)),
         ),
+        Effect.catchTag(["AppNotFound", "InvalidAppId"], () => Effect.void),
       );
     }),
   });

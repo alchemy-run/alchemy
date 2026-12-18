@@ -114,3 +114,15 @@ export const withDeveloperToken = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 /** Redacted value or empty. */
 export const reveal = (value: Redacted.Redacted<string> | string | undefined) =>
   value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
+
+/**
+ * The signed-in developer of the profile, or `undefined` when the profile
+ * holds only pasted tokens.
+ */
+export const developer = Effect.gen(function* () {
+  const resolve = yield* SlackAuthCredentials;
+  const creds = yield* resolve;
+  return creds.developer === undefined
+    ? undefined
+    : { ...creds.developer, apiBaseUrl: creds.apiBaseUrl };
+});
