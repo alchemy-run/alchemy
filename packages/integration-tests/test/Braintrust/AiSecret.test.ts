@@ -5,6 +5,7 @@ import * as braintrust from "@distilled.cloud/braintrust/braintrust";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
+import { revealDeep } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -23,8 +24,7 @@ const second = "sk-test-alchemy-second-22222";
 const getAiSecret = (aiSecretId: string) => braintrust.getAiSecret({ ai_secret_id: aiSecretId });
 
 /** JSON with every `Redacted` value unwrapped, to check a key never comes back. */
-const revealed = (value: unknown) =>
-  JSON.stringify(value, (_, v) => (Redacted.isRedacted(v) ? Redacted.value(v) : v));
+const revealed = (value: unknown) => JSON.stringify(revealDeep(value));
 
 const expectAiSecretGone = (aiSecretId: string) =>
   Effect.gen(function* () {

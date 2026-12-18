@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { isPlainObject, stripNullFields } from "alchemy/Util/data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -228,17 +229,6 @@ export interface ExperimentLookup {
  */
 export const Experiment = Resource<Experiment>("Braintrust.Experiment");
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Metadata or repo info without the keys a merge patch has nulled. */
-const withoutNulls = (metadata: Record<string, unknown>): Record<string, unknown> =>
-  Object.fromEntries(
-    Object.entries(metadata)
-      .filter(([, value]) => value !== null)
-      .map(([key, value]) => [key, isRecord(value) ? withoutNulls(value) : value]),
-  );
-
 /**
  * The PATCH body that turns observed metadata or repo info into desired.
  * Braintrust deep-merges both and stores a key sent as `null`, so
@@ -251,7 +241,7 @@ const metadataPatch = (
   const patch: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(desired)) {
     const current = observed[key];
-    if (isRecord(value) && isRecord(current)) {
+    if (isPlainObject(value) && isPlainObject(current)) {
       const nested = metadataPatch(current, value);
       if (nested) patch[key] = nested;
     } else if (!deepEqual(current, value)) {
@@ -265,8 +255,9 @@ const metadataPatch = (
 };
 
 const toAttributes = (experiment: braintrust.Experiment): ExperimentAttributes => {
-  const metadata = withoutNulls(experiment.metadata ?? {});
-  const repoInfo = withoutNulls({ ...experiment.repo_info });
+  // A merge patch leaves a removed key stored as `null`.
+  const metadata = stripNullFields<Record<string, unknown>>(experiment.metadata ?? {});
+  const repoInfo = stripNullFields<Record<string, unknown>>({ ...experiment.repo_info });
   return {
     experimentId: experiment.id,
     projectId: experiment.project_id,
