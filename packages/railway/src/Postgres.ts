@@ -1149,7 +1149,9 @@ export const PostgresProvider = () =>
           name,
           source: { image: createImage },
           variables: Redacted.make(variables),
-        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
+        }).pipe(
+          Effect.catchTag(["RailwayNameTaken", "RailwayValidationError"], () => Effect.undefined),
+        );
         current = created ?? (yield* findByName(projectId, name));
       }
 

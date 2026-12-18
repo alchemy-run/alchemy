@@ -1108,7 +1108,9 @@ export const MySQLProvider = () =>
             source: { image: sourceImage },
             variables: Redacted.make(variables),
           },
-        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
+        }).pipe(
+          Effect.catchTag(["RailwayNameTaken", "RailwayValidationError"], () => Effect.undefined),
+        );
         current = created ?? (yield* findByName(projectId, name));
       }
 

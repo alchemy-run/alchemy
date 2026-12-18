@@ -17,11 +17,11 @@ const testLayer = (client: HttpClient.HttpClient) =>
         Layer.succeed(
           RailwayEnvironment,
           Effect.succeed({
-            ...toConfig({ token: Redacted.make("fixture") }),
+            ...toConfig({ token: Redacted.make("fixture"), tokenKind: "account" }),
             workspaceId: "workspace",
           }),
         ),
-        CredentialsFromToken({ token: Redacted.make("fixture") }),
+        CredentialsFromToken({ token: Redacted.make("fixture"), tokenKind: "account" }),
         GraphQLLive,
         Layer.succeed(HttpClient.HttpClient, client),
       ),

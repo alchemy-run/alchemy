@@ -1,7 +1,15 @@
 export * from "./AuthProvider.ts";
 export * from "./Bind.ts";
 export { enableRailwayRpc, serveRailwayRpc } from "./rpc-server.ts";
-export * from "./LoginSession.ts";
+export {
+  cancelLoginSession,
+  createLoginSession,
+  loginSessionUrl,
+  pollLoginSessionToken,
+  provideAnonymousRailway,
+  RAILWAY_CLI_LOGIN_HOST,
+  type LoginSessionCode,
+} from "./LoginSession.ts";
 export * from "./Bucket.ts";
 export * from "./Catalog.ts";
 export * from "./CloudAgent.ts";
@@ -17,7 +25,17 @@ export * from "./PutObject.ts";
 export * from "./PutObjectHttp.ts";
 export * from "./Credentials.ts";
 export * from "./CustomDomain.ts";
-export * from "./Environment.ts";
+export {
+  fromCredentials,
+  RailwayEnvironment,
+  RailwayWorkspaceLookupFailed,
+  RailwayWorkspaceNotFound,
+  RailwayWorkspaceScopeRequired,
+  resolveWorkspace,
+  resolveWorkspaceId,
+  type RailwayEnvironmentShape,
+  type RailwayWorkspace,
+} from "./Environment.ts";
 export * from "./Function.ts";
 export type { InferEnv } from "./InferEnv.ts";
 export * from "./Group.ts";

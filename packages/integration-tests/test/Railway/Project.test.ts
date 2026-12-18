@@ -2,9 +2,10 @@ import * as Railway from "@alchemy.run/railway";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
-import { Railway as RailwaySdk } from "@distilled.cloud/railway";
+import { CredentialsFromToken, Railway as RailwaySdk } from "@distilled.cloud/railway";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { railwayApi } from "./limit.ts";
@@ -27,6 +28,22 @@ const readProject = Query.fn((id: string) => {
 const readProjectDeletedAt = Query.fn((id: string) => ({
   deletedAt: RailwaySdk.project({ id }).deletedAt,
 }));
+
+const readMeWorkspaces = Query.fn(() => {
+  const me = RailwaySdk.me();
+  return {
+    workspace: { id: me.workspace.id, name: me.workspace.name },
+    workspaces: me.workspaces.pipe(
+      Query.map((workspace) => ({ id: workspace.id, name: workspace.name })),
+    ),
+  };
+});
+
+const readApiTokenWorkspaces = Query.fn(() =>
+  RailwaySdk.apiToken().workspaces.pipe(
+    Query.map((workspace) => ({ id: workspace.id, name: workspace.name })),
+  ),
+);
 
 const waitUntilGone = (projectId: string) =>
   readProjectDeletedAt(projectId).pipe(
@@ -103,4 +120,38 @@ test.provider(
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:railway", "provider:railway:project", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "resolveWorkspace matches raw Railway workspace lookup and rejects invalid tokens",
+  () =>
+    Effect.gen(function* () {
+      const resolved = yield* Railway.resolveWorkspace();
+      const fromMe = yield* readMeWorkspaces().pipe(
+        Effect.map((me) => (me.workspace.id !== null ? me.workspace : me.workspaces[0])),
+        Effect.catchTag(["RailwayForbidden", "RailwayUnauthenticated"], () => Effect.undefined),
+      );
+      const expected =
+        fromMe?.id != null && fromMe.id.length > 0
+          ? { id: fromMe.id, name: fromMe.name ?? "" }
+          : (yield* readApiTokenWorkspaces())[0];
+
+      expect(expected).toBeDefined();
+      expect(resolved).toEqual(expected);
+      expect(yield* Railway.resolveWorkspace()).toEqual(resolved);
+
+      const rejected = yield* Railway.resolveWorkspace().pipe(
+        Effect.provide(
+          CredentialsFromToken({
+            token: Redacted.make("invalid"),
+            tokenKind: "account",
+          }),
+        ),
+        Effect.flip,
+      );
+      expect(rejected._tag).toBe("Railway.WorkspaceNotFound");
+      expect(rejected.message).toContain("RAILWAY_API_TOKEN");
+      expect(rejected.message).toContain("RAILWAY_TOKEN");
+    }).pipe(logLevel),
+  { tags: ["provider:railway", "provider:railway:project", "live"], timeout: 60_000 },
 );

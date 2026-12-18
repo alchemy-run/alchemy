@@ -20,13 +20,19 @@ export type CatalogKind = "region" | "workspace";
 export class CatalogNotFound extends Data.TaggedError("Railway.CatalogNotFound")<{
   kind: CatalogKind;
   ref: string;
-}> {}
+}> {
+  override get message(): string {
+    return `Railway has no ${this.kind} matching "${this.ref}".`;
+  }
+}
 
 const notFound = (kind: CatalogKind, ref: string) => new CatalogNotFound({ kind, ref });
 
 /**
- * Current token workspace (`me.workspace ?? me.workspaces[0]`).
- * Feeds `projectCreate({ input: { workspaceId } })`. Not a resource.
+ * The current token's default workspace (`RailwayWorkspace` in Environment.ts): a workspace token's
+ * own (`apiToken.workspaces[0]`), or an account token's default
+ * (`me.workspace ?? me.workspaces[0]`). Feeds
+ * `projectCreate({ input: { workspaceId } })`. Not a resource.
  */
 export const currentWorkspace = resolveWorkspace;
 

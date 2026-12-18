@@ -772,7 +772,9 @@ export const RedisProvider = () =>
           name,
           source: { image },
           variables: Redacted.make(env),
-        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
+        }).pipe(
+          Effect.catchTag(["RailwayNameTaken", "RailwayValidationError"], () => Effect.undefined),
+        );
         current = created ?? (yield* findByName(projectId, name));
       }
 

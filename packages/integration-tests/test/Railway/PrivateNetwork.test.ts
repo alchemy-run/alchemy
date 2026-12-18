@@ -62,8 +62,11 @@ const createService = Query.fn(
 
 const deleteService = Query.fn((id: string) => RailwayApi.serviceDelete({ id }));
 
-const commitEnvironmentPatch = Query.fn((environmentId: string, patch: unknown) =>
-  RailwayApi.environmentPatchCommit({ environmentId, patch }),
+const commitEnvironmentPatch = Query.fn(
+  (
+    environmentId: string,
+    patch: Parameters<typeof RailwayApi.environmentPatchCommit>[0]["patch"],
+  ) => RailwayApi.environmentPatchCommit({ environmentId, patch }),
 );
 
 const deployServiceInstance = Query.fn((environmentId: string, serviceId: string) =>

@@ -1,6 +1,6 @@
 ---
 title: Setup
-description: Create a Railway workspace, generate an account API token, and store it in a profile.
+description: Create a Railway workspace, generate a workspace token, and store it in a profile.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -8,7 +8,7 @@ import PackageManagers from "../../../components/PackageManagers.astro";
 export const pkgs = `alchemy@latest @alchemy.run/railway@latest effect @effect/platform-bun @effect/platform-node`;
 
 Everything you need before deploying to Railway: the alchemy package,
-a Railway workspace, and an account API token stored in a profile.
+a Railway workspace, and a workspace token stored in a profile.
 
 ## Prerequisites
 
@@ -21,30 +21,53 @@ a Railway workspace, and an account API token stored in a profile.
 ## Create a Railway workspace
 
 Sign in at [railway.com/dashboard](https://railway.com/dashboard). A
-personal workspace is created with the account. Tokens are scoped to
-the account or a workspace — Alchemy uses
-`me.workspace ?? me.workspaces[0]` when you omit `workspaceId` on a
-[Project](/railway/compute/projects).
+personal workspace is created with the account. When you omit
+`workspaceId` on a [Project](/railway/compute/projects), Alchemy uses the
+token's workspace: a workspace token's own workspace, or the default
+workspace of an account token (`me.workspace ?? me.workspaces[0]`). A
+project token has no workspace scope.
 
 Workspace is **not** an Alchemy resource. Pin a workspace with
 `workspaceId` on `Railway.Project`.
 
-## Generate an API token
+## Choose a token
 
-Alchemy needs an **account** or **workspace** token
-(`RAILWAY_API_TOKEN`). Project tokens cannot reach workspace-wide
-operations.
+Railway has three kinds of token. Pick the narrowest one your stack can
+work with:
 
-In the dashboard:
+| Token | Reaches | Use it for | Variable |
+| --- | --- | --- | --- |
+| **Workspace** (default) | one workspace | most stacks: creating a `Railway.Project` needs workspace scope | `RAILWAY_API_TOKEN` |
+| **Project** | one environment of one project | CI that deploys into a project that already exists | `RAILWAY_TOKEN` |
+| **Account** | everything on your account | only when a workspace token is not enough, such as resources in more than one workspace | `RAILWAY_API_TOKEN` |
 
-1. Open **Account Settings** → **Tokens**.
-2. Create an account token (or a workspace token) with permission to
-   manage projects and services.
-3. Copy the token — Railway shows it **only once**.
+A workspace token also gets its workspace's API rate limit. An account
+token does not: a Pro workspace's token gets
+10,000 requests an hour while an account token gets 1,000 (the
+`X-RateLimit-Limit` header). A deploy of a few dozen resources can spend
+hundreds of requests, so an account token runs out sooner.
 
-The official environment variable is `RAILWAY_API_TOKEN`. An optional
+Create a workspace or account token on the
+[tokens page](https://railway.com/account/tokens): select a workspace for a
+workspace token, or **No workspace** for an account token. Create a project
+token under the project's **Settings** → **Tokens**. Railway shows a token
+**only once**.
+
+Alchemy reads the variables the Railway CLI reads. When both are set,
+`RAILWAY_TOKEN` takes precedence as a project token over
+`RAILWAY_API_TOKEN`, matching the Railway CLI. Either environment variable
+takes precedence over the token stored in your
+[profile](#connect-alchemy-to-railway), so an exported `RAILWAY_TOKEN` is
+used even after an OAuth login. When Alchemy resolves environment
+credentials (in `CI`, with `--method env`, or alongside
+`RAILWAY_API_TOKEN`), setting the legacy `RAILWAY_PROJECT_TOKEN` fails with
+a `ConfigError` asking you to move it to `RAILWAY_TOKEN`. An optional
 `RAILWAY_API_URL` overrides the GraphQL host (default
 `https://backboard.railway.com`).
+
+A step that needs the workspace, such as creating a project, fails with an
+error that names the project the token reaches and says to unset
+`RAILWAY_TOKEN` to use `RAILWAY_API_TOKEN` or your profile.
 
 ## Create a project directory
 
@@ -63,10 +86,13 @@ with three options:
 
 - **OAuth** — opens `railway.com/cli-login` and pairs the CLI with
   your account. No pre-existing token needed.
-- **API Token** — paste the token you generated above. It's saved
-  under `~/.alchemy/credentials/<profile>/`.
-- **Environment Variables** — reads `RAILWAY_API_TOKEN` from the
-  environment on every run (plus an optional `RAILWAY_API_URL`).
+- **API Token**: paste the workspace or account token you created in
+  [Choose a token](#choose-a-token). It's saved under
+  `~/.alchemy/credentials/<profile>/`. A project token goes in
+  `RAILWAY_TOKEN` instead.
+- **Environment Variables**: reads `RAILWAY_TOKEN` or
+  `RAILWAY_API_TOKEN` from the environment on every run (plus an
+  optional `RAILWAY_API_URL`).
   In CI (`CI=true`) alchemy skips the prompt and uses the
   environment automatically.
 

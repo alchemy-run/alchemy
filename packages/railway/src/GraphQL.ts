@@ -52,7 +52,7 @@ export const environmentPatchCommit = Query.fn(
   (input: {
     environmentId: string;
     commitMessage: string;
-    patch: unknown;
+    patch: Parameters<typeof Railway.environmentPatchCommit>[0]["patch"];
     skipDeploys?: boolean;
   }) => Railway.environmentPatchCommit(input),
 );

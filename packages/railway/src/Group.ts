@@ -603,7 +603,9 @@ const commitPatch = (input: {
       patch: input.patch,
     }),
   ).pipe(
-    Effect.catchTag(["RailwayValidationError", "RailwayInternalError"], () => Effect.succeed("")),
+    Effect.catchTag(["RailwayNotFound", "RailwayValidationError", "RailwayInternalError"], () =>
+      Effect.succeed(""),
+    ),
   );
 
 const previewCanvas = (environmentId: string) =>
@@ -1120,7 +1122,7 @@ export const GroupProvider = () =>
           services: current.serviceIds.map((serviceId) => ({ serviceId, groupId: null })),
           buckets: current.bucketIds.map((bucketId) => ({ bucketId, groupId: null })),
         }),
-      }).pipe(Effect.catchTag("RailwayNotFound", () => Effect.succeed("")));
+      });
       if (projectId.length > 0) {
         yield* waitUntilGone({ projectId, environmentId, groupId, name: output.name });
       }
