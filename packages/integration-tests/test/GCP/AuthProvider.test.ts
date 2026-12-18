@@ -138,6 +138,59 @@ describe("environment credentials", { tags: ["unit", "provider:gcp", "local"] },
   );
 });
 
+describe("Workspace delegation settings", { tags: ["unit", "provider:gcp", "local"] }, () => {
+  const gcpAuth = getAuthProvider<GcpAuthConfig, GcpResolvedCredentials>(GCP_AUTH_PROVIDER_NAME);
+
+  it.effect("are stored on a profile from its fields", () =>
+    Effect.gen(function* () {
+      const auth = yield* gcpAuth;
+      const config = yield* auth.configureWith!("default", {
+        method: "serviceAccount",
+        values: {
+          workspaceAdmin: " admin@example.com ",
+          workspaceServiceAccount: "directory@p.iam.gserviceaccount.com",
+        },
+      });
+      expect(config).toEqual({
+        method: "serviceAccount",
+        workspaceAdmin: "admin@example.com",
+        workspaceServiceAccount: "directory@p.iam.gserviceaccount.com",
+      });
+    }).pipe(Effect.provide(testLayer({}))),
+  );
+
+  it.effect("are read from the environment next to the credentials", () =>
+    Effect.gen(function* () {
+      const auth = yield* gcpAuth;
+      const credentials = yield* auth.readEnvironment!;
+      expect(credentials.workspace).toEqual({
+        admin: "admin@example.com",
+        serviceAccount: "directory@p.iam.gserviceaccount.com",
+      });
+    }).pipe(
+      Effect.provide(
+        testLayer({
+          GOOGLE_ACCESS_TOKEN: "t",
+          GOOGLE_PROJECT_ID: "p",
+          GOOGLE_WORKSPACE_ADMIN: "admin@example.com",
+          GOOGLE_WORKSPACE_SERVICE_ACCOUNT: "directory@p.iam.gserviceaccount.com",
+        }),
+      ),
+    ),
+  );
+
+  it.effect("alone do not override the profile", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* environmentOverride({
+          GOOGLE_WORKSPACE_ADMIN: "admin@example.com",
+          GOOGLE_WORKSPACE_SERVICE_ACCOUNT: "directory@p.iam.gserviceaccount.com",
+        }),
+      ).toBeUndefined();
+    }),
+  );
+});
+
 describe("gcloud configuration", { tags: ["unit", "provider:gcp", "local"] }, () => {
   it.effect("rejects a configuration that does not exist", () =>
     Effect.gen(function* () {

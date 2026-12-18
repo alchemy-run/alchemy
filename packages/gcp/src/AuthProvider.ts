@@ -32,6 +32,10 @@ export const GOOGLE_ACCESS_TOKEN_ENV = "GOOGLE_ACCESS_TOKEN";
 export const GOOGLE_PROJECT_ID_ENV = "GOOGLE_PROJECT_ID";
 export const GOOGLE_CLOUD_PROJECT_ENV = "GOOGLE_CLOUD_PROJECT";
 export const GOOGLE_APPLICATION_CREDENTIALS_ENV = "GOOGLE_APPLICATION_CREDENTIALS";
+/** Google Workspace administrator that `GCP.Directory` resources act as. */
+export const GOOGLE_WORKSPACE_ADMIN_ENV = "GOOGLE_WORKSPACE_ADMIN";
+/** Service account a Workspace admin allowed through domain-wide delegation. */
+export const GOOGLE_WORKSPACE_SERVICE_ACCOUNT_ENV = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
 /** Overrides gcloud's configuration directory (default `~/.config/gcloud`). */
 export const CLOUDSDK_CONFIG_ENV = "CLOUDSDK_CONFIG";
 /** Region when neither the environment nor the profile names one. */
@@ -42,6 +46,21 @@ export const DEFAULT_GCP_REGION = "us-central1";
  * location. Like the project, it is part of the profile.
  */
 const region = Schema.optionalKey(Schema.String);
+
+/**
+ * Google Workspace administrator that `GCP.Directory` resources act as.
+ * Only those resources read it; every other resource deploys as the
+ * profile's own identity.
+ */
+const workspaceAdmin = Schema.optionalKey(Schema.String);
+
+/**
+ * Service account a Workspace admin allowed, under Security > API controls
+ * > Domain-wide delegation, to act as `workspaceAdmin`. The profile's
+ * identity signs its tokens through IAM Credentials, so it needs
+ * `roles/iam.serviceAccountTokenCreator` on this service account.
+ */
+const workspaceServiceAccount = Schema.optionalKey(Schema.String);
 
 export const GcpAuthConfigSchema = Schema.Union([
   Schema.Struct({
@@ -55,13 +74,22 @@ export const GcpAuthConfigSchema = Schema.Union([
     /** Project to deploy into; defaults to the configuration's project. */
     project: Schema.optionalKey(Schema.String),
     region,
+    workspaceAdmin,
+    workspaceServiceAccount,
   }),
   Schema.Struct({
     method: Schema.Literal("serviceAccount"),
     credentialsFile: Schema.optionalKey(Schema.String),
     region,
+    workspaceAdmin,
+    workspaceServiceAccount,
   }),
-  Schema.Struct({ method: Schema.Literal("stored"), region }),
+  Schema.Struct({
+    method: Schema.Literal("stored"),
+    region,
+    workspaceAdmin,
+    workspaceServiceAccount,
+  }),
 ]);
 export type GcpAuthConfig = typeof GcpAuthConfigSchema.Type;
 
@@ -87,7 +115,32 @@ export type GcpResolvedCredentials = {
   region: string;
   /** Epoch millis when a minted service-account token expires; absent for supplied tokens. */
   expiresAt?: number;
+  /** Who `GCP.Directory` resources act as in Google Workspace, when configured. */
+  workspace?: GcpWorkspaceDelegation;
   source: { type: GcpAuthConfig["method"] | "env"; details?: string };
+};
+
+export interface GcpWorkspaceDelegation {
+  /** The Workspace administrator to act as. */
+  readonly admin?: string;
+  /** The service account allowed through domain-wide delegation. */
+  readonly serviceAccount?: string;
+}
+
+const workspaceOf = (values: {
+  readonly workspaceAdmin?: string | undefined;
+  readonly workspaceServiceAccount?: string | undefined;
+}): { workspace?: GcpWorkspaceDelegation } => {
+  const admin = values.workspaceAdmin?.trim();
+  const serviceAccount = values.workspaceServiceAccount?.trim();
+  return admin || serviceAccount
+    ? {
+        workspace: {
+          ...(admin ? { admin } : {}),
+          ...(serviceAccount ? { serviceAccount } : {}),
+        },
+      }
+    : {};
 };
 
 const options: Array<{
@@ -468,7 +521,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
         Effect.flatMap((config) =>
           config.method === "gcloud"
             ? Effect.succeed<GcpAuthConfig>(config)
-            : promptRegion.pipe(Effect.map((region) => ({ ...config, region }))),
+            : promptRegion.pipe(Effect.map((region): GcpAuthConfig => ({ ...config, region }))),
         ),
         Effect.mapError((e) =>
           AuthError.make({
@@ -485,6 +538,19 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
       optional: true,
     };
 
+    const workspaceFields: ReadonlyArray<ConfigureField> = [
+      {
+        name: "workspaceAdmin",
+        label: "Google Workspace admin to act as (for GCP.Directory)",
+        optional: true,
+      },
+      {
+        name: "workspaceServiceAccount",
+        label: "Service account with domain-wide delegation (for GCP.Directory)",
+        optional: true,
+      },
+    ];
+
     const serviceAccountFields: ReadonlyArray<ConfigureField> = [
       {
         name: "credentialsFile",
@@ -492,6 +558,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
         optional: true,
       },
       regionField,
+      ...workspaceFields,
     ];
 
     const gcloudFields: ReadonlyArray<ConfigureField> = [
@@ -501,6 +568,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
       },
       { name: "project", label: "GCP project id", optional: true },
       regionField,
+      ...workspaceFields,
     ];
 
     const configureMethods: ReadonlyArray<ConfigureMethod> = [
@@ -511,6 +579,15 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
     const regionOf = (values: Record<string, string>) => {
       const value = (values.region ?? "").trim();
       return value.length > 0 ? { region: value } : {};
+    };
+
+    const workspaceFieldsOf = (values: Record<string, string>) => {
+      const admin = (values.workspaceAdmin ?? "").trim();
+      const serviceAccount = (values.workspaceServiceAccount ?? "").trim();
+      return {
+        ...(admin.length > 0 ? { workspaceAdmin: admin } : {}),
+        ...(serviceAccount.length > 0 ? { workspaceServiceAccount: serviceAccount } : {}),
+      };
     };
 
     const configureWith = (
@@ -538,6 +615,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
           configuration,
           ...(project.length > 0 ? { project } : {}),
           ...regionOf(input.values),
+          ...workspaceFieldsOf(input.values),
         });
       }
       if (input.method === "serviceAccount") {
@@ -546,6 +624,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
           method: "serviceAccount" as const,
           ...(trimmed.length > 0 ? { credentialsFile: trimmed } : {}),
           ...regionOf(input.values),
+          ...workspaceFieldsOf(input.values),
         });
       }
       return Effect.fail(
@@ -651,7 +730,11 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
     ): Effect.Effect<GcpResolvedCredentials, AuthError | NeedsReauth> =>
       Effect.gen(function* () {
         const { gcloudRegion, ...token } = yield* resolveToken(profileName, config);
-        return { ...token, region: config.region ?? gcloudRegion ?? DEFAULT_GCP_REGION };
+        return {
+          ...token,
+          region: config.region ?? gcloudRegion ?? DEFAULT_GCP_REGION,
+          ...workspaceOf(config),
+        };
       });
 
     const logout = (profileName: string, config: GcpAuthConfig) =>
@@ -712,6 +795,14 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
             lines: [
               { key: "project", value: creds.project },
               { key: "region", value: creds.region },
+              ...(creds.workspace
+                ? [
+                    {
+                      key: "workspace",
+                      value: `${creds.workspace.serviceAccount ?? "?"} as ${creds.workspace.admin ?? "?"}`,
+                    },
+                  ]
+                : []),
               {
                 key: "accessToken",
                 value: displayRedacted(creds.accessToken, 8),
@@ -722,9 +813,14 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
         }),
       );
 
-    const readEnvironment = resolveFromEnv().pipe(
-      Effect.map((token) => ({ ...token, region: DEFAULT_GCP_REGION })),
-    );
+    const readEnvironment = Effect.gen(function* () {
+      const token = yield* resolveFromEnv();
+      const workspace = workspaceOf({
+        workspaceAdmin: yield* getEnv(GOOGLE_WORKSPACE_ADMIN_ENV),
+        workspaceServiceAccount: yield* getEnv(GOOGLE_WORKSPACE_SERVICE_ACCOUNT_ENV),
+      });
+      return { ...token, region: DEFAULT_GCP_REGION, ...workspace };
+    });
 
     return {
       configSchema: GcpAuthConfigSchema,
@@ -752,6 +848,17 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
           alternatives: [GOOGLE_CLOUD_PROJECT_ENV],
           description:
             "GCP project id. Required with an access token; a key defaults to its project_id.",
+        },
+        {
+          name: GOOGLE_WORKSPACE_ADMIN_ENV,
+          required: false,
+          description: "Google Workspace administrator that GCP.Directory resources act as.",
+        },
+        {
+          name: GOOGLE_WORKSPACE_SERVICE_ACCOUNT_ENV,
+          required: false,
+          description:
+            "Service account a Workspace admin allowed through domain-wide delegation, for GCP.Directory resources.",
         },
       ],
     };
