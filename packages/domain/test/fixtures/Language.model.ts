@@ -152,6 +152,10 @@ export class Page extends Domain.Aggregate("Page", {
     NothingIsNotWhatIsNotThere: (p) =>
       !p.written || (p.nothing !== undefined && p.list[9] !== null),
     WhatIsNotThereIsItself: (p) => !p.written || p.list[9] === undefined,
+    // A place in a list written out: only a whole number from nought up to its length is one.
+    NoPlaceIsPastTheEnd: (p) => !p.written || [1, 2][5] === undefined,
+    NoPlaceIsBeforeTheStart: (p) => !p.written || [1, 2][-1] === undefined,
+    NoPlaceIsBetweenTwo: (p) => !p.written || [1, 2][0.5] === undefined,
     AChainStopsAtNothing: (p) => !p.written || p.words[9]?.length === undefined,
     AConditionalPicksOne: (p) => !p.written || (p.one > p.zero ? "a" : "b") === "a",
 
@@ -242,6 +246,8 @@ export class Blot extends Domain.Aggregate("Blot", {
     ALoopRunsToItsEnd: (p) => !p.written || until([1, 2, 3, 1]) === 4,
     AnArgumentLeftOutIsNothing: (p) => !p.written || given(p.one) !== 3,
     AListFindsTheLast: (p) => !p.written || p.list.find((item) => item < 3) === 2,
+    APlaceBeforeTheStartIsTheFirst: (p) => !p.written || [1, 2][-1] === 1,
+    APlaceBetweenTwoIsTheFirst: (p) => !p.written || [1, 2][0.5] === 1,
   },
 }) {}
 

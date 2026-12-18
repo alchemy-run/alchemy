@@ -87,6 +87,18 @@ it.effect(
             .map((rule) => rule.name)
             .sort(),
         ).toEqual([...skipped].sort());
+        // A place in a list written out is one a proof reads too, and reads as JavaScript
+        // does: past either end and between two there is nothing, which it proves.
+        if (proofs) {
+          for (const name of [
+            "NoPlaceIsPastTheEnd",
+            "NoPlaceIsBeforeTheStart",
+            "NoPlaceIsBetweenTwo",
+          ]) {
+            expect(found[`Page.${name}`], name).toBe("proved");
+          }
+          expect(report.refuted ?? []).toEqual([]);
+        }
         // Each rule it did not run is named, with what stopped it.
         for (const [what, rules] of Object.entries(notRun)) {
           for (const rule of rules) {
