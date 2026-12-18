@@ -35,7 +35,13 @@ export function store(sql: Contracts.SqlHost, entity = "") {
   const run = async (...statements: Contracts.Statement[]) => {
     if (!sql.sole_writer)
       throw new Error("Nanocode.HarnessLive requires exclusive database ownership");
-    if (postgres) return sql.transaction("store", "alchemy", statements);
+    if (postgres)
+      return sql.transaction(
+        "store",
+        "alchemy",
+        statements,
+        statements.length === 1 && statements[0]![0].startsWith("SELECT ") ? "read" : undefined,
+      );
     return sql.transaction("store", "alchemy", [
       ["CREATE TABLE IF NOT EXISTS alchemy_nanocode (key TEXT PRIMARY KEY, value TEXT NOT NULL)"],
       ...statements,
@@ -131,7 +137,14 @@ export function store(sql: Contracts.SqlHost, entity = "") {
           ];
         },
         execute: async (operation: string, statement: Contracts.Statement) =>
-          (await sql.transaction("store", operation, [...init, statement])).at(-1)!,
+          (
+            await sql.transaction(
+              "store",
+              operation,
+              [...init, statement],
+              postgres && statement[0].startsWith("SELECT ") ? "read" : undefined,
+            )
+          ).at(-1)!,
       };
     }
     const historyRows = rows("history", "seq INTEGER PRIMARY KEY, item TEXT NOT NULL");

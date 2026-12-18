@@ -3,6 +3,7 @@
   "include": ["src/**/*.ts"],
   "compilerOptions": {
     "composite": true,
+    "types": ["bun", "@cloudflare/workers-types"],
     "noEmit": false,
     "outDir": "./lib",
     "rootDir": "./src",

@@ -31,3 +31,17 @@ export function authorize(headers: Headers, wire: Contracts.WireProvider, key: s
   } else if (wire === "codex") headers.set("authorization", "Bearer " + key);
   else headers.set("x-goog-api-key", key);
 }
+
+export function geminiModel(url: URL) {
+  if (url.origin !== "https://generativelanguage.googleapis.com") return;
+  const match = /^\/v1(?:beta)?\/models\/([^/:]+):(?:streamGenerateContent|generateContent)$/.exec(
+    url.pathname,
+  );
+  return match && decodeURIComponent(match[1]!);
+}
+
+export const httpsOnly = () =>
+  Response.json(
+    { error: { type: "invalid_request_error", message: "Use HTTPS for model requests" } },
+    { status: 426 },
+  );

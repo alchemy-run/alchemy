@@ -57,6 +57,8 @@ export const SqliteStorage = (path: string) =>
         sole_writer: true,
         transaction: (_kind, _op, statements) => transaction(statements),
       };
+      // Reusing the compiled module on Bun changes the GateLog key on reopen.
+      // The checkpoint recovery and interrupted eviction tests exercise this path.
       return { module: () => WebAssembly.compile(bytes), sql };
     }),
   );

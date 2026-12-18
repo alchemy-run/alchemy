@@ -1,4 +1,4 @@
-import type { Contracts } from "nanocode-ts";
+import { type Contracts, Remote } from "nanocode-ts";
 import * as Transport from "nanocode-ts/cloudflare/transport";
 
 /** The SDK transport supports streaming, resume, attachments, hands and subagents. */
@@ -65,8 +65,12 @@ export function socket(options: SocketOptions) {
     url.pathname += `sessions/${encodeURIComponent(options.session)}/socket`;
     url.searchParams.set("after", String(cursor));
     if (options.live) url.searchParams.set("live", "1");
-    connection = new WebSocket(url, options.token ? ["bearer", options.token] : undefined);
+    connection = new WebSocket(
+      url,
+      options.token ? Remote.bearerProtocols(options.token) : undefined,
+    );
     connection.onopen = () => {
+      attempts = 0;
       if (!closed && !opened) {
         opened = true;
         options.onOpen?.();

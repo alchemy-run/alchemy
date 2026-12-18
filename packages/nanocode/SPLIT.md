@@ -304,7 +304,10 @@ Choose `provider: "effect"` to run a logical model such as `Smart` through
 its `AI.Model` layer. Supply that layer for each model in the process.
 The private Worker adapts Nanocode's Claude Messages stream to Effect AI
 and applies the model's middleware with the session identity. The runner
-needs no provider key or gateway in this mode.
+needs no provider key or gateway in this mode. If the SDK would infer the
+OpenAI Responses protocol from a logical name such as `gpt-5`, the runner
+uses a `claude-effect-` alias in native requests and logs. Keep the original
+name on the Alchemy model.
 
 ```ts
 export default AgentSessions("ReviewAgent", ReviewLive, {

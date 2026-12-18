@@ -13319,6 +13319,9 @@ importers:
       '@alchemy.run/effect-cluster':
         specifier: workspace:*
         version: link:../effect-cluster
+      '@cloudflare/workers-types':
+        specifier: 5.20261117.1
+        version: 5.20261117.1
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3

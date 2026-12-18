@@ -29,7 +29,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
-import { Actor, type DeclaredProcess } from "../internal/declaredProcess.ts";
+import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import { stateStore, type Operation } from "../internal/sessionState.ts";
 import type { Snapshot } from "../internal/splitIndex.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
@@ -281,7 +281,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         });
       const validate = (tag?: AnyModel) =>
         Effect.gen(function* () {
-          const model = tag?.modelName ?? options.model;
+          const model = tag ? wireModel(tag, !!declaration?.effectModels) : options.model;
           if (tag && declaration && !declaration.models.includes(tag))
             return yield* harnessError(new ModelUnavailable({ model }));
           if (!declaration && tag?.middleware.length)

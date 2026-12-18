@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import * as AI from "@alchemy.run/ai";
 import { InstanceDatabase } from "@alchemy.run/effect-cluster/Host";
-import { Harness, harness, nativeModel, StorageError } from "@alchemy.run/nanocode";
+import { Harness, harness, nativeModel } from "@alchemy.run/nanocode";
 import { EntityStorage } from "@alchemy.run/nanocode/EffectCluster";
 import { PostgresStorage } from "@alchemy.run/nanocode/Postgres";
 import { Storage } from "@alchemy.run/nanocode/Runtime";
@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { SqlClient } from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import model from "./ModelWorker.ts";
 
 const url = process.env.NANOCODE_POSTGRES_URL!;
@@ -34,6 +35,11 @@ await Effect.runPromise(
   Effect.gen(function* () {
     const previous = yield* session;
     assert.equal((yield* previous.prompt("one")).text, "split-ok");
+    const replay = yield* previous.events().pipe(Stream.take(3), Stream.runCollect);
+    assert.deepEqual(
+      Array.from(replay, (event) => event.type),
+      ["status", "item", "item"],
+    );
     yield* Effect.gen(function* () {
       const next = yield* session;
       assert.equal((yield* next.history()).items.length, 2);
@@ -101,20 +107,5 @@ await Effect.runPromise(
       ).values;
       assert.equal(leftovers.length, 0, table);
     }
-    const oldSchema = "alchemy_nc_" + prefixA.slice(0, 48);
-    yield* sql.unsafe("CREATE SCHEMA " + oldSchema);
-    yield* sql.unsafe(
-      "CREATE TABLE " +
-        oldSchema +
-        ".alchemy_nc_writer (slot INTEGER PRIMARY KEY, owner TEXT NOT NULL)",
-    );
-    const blocked = yield* Effect.flatMap(session, (s) => s.exists).pipe(
-      Effect.provide(entity("a")),
-      Effect.flip,
-    );
-    assert.ok(blocked.cause instanceof StorageError);
-    assert.match(blocked.cause.message, /Legacy Nanocode harness/);
-    yield* sql.unsafe("DROP TABLE " + oldSchema + ".alchemy_nc_writer");
-    yield* sql.unsafe("DROP SCHEMA " + oldSchema);
   }).pipe(Effect.provide(PgClient.layer({ url: Redacted.make(url) }))),
 );

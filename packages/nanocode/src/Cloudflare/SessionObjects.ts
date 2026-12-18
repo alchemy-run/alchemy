@@ -27,8 +27,7 @@ export class AgentSession extends Base {
   async alchemyResetDeleted() {
     // The pinned SDK keeps a tombstone in memory after deleting all storage.
     // Discard that instance only after deleteSession has evicted the runner.
-    if ((this as unknown as { deleted: boolean }).deleted)
-      this.state.abort("Nanocode session deleted");
+    if (this.#workspaceLease().deleted) this.state.abort("Nanocode session deleted");
   }
   async alchemyStart(actor: Record<string, unknown>, model: string) {
     return this.storage.transaction(async (tx) => {
@@ -43,6 +42,8 @@ export class AgentSession extends Base {
     const actor = await this.storage.get<string>("alchemy:actor");
     return actor === undefined ? undefined : JSON.parse(actor);
   }
+  // Nanocode 1.0 does not expose lease metadata on Objects.SessionObject.
+  // Keep the SDK adapter here and fail closed when a restarted object has no lease.
   #workspaceLease() {
     return this as unknown as {
       leaseEpoch: number;

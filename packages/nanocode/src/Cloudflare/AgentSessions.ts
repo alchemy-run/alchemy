@@ -23,7 +23,7 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { Contracts } from "nanocode-ts";
-import { Actor, type DeclaredProcess } from "../internal/declaredProcess.ts";
+import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import { hostTools } from "../internal/hostTools.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
 import { declareToolWorker, type ToolWorker, type Recover } from "./ToolWorker.ts";
@@ -143,8 +143,8 @@ export function AgentSessions<
   const agent: ReturnType<typeof Agent<As>> = Agent<As>(id, {
     ...props,
     provider: provider === "effect" ? "claude" : provider,
-    model: model.modelName,
-    models: [...models.keys()],
+    model: wireModel(model, effectModels),
+    models: declaration.models.map((tag) => wireModel(tag, effectModels)),
     workspace: props.workspace ?? (!sandboxes && coding.length > 0),
     workerLoader: props.workerLoader ?? codeMode,
     tools: worker,

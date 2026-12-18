@@ -1,5 +1,4 @@
 import type { Contracts } from "nanocode-ts";
-import { StorageError } from "../Errors.ts";
 
 function binary(value: Contracts.SqlValue | undefined) {
   if (!(value instanceof ArrayBuffer)) throw new Error("Missing Nanocode gate data");
@@ -167,25 +166,6 @@ function postgresGates(sql: Contracts.SqlHost, prefix: string): Contracts.GateSh
 // A harness owns its metadata and all session logs together. Lock the owner
 // row through commit so a takeover cannot race an old checkpoint or deletion.
 async function postgresHarness(sql: Contracts.SqlHost, prefix: string) {
-  // The earlier layout used one schema per entity and one table per session.
-  // Opening it as an empty harness could replay external work.
-  const [legacy] = await sql.transaction(
-    "store",
-    "layout",
-    [
-      [
-        "SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname=COALESCE($1, current_schema()) AND tablename='alchemy_nc_writer'",
-        prefix ? "alchemy_nc_" + prefix.slice(0, 48) : null,
-      ],
-    ],
-    "read",
-  );
-  if (legacy?.length)
-    throw new StorageError({
-      cause: new Error(
-        "Legacy Nanocode harness found. Migrate the stored sessions before opening this harness.",
-      ),
-    });
   const owner = crypto.randomUUID();
   await sql.transaction(
     "store",

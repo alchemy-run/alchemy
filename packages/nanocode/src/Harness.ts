@@ -50,8 +50,7 @@ interface Identity {
   native?: { provider: Contracts.ModelProvider; model: string };
   active?: string;
   cancelling?: string;
-  size?: number;
-  historyVersion?: number;
+  size: number;
   usage?: SessionState["usage"];
   stopReason?: SessionState["stopReason"];
   error?: string;
@@ -240,7 +239,6 @@ function makeEngine(
           const raw = await run(values.get(key));
           if (raw) {
             current = JSON.parse(raw) as Identity;
-            if (current.historyVersion !== 2) current.size = undefined;
             if (current.error) state = { ...idle, stopReason: "error", error: current.error };
             else if (current.stopReason)
               state = { ...idle, stopReason: current.stopReason, usage: current.usage };
@@ -293,7 +291,6 @@ function makeEngine(
           id: Contracts.sessionUuid(),
           model: selected,
           size: 0,
-          historyVersion: 2,
           native: (await resolveModel(selected)).native?.identity,
         };
         await save(entry);
@@ -373,9 +370,9 @@ function makeEngine(
               }).pipe(model.round(acting)),
               { signal },
             );
-          const body = await new Response(
+          const body = (await new Response(
             request.body instanceof Uint8Array ? request.body.slice() : request.body,
-          ).json();
+          ).json()) as Parameters<typeof messagesStream>[2];
           const selected = await run(findModel(entry.model));
           return run(messagesStream(selected, acting, body, signal), { signal });
         };
@@ -479,16 +476,6 @@ function makeEngine(
               if (item.type === "tool" && item.isError) uncertain.add(item.callId);
           }
         }
-        if (entry.size === undefined && !entry.active) {
-          const entries = await transcript(runtime, name);
-          await tables(entry.id).history.commit(
-            entries,
-            key,
-            JSON.stringify({ ...entry, size: entries.length, historyVersion: 2 }),
-          );
-          entry.size = entries.length;
-          entry.historyVersion = 2;
-        }
         for (const row of await inbox.list()) {
           const turn = await runtime.turn(name, row.id);
           if (turn?.last_seq != null && row.id !== entry.active) await inbox.clear(row.id);
@@ -551,22 +538,12 @@ function makeEngine(
         report: Contracts.TurnReport,
       ) => {
         const calls: Extract<Metric, { type: "model" }>[] = [];
-        const entries = await transcript(
-          runtime,
-          name,
-          entry.size === undefined ? undefined : report.request_id,
-          entry.size,
-          (event) => {
-            if (event.request_id !== report.request_id) return;
-            const call = modelCall(event, pricing?.[entry.model]);
-            if (call) calls.push(call);
-          },
-        );
-        const answer =
-          entry.size === undefined && waiters.has(report.request_id)
-            ? await transcript(runtime, name, report.request_id)
-            : entries;
-        const size = (entry.size ?? 0) + entries.length;
+        const entries = await transcript(runtime, name, report.request_id, entry.size, (event) => {
+          if (event.request_id !== report.request_id) return;
+          const call = modelCall(event, pricing?.[entry.model]);
+          if (call) calls.push(call);
+        });
+        const size = entry.size + entries.length;
         const { history } = tables(entry.id);
         const error =
           report.status === "completed" || report.status === "cancelled"
@@ -591,7 +568,6 @@ function makeEngine(
           size,
           active: undefined,
           cancelling: undefined,
-          historyVersion: 2,
           paused: undefined,
           error,
         };
@@ -610,7 +586,7 @@ function makeEngine(
         if (waiter) {
           waiters.delete(report.request_id);
           try {
-            Deferred.doneUnsafe(waiter, Effect.succeed(reply(report, answer)));
+            Deferred.doneUnsafe(waiter, Effect.succeed(reply(report, entries)));
           } catch (error) {
             Deferred.doneUnsafe(waiter, Effect.fail(failure(error)));
           }
@@ -810,25 +786,19 @@ function makeEngine(
       const resume = async () => {
         const entry = await identity();
         if (!entry || entry.paused) return;
-        if (
-          !driving &&
-          !entry.active &&
-          entry.size !== undefined &&
-          !(await tables(entry.id).inbox.pending())
-        )
-          return;
+        if (!driving && !entry.active && !(await tables(entry.id).inbox.pending())) return;
         const { runtime } = await open();
         if (!driving && (entry.active || (await runtime.pending(name)).length)) start();
         return runtime;
       };
-      const read = async (after?: number, limit = -1, desc = false) => {
+      const read = async (after?: number, limit = Number.MAX_SAFE_INTEGER, desc = false) => {
         const runtime = await resume();
         const entry = current;
         if (!entry) return [];
         const saved = entry.size ? await tables(entry.id).history.page(after, limit, desc) : [];
         if (!entry.active || (!desc && saved.length === limit)) return saved;
         const page = (reader: AgentRuntime.AgentRuntime) =>
-          transcript(reader, name, entry.size === undefined ? undefined : entry.active, entry.size);
+          transcript(reader, name, entry.active, entry.size);
         const tail = runtime
           ? await page(runtime)
           : await run(
@@ -857,7 +827,7 @@ function makeEngine(
           ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
         );
         const items = desc ? recent.reverse().concat(saved) : saved.concat(recent);
-        return limit < 0 ? items : items.slice(0, limit);
+        return items.slice(0, limit);
       };
       const stop = async () => {
         const entry = await identity();

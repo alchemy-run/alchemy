@@ -149,11 +149,6 @@ tool calls and gates. Each entity has its own writer. When a runner takes
 over, the old runner loses write access to that entity. A persisted alarm
 resumes an interrupted turn even if no client reconnects.
 
-The earlier development layout used per-session tables and an
-`alchemy_nc_writer` table. The harness refuses to open that layout.
-There is no automatic migration. Keep the old deployment and its data
-together until you have migrated the sessions or chosen a fresh database.
-
 For a shared task board, `Postgres.open(url, { scope, actor })` returns the SDK
 board and its `wake` subscription. Pass `wake` in the options to
 `Postgres.pool(board, options)` to receive notifications. Run both effects

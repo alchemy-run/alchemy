@@ -16,7 +16,6 @@ import * as Response from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { hostTool } from "../../../nanocode/src/internal/runnerServices.ts";
 import { Art, Vision, vision, draw } from "./fixtures/Vision.ts";
 
 class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
@@ -32,6 +31,7 @@ test.effect(
     const commands: string[] = [];
     const removed: string[] = [];
     const opened: string[] = [];
+    let leases = 0;
     const sandboxes = Layer.succeed(AI.Sandboxes, {
       open: (key) =>
         Effect.sync(() => {
@@ -128,12 +128,13 @@ test.effect(
       expect(commands).toEqual(["private"]);
       expect((yield* request("remove", authority)).status).toBe(204);
       expect(opened).toHaveLength(1);
+      expect(leases).toBe(1);
       expect(removed).toEqual(opened);
     }).pipe(
       Effect.provideService(WorkerEnvironment, {
         [declaration.binding]: {
           idFromName: (name: string) => name,
-          get: () => ({ alchemyWorkspace: async () => 1 }),
+          get: () => ({ alchemyWorkspace: async () => ++leases }),
         },
       }),
       Effect.provide(RuntimeContext.phantom),
@@ -250,16 +251,6 @@ test.effect("a declared tool failure rejects the native host call with its messa
       () => Effect.fail("permission denied"),
     );
     const service = yield* makeToolService([reject], {}, Layer.empty);
-    const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
-    const tools = {
-      fetch: (request: globalThis.Request) =>
-        run(
-          service.fetch.pipe(
-            Effect.provideService(Request.HttpServerRequest, Request.fromWeb(request)),
-            Effect.map((response) => Response.toWeb(response)),
-          ),
-        ),
-    };
     const call = {
       name: "reject",
       input: {},
@@ -274,10 +265,19 @@ test.effect("a declared tool failure rejects the native host call with its messa
         subagent: null,
       },
     };
-    const outcome = yield* Effect.flip(
-      Effect.tryPromise((signal) => hostTool("call", call, { TOOLS: tools }, signal)),
+    const response = yield* service.fetch.pipe(
+      Effect.provideService(
+        Request.HttpServerRequest,
+        Request.fromWeb(
+          new globalThis.Request("https://tools/call", {
+            method: "POST",
+            body: JSON.stringify(call),
+          }),
+        ),
+      ),
+      Effect.map((response) => Response.toWeb(response)),
     );
-    expect(outcome.cause).toBeInstanceOf(Error);
-    expect(String(outcome.cause)).toContain("permission denied");
+    expect(response.status).toBe(422);
+    expect(yield* Effect.promise(() => response.text())).toContain("permission denied");
   }).pipe(Effect.provideService(WorkerEnvironment, {}), Effect.provide(RuntimeContext.phantom)),
 );

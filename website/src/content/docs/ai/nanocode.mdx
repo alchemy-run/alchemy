@@ -44,7 +44,9 @@ Nanocode exposes `exec` and `wait` to the model. All the session's tools are ava
 
 The harness denies HTTP requests from a cell's `fetch` by default. To allow requests, pass the SDK's `fetch` hook to `Nanocode.harness`. Restrict the destinations and methods your application needs and handle redirects explicitly. The hook receives the request URL, request options with a cancellation signal, and the subagent. Model dispatch, MCP connections and sandbox networking have separate policies.
 
-For workspace access, mention `AI.CodingTools` and provide `Nanocode.CodingTools` with an `AI.Sandboxes` layer. Each session gets its own sandbox. Use a Linux image with Bash, standard shell utilities and a writable `/tmp` for staged input. Nanocode selects the workspace tools for the backend. For example, Claude supplies `Bash`, `Write`, `Read` and `Edit`. Use the complete group because the SDK grants access to the workspace as a unit. To expose only a single operation, supply an individual Effect tool with that permission.
+For workspace access, provide `Nanocode.CodingTools` and an `AI.Sandboxes` layer. Each session gets its own sandbox. Use a Linux image with Bash, standard shell utilities and a writable `/tmp` for staged input.
+
+Mention `AI.CodingTools` to enable Nanocode's native workspace. The backend chooses its tools. For example, Claude supplies `Bash`, `Write`, `Read` and `Edit`. To restrict a process to narrower access, mention individual tags such as `AI.Grep` and `AI.Read`. The harness uses the shared Alchemy sandbox handlers for just those operations and disables the native workspace even when a workspace root is configured.
 
 ## Keep a session across requests
 
@@ -150,7 +152,7 @@ const Harness = Nanocode.harness({
 
 The optional `firstTextMs` on a turn measures the interval from starting the drive to Nanocode’s first live text delta for both native and Effect models. Session subscribers receive progress as Nanocode publishes it. Native model events include timing and token counts when the SDK reports them. Treat metrics as diagnostic data. A crash can prevent delivery. On Cloudflare, use `DurableObjectStorage(undefined, observe)` with the full module or `DurableObjectStorage(claude, observe)` with the compact factory to collect SQLite statement counts, rows read and written, and query duration.
 
-Completed turns are indexed by sequence number in SQLite. An idle history page can be read without opening WebAssembly or listing MCP tools. The first read of a session created before the index existed builds the index from GateLog. A local harness can keep one idle runtime for a tool-free session without an acting identity or recovery callback. Closing the layer releases it.
+Completed turns are indexed by sequence number in the session database. An idle history page can be read without opening WebAssembly or listing MCP tools. A local harness can keep one idle runtime for a tool-free session without an acting identity or recovery callback. Closing the layer releases it.
 
 ## Use SQLite locally
 
@@ -171,7 +173,7 @@ Declare both Workers in your stack. The API Worker can authorize requests and us
 
 ## Deploy the native HTTP and WebSocket API
 
-[Split deployment guide](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md) shows how to use `Split` for Nanocode clients. The runner Worker owns the model stream and WebAssembly. A private Worker hosts the SQLite Durable Objects and calls the runner over RPC. Use `SplitSessions` from `@alchemy.run/nanocode/Cloudflare/SplitSessions` to share native sessions with an `AI.Process` client. The adapter supports prompts, sends, history, live events, status, steering and interruption. Use `Agent` from `@alchemy.run/nanocode/Cloudflare` to deploy a single-account runner with an optional private sandbox. Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSockets. For `AI.ThreadState`, Effect tools and the complete Alchemy process API, use `DurableObjectSessions`, which keeps its own session store.
+[Split deployment guide](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md) shows how to use `Split` for Nanocode clients. The runner Worker owns the model stream and WebAssembly. A private Worker hosts the SQLite Durable Objects and calls the runner over RPC. Use `SplitSessions` from `@alchemy.run/nanocode/Cloudflare/SplitSessions` to share native sessions with an `AI.Process` client. The adapter supports prompts, sends, history, live events, status, steering and interruption. Use `Agent` from `@alchemy.run/nanocode/Cloudflare` to deploy a single-account runner with an optional private sandbox. Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSockets. To deploy a process with Effect tools and `AI.ThreadState`, use `AgentSessions` from `@alchemy.run/nanocode/Cloudflare/AgentSessions`. It compiles the process in a private Worker and restores the session identity for tool calls. Choose `provider: "effect"` to run your own `AI.Model` layers there. Pass an external `sandboxes` layer for bindings that grant command credentials.
 
 ## Use the native runtime
 

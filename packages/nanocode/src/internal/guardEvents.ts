@@ -1,8 +1,5 @@
-import type { RawWebSocket } from "alchemy/Workers/Workerd/WebSocket";
 import type { App } from "nanocode-ts/cloudflare";
 import { active } from "./authority.ts";
-
-declare const WebSocketPair: new () => { 0: RawWebSocket; 1: RawWebSocket };
 
 // The SDK checks grants on inbound socket commands, but publishes events
 // to subscribers without consulting the authority again.
@@ -15,7 +12,7 @@ export function guardEvents(
     const allowed = await active(principal.account, principal.grant, { AUTH: auth });
     return allowed && (principal.expires_at == null || principal.expires_at > Date.now());
   };
-  const upstream = (response as Response & { webSocket?: RawWebSocket }).webSocket;
+  const upstream = response.webSocket;
   if (!upstream) {
     if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream"))
       return response;

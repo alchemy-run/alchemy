@@ -3,6 +3,17 @@ import type { AnyModel } from "@alchemy.run/ai/Model";
 import type { prepareRemote } from "@alchemy.run/ai/Process";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import { Contracts } from "nanocode-ts";
+
+// The SDK infers Responses from names such as gpt-5. Effect models always
+// receive Messages, regardless of the user-facing name of the AI.Model.
+const prefix = "claude-effect-";
+export function wireModel(model: AnyModel, effect: boolean) {
+  const name = model.modelName;
+  return effect && (name.startsWith(prefix) || Contracts.wireProvider("claude", name) !== "claude")
+    ? prefix + encodeURIComponent(name)
+    : name;
+}
 
 export const Actor = Context.Reference<Stored | undefined>("Nanocode.Actor", {
   defaultValue: () => undefined,

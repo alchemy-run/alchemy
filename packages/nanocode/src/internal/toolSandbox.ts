@@ -14,7 +14,7 @@ import { sessionObject } from "./sessionState.ts";
 
 class CurrentWorkspace extends Context.Service<
   CurrentWorkspace,
-  { key: string; handle: SandboxHandle }
+  { key: string; handle: Effect.Effect<SandboxHandle> }
 >()("Nanocode.CurrentWorkspace") {}
 
 const unavailable = (operation: string) =>
@@ -30,7 +30,7 @@ export const sessionSandboxes = Layer.succeed(Sandboxes, {
   open: (key) =>
     Effect.flatMap(Effect.serviceOption(CurrentWorkspace), (current) =>
       current._tag === "Some" && current.value.key === key
-        ? Effect.succeed(current.value.handle)
+        ? current.value.handle
         : unavailable("open"),
     ),
   suspend: () => unavailable("suspend"),
@@ -92,7 +92,7 @@ export function workspaceForTool(
         }),
       start: () => unavailable("start"),
     };
-    return { key, handle };
+    return handle;
   });
 }
 export { CurrentWorkspace };

@@ -101,6 +101,7 @@
   "devDependencies": {
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
+    "@cloudflare/workers-types": "catalog:",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",

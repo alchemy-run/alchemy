@@ -24,7 +24,9 @@ test.live(
         websocket: {
           open(ws) {
             ws.send(JSON.stringify({ type: "event", event: { seq: 4 } }));
-            if (cursors.length === 2) ws.send(JSON.stringify({ type: "event", event: { seq: 5 } }));
+            if (cursors.length > 1)
+              ws.send(JSON.stringify({ type: "event", event: { seq: 3 + cursors.length } }));
+            if (cursors.length === 2) ws.close();
           },
           message(ws, message) {
             turns++;
@@ -47,11 +49,11 @@ test.live(
             onFrame(frame) {
               if (frame.type !== "event") return;
               events.push(frame.event.seq);
-              if (frame.event.seq === 5) {
+              if (frame.event.seq === 6) {
                 try {
-                  expect(client.cursor()).toBe(5);
-                  expect(cursors).toEqual(["3", "4"]);
-                  expect(events).toEqual([4, 5]);
+                  expect(client.cursor()).toBe(6);
+                  expect(cursors).toEqual(["3", "4", "5"]);
+                  expect(events).toEqual([4, 5, 6]);
                   expect(turns).toBe(1);
                   expect(received).toEqual({
                     type: "turn",

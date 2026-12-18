@@ -2,7 +2,7 @@ import { CodingTools } from "@alchemy.run/ai/CodingTools";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
 import { around, needsAs } from "@alchemy.run/ai/Middleware";
 import { resolveTool } from "@alchemy.run/ai/Process";
-import { Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
+import { Sandbox, SandboxError, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import { CodingTools as SandboxTools } from "@alchemy.run/ai/SandboxCodingTools";
 import { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import {
@@ -31,8 +31,9 @@ import * as Schema from "effect/Schema";
 import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import { RecoveryError, storageError } from "../Errors.ts";
-import { Actor, type DeclaredProcess } from "../internal/declaredProcess.ts";
+import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import { effectModel } from "../internal/effectModel.ts";
+import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import { describe, hostTools, resolveHostTool } from "../internal/hostTools.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, sessionState, stateStore } from "../internal/sessionState.ts";
@@ -182,7 +183,7 @@ export function makeToolService<R>(
             declaration.models.map((model) => {
               const { maxTokens, contextWindow } = Context.getUnsafe(context, model).options;
               return [
-                model.modelName,
+                wireModel(model, true),
                 { maxTokens: maxTokens ?? 8192, contextWindow: contextWindow ?? 128000 },
               ];
             }),
@@ -215,19 +216,22 @@ export function makeToolService<R>(
           if (new URL(raw.url).pathname === "/warm") return Response.empty({ status: 204 });
           const header = raw.headers.get("x-nanocode-model");
           if (!header) return Response.empty({ status: 403 });
-          const descriptor: App.ModelDispatch & { model?: string } = JSON.parse(header);
+          const descriptor: App.ModelDispatch = JSON.parse(header);
           const as = yield* actorFor(descriptor.authority);
+          const gemini = descriptor.endpoint && geminiModel(new URL(descriptor.endpoint));
           const name =
-            descriptor.model ??
+            gemini ||
             (declaration.models.length === 1
-              ? declaration.models[0]!.modelName
+              ? wireModel(declaration.models[0]!, declaration.effectModels)
               : (yield* Effect.promise(() => raw.clone().json() as Promise<{ model?: string }>))
                   .model);
-          const model = declaration.models.find((tag) => tag.modelName === name);
+          const model = declaration.models.find(
+            (tag) => wireModel(tag, declaration.effectModels) === name,
+          );
           if (!model) return Response.empty({ status: 403 });
           if (declaration.effectModels) {
             const service = Context.getUnsafe(context, model);
-            return Response.fromWeb(yield* effectModel(raw, service, as, model.modelName));
+            return Response.fromWeb(yield* effectModel(raw, service, as, wireModel(model, true)));
           }
           const egress = env.MODEL_EGRESS as App.PrivateBinding;
           return yield* Effect.tryPromise(() => egress.fetch(raw)).pipe(
@@ -259,6 +263,8 @@ export function makeToolService<R>(
               tools: catalog,
               limits,
             });
+          if (declaration && path === "/socket") return Response.fromWeb(httpsOnly());
+          if (declaration && path === "/metrics") return yield* Response.json({ ok: true });
           if (declaration && (path === "/model" || path === "/warm"))
             return yield* dispatch(request.source as Request);
           if (request.method !== "POST" || (path !== "/call" && path !== "/recover"))
@@ -306,15 +312,21 @@ export function makeToolService<R>(
           }
 
           const open = workspaceForTool(env, call.stateBinding, call.authority);
-          const workspace = open ? yield* open : undefined;
-          let sandbox = workspace ? sandboxOf(workspace.handle) : noSandbox;
+          const workspace = open
+            ? { key: session_id, handle: yield* Effect.cached(open) }
+            : undefined;
+          let sandbox = noSandbox;
           if (options.sandboxes && declaration && session_name) {
             const namespace = env[declaration.binding] as App.Env["SESSIONS"];
             const key = sandboxKey(namespace, call.authority);
-            yield* Effect.promise(() =>
+            const lease = Effect.promise(() =>
               sessionObject(namespace, account_id, session_name).alchemyWorkspace(session_id),
             );
-            sandbox = yield* sessionSandbox(sandboxes, key, prepared?.grants ?? []);
+            sandbox = yield* sessionSandbox(sandboxes, key, prepared?.grants ?? [], lease);
+          } else if (workspace) {
+            sandbox = yield* sessionSandbox(sandboxes, session_id, []).pipe(
+              Effect.provideService(CurrentWorkspace, workspace),
+            );
           }
           const invoke = callTool(tool.spec, tool.handler, call.input).pipe(
             Effect.provideService(ToolCall, service),
