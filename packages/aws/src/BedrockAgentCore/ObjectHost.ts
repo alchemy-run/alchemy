@@ -280,11 +280,13 @@ export const layerObjectHost = (
       });
 
       const host = yield* Effect.serviceOption(RuntimeHost);
-      if (Option.isSome(host)) {
+      // The runtime's gateway builds the runtime's program as a session
+      // does, for the bindings its Layers make: it serves no object.
+      if (Option.isSome(host) || globalThis.__ALCHEMY_GATEWAY__) {
         // A session of the runtime: hold the objects, and hand the runtime
         // to the bootstrap, which serves it.
         const context = yield* Layer.build(declaration);
-        yield* host.value.host(context);
+        if (Option.isSome(host)) yield* host.value.host(context);
         return ObjectHost.of({
           name,
           declare: (cls, impl) =>
@@ -305,6 +307,21 @@ export const layerObjectHost = (
       const runtime: Runtime = deploying
         ? Context.get(yield* Layer.build(declaration), entrypointTag)
         : yield* RuntimeTag;
+      if (deploying) {
+        // The objects' Layers are built after the runtime's Construction
+        // ended, which is when its environment was read. What they bind
+        // after that (a gateway's URL, a table's name) must still deploy:
+        // the runtime's props share the object its context writes to.
+        const declared = runtime as unknown as {
+          Props: { env?: Record<string, unknown> };
+          RuntimeContext: { env: Record<string, unknown> };
+        };
+        const live = declared.RuntimeContext.env;
+        for (const [key, value] of Object.entries(declared.Props.env ?? {})) {
+          if (!(key in live)) live[key] = value;
+        }
+        declared.Props.env = live;
+      }
       const invoke = yield* InvokeAgentRuntime(runtime).pipe(
         Effect.provide(InvokeAgentRuntimeHttp),
       );
