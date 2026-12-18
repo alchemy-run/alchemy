@@ -1,8 +1,10 @@
 import type * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { SandboxHandle } from "../Sandbox.ts";
+import { DirectoryWorkspaces } from "../Workspaces.ts";
 
 /** The directory the service starts a session's tools in. */
 const WORKING_DIRECTORY = "/mnt/workspace";
@@ -123,3 +125,10 @@ export const containerOf = (
       };
     }),
 });
+
+/** Where the AWS workspaces Layers mount a file system by default. */
+export const DEFAULT_WORKSPACES_PATH = "/mnt/workspaces";
+
+/** `AI.Workspaces` in a directory per session under what `mount` mounted. */
+export const mountedWorkspaces = <E, R>(mount: Effect.Effect<{ readonly path: string }, E, R>) =>
+  Layer.unwrap(Effect.map(mount, ({ path }) => DirectoryWorkspaces(path)));
