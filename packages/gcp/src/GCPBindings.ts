@@ -588,12 +588,12 @@ export const withCredentials: <Op>(operation: Effect.Effect<Op, never, any>) => 
     if (runtime === undefined || email === undefined) {
       return yield* operation as Effect.Effect<Op>;
     }
-    const privateKey = yield* runtime.get<string | Redacted.Redacted<string>>(KEY_ENV.privateKey);
+    const privateKey = yield* runtime.get<Redacted.Redacted<string>>(KEY_ENV.privateKey);
     const key = fromServiceAccountKey({
       clientEmail: email,
       project: (yield* runtime.get<string>(KEY_ENV.project))!,
       privateKeyId: (yield* runtime.get<string>(KEY_ENV.privateKeyId))!,
-      privateKey: Redacted.isRedacted(privateKey) ? privateKey : Redacted.make(privateKey ?? ""),
+      privateKey: privateKey ?? Redacted.make(""),
     });
     const credentials = Context.get(yield* Layer.build(key).pipe(Effect.scoped), Credentials);
     return yield* (operation as Effect.Effect<Op>).pipe(

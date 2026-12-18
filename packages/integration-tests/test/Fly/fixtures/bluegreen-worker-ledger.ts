@@ -28,7 +28,7 @@ export const ledgerLayer = (secretDigest?: Input<string | undefined>) =>
         Effect.gen(function* () {
           const url = yield* boundUrl;
           if (!url) return yield* Effect.die(new Error("Redis URL missing"));
-          return Redacted.value(url);
+          return url;
         }),
       );
       return {

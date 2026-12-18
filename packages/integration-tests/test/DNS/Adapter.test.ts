@@ -1,15 +1,17 @@
 import { resolve4, Resolver } from "node:dns/promises";
 /**
- * The DNS adapter contract (`alchemy/DNS`) against its four built-in hosts.
+ * The DNS adapter contract (`alchemy/DNS`) against its five built-in hosts.
  *
  * Every test deploys a real stack whose program resolves an adapter with
  * `DNS.resolve(config)` and calls its functions (`alias`, `aliasSet`,
  * `records`), then verifies the published records out-of-band through the
  * host's distilled SDK and — for the Route 53 sub-zone (delegated from the
- * Cloudflare test zone), the Hetzner zone, and the Cloud DNS zone — by
+ * Cloudflare test zone), the Hetzner zone, the Cloud DNS zone, and the
+ * Azure DNS zone — by
  * querying the zone's authoritative nameservers directly.
  */
 import * as AWS from "@alchemy.run/aws";
+import * as Azure from "@alchemy.run/azure";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
@@ -18,6 +20,7 @@ import * as Hetzner from "@alchemy.run/hetzner";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as route53 from "@distilled.cloud/aws/route-53";
+import * as azuredns from "@distilled.cloud/azure/dns";
 import * as cfdns from "@distilled.cloud/cloudflare/dns";
 import * as gcpdns from "@distilled.cloud/gcp/dns_v1";
 import * as HetznerErrors from "@distilled.cloud/hetzner";
@@ -39,6 +42,7 @@ const { test } = Test.make({
     AWS.providers(),
     Hetzner.providers(),
     GCP.providers(),
+    Azure.providers(),
   ),
 });
 
@@ -812,6 +816,170 @@ describe("GCP.DNS adapter", () => {
       tags: ["provider:dns", "provider:gcp:dns", "live"],
       timeout: 300_000,
     },
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Azure DNS — a zone under a name nobody delegates to; Azure DNS's
+// authoritative nameservers answer for every zone they host, so the records
+// are verified against them directly.
+// ---------------------------------------------------------------------------
+
+const AZ_ZONE = `${testName("dns-adapter-az")}.com`;
+const AZ = {
+  cname: `cname.${AZ_ZONE}`,
+  addresses: `addr.${AZ_ZONE}`,
+  setA: `set-a.${AZ_ZONE}`,
+  setB: `set-b.${AZ_ZONE}`,
+  txt: `txt.${AZ_ZONE}`,
+  recordCname: `rec-cname.${AZ_ZONE}`,
+};
+
+const azureProgram = (version: 1 | 2) =>
+  Effect.gen(function* () {
+    const zone = yield* Azure.Dns.Zone("Zone", { name: AZ_ZONE });
+    const dns = yield* DNS.resolve(Azure.Dns.Adapter({ zone }));
+    const target = version === 1 ? TARGET_1 : TARGET_2;
+
+    yield* dns.alias("Cname", { name: AZ.cname, target: { hostname: target } });
+    yield* dns.alias("Addresses", {
+      name: AZ.addresses,
+      target:
+        version === 1 ? { ipv4: ["192.0.2.50"], ipv6: ["2001:db8::50"] } : { ipv4: ["192.0.2.51"] },
+    });
+    const set = yield* dns.aliasSet("Set", {
+      names: version === 1 ? [AZ.setA] : [],
+      target: { hostname: target },
+    });
+    yield* set.bind`BoundSite`({ names: [AZ.setB] });
+    yield* dns.records("Records", {
+      records:
+        version === 1
+          ? [
+              { name: AZ.txt, type: "TXT", value: TXT_1 },
+              { name: AZ.recordCname, type: "CNAME", value: TARGET_1 },
+            ]
+          : [{ name: AZ.txt, type: "TXT", value: TXT_2 }],
+    });
+    return zone;
+  });
+
+/** Live values of the record set `(name, type)`, normalized and sorted. */
+const azureValues = (resourceGroup: string, name: string, type: RecordType) =>
+  Effect.gen(function* () {
+    const { subscriptionId } = yield* Azure.AzureEnvironment.current;
+    return yield* azuredns
+      .GetRecordSet({
+        subscriptionId,
+        resourceGroupName: resourceGroup,
+        zoneName: AZ_ZONE,
+        recordType: type,
+        relativeRecordSetName: name.slice(0, -(AZ_ZONE.length + 1)),
+      })
+      .pipe(
+        Effect.map(({ properties: p }) =>
+          sorted([
+            ...(p?.ARecords ?? []).map((r) => r.ipv4Address ?? ""),
+            ...(p?.AAAARecords ?? []).map((r) => r.ipv6Address ?? ""),
+            ...(p?.CNAMERecord?.cname === undefined ? [] : [p.CNAMERecord.cname]),
+            ...(p?.TXTRecords ?? []).map((r) => (r.value ?? []).join("")),
+          ]),
+        ),
+        Effect.catchTag(["ResourceNotFound", "NotFound"], () => Effect.succeed([] as string[])),
+      );
+  });
+
+const waitUntilAzureZoneGone = (resourceGroup: string) =>
+  Effect.gen(function* () {
+    const { subscriptionId } = yield* Azure.AzureEnvironment.current;
+    return yield* azuredns
+      .GetZone({ subscriptionId, resourceGroupName: resourceGroup, zoneName: AZ_ZONE })
+      .pipe(
+        Effect.as("found" as const),
+        Effect.catchTag(["ResourceNotFound", "ResourceGroupNotFound", "NotFound"], () =>
+          Effect.succeed("gone" as const),
+        ),
+        Effect.repeat({
+          schedule: Schedule.spaced("5 seconds"),
+          until: (status) => status === "gone",
+          times: 24,
+        }),
+      );
+  });
+
+describe("Azure.Dns adapter", () => {
+  test.provider(
+    "alias, aliasSet (+ bound names) and records converge in an Azure DNS zone",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const zone = yield* stack.deploy(azureProgram(1));
+        const values = (name: string, type: RecordType) =>
+          azureValues(zone.resourceGroup, name, type);
+
+        expect(yield* values(AZ.cname, "CNAME")).toEqual([TARGET_1]);
+        expect(yield* values(AZ.addresses, "A")).toEqual(["192.0.2.50"]);
+        expect(yield* values(AZ.addresses, "AAAA")).toEqual(["2001:db8::50"]);
+        for (const name of [AZ.setA, AZ.setB, AZ.recordCname]) {
+          expect(yield* values(name, "CNAME")).toEqual([TARGET_1]);
+        }
+        expect(yield* values(AZ.txt, "TXT")).toEqual([TXT_1]);
+
+        const servers = yield* nameServerAddresses(zone.nameServers);
+        yield* waitForAuthoritative(servers, AZ.cname, "CNAME", [TARGET_1]);
+        yield* waitForAuthoritative(servers, AZ.addresses, "A", ["192.0.2.50"]);
+        yield* waitForAuthoritative(servers, AZ.setB, "CNAME", [TARGET_1]);
+        yield* waitForAuthoritative(servers, AZ.txt, "TXT", [TXT_1]);
+
+        yield* stack.deploy(azureProgram(2));
+
+        expect(yield* values(AZ.cname, "CNAME")).toEqual([TARGET_2]);
+        expect(yield* values(AZ.addresses, "A")).toEqual(["192.0.2.51"]);
+        expect(yield* values(AZ.addresses, "AAAA")).toEqual([]);
+        expect(yield* values(AZ.setA, "CNAME")).toEqual([]);
+        expect(yield* values(AZ.setB, "CNAME")).toEqual([TARGET_2]);
+        expect(yield* values(AZ.txt, "TXT")).toEqual([TXT_2]);
+        expect(yield* values(AZ.recordCname, "CNAME")).toEqual([]);
+        yield* waitForAuthoritative(servers, AZ.cname, "CNAME", [TARGET_2]);
+        yield* waitForAuthoritative(servers, AZ.addresses, "A", ["192.0.2.51"]);
+        yield* waitForAuthoritative(servers, AZ.setA, "CNAME", []);
+        yield* waitForAuthoritative(servers, AZ.txt, "TXT", [TXT_2]);
+
+        yield* stack.destroy();
+
+        expect(yield* waitUntilAzureZoneGone(zone.resourceGroup)).toBe("gone");
+      }),
+    {
+      tags: ["provider:dns", "provider:azure:dns", "live"],
+      timeout: 300_000,
+    },
+  );
+
+  test.provider(
+    "a CNAME alias at the pinned zone apex dies with DnsAdapterError",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const alias = yield* failureOf(
+          stack.deploy(
+            Effect.gen(function* () {
+              const dns = yield* DNS.resolve(Azure.Dns.Adapter({ zone: AZ_ZONE }));
+              yield* dns.alias("Apex", {
+                name: `${AZ_ZONE.toUpperCase()}.`,
+                target: { hostname: TARGET_1 },
+              });
+            }),
+          ),
+          DNS.DnsAdapterError,
+        );
+        expect(alias).toBeInstanceOf(DNS.DnsAdapterError);
+        expect(alias?.message).toContain("zone apex");
+
+        yield* stack.destroy();
+      }),
+    { tags: ["provider:dns", "provider:azure:dns", "live"] },
   );
 });
 

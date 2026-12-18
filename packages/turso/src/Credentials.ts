@@ -82,17 +82,17 @@ const make = (
  *
  * @example
  * ```ts
- * Effect.provide(Turso.fromToken({ apiToken: "...", organization: "my-org" }))
+ * Effect.provide(Turso.fromToken({ apiToken: Redacted.make("..."), organization: "my-org" }))
  * ```
  */
 export const fromToken = (input: {
-  apiToken: string | Redacted.Redacted<string>;
+  apiToken: Redacted.Redacted<string>;
   organization?: string;
   apiBaseUrl?: string;
 }) =>
   Effect.succeed<TursoResolvedCredentials>({
     type: "apiToken",
-    apiToken: typeof input.apiToken === "string" ? Redacted.make(input.apiToken) : input.apiToken,
+    apiToken: input.apiToken,
     apiBaseUrl: input.apiBaseUrl ?? DEFAULT_API_BASE_URL,
     organization: input.organization,
     source: { type: "stored" },
