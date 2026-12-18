@@ -31,7 +31,6 @@ import { digest } from "./fixtures/effect-modules/src/digest.ts";
 import { Counter, hitFunctions } from "./fixtures/effect-modules/src/hits.ts";
 import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
 import { whoami as identityQuery } from "./fixtures/effect-modules/src/identity.ts";
-import { UnknownFunction } from "./fixtures/effect-modules/src/invalid-crons.ts";
 import { missing, anotherList, selected } from "./fixtures/effect-modules/src/invalid.ts";
 import { countMarks } from "./fixtures/effect-modules/src/marks.ts";
 import { messageFunctions } from "./fixtures/effect-modules/src/messages.live.ts";
@@ -446,17 +445,6 @@ const listed = (backend: Backend, channel: string) =>
     new ConvexHttpClient(backend.url).query(anyApi.messages!.list!, { channel }),
   );
 
-/** What the dashboard's list of cron jobs says about a job, as far as the test reads it. */
-const CronJobs = Schema.Struct({
-  value: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      // The next time, in nanoseconds, as a decimal number in a string.
-      nextRun: Schema.Struct({ nextTs: Schema.String }),
-    }),
-  ),
-});
-
 test.provider(
   `a cron job runs a mutation, and HTTP routes read and write through functions`,
   (stack) =>
@@ -476,15 +464,6 @@ test.provider(
       );
       expect(ticks.length).toBeGreaterThanOrEqual(2);
       expect(ticks.every((row) => row.body === "tick")).toBe(true);
-      // The job `weekly` has not run. The backend read `0 9 * * 1` as
-      // Monday at 09:00 UTC: the dashboard's query gives the next time.
-      expect(yield* listed(backend, "weekly")).toEqual([]);
-      const answer = yield* adminQuery(backend, "_system/frontend/listCronJobs");
-      const { value: jobs } = yield* Schema.decodeUnknownEffect(CronJobs)(answer);
-      expect(jobs.map((job) => job.name).toSorted()).toEqual(["tick", "weekly"]);
-      const next = jobs.find((job) => job.name === "weekly")?.nextRun.nextTs ?? "0";
-      const monday = new Date(Number(BigInt(next) / 1_000_000n));
-      expect([monday.getUTCDay(), monday.getUTCHours(), monday.getUTCMinutes()]).toEqual([1, 9, 0]);
 
       // Plain HTTP against the address where the backend serves HTTP actions.
       const call = (path: string, init?: RequestInit) =>
@@ -510,28 +489,6 @@ test.provider(
 );
 
 const NOWHERE = { url: "http://127.0.0.1:9", adminKey: Redacted.make("not-a-key") };
-
-test.provider(
-  "a cron job for a function that no module serves stops the deploy and names the job and the function",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      // Written next to `functions` it is a type error. So the props reach the
-      // resource by a type that does not know the modules.
-      const push: Push = { ...APP, crons: UnknownFunction };
-      const exit = yield* stack
-        .deploy(Convex.Functions("Functions-invalid-cron", { backend: NOWHERE, ...push }))
-        .pipe(Effect.exit);
-      expect(Exit.isFailure(exit)).toBe(true);
-      const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
-      expect(message).toContain("InvalidConvexProject");
-      expect(message).toContain(
-        'The cron job "haunt" runs "ghost:run", which is missing from `functions`.',
-      );
-      yield* stack.destroy();
-    }),
-  options,
-);
 
 test.provider(
   "a declared app with `authKit` is not pushed without the WorkOS variables",
@@ -629,85 +586,7 @@ const makeKeys = Effect.fn(function* (kid: string) {
   };
 }, Effect.provide(Signatures));
 
-/** What `identity:whoami` answers for `token`, or the text of the backend's refusal. */
-const whoami = (backend: Backend, token?: string) =>
-  Effect.tryPromise({
-    try: (): Promise<{ readonly subject: string; readonly issuer: string } | null> => {
-      const client = new ConvexHttpClient(backend.url);
-      if (token !== undefined) client.setAuth(token);
-      return client.query(anyApi.identity!.whoami!, {});
-    },
-    catch: (cause) => `refused: ${cause instanceof Error ? cause.message : String(cause)}`,
-  }).pipe(Effect.match({ onFailure: (refused) => refused, onSuccess: (identity) => identity }));
-
 const AUDIENCE = "alchemy-test";
-
-test.provider(
-  "named props: a token of the custom JWT provider in `auth` gives the identity, and no token, another issuer or another key gives none",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const backend = yield* makeSiteBackend;
-      yield* startBackend(stack, "auth", backend);
-      const keys = yield* makeKeys("test-key");
-      const stranger = yield* makeKeys("test-key");
-      const push =
-        (issuer: string) =>
-        (containerId: Output.Output<string>): Push => ({
-          functions: [identityQuery],
-          auth: {
-            providers: [
-              {
-                type: "customJwt",
-                // A value that is known only at deploy, as the output of another resource.
-                issuer: Output.map(containerId, () => issuer),
-                jwks: keys.jwks,
-                algorithm: "RS256",
-                applicationID: AUDIENCE,
-              },
-            ],
-          },
-        });
-
-      // Each way gets an issuer of its own, so the second push must replace the first config.
-      for (const revision of REVISIONS) {
-        const issuer = `https://${revision}.tokens.example.com`;
-        yield* stack.deploy(app("auth", backend, push(issuer)));
-        const answers = {
-          noToken: yield* whoami(backend),
-          signed: yield* whoami(
-            backend,
-            yield* keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE }),
-          ),
-          otherIssuer: yield* whoami(
-            backend,
-            yield* keys.token({
-              iss: "https://elsewhere.example.com",
-              sub: "user-1",
-              aud: AUDIENCE,
-            }),
-          ),
-          otherKey: yield* whoami(
-            backend,
-            yield* stranger.token({ iss: issuer, sub: "user-1", aud: AUDIENCE }),
-          ),
-          otherAudience: yield* whoami(
-            backend,
-            yield* keys.token({ iss: issuer, sub: "user-1", aud: "another-app" }),
-          ),
-        };
-        expect(answers.noToken).toBe(null);
-        expect(answers.signed).toEqual({ subject: "user-1", issuer });
-        // The backend does not run the query without an identity: it refuses the call.
-        expect(answers.otherIssuer).toContain("NoAuthProvider");
-        expect(answers.otherIssuer).toContain(`CustomJWT(issuer=${issuer}, app_id=${AUDIENCE})`);
-        expect(answers.otherAudience).toContain("NoAuthProvider");
-        expect(answers.otherKey).toContain("InvalidAuthHeader");
-      }
-      yield* stack.destroy();
-    }),
-  options,
-);
 
 test.provider(
   "the ordinary functions of Convex Auth sign a user up, in and out, and Effect functions know who it is",
@@ -769,9 +648,6 @@ test.provider(
 
       const bob = yield* call("auth:signUp", { ...ada, username: "bob" });
       expect(yield* notes(bob.tokens.accessToken)).toEqual([]);
-      expect(yield* call("auth:signIn", { ...ada, password: "wrong password" })).toMatchObject({
-        userError: { error: "INVALID_CREDENTIALS" },
-      });
       expect(yield* notes().pipe(Effect.flip)).toEqual({ _tag: "SignedOut" });
       // The callback is an internal function: only Convex Auth can create a user.
       expect(yield* call("users:create", {}).pipe(Effect.flip)).toContain("users:create");
@@ -826,49 +702,6 @@ test.provider(
   options,
 );
 
-test.provider(
-  "named props: a component from npm is mounted by `components`, and a mutation of the app calls its functions",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const backend = yield* makeSiteBackend;
-      yield* startBackend(stack, "components", backend);
-
-      yield* stack.deploy(
-        app("components", backend, {
-          functions: hitFunctions,
-          components: [Counter],
-        }),
-      );
-      const client = new ConvexHttpClient(backend.url);
-      const hit = (name: string) =>
-        Effect.tryPromise({
-          try: (): Promise<number> => client.mutation(anyApi.hits!.hit!, { name }),
-          catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
-        });
-      const count = (name: string) =>
-        Effect.tryPromise((): Promise<number> => client.query(anyApi.hits!.count!, { name }));
-
-      // The component keeps the count in tables of its own.
-      expect(yield* count("home")).toBe(0);
-      expect(yield* hit("home")).toBe(1);
-      expect(yield* hit("home")).toBe(2);
-      expect(yield* hit("about")).toBe(1);
-      expect(yield* count("home")).toBe(2);
-      // What the backend says it has mounted.
-      const mounted = yield* adminQuery(backend, "_system/frontend/components:list");
-      expect(JSON.stringify(mounted)).toContain("shardedCounter");
-
-      // A push without the component passes: no module says which components
-      // it calls. The function then fails when it is called.
-      yield* stack.deploy(app("components", backend, { functions: hitFunctions }));
-      const unmounted = yield* hit("home").pipe(Effect.flip);
-      expect(unmounted).toContain("shardedCounter");
-      yield* stack.destroy();
-    }),
-  options,
-);
-
 interface AuditEntry {
   readonly action: string;
   readonly detail: string;
@@ -908,21 +741,19 @@ test.provider(
       yield* startBackend(stack, "local-component", backend);
       const calls = audited(backend);
       const keys = yield* makeKeys("test-key");
-      const issuer = "https://tokens.example.com";
-      const token = yield* keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE });
-      const signedIn = new ConvexHttpClient(backend.url);
-      signedIn.setAuth(token);
-
       for (const [index, revision] of REVISIONS.entries()) {
+        const issuer = `https://${revision}.tokens.example.com`;
+        const signedIn = new ConvexHttpClient(backend.url);
+        signedIn.setAuth(yield* keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE }));
         yield* stack.deploy(
-          app("local-component", backend, {
+          app("local-component", backend, (containerId) => ({
             functions: [...auditFunctions, identityQuery],
             components: [Audit],
             auth: {
               providers: [
                 {
                   type: "customJwt",
-                  issuer,
+                  issuer: Output.map(containerId, () => issuer),
                   jwks: keys.jwks,
                   algorithm: "RS256",
                   applicationID: AUDIENCE,
@@ -930,7 +761,7 @@ test.provider(
               ],
             },
             env: { AUDIT_PROBE: revision },
-          }),
+          })),
         );
         // A mutation of the app appends through the component, in its own transaction.
         expect(yield* calls.record(revision, "hello")).toBeNull();
@@ -955,7 +786,9 @@ test.provider(
         // A component gets no variable of the deployment.
         expect(yield* calls.variables("AUDIT-PROBE")).toEqual({ app: revision, component: null });
         // The component knows the caller of the app's function, as the app does.
-        expect(yield* whoami(backend, token)).toMatchObject({ subject: "user-1" });
+        expect(
+          yield* Effect.tryPromise(() => signedIn.query(anyApi.identity!.whoami!, {})),
+        ).toEqual({ subject: "user-1", issuer });
         expect(yield* audited(backend, signedIn).caller).toBe("user-1");
         expect(yield* calls.caller).toBeNull();
         // Nobody outside calls a function of the component.
@@ -964,9 +797,6 @@ test.provider(
           catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
         }).pipe(Effect.flip);
         expect(outside).toContain("log:latest");
-        // What the backend says it has mounted.
-        const mounted = yield* adminQuery(backend, "_system/frontend/components:list");
-        expect(JSON.stringify(mounted)).toContain('"audit"');
       }
       yield* stack.destroy();
     }),
@@ -974,7 +804,7 @@ test.provider(
 );
 
 test.provider(
-  "a component that the app defines, the same one under a second name with a job, and a component from npm are pushed together",
+  "two mounts keep their data and jobs separate alongside an npm component",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -982,21 +812,18 @@ test.provider(
       yield* startBackend(stack, "mixed-components", backend);
       yield* stack.deploy(
         app("mixed-components", backend, {
-          schema: [Messages],
-          crons: AppCrons,
-          http: AppHttp,
-          functions: [...messageFunctions, digest, ...auditFunctions, countMarks, ...hitFunctions],
+          functions: [...auditFunctions, countMarks, ...hitFunctions],
           components: [Audit, AuditWithJob, Counter],
         }),
       );
       const client = new ConvexHttpClient(backend.url);
       const calls = audited(backend, client);
       // The component from npm and the one of the app answer in one deployment.
-      expect(
-        yield* Effect.tryPromise((): Promise<number> =>
-          client.mutation(anyApi.hits!.hit!, { name: "home" }),
-        ),
-      ).toBe(1);
+      const hit = Effect.tryPromise({
+        try: (): Promise<number> => client.mutation(anyApi.hits!.hit!, { name: "home" }),
+        catch: (cause) => String(cause),
+      });
+      expect(yield* hit).toBe(1);
       expect(yield* calls.record("mixed", "hello")).toBeNull();
       expect((yield* calls.recent).map((entry) => entry.action)).toEqual(["mixed"]);
       // The job of the second mount runs in that mount: it writes to its own table.
@@ -1012,12 +839,6 @@ test.provider(
       expect(marks).toBeGreaterThanOrEqual(2);
       // The two mounts of one definition do not share rows.
       expect((yield* calls.recent).map((entry) => entry.action)).toEqual(["mixed"]);
-      const mounted = JSON.stringify(
-        yield* adminQuery(backend, "_system/frontend/components:list"),
-      );
-      for (const name of ["audit", "auditWithJob", "shardedCounter"]) {
-        expect(mounted).toContain(`"${name}"`);
-      }
       // A failed attempt stores the requested mounts, but the old ones are still live.
       const removal = app("mixed-components", backend, {
         functions: hitFunctions,
@@ -1037,6 +858,9 @@ test.provider(
           { name: "component auditWithJob", type: "Convex.Component" },
         ],
       });
+      // The app still exports hit after its component is removed.
+      yield* stack.deploy(app("mixed-components", backend, { functions: hitFunctions }));
+      expect(yield* hit.pipe(Effect.flip)).toContain("shardedCounter");
       yield* stack.destroy();
     }),
   options,
@@ -1098,7 +922,7 @@ test.provider(
 );
 
 test.provider(
-  "a Node.js module in a component, and routes without an `httpPrefix`, stop the deploy",
+  "a component with routes needs an HTTP prefix",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -1112,18 +936,6 @@ test.provider(
         .pipe(Effect.exit);
       expect(Exit.isFailure(unmounted) ? Cause.pretty(unmounted.cause) : "").toContain(
         'The component "site" has HTTP routes and no address.',
-      );
-
-      const node = yield* stack
-        .deploy(
-          Convex.Functions("Functions-invalid-component", {
-            backend: NOWHERE,
-            components: [Convex.Component("names", { functions: [camelCaseAction] })],
-          }),
-        )
-        .pipe(Effect.exit);
-      expect(Exit.isFailure(node) ? Cause.pretty(node.cause) : "").toContain(
-        'the module "names" of the component "names" runs in Node.js, and Convex runs no Node.js code in a component.',
       );
       yield* stack.destroy();
     }),

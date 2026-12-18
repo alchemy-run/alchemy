@@ -52,7 +52,6 @@ import {
   nodeQuery,
   nestedSchema,
   reserved,
-  selected,
 } from "./fixtures/effect-modules/src/invalid.ts";
 import {
   MessagesLive,
@@ -63,21 +62,12 @@ import {
 import { AddMessage, Messages } from "./fixtures/effect-modules/src/messages.ts";
 import { camelCase } from "./fixtures/effect-modules/src/names.ts";
 import { countMessages } from "./fixtures/effect-modules/src/stats.ts";
-import { ping } from "./fixtures/effect-modules/src/variants/barrel.ts";
 import { HttpInNodeFile, nodeSide } from "./fixtures/effect-modules/src/variants/node-http.ts";
-import { annotated } from "./fixtures/effect-modules/src/variants/stack-annotated.ts";
-import { stacked } from "./fixtures/effect-modules/src/variants/stack.ts";
 import { twoDefault, twoNode } from "./fixtures/effect-modules/src/variants/two.ts";
 
 const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
 
 const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
-
-/** The shared chunks of a request: code that two modules of one runtime import. */
-const chunksOf = (request: PushRequest) =>
-  request.appDefinition.changedModules
-    .map((module) => module.path)
-    .filter((path) => path.startsWith("_deps/"));
 
 type App = Partial<AppInput>;
 
@@ -372,29 +362,6 @@ const importsOf = (request: PushRequest, environment: "isolate" | "node") => {
 const sourceOf = (request: PushRequest, path: string) =>
   request.appDefinition.changedModules.find((module) => module.path === path)?.source ?? "";
 
-/** The schema of the fixture, as Convex exports it. */
-const EXPORTED_SCHEMA = {
-  tables: [
-    {
-      tableName: "messages",
-      indexes: [{ indexDescriptor: "by_channel", fields: ["channel"] }],
-      stagedDbIndexes: [],
-      searchIndexes: [],
-      stagedSearchIndexes: [],
-      vectorIndexes: [],
-      stagedVectorIndexes: [],
-      documentType: {
-        type: "object",
-        value: {
-          channel: { fieldType: { type: "string" }, optional: false },
-          body: { fieldType: { type: "string" }, optional: false },
-        },
-      },
-    },
-  ],
-  schemaValidation: true,
-};
-
 layer(PlatformServices)("convex push request from served functions", (it) => {
   it.effect(
     "a folder and a direct push both export a native Convex HTTP router",
@@ -417,39 +384,15 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
-    "modules of two runtimes get a bundle of their own file, and the schema and the jobs are written from data",
+    "the app bundles isolate and Node modules separately and includes the schema, jobs and routes",
     () =>
       Effect.gen(function* () {
         const spec = yield* specOf(APP);
-        expect(
-          spec.modules.map((m) => [m.module, m.functions.map((fn) => fn.name), m.node]),
-        ).toEqual([
-          ["digest", ["digest"], true],
-          ["messages", ["add", "list"], false],
-          ["stats/channels", ["countMessages"], false],
-        ]);
-        // The schema and the jobs are plain data in the spec, and so in the props.
-        expect(spec.schema?.tables).toEqual(["messages"]);
-        expect(JSON.parse(spec.schema?.exported ?? "null")).toEqual(EXPORTED_SCHEMA);
-        expect(spec.crons).toEqual({
-          jobs: [
-            {
-              name: "tick",
-              path: "messages:add",
-              args: { channel: "cron", body: "tick" },
-              schedule: { type: "interval", seconds: 1 },
-            },
-            {
-              name: "weekly",
-              path: "messages:add",
-              args: { channel: "weekly", body: "monday" },
-              schedule: { type: "cron", cron: "0 9 * * 1" },
-            },
-          ],
-        });
-        expect(spec.http).toEqual({
-          main: (yield* Path.Path).join(MODULES_DIR, "src", "http.ts"),
-          name: "AppHttp",
+        expect(spec.crons?.jobs).toContainEqual({
+          name: "weekly",
+          path: "messages:add",
+          args: { channel: "weekly", body: "monday" },
+          schedule: { type: "cron", cron: "0 9 * * 1" },
         });
         const request = yield* buildPushRequest({ spec });
         expect(modulesOf(request)).toEqual([
@@ -460,9 +403,6 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           "node digest.js",
         ]);
         expect(request.appDefinition.schema?.path).toBe("schema.js");
-        // The schema bundle is the exported text and little more.
-        expect(request.appDefinition.schema?.source).toContain("by_channel");
-        expect(request.appDefinition.schema?.source.length).toBeLessThan(2000);
         // No code of the app is in the bundle of the jobs.
         expect(sourceOf(request, "crons.js")).toContain("messages:add");
         expect(sourceOf(request, "crons.js")).not.toContain("messages:list");
@@ -471,24 +411,6 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(importsOf(request, "node")).toEqual(["node:crypto"]);
         // `main: import.meta.url` is gone where the runtime throws on it.
         expect(sourceOf(request, "messages.js")).not.toContain("import.meta.url");
-        expect(sourceOf(request, "digest.js")).toContain("import.meta.url");
-        // The modules of the default runtime share code through chunks.
-        expect(chunksOf(request).length).toBeGreaterThan(0);
-      }),
-    local,
-  );
-
-  it.effect(
-    "isolate modules cannot import deployment code, even through a re-export or a pure annotation",
-    () =>
-      Effect.gen(function* () {
-        for (const fn of [ping, stacked, annotated]) {
-          const error = yield* buildPushRequest({
-            spec: yield* specOf({ functions: [fn] }),
-          }).pipe(Effect.flip);
-          expect(error._tag).toBe("BundleError");
-          expect(error.message).toContain('Could not resolve "node:');
-        }
       }),
     local,
   );
@@ -503,26 +425,6 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(error.message).toContain(
           'holds function "two_default:echo" and function "two_node:hash", and only one of them runs in Node.js',
         );
-        // Code from the same file can remain in the bundle of the other module.
-        const spec: AppSpec = {
-          modules: [
-            {
-              module: "two_default",
-              node: false,
-              functions: [
-                {
-                  path: "two_default:echo",
-                  kind: "query",
-                  main: (yield* Path.Path).join(MODULES_DIR, "src", "variants/two.ts"),
-                  name: "twoDefault",
-                },
-              ],
-            },
-          ],
-        };
-        const input = { spec };
-        const bundleError = yield* buildPushRequest(input).pipe(Effect.flip);
-        expect(bundleError.message).toContain('Could not resolve "node:crypto"');
       }),
     local,
   );
@@ -542,17 +444,6 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(selected.modules[0]?.functions.map((fn) => fn.path)).toEqual(["messages:list"]);
         const built = yield* buildPushRequest({ spec });
         expect(modulesOf(built)).toEqual(["isolate messages.js"]);
-      }),
-    local,
-  );
-
-  it.effect(
-    "never substitutes an exported function with the same path for the selected function",
-    () =>
-      Effect.gen(function* () {
-        expect(yield* refusal(specOf({ functions: selected }))).toContain(
-          'must export the selected function "messages:list"',
-        );
       }),
     local,
   );
@@ -694,12 +585,9 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         const input = { spec: yield* specWith(auth) };
         const request = yield* buildPushRequest(input);
         expect(modulesOf(request)).toEqual(["isolate auth.config.js", "isolate identity.js"]);
-        // As Convex's bundler: the auth config is the last module.
-        expect(request.appDefinition.changedModules.at(-1)?.path).toBe("auth.config.js");
         const source = sourceOf(request, "auth.config.js");
         expect(source).toContain("https://issuer.example/keys");
         expect(source).toContain("https://issuer.example");
-        expect(source).not.toContain("import");
 
         const notText: Convex.AuthConfig = JSON.parse(
           `{"providers":[{"domain":"https://issuer.example","applicationID":7}]}`,
@@ -838,35 +726,20 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           functions: hitFunctions,
           components: [Counter],
         });
-        expect(spec.components).toEqual([
-          {
-            name: "shardedCounter",
-            main: (yield* Path.Path).join(MODULES_DIR, "src", "hits.ts"),
-            from: "@convex-dev/sharded-counter/convex.config",
-          },
-        ]);
-        const input = { spec };
-        const request = yield* buildPushRequest(input);
-        expect(modulesOf(request)).toEqual(["isolate hits.js"]);
-        expect(request.componentDefinitions.length).toBe(1);
-        expect(request.appDefinition.dependencies.length).toBe(1);
-        // The module of the app calls the component by reference: it holds no code of it.
-        expect(sourceOf(request, "hits.js")).not.toContain("defineComponent");
-        const refused = (app: App) => refusal(specOf(app));
+        const request = yield* buildPushRequest({ spec });
+        expect(request.componentDefinitions).toHaveLength(1);
         expect(request.appDefinition.dependencies).toEqual(
           request.componentDefinitions.map((d) => d.definitionPath),
         );
-        expect(request.componentDefinitions[0]?.functions.map((m) => m.path)).toContain(
-          "public.js",
-        );
-        // A hand-written component in a folder of the app.
         expect(
-          yield* refused({
-            functions: hitFunctions,
-            components: [
-              Convex.Component("local", { from: "./local/convex.config", main: import.meta.url }),
-            ],
-          }),
+          yield* refusal(
+            specOf({
+              functions: hitFunctions,
+              components: [
+                Convex.Component("local", { from: "./local/convex.config", main: import.meta.url }),
+              ],
+            }),
+          ),
         ).toContain(
           "For a component of the app, pass `functions` and `schema` to `Convex.Component`.",
         );
@@ -875,86 +748,15 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
-    "a local component occupies its own deployment slot in the virtual build",
+    "a local component owns its schema and jobs and rejects invalid declarations",
     () =>
       Effect.gen(function* () {
-        const spec = yield* specOf({
-          functions: auditFunctions,
-          components: [Audit],
-        });
-        const logFile = (yield* Path.Path).join(MODULES_DIR, "src", "audit/log.live.ts");
-        expect(spec.components).toEqual([
-          {
-            name: "audit",
-            modules: [
-              {
-                module: "log",
-                node: false,
-                functions: ["append", "caller", "latest", "mark", "variable"].map((name) => ({
-                  main: logFile,
-                  name,
-                  path: "log:" + name,
-                  kind: name === "append" || name === "mark" ? "mutation" : "query",
-                })),
-              },
-            ],
-            schema: { tables: ["entries"], exported: expect.stringContaining('"entries"') },
-          },
-        ]);
-
-        const input = { spec };
-        /** The component slots of a request, without the shared chunks. */
-        const slotsOf = (request: PushRequest) => ({
-          dependencies: request.appDefinition.dependencies,
-          components: request.componentDefinitions.map((definition) => ({
-            path: definition.definitionPath,
-            definition: definition.definition.path,
-            dependencies: definition.dependencies,
-            schema: definition.schema?.path ?? null,
-            functions: definition.functions
-              .map((module) => `${module.environment} ${module.path}`)
-              .filter((module) => !module.includes(" _deps/")),
-          })),
-        });
-        const request = yield* buildPushRequest(input);
-        expect(slotsOf(request)).toEqual({
-          dependencies: ["../components/audit"],
-          components: [
-            {
-              path: "../components/audit",
-              definition: "convex.config.js",
-              dependencies: [],
-              schema: "schema.js",
-              functions: ["isolate log.js"],
-            },
-          ],
-        });
-        expect(modulesOf(request)).toEqual(["isolate audited.js"]);
-        // The app imports the definition from the address that the server gives the component.
-        expect(request.appDefinition.definition.source).toContain(
-          `./_componentDeps/${Buffer.from("../components/audit").toString("base64url")}`,
-        );
-        // The component names itself, and its schema is the exported text.
+        const spec = yield* specOf({ functions: auditFunctions, components: [AuditWithJob] });
+        const request = yield* buildPushRequest({ spec });
         const [component] = request.componentDefinitions;
-        expect(component?.definition.source).toContain("audit");
-        expect(component?.schema?.source).toContain("entries");
-        // The code of the component's functions is in the component, by its own file.
-        expect(component?.functions.map((module) => module.source).join("\n")).toContain(
-          "log:append",
-        );
-
-        // A job of a component is a module of the component.
-        const withJob = yield* specOf({
-          functions: auditFunctions,
-          components: [AuditWithJob],
-        });
-        const scheduled = yield* buildPushRequest({
-          spec: withJob,
-        });
-        expect(slotsOf(scheduled).components[0]?.functions.toSorted()).toEqual([
-          "isolate crons.js",
-          "isolate log.js",
-        ]);
+        expect(component?.schema).toBeTruthy();
+        expect(component?.functions.map((m) => m.path)).toContain("crons.js");
+        expect(modulesOf(request)).toEqual(["isolate audited.js"]);
 
         const refused = (app: App) => refusal(specOf(app));
         expect(

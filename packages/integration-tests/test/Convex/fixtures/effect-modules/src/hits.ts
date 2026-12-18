@@ -21,12 +21,8 @@ export class Hit extends Convex.Mutation<Hit>()("hits:hit", {
   returns: Schema.Number,
 }) {}
 
-export class CountHits extends Convex.Query<CountHits>()("hits:count", {
-  args: Schema.Struct({ name: Schema.String }),
-  returns: Schema.Number,
-}) {}
-
-const HitsLive = Layer.mergeAll(
+export const hit = Convex.serve(
+  Hit,
   Layer.succeed(
     Hit,
     Effect.fn(function* ({ name }) {
@@ -35,16 +31,7 @@ const HitsLive = Layer.mergeAll(
       return yield* Convex.callQuery(Counter.api.public.count, { name });
     }),
   ),
-  Layer.succeed(
-    CountHits,
-    Effect.fn(function* ({ name }) {
-      return yield* Convex.callQuery(Counter.api.public.count, { name });
-    }),
-  ),
+  { main: import.meta.url },
 );
 
-const here = { main: import.meta.url };
-export const hit = Convex.serve(Hit, HitsLive, here);
-export const count = Convex.serve(CountHits, HitsLive, here);
-
-export const hitFunctions = [hit, count] as const;
+export const hitFunctions = [hit] as const;

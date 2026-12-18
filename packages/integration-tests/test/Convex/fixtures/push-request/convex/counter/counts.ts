@@ -11,11 +11,6 @@ export const read = queryGeneric({
   },
 });
 
-export const bump = mutationGeneric({
-  args: { name: v.string() },
-  handler: (ctx, { name }) => ctx.db.insert("counts", { name, value: 1 }),
-});
-
 // The value comes from the component that this component uses.
 export const measure = mutationGeneric({
   args: { name: v.string() },

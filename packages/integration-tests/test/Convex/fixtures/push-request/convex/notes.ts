@@ -20,17 +20,3 @@ export const titles = queryGeneric({
     return notes.map((note) => shout(String(note.title)));
   },
 });
-
-export const add = mutationGeneric({
-  args: { title: v.string() },
-  handler: (ctx, { title }) => ctx.db.insert("notes", { title, pinned: false }),
-});
-
-export const sweep = mutationGeneric({
-  args: {},
-  handler: async (ctx) => {
-    for (const note of await ctx.db.query("notes").collect()) {
-      if (note.pinned !== true) await ctx.db.delete(note._id);
-    }
-  },
-});

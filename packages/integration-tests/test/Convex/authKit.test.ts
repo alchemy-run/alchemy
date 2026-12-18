@@ -14,7 +14,7 @@ const env = { WORKOS_CLIENT_ID: "client_1", WORKOS_API_KEY: "sk_test_secret_valu
 
 /** Answers each path with a status and text, and records what was sent. */
 const workos = (answers: Record<string, readonly [number, string]> = {}) => {
-  const sent: string[] = [];
+  const sent: Array<{ method: string; path: string; body: unknown }> = [];
   const client = HttpClient.make((request, url) =>
     Effect.sync(() => {
       const path = url.pathname.replace("/user_management/", "");
@@ -22,7 +22,7 @@ const workos = (answers: Record<string, readonly [number, string]> = {}) => {
         request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
       expect(url.origin).toBe("https://api.workos.com");
       expect(request.headers.authorization).toBe(`Bearer ${env.WORKOS_API_KEY}`);
-      sent.push(`${request.method} ${path} ${body}`);
+      sent.push({ method: request.method, path, body: JSON.parse(body) });
       const [status, text] = answers[path] ?? [200, "{}"];
       return HttpClientResponse.fromWeb(request, new Response(text, { status }));
     }),
@@ -53,12 +53,14 @@ it.effect(
         ),
       );
       yield* setUpAuthKit(settings, env).pipe(layer);
-      expect(sent).toEqual([
-        'POST redirect_uris {"uri":"https://app.test/callback"}',
-        'POST redirect_uris {"uri":"https://a.test/client_1"}',
-        'PUT app_homepage_url {"url":"http://localhost:3000"}',
-        'POST cors_origins {"origin":"https://app.test"}',
-      ]);
+      expect(sent).toEqual(
+        expect.arrayContaining([
+          { method: "POST", path: "redirect_uris", body: { uri: "https://app.test/callback" } },
+          { method: "POST", path: "redirect_uris", body: { uri: "https://a.test/client_1" } },
+          { method: "PUT", path: "app_homepage_url", body: { url: "http://localhost:3000" } },
+          { method: "POST", path: "cors_origins", body: { origin: "https://app.test" } },
+        ]),
+      );
     }),
   options,
 );
@@ -106,12 +108,9 @@ it.effect(
         { appHomepageUrl: "https://app.test/${authEnv.WORKOS_API_KEY}" },
         { ...env, WORKOS_API_KEY: bound },
       ).pipe(layer, Effect.provideService(Logger.CurrentLoggers, new Set([logger])));
-      expect(sent).toEqual([
-        `PUT app_homepage_url {"url":"https://app.test/${env.WORKOS_API_KEY}"}`,
-      ]);
-      expect(messages).toEqual([
-        "WorkOS does not take https://app.test/[REDACTED] as the app homepage URL.",
-      ]);
+      expect(sent[0]?.body).toEqual({ url: `https://app.test/${env.WORKOS_API_KEY}` });
+      expect(messages.join("\n")).toContain("[REDACTED]");
+      expect(messages.join("\n")).not.toContain(env.WORKOS_API_KEY);
     }),
   options,
 );

@@ -2,6 +2,8 @@ import { cronJobs, makeFunctionReference } from "convex/server";
 
 const crons = cronJobs();
 
-crons.interval("sweep notes", { minutes: 30 }, makeFunctionReference<"mutation">("notes:sweep"));
+crons.interval("measure", { minutes: 30 }, makeFunctionReference<"mutation">("notes:measured"), {
+  name: "cron",
+});
 
 export default crons;

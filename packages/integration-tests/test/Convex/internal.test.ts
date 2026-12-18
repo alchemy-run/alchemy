@@ -1,6 +1,7 @@
 import { planEnvSync, resolveEnv } from "@alchemy.run/convex/internal/env";
 import { PushOutcomeUnknown } from "@alchemy.run/convex/internal/push";
 import { runPush } from "@alchemy.run/convex/internal/runPush";
+import { checkSchema } from "@alchemy.run/convex/internal/schemaChecks";
 import * as Convex from "@alchemy.run/convex/Server";
 import { expect, it } from "@alchemy.run/test";
 import {
@@ -119,6 +120,43 @@ it.effect(
         MODE: "prod",
         PREFIX: "captured",
       });
+    }),
+  { tags },
+);
+
+it.effect(
+  "adding or dropping an index requires opt-in from 100,000 documents",
+  () =>
+    Effect.gen(function* () {
+      const check = (
+        change: "added" | "dropped",
+        numDocs: number,
+        skipLargeIndexesCheck = false,
+      ) => {
+        const index = {
+          name: "messages.by_body",
+          type: "database" as const,
+          fields: ["body"],
+          change,
+          needsBackfill: change === "added",
+          numDocs,
+        };
+        return checkSchema(
+          {
+            componentSchemaEvaluations: {
+              "": { definitionPath: "", schemaValidation: true, tables: [], indexes: [index] },
+            },
+            newComponentDefinitions: [],
+          },
+          { url: "https://example.test", allowUnstagingSchema: false, skipLargeIndexesCheck },
+        );
+      };
+      for (const change of ["added", "dropped"] as const) {
+        yield* check(change, 99_999);
+        const error = yield* check(change, 100_000).pipe(Effect.flip);
+        expect(error._tag).toBe(change === "added" ? "LargeIndexBackfill" : "LargeIndexDeletion");
+        yield* check(change, 100_000, true);
+      }
     }),
   { tags },
 );

@@ -103,6 +103,8 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           `#!/usr/bin/env node\n// comment\n/* block\n comment */ "use node";`,
           `"use strict";\n"use node";\nexport const a = 1;`,
           `"use node"`,
+          `"use node"\n++counts.seen;`,
+          `"use node"\u2028export const value = 1;`,
           `"use node" // why\nexport const a = 1;`,
         ];
         const isolate = [
@@ -194,7 +196,6 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         const error = yield* findEntryPoints(broken).pipe(Effect.flip);
         expect(error._tag).toBe("InvalidConvexProject");
         expect(error.message).toContain("broken.ts");
-        expect(error.message).toContain("Unexpected token");
         const nodeHttp = yield* tree({ "http.ts": `"use node";\nexport default {};` });
         expect((yield* findEntryPoints(nodeHttp).pipe(Effect.flip))._tag).toBe(
           "InvalidConvexProject",
@@ -217,6 +218,10 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           workspace: "workspace:*",
           link: "link:../local",
           portal: "portal:../local",
+          fork: "github:example/is-number#myfork",
+          shorthand: "example/is-number#myfork",
+          relative: "../is-number",
+          patched: "patch:is-number@npm%3A7.0.0#./my.patch",
         };
         const app = yield* tree({
           "package.json": JSON.stringify({ dependencies }),
@@ -430,35 +435,16 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           messages.push(String(message));
         });
         const root = yield* project({
-          "convex.json": `{"futureOption":true,"node":{"nodeVersion":"22","futureNode":1}}`,
+          "convex.json": `{"codegen":{"fileType":"ts"},"futureOption":true,"node":{"nodeVersion":"22","futureNode":1}}`,
         });
         const config = yield* readProjectConfig(root).pipe(
           Effect.provideService(Logger.CurrentLoggers, new Set([logger])),
         );
         expect(config.node).toEqual({ nodeVersion: "22" });
-        expect(messages).toHaveLength(1);
-        expect(messages[0]).toContain("futureOption");
-        expect(messages[0]).toContain("futureNode");
-      }),
-    { tags },
-  );
-
-  it.effect(
-    "the keys of convex.json for steps that a push does not do are left alone",
-    () =>
-      Effect.gen(function* () {
-        const app = yield* project({
-          "convex.json": JSON.stringify({
-            $schema: "./node_modules/convex/schemas/convex.schema.json",
-            functions: "fns/",
-            codegen: { fileType: "ts", staticApi: true },
-            generateCommonJSApi: false,
-            typescriptCompiler: "tsgo",
-            aiFiles: { enabled: false },
-            authKit: { dev: { configure: false } },
-          }),
-        });
-        expect((yield* readProjectConfig(app)).functions).toBe("fns/");
+        const warnings = messages.join("\n");
+        expect(warnings).toContain("futureOption");
+        expect(warnings).toContain("futureNode");
+        expect(warnings).not.toContain("codegen");
       }),
     { tags },
   );

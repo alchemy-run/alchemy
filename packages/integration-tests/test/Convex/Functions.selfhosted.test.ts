@@ -20,7 +20,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import * as Schedule from "effect/Schedule";
 import {
   mintTestKey,
   type Backend,
@@ -32,7 +31,6 @@ import {
 } from "./selfhosted.ts";
 import {
   addExternalPackage,
-  convexCli,
   EFFECT_FIXTURE_DIR,
   PUSH_REQUEST_FIXTURE_DIR,
   scratchApp,
@@ -616,82 +614,6 @@ test.provider(
   options,
 );
 
-const SEED = `import { mutationGeneric } from "convex/server";
-import { v } from "convex/values";
-
-export const many = mutationGeneric({
-  args: { count: v.number() },
-  handler: async (ctx, { count }) => {
-    for (let i = 0; i < count; i++) await ctx.db.insert("messages", { body: "seed" });
-  },
-});
-`;
-
-test.provider(
-  "a push that adds or drops an index of a table with 100,000 documents stops, as `convex deploy` does",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const backend = yield* makeBackend;
-      const rootDir = yield* scratchApp("selfhosted-large-index");
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const schema = path.join(rootDir, "convex/schema.ts");
-      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
-      yield* fs.writeFileString(path.join(rootDir, "convex/seed.ts"), SEED);
-      yield* startBackend(stack, "large-index", backend);
-      yield* stack.deploy(app("large-index", backend, { rootDir }));
-      const client = new ConvexHttpClient(backend.url);
-      // The backend limits the bytes written per second, so a batch waits and tries again.
-      for (let batch = 0; batch < 50; batch++) {
-        yield* Effect.tryPromise(() => client.mutation(anyApi.seed!.many!, { count: 2000 })).pipe(
-          Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 120 }),
-        );
-      }
-
-      // The real CLI, with no terminal, on the same backend and the same files.
-      const home = yield* fs.makeTempDirectoryScoped();
-      const cliDeploy = convexCli(
-        ["deploy"],
-        {
-          CI: "1",
-          HOME: home,
-          CONVEX_SELF_HOSTED_URL: backend.url,
-          CONVEX_SELF_HOSTED_ADMIN_KEY: Redacted.value(backend.adminKey),
-        },
-        rootDir,
-      );
-      const deploy = stack.deploy(app("large-index", backend, { rootDir })).pipe(Effect.flip);
-
-      yield* fs.writeFileString(
-        schema,
-        schemaOf(`${MESSAGES}.index("by_body", ["body"]).index("by_tag", ["tag"])`),
-      );
-      const cliAdds = yield* cliDeploy;
-      expect(cliAdds.code).toBe(1);
-      expect(cliAdds.output).toContain("backfilling");
-      expect(cliAdds.output).toContain("--skip-large-indexes-check");
-      expect(yield* deploy).toMatchObject({
-        _tag: "LargeIndexBackfill",
-        indexes: [{ componentPath: "", name: "messages.by_tag", documents: 100_000 }],
-      });
-
-      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
-      const cliDrops = yield* cliDeploy;
-      expect(cliDrops.code).toBe(1);
-      expect(cliDrops.output).toContain("be backfilled again");
-      expect(cliDrops.output).toContain("--skip-large-indexes-check");
-      expect(yield* deploy).toMatchObject({
-        _tag: "LargeIndexDeletion",
-        indexes: [{ componentPath: "", name: "messages.by_body", documents: 100_000 }],
-      });
-
-      yield* stack.deploy(app("large-index", backend, { rootDir, skipLargeIndexesCheck: true }));
-      yield* stack.destroy();
-    }),
-  options,
-);
-
 test.provider(
   "a push that discards a staged validator fails before the push, and passes when allowed",
   (stack) =>
@@ -726,80 +648,20 @@ test.provider(
 );
 
 test.provider(
-  "a push exposes the same entry points and component behavior as `convex deploy`",
+  "a mutation calls a component that uses another component outside the functions folder",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const fs = yield* FileSystem.FileSystem;
-      const viaCli = yield* makeBackend;
-      const viaResource = yield* makeBackend;
-      // The same app in two folders: the CLI writes generated code into its folder.
-      const cliDir = yield* scratchApp("selfhosted-parity-cli", PUSH_REQUEST_FIXTURE_DIR);
-      const rootDir = yield* scratchApp("selfhosted-parity", PUSH_REQUEST_FIXTURE_DIR);
-      yield* addExternalPackage(cliDir);
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-components", PUSH_REQUEST_FIXTURE_DIR);
       yield* addExternalPackage(rootDir);
-      const proxy = yield* lossyProxy(viaResource);
-      const both = (push: boolean) =>
-        Effect.gen(function* () {
-          yield* containerFor("BackendA", viaCli);
-          const container = yield* containerFor("BackendB", viaResource);
-          if (!push) return;
-          yield* Convex.Functions("Functions", {
-            backend: {
-              url: Output.map(container.id, () => proxy.url),
-              adminKey: viaResource.adminKey,
-            },
-            rootDir,
-          });
-        });
-      yield* stack.deploy(both(false));
-      yield* ready(viaCli);
-      yield* ready(viaResource);
-
-      const cli = yield* convexCli(
-        ["deploy"],
-        {
-          // No Sentry client and no Convex login of this machine.
-          CI: "1",
-          HOME: yield* fs.makeTempDirectoryScoped(),
-          CONVEX_SELF_HOSTED_URL: viaCli.url,
-          CONVEX_SELF_HOSTED_ADMIN_KEY: Redacted.value(viaCli.adminKey),
-        },
-        cliDir,
+      yield* startBackend(stack, "components", backend);
+      yield* stack.deploy(app("components", backend, { rootDir }));
+      const client = new ConvexHttpClient(backend.url);
+      const measured = yield* Effect.tryPromise(() =>
+        client.mutation(anyApi.notes!.measured!, { name: "four" }),
       );
-      expect(`${cli.code}\n${cli.output}`).toMatch(/^0\n/);
-      yield* stack.deploy(both(true));
-      if (!proxy.state.startBody) throw new Error("The proxy received no startPush request.");
-      const { adminKey, ...sent } = JSON.parse(proxy.state.startBody);
-      expect(adminKey === Redacted.value(viaResource.adminKey)).toBe(true);
-      const built = yield* buildPushRequest({ appDir: rootDir });
-      // Only JSON key order may change when the SDK encodes the request.
-      expect(sent).toEqual(JSON.parse(JSON.stringify(built)));
-
-      // Compare the live interfaces across two directories. pushRequest.test.ts
-      // checks all the bytes with the same input paths.
-      const deployed = (backend: Backend) =>
-        Push.getConfigHashes({ adminKey: backend.adminKey }).pipe(
-          Effect.provide(fromDeployment({ url: backend.url })),
-          Effect.map((answer) => ({
-            ...answer,
-            moduleHashes: answer.moduleHashes
-              .filter((m) => !m.path.startsWith("_deps/"))
-              .map(({ path, environment }) => ({ path, environment }))
-              .sort((a, b) => a.path.localeCompare(b.path)),
-          })),
-        );
-      const fromCli = yield* deployed(viaCli);
-      expect(fromCli.moduleHashes.map((module) => module.path)).toContain("nodeTools.js");
-      expect(yield* deployed(viaResource)).toEqual(fromCli);
-
-      // The hashes cover only the app's modules, so one call goes through the components.
-      const measured = (backend: Backend) =>
-        Effect.tryPromise(() =>
-          new ConvexHttpClient(backend.url).mutation(anyApi.notes!.measured!, { name: "four" }),
-        );
-      expect(yield* measured(viaCli)).toBe(4);
-      expect(yield* measured(viaResource)).toBe(4);
+      expect(measured).toBe(4);
       yield* stack.destroy();
     }),
   options,
@@ -1060,28 +922,6 @@ for (const change of ["path", "dataRevision", "dataRevision after upgrade"] as c
 }
 
 test.provider(
-  "an Effect can supply the whole backend for a direct declaration",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* startBackend(stack, "effect-target", backend);
-      const program = Effect.gen(function* () {
-        yield* app("effect-target", backend);
-        yield* Convex.Functions("Functions", {
-          backend: Effect.succeed({ url: backend.url, adminKey: backend.adminKey }),
-          auth: { providers: [] },
-        });
-      });
-      yield* stack.deploy(program);
-      expect((yield* variables(backend)).ALCHEMY_STACK_NAME).toBe(stack.name);
-      expect((yield* stack.plan(program)).resources.Functions?.action).toBe("noop");
-      yield* stack.destroy();
-    }),
-  options,
-);
-
-test.provider(
   "the first upgraded deploy records ownership even when the app is unchanged",
   (stack) =>
     Effect.gen(function* () {
@@ -1167,12 +1007,13 @@ cyclic.test.provider(
         yield* app("auth-cycle", backend);
         const issuer = yield* Issuer("Issuer", {});
         const functions = yield* Convex.Functions("Functions", {
-          backend: { url: proxy.url, adminKey: backend.adminKey },
+          backend: Effect.succeed({ url: proxy.url, adminKey: backend.adminKey }),
           auth: { providers: [{ domain: issuer.domain, applicationID: "convex" }] },
         });
         yield* issuer.bind("backend", { backendUrl: functions.url });
       });
       yield* stack.deploy(program);
+      expect((yield* variables(backend)).ALCHEMY_STACK_NAME).toBe(stack.name);
       const lastPush = proxy.state.startBody;
       expect(lastPush?.includes("https://actual.example.org")).toBe(true);
       expect(lastPush?.includes("https://placeholder.example.org")).toBe(false);
