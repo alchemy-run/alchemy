@@ -253,7 +253,7 @@ export const SnippetProvider = () =>
             type: "application/javascript+module",
           }),
       );
-      const synced = yield* snippets.putSnippet({
+      const synced = yield* snippets.updateSnippet({
         zoneId,
         snippetName: name,
         metadata: { mainModule },

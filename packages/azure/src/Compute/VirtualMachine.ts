@@ -6,7 +6,7 @@ import * as blob from "@distilled.cloud/azure/storage-blob";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -16,12 +16,13 @@ import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runti
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { packEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
   collectAll,
@@ -38,7 +39,7 @@ import {
 import { managedIdentityHostBundle } from "../AzureBindings.ts";
 import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import { BlobContainer } from "../Storage/BlobContainer.ts";
@@ -1319,8 +1320,10 @@ export const VirtualMachineProvider = () =>
           });
         }),
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
-          if (!isResolved(news) || output === undefined) return undefined;
+        diff: Effect.fn(function* ({ news: desired, olds, output }) {
+          const news = stripExportEffects(desired);
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as VirtualMachineProps;
           if (
             (props.resourceGroup !== undefined &&

@@ -33,7 +33,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getRegionalTieredCache = (zoneId: string) =>
-  cache.getRegionalTieredCache({ zoneId }).pipe(
+  cache.getSettingsRegionalTieredCache({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -42,7 +42,7 @@ const getRegionalTieredCache = (zoneId: string) =>
   );
 
 const setBaseline = (zoneId: string, value: "on" | "off") =>
-  cache.patchRegionalTieredCache({ zoneId, value }).pipe(
+  cache.editSettingsRegionalTieredCache({ zoneId, value }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -65,7 +65,7 @@ describe.sequential(
 
           // The standard testing zone is plan-gated — both the out-of-band
           // distilled call and a deploy must fail with the typed tag.
-          const error = yield* cache.getRegionalTieredCache({ zoneId }).pipe(
+          const error = yield* cache.getSettingsRegionalTieredCache({ zoneId }).pipe(
             Effect.retry({
               while: (e) => e._tag === "Forbidden",
               schedule: forbiddenRetrySchedule,

@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -110,4 +111,23 @@ test.provider(
       expect(remaining).toBe(0);
     }),
   { tags: ["provider:aws", "provider:aws:autoscaling", "provider:aws:ec2", "live"] },
+);
+
+test.provider(
+  "a hosted program's launch template updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change", import.meta.url),
+        resource: "SourceChangeTemplate",
+      });
+      expect(updated.launchTemplateId).toBe(created.launchTemplateId);
+      expect(updated.code?.hash).not.toBe(created.code?.hash);
+      yield* stack.destroy();
+    }).pipe(Effect.asVoid),
+  {
+    tags: ["provider:aws", "provider:aws:autoscaling", "provider:aws:ec2", "live"],
+    timeout: 600_000,
+  },
 );

@@ -220,7 +220,24 @@ export interface EventSourceMapping extends Resource<
      * defaults), and the tags, as observed. Lets `alchemy drift` detect a
      * consumer disabled or reconfigured out of band.
      */
-    configuration?: Record<string, unknown>;
+    configuration?: {
+      enabled: boolean;
+      batchSize?: number;
+      maximumBatchingWindowInSeconds?: number;
+      bisectBatchOnFunctionError?: boolean;
+      maximumRecordAgeInSeconds?: number;
+      maximumRetryAttempts?: number;
+      tumblingWindowInSeconds?: number;
+      functionResponseTypes?: lambda.FunctionResponseType[];
+      scalingConfig?: lambda.EventSourceMappingConfiguration["ScalingConfig"];
+      destinationConfig?: lambda.EventSourceMappingConfiguration["DestinationConfig"];
+      filterCriteria?: lambda.EventSourceMappingConfiguration["FilterCriteria"];
+      kmsKeyArn?: string;
+      metricsConfig?: lambda.EventSourceMappingConfiguration["MetricsConfig"];
+      provisionedPollerConfig?: lambda.EventSourceMappingConfiguration["ProvisionedPollerConfig"];
+      loggingConfig?: lambda.EventSourceMappingConfiguration["LoggingConfig"];
+      tags: Record<string, string>;
+    };
   },
   never,
   Providers

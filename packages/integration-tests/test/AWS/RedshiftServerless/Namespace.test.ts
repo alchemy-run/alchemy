@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as redshiftserverless from "@distilled.cloud/aws/redshift-serverless";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -75,7 +76,7 @@ test.provider.skipIf(!!process.env.FAST)(
           const namespace = yield* Namespace("AnalyticsNamespace", {
             namespaceName: "alchemy-test-rs-lifecycle-ns",
             dbName: "dev",
-            adminUsername: "alchemyadmin",
+            adminUsername: Redacted.make("alchemyadmin"),
             manageAdminPassword: true,
           });
           const workgroup = yield* Workgroup("AnalyticsWorkgroup", {

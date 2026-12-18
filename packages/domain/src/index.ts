@@ -68,6 +68,8 @@ export declare namespace Command {
   >;
   /** The services a command's middleware provides to `decide`. */
   export type ContextOf<C extends CommandModule.Any> = CommandModule.ContextOf<C>;
+  /** The services every one of these commands' middleware provides. */
+  export type SharedContextOf<C extends CommandModule.Any> = CommandModule.SharedContextOf<C>;
 }
 /** A request to change one aggregate. See {@link CommandModule.make}. */
 export const Command = CommandModule.make;
@@ -149,6 +151,19 @@ export declare namespace Decision {
   export type Receipt<Ev = unknown, Reply = unknown> = DecisionModule.Receipt<Ev, Reply>;
   /** One stream a decision committed to, and its version after. */
   export type Commit = DecisionModule.Commit;
+  /** The state and version of each stream a prediction may read, by stream. */
+  export type PredictStates = DecisionModule.PredictStates;
+  /** What `predict` takes besides the states and the command. */
+  export type PredictOptions<R = never> = DecisionModule.PredictOptions<R>;
+  /** What a decision would do with a command, decided locally. */
+  export type Prediction<
+    R extends DecisionModule.Reads = DecisionModule.Reads,
+    Ev = { readonly _tag: string },
+    Rej = unknown,
+  > = DecisionModule.Prediction<R, Ev, Rej>;
+  /** One instance a predicted decision read, and what it would record on it. */
+  export type PredictedInstance<Ev = { readonly _tag: string }> =
+    DecisionModule.PredictedInstance<Ev>;
 }
 /** A command decided across several aggregates, atomically. See {@link DecisionModule.make}. */
 export const Decision = DecisionModule.make;

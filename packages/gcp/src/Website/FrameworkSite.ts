@@ -6,6 +6,7 @@ import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { isResource } from "alchemy/Resource";
 import type { ExtraFile } from "alchemy/Util/extraFiles";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -218,12 +219,7 @@ export const websiteEnv = (
   env: Record<string, WebsiteEnvValue> | undefined,
 ): Record<string, string | Output.Output<string | undefined>> | undefined => {
   if (env === undefined) return undefined;
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 };
 
 const mergeLabels = (
@@ -317,6 +313,7 @@ export const websiteServiceProps = (
     template: mergeTemplate(props),
     startupProbe: props.startupProbe,
     livenessProbe: props.livenessProbe,
+    image: props.image,
   } satisfies Complete<ForwardedServiceProps>;
 
   return {

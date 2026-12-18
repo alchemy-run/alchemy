@@ -1,12 +1,8 @@
 import * as kvs from "@distilled.cloud/aws/cloudfront-keyvaluestore";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { withGlobalRegion } from "../Region.ts";
-
-export const extractValue = (v: string | Redacted.Redacted<string>): string =>
-  typeof v === "string" ? v : Redacted.value(v);
 
 // CloudFront KeyValueStore APIs are only available from the partition's
 // global region (us-east-1 in `aws`), even when the distribution using the

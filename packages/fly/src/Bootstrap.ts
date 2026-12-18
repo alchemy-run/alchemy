@@ -54,6 +54,7 @@ export const bootstrap = (entrypoint: unknown): Promise<void> => {
     );
   });
 
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: runProcess takes its shutdown timeout before any Effect runs
   const timeout = process.env.ALCHEMY_FLY_SHUTDOWN_TIMEOUT_MS;
   return runProcess("Fly service", program, {
     managedHttpShutdownTimeoutMs:
