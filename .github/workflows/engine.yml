@@ -97,3 +97,53 @@ jobs:
           path: engine
           if-no-files-found: error
           retention-days: 7
+
+  # The same program with the solver built into it, from z3's source: one that proves with
+  # nothing installed where it runs. A trial: it is built and started on each push, and
+  # kept under a name of its own, so that no package carries it until it is asked to.
+  bundled:
+    name: bundled / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+          - platform: darwin-arm64
+            runner: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # z3 is some minutes to build, and does not change until `Cargo.lock` does.
+      - name: Keep what was built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crates/target
+          key: bundled-${{ matrix.platform }}-${{ hashFiles('crates/Cargo.lock', 'crates/rust-toolchain.toml') }}
+
+      - name: Build
+        working-directory: crates
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --features bundled
+          # The solver in it reads a script, says what it cannot read, and answers the rest.
+          cargo test --release --locked --features bundled linked
+          mkdir -p ../engine/${{ matrix.platform }}
+          cp target/release/formal-effect ../engine/${{ matrix.platform }}/formal-effect
+          strip ../engine/${{ matrix.platform }}/formal-effect
+          ls -l ../engine/${{ matrix.platform }}/formal-effect
+
+      - name: Run it
+        run: |
+          set -euo pipefail
+          (echo '{}' | "engine/${{ matrix.platform }}/formal-effect" || true) | grep -q '"failed"'
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bundled-formal-effect-${{ matrix.platform }}
+          path: engine
+          if-no-files-found: error
+          retention-days: 7
