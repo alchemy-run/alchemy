@@ -3351,8 +3351,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/alchemy
       effect:
-        specifier: 4.1.4
-        version: 4.1.4
+        specifier: 4.2.0
+        version: 4.2.0
     devDependencies:
       '@alchemy.run/test':
         specifier: workspace:*
@@ -11091,6 +11091,28 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
 
+  packages/braintrust:
+    dependencies:
+      '@distilled.cloud/braintrust':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/braintrust
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
+    devDependencies:
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
   packages/cloudflare:
     dependencies:
       '@alchemy.run/acme':
@@ -12758,6 +12780,9 @@ importers:
       '@alchemy.run/boat':
         specifier: workspace:*
         version: link:../boat
+      '@alchemy.run/braintrust':
+        specifier: workspace:*
+        version: link:../braintrust
       '@alchemy.run/cloudflare':
         specifier: workspace:*
         version: link:../cloudflare
@@ -12905,6 +12930,9 @@ importers:
       '@distilled.cloud/boat-dev':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/boat-dev
+      '@distilled.cloud/braintrust':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/braintrust
       '@distilled.cloud/cloudflare':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/cloudflare
@@ -14015,6 +14043,9 @@ importers:
       '@alchemy.run/boat':
         specifier: workspace:*
         version: link:../packages/boat
+      '@alchemy.run/braintrust':
+        specifier: workspace:*
+        version: link:../packages/braintrust
       '@alchemy.run/cloudflare':
         specifier: workspace:*
         version: link:../packages/cloudflare
