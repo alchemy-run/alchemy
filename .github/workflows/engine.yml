@@ -154,7 +154,7 @@ jobs:
             # zig comes as a Python package, which cargo-zigbuild runs with the `python3` on
             # the path: both go in one place, and that place first on the path.
             python3 -m venv "$RUNNER_TEMP/zig"
-            "$RUNNER_TEMP/zig/bin/pip" install --quiet ziglang==0.13.0.post1 cargo-zigbuild==0.19.8
+            "$RUNNER_TEMP/zig/bin/pip" install --quiet ziglang==0.14.1 cargo-zigbuild==0.25.0
             export PATH="$RUNNER_TEMP/zig/bin:$PATH"
             cargo zigbuild --release --locked --features bundled --target ${{ matrix.target }}
           else
