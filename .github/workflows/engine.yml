@@ -111,8 +111,22 @@ jobs:
         include:
           - platform: linux-x64
             runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
           - platform: darwin-arm64
             runner: macos-15
+            target: aarch64-apple-darwin
+          # Built on the other processor: it is not started here, and its tests are not run.
+          - platform: darwin-x64
+            runner: macos-15
+            target: x86_64-apple-darwin
+            foreign: true
+          - platform: win32-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            program: formal-effect.exe
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,20 +140,33 @@ jobs:
 
       - name: Build
         working-directory: crates
+        shell: bash
+        env:
+          PROGRAM: ${{ matrix.program || 'formal-effect' }}
         run: |
           set -euo pipefail
-          cargo build --release --locked --features bundled
-          # The solver in it reads a script, says what it cannot read, and answers the rest.
-          cargo test --release --locked --features bundled linked
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --features bundled --target ${{ matrix.target }}
           mkdir -p ../engine/${{ matrix.platform }}
-          cp target/release/formal-effect ../engine/${{ matrix.platform }}/formal-effect
-          strip ../engine/${{ matrix.platform }}/formal-effect
-          ls -l ../engine/${{ matrix.platform }}/formal-effect
+          cp "target/${{ matrix.target }}/release/$PROGRAM" "../engine/${{ matrix.platform }}/$PROGRAM"
+          if [ "$PROGRAM" = formal-effect ]; then strip "../engine/${{ matrix.platform }}/$PROGRAM"; fi
+          ls -l "../engine/${{ matrix.platform }}/$PROGRAM"
+
+      # The solver in it reads a script, says what it cannot read, and answers the rest.
+      - name: Ask the solver in it
+        if: ${{ !matrix.foreign }}
+        working-directory: crates
+        shell: bash
+        run: cargo test --release --locked --features bundled --target ${{ matrix.target }} linked
 
       - name: Run it
+        if: ${{ !matrix.foreign }}
+        shell: bash
+        env:
+          PROGRAM: ${{ matrix.program || 'formal-effect' }}
         run: |
           set -euo pipefail
-          (echo '{}' | "engine/${{ matrix.platform }}/formal-effect" || true) | grep -q '"failed"'
+          (echo '{}' | "engine/${{ matrix.platform }}/$PROGRAM" || true) | grep -q '"failed"'
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
