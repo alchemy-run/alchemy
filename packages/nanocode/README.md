@@ -40,6 +40,9 @@ host a distinct `name`. For tools or models that need a session identity,
 open the session with `{ as: Owner.context(userId) }`. Later calls can omit
 `as` to reuse the saved identity. Authorize the session key before opening it.
 Use `session.state(MyThreadState)` to read or update the state shared with tools.
+Opening or deleting one session leaves other session names free to proceed.
+When handling `AI.HarnessError`, inspect its `cause` for `AuthorizationError`,
+`ModelUnavailable`, `StorageError` or `RecoveryError` where applicable.
 The [GitHub issue bot](../../examples/cloudflare-nanocode-github)
 uses this API in a Durable Object. For native model layers, pass an entry such
 as `Nanocode.Models.claude["claude-sonnet-5-5"]` to `Nanocode.configuredModel`
@@ -57,6 +60,8 @@ that shares prompts, history and live events with the native API. It can steer o
 interrupt the current turn. Use `Agent` from `@alchemy.run/nanocode/Cloudflare`
 to deploy the runner with a model, bearer token and optional private sandbox.
 Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSocket commands.
+The [deployment examples](../../examples/nanocode) cover a multi-account API,
+an E2B coding sandbox and a PostgreSQL-backed Effect Cluster.
 
 For a separate API Worker that uses the same Alchemy sessions, bind
 `AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.
@@ -129,9 +134,18 @@ the previous instance, including checkpoints and session deletion. Raw
 
 On Effect Cluster, provide `EntityStorage` from
 `@alchemy.run/nanocode/EffectCluster` to the harness in `AICluster.EntitySessions`.
-It uses the entity's Durable Object SQLite storage or a separate schema on
-the cluster's PostgreSQL connection. The database role needs permission
-to create schemas. Install the `postgres` peer for the SDK's SQL translator.
+On Cloudflare it uses the entity's Durable Object SQLite storage. On Node.js
+it uses the cluster's PostgreSQL client. Install the `postgres` peer for the
+SDK's SQL translator. Grant the database role permission to create tables
+in the current schema. Entities share tables for history, queued messages,
+tool calls and gates. Each entity has its own writer. When a runner takes
+over, the old runner loses write access to that entity. A persisted alarm
+resumes an interrupted turn even if no client reconnects.
+
+The earlier development layout used per-session tables and an
+`alchemy_nc_writer` table. The harness refuses to open that layout.
+There is no automatic migration. Keep the old deployment and its data
+together until you have migrated the sessions or chosen a fresh database.
 
 For a shared task board, `Postgres.open(url, { scope, actor })` returns the SDK
 board and its `wake` subscription. Pass `wake` in the options to

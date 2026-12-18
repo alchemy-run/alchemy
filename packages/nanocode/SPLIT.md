@@ -75,8 +75,19 @@ export default ToolWorker(
 Import the default export and pass it as `tools` to `Agent`. Provide the
 tools' handlers and middleware in the layer. Call `yield* currentToolCall`
 in a handler or middleware to read the runner's authority, grant and call ID.
-Use the in-process harness for tools that require `AI.ThreadState` or
-`AI.Sandbox`. For a custom recovery endpoint, use the lower-level binding.
+You can nest `AI.ToolGroup` entries in `tools`. Every tool name must be unique.
+The tool and the calling process share `AI.ThreadState` for that account and
+session. Use the in-process harness for tools that require `AI.Sandbox`.
+
+For an external write, store its receipt in a trusted ledger keyed by
+account, session and call ID. Supply `recover(call)` in the `ToolWorker`
+options to look up that receipt after an interruption. Recovery runs the
+tool's middleware without the original input. Never repeat the write in
+`recover`. Return one of these results from the Effect.
+
+- `{ status: "confirmed", receipt }` returns the saved result after validation against the tool's success schema.
+- `{ status: "running" }` reports that the operation is still in progress.
+- `{ status: "unknown" }` reports that the ledger cannot confirm the outcome.
 
 `tools: { worker, definitions }` sends each tool call as JSON to `POST /call`
 on the supplied Worker. Return a JSON result and deduplicate writes using
@@ -88,7 +99,11 @@ Bind private MCP Workers with `mcp: { catalog: catalogWorker }`. Each serves
 `/mcp` and receives the URI-encoded JSON session authority in
 `x-nanocode-authority`. Keep these endpoints private. The runner sets the
 header, and a public client could forge it. A `turnEvents` Worker receives
-`{ account, session_id, request_id, status }` at `POST /turn` on a best-effort basis.
+`{ account, session_id, request_id, status, metric }` at `POST /turn` on a best-effort basis.
+Deduplicate deliveries by account, session and request ID before calling
+`yield* Telemetry.record(metric)` from `@alchemy.run/nanocode/Telemetry`.
+The metric contains the turn status and any reported token counts.
+It omits prompts, responses and tool arguments.
 
 Use `workspace: { bucket, externalThresholdBytes: 65536 }` to store larger
 files in R2 under `nanocode/<encoded account>/`. The bucket retains shared
@@ -100,7 +115,9 @@ in dynamic Workers.
 Set `subagents: { durable: true, concurrency: 2, budgets: true }` to enable
 native subagents on Claude or Codex. Use `yield* Nanocode.subagents(client).agents`
 to list them and `yield* Nanocode.subagents(client).interrupt(id)` to interrupt one.
-The runner accepts only its configured provider and model.
+The runner accepts the default `model` and any additional entries in
+`models`. Each entry is a catalog model or an SDK model ID. All entries use
+the same backend, wire protocol and credential.
 
 ## Declare the Workers
 
@@ -201,8 +218,26 @@ through the runner options.
 
 When using `Agent`, provide `assistant.sessions(Notebook)` on the calling
 Worker. It binds the runner and single-account token and uses the agent's
-model, reasoning level and deletion policy. An authority-backed agent
-requires a caller credential in `{ token: Config.Redacted("CALLER_TOKEN") }`.
+model, reasoning level and deletion policy. For an authority-backed agent,
+pass either `{ token: Config.Redacted("CALLER_TOKEN") }` for one caller or
+`{ credential }` for multiple callers. The adapter runs the credential Effect
+on each operation. Resolve a redacted bearer from the request context and
+fail with `AuthorizationError` when it is missing. The [notebook API](../../examples/nanocode/saas/Api.ts)
+provides the bearer inside the request handler.
+
+To select an allowed model, declare an `AI.Model` whose name matches the
+SDK model ID. Pass the tag to `process.start(key, { model: Fast })` for the
+initial choice. A later `session.prompt(text, { model: Other })` changes the
+selection for subsequent turns. Selection happens before dispatch. Model
+middleware requires an in-process harness.
+
+Use `session.state(MyState)` to share values with tools. The session object
+compares and swaps each update atomically. The runner reserves
+`/sessions/<name>/alchemy` for this adapter. GET returns the selected model.
+POST requires write access for model selection and for all state operations,
+including reads. Treat state as caller-controlled data if you expose the
+runner to writers. Keep authorization decisions and payment receipts in
+a separate trusted store.
 
 For a custom runner, provide `SplitSessions`
 on the API Worker. Bind `ACCESS_TOKEN` in that Worker's `env` as a secret.
@@ -228,7 +263,8 @@ export const Sessions = SplitSessions(Notebook, {
 With this layer, `(yield* Notebook).get("demo")` addresses
 `/sessions/Notebook%2Fdemo` on the native API. Authorize the key before
 granting access. The first turn creates the session. Use `prompt`, `send`,
-`history`, `events`, `status`, `steer` and `interrupt` with a fixed model.
+`history`, `events`, `status`, `steer` and `interrupt`. The custom runner above
+uses a fixed model and has no Alchemy state endpoint.
 The adapter steers a running turn and starts a turn when idle. A prompt
 timeout stops waiting. Retry with the same request ID to retrieve the turn.
 Enable `deleteSessions` on both the adapter and the agent to support deletion.
@@ -236,7 +272,9 @@ Enable `deleteSessions` on both the adapter and the agent to support deletion.
 The process cursor counts transcript items. The native stream cursor counts
 log events. Keep them separate when reconnecting. Status shows only inputs
 already in the native log. The runner has no atomic queue-only cancellation,
-so `withdraw` is unavailable. Use the private process host below for `state`.
+so `withdraw` is unavailable. The adapter checks for missed entries once
+after connecting and replays the log on reconnect. An idle connection does
+not poll the log continuously.
 After authorizing the caller, return `yield* session.serve(request, {
 allow: ["send"], origins: ["https://example.com"] })` from the API Worker
 to connect `AI.SessionClient`. Omitting `allow` makes the socket read-only.

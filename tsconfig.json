@@ -865,6 +865,7 @@
     {
       "path": "./examples/monorepo-multi-stack/tsconfig.json"
     },
+    { "path": "./examples/nanocode/tsconfig.json" },
     { "path": "./examples/neon/tsconfig.json" },
     { "path": "./examples/neon-website-astro/tsconfig.json" },
     { "path": "./examples/neon-website-foldkit/tsconfig.json" },
