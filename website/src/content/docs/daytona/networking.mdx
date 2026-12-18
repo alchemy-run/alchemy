@@ -126,6 +126,29 @@ export const ProxyToken = Daytona.RegionProxyToken("ProxyToken", { region: Priva
 
 Pass `RunnerToken.token` to the runner installer to enroll up to 10 nodes, and `ProxyToken` to a custom proxy you run for the region. These three work with a signed-in session or an organization API key.
 
+A registration token expires after `expiresIn` (7 days by default, 30 at most). A deploy within a day of expiry, or after the token has enrolled `maxUses` runners, mints a fresh one, so the next node your autoscaler adds still joins. A proxy token can last forever; change `rotation` to rotate it in place, keeping the old one working for `overlap`:
+
+```typescript
+export const ProxyToken = Daytona.RegionProxyToken("ProxyToken", {
+  region: PrivateUs,
+  noExpiry: true,
+  rotation: "2026-12",
+  overlap: "1 hour",
+});
+```
+
+## Drain a runner
+
+Runners enroll themselves, so they aren't part of your Stack. `ManageRegionRunners` lets a host list them, cordon one so it takes no new sandboxes, uncordon it, or remove it:
+
+```typescript
+const runners = yield* Daytona.ManageRegionRunners(PrivateUs);
+// in a request:
+yield* runners.cordonRegionRunner({ runner_id: runnerId });
+```
+
+Provide `Daytona.ManageRegionRunnersHttp`. It gets an organization key, which needs a signed-in session at deploy.
+
 ## Get webhooks for sandbox events
 
 `Webhooks` turns on webhook delivery for the organization:
@@ -162,14 +185,14 @@ Destroying it clears the exporter.
 
 ## Read audit logs and usage
 
-`ReadOrganization` gives a host the organization's audit logs, roles, permissions and private regions, and `ReadUsage` the project's spend and budget, the organization's limits, and each sandbox's usage:
+`ReadAuditLogs` gives a host the organization's audit log, with a key that can read nothing else. `ReadUsage` gives it the project's spend and budget, the organization's limits, and each sandbox's usage:
 
 ```typescript
-const org = yield* Daytona.ReadOrganization();
+const audit = yield* Daytona.ReadAuditLogs();
 const usage = yield* Daytona.ReadUsage();
 // in a request:
-const logs = yield* org.listAuditLogs({ limit: 20 });
+const logs = yield* audit.listAuditLogs({ limit: 20 });
 const budget = yield* usage.getUsageBudget();
 ```
 
-Provide `Daytona.ReadOrganizationHttp` and `Daytona.ReadUsageHttp`. `ReadOrganization` gets an organization key, which needs a signed-in session at deploy. `auditDisabled` on `Daytona.Organization` stops audit capture.
+Provide `Daytona.ReadAuditLogsHttp` and `Daytona.ReadUsageHttp`. `ReadAuditLogs` gets an organization key, which needs a signed-in session at deploy, and querying the log needs the organization's `audit_log_query` entitlement. `ReadOrganization` reads roles, permissions and private regions the same way. `auditDisabled` on `Daytona.Organization` stops audit capture.

@@ -88,15 +88,6 @@ export interface CreateImageClient {
     images.GetImageBuildLogsUrlError | NameOutsidePrefix,
     RuntimeContext
   >;
-  /**
-   * Name an anonymous image (one a sandbox handle's `createImage` made
-   * without a name), which makes it permanent. Daytona can't rename an image
-   * that already has a name; that fails with `Conflict`.
-   */
-  name(
-    imageId: string,
-    name: string,
-  ): Effect.Effect<ImageAttributes, images.UpdateImageError | NameOutsidePrefix, RuntimeContext>;
   /** Delete an image and wait until gone. Deleting a missing image succeeds. */
   delete(
     idOrName: string,

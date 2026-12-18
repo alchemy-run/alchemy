@@ -182,7 +182,22 @@ export const SandboxDev = Daytona.OrganizationRole("SandboxDev", {
 });
 ```
 
-`Daytona.Organization` creates an organization and sets its settings, such as `maxSandboxTimeout`, the longest timeout any of its sandboxes may set.
+`Daytona.Organization` creates an organization and sets its settings, such as `maxSandboxTimeout`, the longest timeout any of its sandboxes may set. Its attributes report the organization's `entitlements`, `featureFlags` and `ssoConnections`; single sign-on itself is set up in the Daytona portal.
+
+## Billing
+
+An organization's billing settings are resources too, and each needs a signed-in session as a member who may manage billing:
+
+```typescript title="src/Billing.ts"
+import * as Daytona from "@alchemy.run/daytona";
+
+export const Contact = Daytona.BillingContact("Contact", { email: "billing@acme.dev" });
+export const LowBalance = Daytona.BalanceNotification("LowBalance", { thresholdCents: 2000 });
+export const TopUp = Daytona.AutomaticTopUp("TopUp", { thresholdCents: 2500, targetCents: 10000 });
+export const Plan = Daytona.BillingPlan("Plan", { plan: "team" });
+```
+
+`BillingContact`, `BalanceNotification` and `AutomaticTopUp` put back the setting they found when you destroy them. `BillingPlan` leaves the plan as it is. A top-up and an upgrade are real charges to the organization's payment method.
 
 ## Deploy from CI
 

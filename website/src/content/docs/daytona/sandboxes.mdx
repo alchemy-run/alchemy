@@ -84,6 +84,36 @@ export const DevBox = Daytona.Sandbox("DevBox", {
 
 Set `state: "stopped"` or `"paused"` to keep a persistent sandbox there between deploys.
 
+## GPUs, nested virtualization and Macs
+
+`class: "gpu"` creates a Linux virtual machine with whole GPUs passed through. It needs an image and the organization's GPU access:
+
+```typescript
+export const Trainer = Daytona.Sandbox("Trainer", {
+  class: "gpu",
+  image: Cuda,
+  gpu: 1,
+  gpuType: ["h100", "gb10"],
+});
+```
+
+`kvm: true` gives a Linux sandbox `/dev/kvm`, so it can run virtual machines of its own. A kvm sandbox can't be persistent or have mounts, secrets or a network policy.
+
+A macOS sandbox runs on a Mac you rent by the period. `Daytona.Reservation` rents one, and several macOS sandboxes can share it:
+
+```typescript
+export const Mac = Daytona.Reservation("Mac", { regionId: "us", autoRenew: true });
+
+export const MacBox = Daytona.Sandbox("MacBox", {
+  class: "macos",
+  image: "base-macos",
+  persistent: true,
+  reservation: Mac.reservationId,
+});
+```
+
+Daytona can't cancel a reservation: destroying it turns `autoRenew` off, and the Mac stays rented until its paid time ends.
+
 ## Set its lifetime
 
 Every sandbox has a `timeout`, and it can't be turned off. It restarts on every start and resume, and when it runs out, `onTimeout` stops, pauses or deletes the sandbox. `idleTimeout` with `onIdleTimeout` does the same after a stretch with no activity, of at least 60 seconds.

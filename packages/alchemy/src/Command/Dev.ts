@@ -143,7 +143,7 @@ export interface Dev extends Resource<
  *
  * @resource
  */
-export const Dev = Resource<Dev>("Command.Dev");
+export const Dev = Resource<Dev>("Command.Dev", { aliases: ["Build.DevServer"] });
 
 export const DevProvider = () =>
   ProviderLayer.dual(Dev, {
