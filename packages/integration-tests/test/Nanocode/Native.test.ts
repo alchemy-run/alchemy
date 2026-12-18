@@ -56,8 +56,13 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
     },
     { timeout: 60000 },
   );
-  for (const [provider, key, model] of [
-    ["claude", process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5"],
+  for (const [provider, key, model, options] of [
+    [
+      "claude",
+      process.env.ANTHROPIC_API_KEY,
+      process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
+      { max_tokens: 256 },
+    ],
     ["claude", process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL ?? "gpt-5.4-mini"],
     ["pi", process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5"],
     ["codex", process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL ?? "gpt-5.4-mini"],
@@ -75,6 +80,7 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
         const live = nativeModel(Direct, {
           provider,
           model,
+          ...options,
           apiKey: Redacted.make(key!),
           fetch: async (request) => {
             const response = await fetch(request);

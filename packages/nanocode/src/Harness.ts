@@ -47,6 +47,7 @@ interface Identity {
   model: string;
   native?: { provider: Contracts.ModelProvider; model: string };
   active?: string;
+  cancelling?: string;
   size?: number;
   historyVersion?: number;
   error?: string;
@@ -554,7 +555,14 @@ function makeEngine(
           report.status === "completed" || report.status === "cancelled"
             ? undefined
             : JSON.stringify(report.error ?? report.status);
-        const checkpoint = { size, active: undefined, historyVersion: 2, paused: undefined, error };
+        const checkpoint = {
+          size,
+          active: undefined,
+          cancelling: undefined,
+          historyVersion: 2,
+          paused: undefined,
+          error,
+        };
         await history.commit(
           entries,
           key,
@@ -599,6 +607,13 @@ function makeEngine(
                 if (previous?.last_seq != null) {
                   stopped = await finish(session, previous.report);
                   retries = 0;
+                } else if (
+                  entry.cancelling === entry.active &&
+                  previous &&
+                  !previous.cancel_requested
+                ) {
+                  // GateLog restores the active turn without its in-memory cancellation.
+                  await runtime.cancel(name, entry.active, {});
                 }
               }
               const turns = await runtime.pending(name);
@@ -824,12 +839,17 @@ function makeEngine(
           await inbox.clear(entry.active);
           if (!driving && !deleted) {
             entry.active = undefined;
+            entry.cancelling = undefined;
             entry.paused = undefined;
             entry.error = undefined;
             await save(entry);
             await continueQueue(session, { ...idle, stopReason: "cancelled" });
           }
         } else if (!driving && !deleted && result.turn?.cancel_requested) {
+          entry.cancelling = entry.active;
+          entry.paused = undefined;
+          entry.error = undefined;
+          await save(entry);
           if (alarm) await run(alarm.schedule(name, { every: "10 seconds", payload: name }));
           start();
         }

@@ -7,6 +7,7 @@ import {
 import type { ProcessService, ProcessTag, Session } from "@alchemy.run/ai/Process";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import { sanitizeKey } from "alchemy/RuntimeContext";
 import type * as Config from "effect/Config";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
@@ -113,7 +114,7 @@ export const SplitSessions = <Service, Name extends string, R>(
   Layer.effect(
     process,
     Effect.gen(function* () {
-      const binding = `${process.processName}NanocodeRunner`;
+      const binding = sanitizeKey(`${process.processName}NanocodeRunner`);
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
         const runner = yield* options.runner;
