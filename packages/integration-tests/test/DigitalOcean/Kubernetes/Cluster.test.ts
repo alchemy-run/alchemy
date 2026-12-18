@@ -10,6 +10,7 @@ import {
 } from "@distilled.cloud/digitalocean";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { TestRegistry } from "../fixtures/app/shared.ts";
 import { isGone, logLevel, skipSlow, testName } from "../support.ts";
 
@@ -63,7 +64,7 @@ test.provider.skipIf(skipSlow)(
             opensearch: {
               endpoint: "https://opensearch.example.com:9200",
               username: "alchemy",
-              password: "not-a-real-password",
+              password: Redacted.make("not-a-real-password"),
             },
           });
           const sink = yield* DigitalOcean.Monitoring.Sink("LogSink", {

@@ -139,7 +139,7 @@ export const SigningKeyProvider = () =>
     // enumerate — treat as an empty set rather than a hard failure.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* images.listV1Keys({ accountId }).pipe(
+      return yield* images.listKeys({ accountId }).pipe(
         Effect.map((response): SigningKeyAttributes[] =>
           (response.keys ?? []).map((key) => toAttributes(key, accountId)),
         ),
@@ -162,7 +162,7 @@ export const SigningKeyProvider = () =>
       //    material out from under consumers, so a present key is final —
       //    there is no sync step.
       if (!observed) {
-        const created = yield* images.putV1Key({
+        const created = yield* images.createKey({
           accountId: acct,
           signingKeyName: name,
         });
@@ -185,7 +185,7 @@ export const SigningKeyProvider = () =>
       // Note: Cloudflare refuses to delete the last remaining signing key —
       // that error is surfaced as-is (non-retryable) rather than swallowed.
       yield* images
-        .deleteV1Key({
+        .deleteKey({
           accountId: output.accountId,
           signingKeyName: output.keyName,
         })
@@ -201,7 +201,7 @@ type ObservedKey = { name?: string | null; value?: string | null };
  */
 const findKey = (accountId: string, name: string) =>
   images
-    .listV1Keys({ accountId })
+    .listKeys({ accountId })
     .pipe(
       Effect.map((response) =>
         (response.keys ?? []).find((key): key is ObservedKey => key.name === name),

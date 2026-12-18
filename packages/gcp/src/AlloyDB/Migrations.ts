@@ -29,13 +29,11 @@ const makeDataApiExecutor = Effect.fn(function* (options: {
     batch: "atomic",
     execute: (sqlStatement) =>
       executeSql({
+        database: options.database,
+        user: options.user,
+        password: Redacted.make(options.password),
+        sqlStatement,
         instance: options.instance,
-        body: {
-          database: options.database,
-          user: options.user,
-          password: options.password,
-          sqlStatement,
-        },
       }).pipe(
         Effect.mapError(migrationError(`executeSql on '${options.instance}'`)),
         // SQL errors come back inside a 200 response.
@@ -64,7 +62,7 @@ export const runInstanceMigrations = Effect.fn(function* (options: {
   input: NormalizedMigrationsInput;
   stamped: StampedMigrationsState;
   user: string | undefined;
-  password: string | Redacted.Redacted<string> | undefined;
+  password: Redacted.Redacted<string> | undefined;
 }) {
   if (options.user === undefined || options.password === undefined) {
     return yield* new MigrationError({
@@ -75,9 +73,7 @@ export const runInstanceMigrations = Effect.fn(function* (options: {
     instance: options.instance,
     database: options.database,
     user: options.user,
-    password: Redacted.isRedacted(options.password)
-      ? Redacted.value(options.password)
-      : options.password,
+    password: Redacted.value(options.password),
   });
   return yield* runMigrations({
     input: options.input,

@@ -34,6 +34,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as pathe from "pathe";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
+import { stageHash } from "../../stageHash.ts";
 import { suitePartition } from "../suiteProject.ts";
 
 const { test } = Test.make({
@@ -43,8 +44,10 @@ const { test } = Test.make({
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const ZONE = "alchemy-test-2.us";
-const HOSTNAME = `rw-dns.${ZONE}`;
-const R53_ZONE = `rw-dns-r53.${ZONE}`;
+// Per stage, so worktrees and users never share a hostname.
+const SUFFIX = stageHash(Test.defaultStage());
+const HOSTNAME = `rw-dns-${SUFFIX}.${ZONE}`;
+const R53_ZONE = `rw-dns-r53-${SUFFIX}.${ZONE}`;
 const R53_HOSTNAME = `www.${R53_ZONE}`;
 const MARKER = "StaticSite fixture v1";
 
@@ -448,14 +451,14 @@ describe.sequential("Railway.Website domain.dns (live)", () => {
               outdir: "dist",
               domain: {
                 name: R53_HOSTNAME,
-                dns: AWS.Route53.Adapter({ hostedZoneId: hostedZone.id }),
+                dns: AWS.Route53.Adapter({ hostedZoneId: hostedZone.hostedZoneId }),
               },
             });
             return { site, hostedZone };
           }),
         );
         expect(deployed.site.url).toBe(`https://${R53_HOSTNAME}`);
-        const hostedZoneId = deployed.hostedZone.id;
+        const hostedZoneId = deployed.hostedZone.hostedZoneId;
         const nameServers = deployed.hostedZone.nameServers;
 
         const attrs = yield* customDomainAttrs(stack, "Site");

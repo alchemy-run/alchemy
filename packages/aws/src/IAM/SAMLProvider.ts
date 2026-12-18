@@ -10,7 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unwrapRedactedString } from "./common.ts";
+import { toTagRecord } from "./common.ts";
 
 export class SAMLProviderConflict extends Data.TaggedError("SAMLProviderConflict")<{
   readonly message: string;
@@ -34,7 +34,7 @@ export interface SAMLProviderProps {
   /**
    * Optional private key added during creation/update.
    */
-  addPrivateKey?: Redacted.Redacted<string> | string;
+  addPrivateKey?: Redacted.Redacted<string>;
   /**
    * User-defined tags.
    */
@@ -199,9 +199,9 @@ export const SAMLProviderProvider = () =>
       const internalTags = yield* createInternalTags(id);
       const desiredTags = { ...internalTags, ...news.tags };
       const name = output?.name ?? (yield* toName(id, news));
-      const accountId = (yield* AWSEnvironment.current).accountId;
+      const { accountId, partition } = yield* AWSEnvironment.current;
       const samlProviderArn =
-        output?.samlProviderArn ?? `arn:aws:iam::${accountId}:saml-provider/${name}`;
+        output?.samlProviderArn ?? `arn:${partition}:iam::${accountId}:saml-provider/${name}`;
 
       // Observe — `getSAMLProvider` returns the metadata, encryption
       // mode, and UUID; absence is `NoSuchEntityException`.
@@ -217,9 +217,7 @@ export const SAMLProviderProvider = () =>
             Name: name,
             SAMLMetadataDocument: news.samlMetadataDocument,
             AssertionEncryptionMode: news.assertionEncryptionMode,
-            AddPrivateKey: news.addPrivateKey
-              ? unwrapRedactedString(news.addPrivateKey)
-              : undefined,
+            AddPrivateKey: news.addPrivateKey,
             Tags: Object.entries(desiredTags).map(([Key, Value]) => ({ Key, Value })),
           })
           .pipe(
@@ -252,9 +250,7 @@ export const SAMLProviderProvider = () =>
         const encryptionChanged =
           news.assertionEncryptionMode !== undefined &&
           observed.AssertionEncryptionMode !== news.assertionEncryptionMode;
-        const addPrivateKey = news.addPrivateKey
-          ? unwrapRedactedString(news.addPrivateKey)
-          : undefined;
+        const addPrivateKey = news.addPrivateKey;
         if (metadataChanged || encryptionChanged || addPrivateKey !== undefined) {
           yield* iam
             .updateSAMLProvider({

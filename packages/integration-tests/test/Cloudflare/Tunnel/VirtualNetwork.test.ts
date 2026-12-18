@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as network from "@distilled.cloud/cloudflare/network";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -18,7 +18,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // consistently across Cloudflare's edge — ride out 403 blips (`Forbidden`,
 // declared in the distilled error union) on out-of-band verification calls.
 const getVnet = (accountId: string, virtualNetworkId: string) =>
-  zeroTrust.getNetworkVirtualNetwork({ accountId, virtualNetworkId }).pipe(
+  network.getVirtualNetwork({ accountId, virtualNetworkId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -132,8 +132,8 @@ test.provider(
         }).pipe(adopt(true)),
       );
 
-      yield* zeroTrust
-        .deleteNetworkVirtualNetwork({ accountId, virtualNetworkId: vnet.virtualNetworkId })
+      yield* network
+        .deleteVirtualNetwork({ accountId, virtualNetworkId: vnet.virtualNetworkId })
         .pipe(
           Effect.retry({
             while: (e) => e._tag === "Forbidden",

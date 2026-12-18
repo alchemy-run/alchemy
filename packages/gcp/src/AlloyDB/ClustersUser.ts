@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -49,7 +50,7 @@ export type ClustersUserProps = {
    * Password for `ALLOYDB_BUILT_IN` users. Write-only — never returned
    * by the API. Updating this value rotates the password.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * PostgreSQL roles to grant (`alloydbsuperuser`, `pg_monitor`, …).
    */
@@ -102,14 +103,14 @@ export type ClustersUser = Resource<
  * ```typescript
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * const primary = yield* GCP.AlloyDB.Instance("Primary", {
  *   cluster: cluster.name,
  * });
  * const appUser = yield* GCP.AlloyDB.ClustersUser("AppUser", {
  *   cluster: primary.clusterName,
- *   password: "change-me-too",
+ *   password: Redacted.make("change-me-too"),
  *   databaseRoles: ["alloydbsuperuser"],
  * });
  * ```
@@ -448,12 +449,12 @@ export const ClustersUserProvider = () =>
       if (current === undefined) {
         const created = yield* alloydb
           .createProjectsLocationsClustersUsers({
-            parent,
-            userId,
-            body: toBody(news, userType, {
+            ...toBody(news, userType, {
               includePassword: true,
               includeKeepExtraRoles: true,
             }),
+            parent,
+            userId,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         current = created !== undefined ? created : yield* waitUntilExists(name);
@@ -479,11 +480,11 @@ export const ClustersUserProvider = () =>
 
         current = yield* alloydb
           .patchProjectsLocationsClustersUsers({
-            name,
-            updateMask: updateMask.join(","),
-            body: toBody(news, userType, {
+            ...toBody(news, userType, {
               includePassword: passwordChanged,
             }),
+            name,
+            updateMask: updateMask.join(","),
           })
           .pipe(
             Effect.retry({

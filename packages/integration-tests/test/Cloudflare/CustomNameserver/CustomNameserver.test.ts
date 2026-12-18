@@ -28,7 +28,7 @@ const entitled = !!process.env.CLOUDFLARE_TEST_CUSTOM_NS_ENTITLED;
 // failure is a *different* typed tag (`CustomNameserversNotEnabled`),
 // so this retry never loops on it.
 const listNameservers = (accountId: string) =>
-  customNameservers.getCustomNameserver({ accountId }).pipe(
+  customNameservers.listCustomNameservers({ accountId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),

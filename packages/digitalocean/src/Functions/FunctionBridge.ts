@@ -6,11 +6,11 @@
  */
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { safeHttpEffect } from "alchemy/Http";
-import { makeEntrypointLayer, reifyBoundConfigProvider } from "alchemy/Runtime";
+import { makeEntrypointLayer, RuntimeConfigProviderLive } from "alchemy/Runtime";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { StackContext } from "alchemy/StackContext";
-import * as ConfigProvider from "effect/ConfigProvider";
+import { optionalEnv } from "alchemy/Util/Env";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -45,6 +45,7 @@ const isText = (contentType: string | null) => TEXT.test((contentType ?? "").spl
 const applyEnvironment = (args: OpenWhiskArgs) => {
   for (const [key, value] of Object.entries(args)) {
     if (key.startsWith("__ow_") || typeof value !== "string") continue;
+    // oxlint-disable-next-line node/no-process-env -- bootstrap: fills the environment the function's ConfigProvider reads
     if (process.env[key] === undefined) process.env[key] = value;
   }
 };
@@ -84,29 +85,18 @@ export const makeEffectMain = (entrypoint: unknown) => {
     NodeServices.layer,
     FetchHttpClient.layer,
     SecureRandom.layerWebCrypto,
-    Layer.effect(
-      ConfigProvider.ConfigProvider,
-      Effect.sync(() =>
-        reifyBoundConfigProvider(
-          ConfigProvider.orElse(
-            ConfigProvider.fromUnknown({ ALCHEMY_PHASE: "runtime" }),
-            ConfigProvider.fromEnv(),
-          ),
-          process.env,
-        ),
-      ),
-    ),
+    RuntimeConfigProviderLive,
     Layer.effect(
       StackContext,
-      Effect.sync(() => ({
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the bridge's own process facts, set by the deploy
-        name: process.env.ALCHEMY_STACK_NAME ?? "DigitalOceanFunction",
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the bridge's own process facts, set by the deploy
-        stage: process.env.ALCHEMY_STAGE ?? "runtime",
-        bindings: {},
-        resources: {},
-        actions: {},
-      })),
+      Effect.gen(function* () {
+        return {
+          name: (yield* optionalEnv("ALCHEMY_STACK_NAME")) ?? "DigitalOceanFunction",
+          stage: (yield* optionalEnv("ALCHEMY_STAGE")) ?? "runtime",
+          bindings: {},
+          resources: {},
+          actions: {},
+        };
+      }),
     ),
   );
   const build = Layer.buildWithScope(
@@ -157,6 +147,7 @@ export const makeAsyncMain = (exported: unknown) => {
     if (typeof handler !== "function") {
       return { statusCode: 500, headers: {}, body: "main exports no fetch handler" };
     }
+    // oxlint-disable-next-line node/no-process-env -- bootstrap: an async handler's env, with no Effect runtime
     const response = (await handler(toRequest(args), process.env)) as Response;
     return toResult(response);
   };

@@ -11,10 +11,11 @@ import * as Scope from "effect/Scope";
 import { ArtifactStore, createArtifactStore } from "../Artifacts.ts";
 import type { ProviderService } from "../Provider.ts";
 import type { ResourceLike } from "../Resource.ts";
+import { optionalEnv } from "../Util/Env.ts";
 import { childJsonLogLayer, LOG_FORMAT_ENV, LogProcess } from "../Util/LogRecord.ts";
 import { platformLayer, PlatformServices, runMain } from "../Util/PlatformServices.ts";
-import { logShutdown } from "../Util/Shutdown.ts";
-import { processTrace, withTraceParent } from "../Util/TraceParent.ts";
+import { ignoreClosedStdio, logShutdown } from "../Util/Shutdown.ts";
+import { withProcessTrace } from "../Util/TraceParent.ts";
 import * as RpcSerialization from "./RpcSerialization.ts";
 import * as RpcServerEnvironment from "./RpcServerEnvironment.ts";
 import type { SessionEnvironment } from "./RpcServerEnvironment.ts";
@@ -335,13 +336,23 @@ export const launch = (providers: ProviderLayer | ProviderGroupLoader) =>
     ),
     Layer.provide(Layer.mergeAll(PlatformServices, FetchHttpClient.layer)),
     Layer.launch,
+    // The parent reads this process's stdout: when it is SIGKILLed, the
+    // shutdown's first log line hits a closed pipe. Without this, that EPIPE
+    // ends the process before its finalizers stop workerd (#3369).
+    (launched) => Effect.andThen(ignoreClosedStdio, launched),
     logShutdown("sidecar"),
     // Spans outside RPC calls join the `alchemy dev` trace, like its records.
-    withTraceParent(processTrace),
+    withProcessTrace,
     // The spawner asks for JSON records: the process that owns the
     // terminal decodes and renders them, so structure (level, resource,
     // text as written) survives the pipe.
-    Effect.provide(process.env[LOG_FORMAT_ENV] === "json" ? childJsonLogLayer : Layer.empty),
+    Effect.provide(
+      Layer.unwrap(
+        Effect.map(optionalEnv(LOG_FORMAT_ENV), (format) =>
+          format === "json" ? childJsonLogLayer : Layer.empty,
+        ),
+      ),
+    ),
     Effect.provideService(LogProcess, "sidecar"),
     Effect.scoped,
     runMain,
