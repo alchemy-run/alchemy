@@ -13,10 +13,8 @@ import { isResource } from "alchemy/Resource";
  * `AWS.ACM.Certificate` plus `AWS.Route53.Record`s), so existing stacks plan
  * no changes. Any other DNS host validates the certificate externally:
  * `Certificate` (`dnsValidation: "external"`) → the adapter's validation
- * records → `AWS.ACM.CertificateValidation`. The built-in adapters return
- * their record Resource, so custom adapters should likewise return a Resource
- * or Output from `records` when they want the validation dependency captured;
- * arbitrary values are intentionally treated as having no discoverable edge.
+ * records → `AWS.ACM.CertificateValidation`, which waits on the record
+ * Resource the adapter's `records` returns.
  *
  * Not exported from the AWS barrel.
  */
@@ -89,24 +87,12 @@ export const domainCertificate = Effect.fn("AWS.domainCertificate")(function* (
     ) as unknown as Input<DNS.DnsRecord[]>,
     retain: true,
   });
-  const desiredValidationRecordFqdns = Output.map(certificate.domainValidationOptions, (options) =>
-    Array.from(
-      new Set(
-        validationRecordsOf(options).map((record) => record.name.replace(/\.$/, "").toLowerCase()),
-      ),
-    ).sort(),
-  );
-  const validationRecordFqdns = isResource(dnsRecords)
-    ? Output.map(
-        Output.all(Output.of(dnsRecords), desiredValidationRecordFqdns),
-        ([, fqdns]) => fqdns,
-      )
-    : Output.isOutput(dnsRecords)
-      ? Output.map(Output.all(dnsRecords, desiredValidationRecordFqdns), ([, fqdns]) => fqdns)
-      : desiredValidationRecordFqdns;
-  const issued = yield* CertificateValidation(`${id}Issued`, {
-    certificateArn: certificate.certificateArn,
-    validationRecordFqdns,
-  });
+  // Validation waits on the records, so a record that fails to publish fails
+  // the deploy with its own error instead of a ten-minute issuance wait.
+  // Every built-in adapter returns its record Resource.
+  const certificateArn = isResource(dnsRecords)
+    ? Output.map(Output.all(certificate.certificateArn, Output.of(dnsRecords)), ([arn]) => arn)
+    : certificate.certificateArn;
+  const issued = yield* CertificateValidation(`${id}Issued`, { certificateArn });
   return { certificate, certificateArn: issued.certificateArn };
 });

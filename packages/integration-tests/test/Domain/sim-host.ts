@@ -17,6 +17,8 @@ export interface Stats {
   rowsRead: number;
   /** When set, counts what each put writes: the key's and the value's JSON length. */
   bytesWritten?: number;
+  /** When set, counts the rows each put writes and each delete removes, as Durable Object billing does. */
+  rowsWritten?: number;
 }
 
 /** Answers true for a key a put should fail to write, as a storage error would. */
@@ -35,6 +37,7 @@ const makeStorage = (
     if (stats.bytesWritten !== undefined) {
       stats.bytesWritten += key.length + (value === undefined ? 0 : JSON.stringify(value).length);
     }
+    if (stats.rowsWritten !== undefined) stats.rowsWritten += 1;
     data.set(key, clone(value));
   };
   const storage: DurableObjects.ObjectStorage = {
@@ -52,10 +55,15 @@ const makeStorage = (
       })) as DurableObjects.ObjectStorage["put"],
     delete: ((keyOrKeys: string | ReadonlyArray<string>) =>
       Effect.sync(() => {
-        if (typeof keyOrKeys === "string") return data.delete(keyOrKeys);
+        const remove = (key: string) => {
+          const had = data.delete(key);
+          if (had && stats.rowsWritten !== undefined) stats.rowsWritten += 1;
+          return had;
+        };
+        if (typeof keyOrKeys === "string") return remove(keyOrKeys);
         // And at most 128 a delete.
         if (keyOrKeys.length > 128) throw new Error("more than 128 keys");
-        return keyOrKeys.filter((key) => data.delete(key)).length;
+        return keyOrKeys.filter(remove).length;
       })) as DurableObjects.ObjectStorage["delete"],
     list: <T>(options: DurableObjects.ListOptions = {}) =>
       Effect.sync(() => {
