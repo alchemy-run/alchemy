@@ -14,7 +14,12 @@ import {
   type DeleteAddOnInput,
   type UpdateAddOnInput,
 } from "@distilled.cloud/fly-io/GraphQL";
+import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 
 const addOnFields = (addOn: Query<AddOn>) => ({
@@ -76,7 +81,21 @@ export const getOrganization = (slug: string) =>
     Fly.organization({ slug }).pipe(
       Query.map((org) => ({ id: org.id, slug: org.slug, rawSlug: org.rawSlug })),
     ),
-  )().pipe(Effect.map((org) => org ?? undefined));
+  )().pipe(
+    Effect.map((org) => org ?? undefined),
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
+  );
+
+/** Platform regions and the add-on provider's excluded region codes. */
+export const getProviderRegions = (providerName: string) =>
+  Query.fn(() => ({
+    regions: Fly.platform().regions.pipe(
+      Query.map((region) => ({ code: region.code, deprecated: region.deprecated })),
+    ),
+    excludedRegions: Fly.addOnProvider({ name: providerName }).excludedRegions.pipe(
+      Query.map((region) => region.code),
+    ),
+  }))();
 
 /** Whether the organization agreed to the add-on provider's terms of service. */
 export const agreedToProviderTos = (slug: string, providerName: string) =>
@@ -100,3 +119,38 @@ export const updateAddOn = (input: UpdateAddOnInput) =>
 
 export const deleteAddOn = (input: DeleteAddOnInput) =>
   Query.fn(() => Fly.deleteAddOn({ input }).deletedAddOnName)();
+
+const readInputField = (news: unknown, key: string): unknown => {
+  if (
+    Config.isConfig(news) ||
+    Output.isExpr(news) ||
+    !Predicate.isObject(news) ||
+    !Predicate.hasProperty(news, key)
+  ) {
+    return undefined;
+  }
+  return news[key];
+};
+
+/** Whether an `Input` props object explicitly supplies `key` (resolved or unresolved). */
+export const hasField = <T extends object>(news: Input<T>, key: keyof T & string): boolean =>
+  readInputField(news, key) !== undefined;
+
+/** Read `key` from an `Input` props object when it is resolved and a string. */
+export const resolvedStringField = <T extends object>(
+  news: Input<T>,
+  key: keyof T & string,
+): string | undefined => {
+  const value = readInputField(news, key);
+  return isResolved<unknown>(value) && Predicate.isString(value) ? value : undefined;
+};
+
+/** Read `key` from an `Input` props object when it is resolved and a string array. */
+export const resolvedStringListField = <T extends object>(
+  news: Input<T>,
+  key: keyof T & string,
+): readonly string[] | undefined => {
+  const value = readInputField(news, key);
+  if (!isResolved<unknown>(value) || !Array.isArray(value)) return undefined;
+  return value.every(Predicate.isString) ? value : undefined;
+};
