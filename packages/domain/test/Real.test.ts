@@ -99,3 +99,50 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
+
+it.effect(
+  "the real model is run at random with what the engine sent, and breaks no rule the engine did not",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Verify.report(Kiosk, {
+        source: fixture("Kiosk.model.ts"),
+        apis: [KioskApi],
+        real: { walks: { count: 20, length: 5, seed: 3 } },
+      });
+      expect(report.walked?.runs).toBe(20);
+      expect(report.walked!.sent).toBeGreaterThan(20);
+      expect(report.walked!.failures).toEqual([]);
+      // What a run broke, the engine broke too: nothing is left over.
+      expect(report.walked!.broke.filter((one) => one.standing !== "broken")).toEqual([]);
+      expect(Verify.render(report)).toMatch(
+        /Ran the real model 20 times at random, \d+ commands in all: no run broke a rule the engine did not/,
+      );
+      // The same seed picks the same runs.
+      const again = yield* Verify.report(Kiosk, {
+        source: fixture("Kiosk.model.ts"),
+        apis: [KioskApi],
+        real: { walks: { count: 20, length: 5, seed: 3 } },
+      });
+      expect(again.walked).toEqual(report.walked);
+      // And told to run none, it runs none.
+      const none = yield* Verify.report(Kiosk, {
+        source: fixture("Kiosk.model.ts"),
+        apis: [KioskApi],
+        real: { walks: { count: 0 } },
+      });
+      expect(none.walked).toBeUndefined();
+
+      // A model whose rule a run breaks: the engine breaks it too, so it is no fault of
+      // the engine, and it is listed with the commands the run sent.
+      const idle = yield* Verify.report(Idle, {
+        source: fixture("Errands.model.ts"),
+        apis: [IdleApi],
+        real: { layer: IdlerLive },
+      });
+      const broke = idle.walked!.broke.find((one) => one.rule === "Idle.NoErrandLeftAsked");
+      expect(broke?.standing).toBe("broken");
+      expect(broke!.commands[0]).toMatch(/^AskErrand /);
+      expect(idle.undone.filter((line) => line.includes("a run of the real model"))).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);

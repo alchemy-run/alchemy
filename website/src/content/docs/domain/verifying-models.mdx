@@ -733,7 +733,13 @@ Each rule that is broken or reached then says how the code ended, under its comm
       the real model does the same when it is sent this
 ```
 
-Something the model says can happen that the code doesn't reach when sent the same fails the verification. A sequence with a step a run in memory isn't driven to, such as an event handled twice, isn't sent, and the rule says which step.
+It also runs the real model at random: 40 runs of up to 6 commands, picked from what the engine sent and landing before, between and after what reacts. A rule one of those runs breaks that the engine did not break fails the verification.
+
+```text
+Ran the real model 40 times at random, 187 commands in all: no run broke a rule the engine did not
+```
+
+`real: { layer, walks: { count, length, seed } }` changes how many, how long and which. Something the model says can happen that the code doesn't reach when sent the same fails the verification. A sequence with a step a run in memory isn't driven to, such as an event handled twice, isn't sent, and the rule says which step.
 
 ## Run what a search finds on the real model
 

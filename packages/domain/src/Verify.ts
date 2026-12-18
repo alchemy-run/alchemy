@@ -918,6 +918,15 @@ export interface Options extends Omit<Native.Options, "source" | "apis"> {
   readonly real?: {
     /** Built on the model's own aggregates, which the run provides. */
     readonly layer?: Layer.Any;
+    /**
+     * Runs of the real model with commands picked at random from what the
+     * engine sent, landing wherever a platform lets them: before, between
+     * and after what reacts. A rule a run breaks that the engine did not
+     * break fails the verification. 40 runs of up to 6 commands, unless said
+     * otherwise: the same `seed` picks the same runs, and `{ count: 0 }` runs
+     * none.
+     */
+    readonly walks?: { readonly count?: number; readonly length?: number; readonly seed?: number };
   };
 }
 
@@ -935,6 +944,13 @@ export type Sent = Confirm.Sent;
  * @internal
  */
 export const send = Confirm.send;
+
+/**
+ * Run the real model at random with what the engine sent: see `Options.real`.
+ *
+ * @internal
+ */
+export const walk = Confirm.walks;
 
 /** One rule of the model, and how far it is known to hold. */
 export interface Rule {
@@ -987,6 +1003,22 @@ export interface Report {
   readonly rules: ReadonlyArray<Rule>;
   /** Each rewrite and compaction of the model, and whether it keeps the rules of its aggregate. */
   readonly changes: ReadonlyArray<Kept>;
+  /**
+   * With `Options.real`: what runs of the real model at random found. `sent`
+   * is the commands sent in all, and `broke` each rule a run broke, with the
+   * commands sent up to there and how the engine says the rule stands.
+   */
+  readonly walked?: {
+    readonly runs: number;
+    readonly sent: number;
+    readonly broke: ReadonlyArray<{
+      readonly rule: string;
+      readonly standing: Rule["standing"] | "unknown";
+      readonly commands: ReadonlyArray<string>;
+    }>;
+    /** Runs that did not end as a run should, and why. */
+    readonly failures: ReadonlyArray<string>;
+  };
   /** What the engine searched, for the rules no proof settled. */
   readonly search: Omit<
     Native.Report,
@@ -1079,7 +1111,7 @@ export const report = (
       rules: found,
       unread,
       left,
-      tried: _tried,
+      tried,
       assumed,
       refuted,
       questions: _questions,
@@ -1144,10 +1176,40 @@ export const report = (
             reading: {},
           });
     const changes = keptBy(model, rules, options.rewrites !== false);
+    // The real model, run at random with what the engine sent.
+    const asked = real?.walks ?? {};
+    const walked =
+      real === undefined || tried === undefined || (asked.count ?? 40) === 0
+        ? undefined
+        : yield* Confirm.walks(model, tried, {
+            walks: asked.count ?? 40,
+            length: asked.length ?? 6,
+            seed: asked.seed ?? 1,
+            layer: real.layer,
+            contexts: contexts.map((context) => [context.name, context] as const),
+            externals: (options.externals ?? []) as never,
+          });
+    // A rule of the real model is named as the engine names it.
+    const named = new Map(found.map((rule, at) => [rule.name, rules[at]!]));
+    const broke = [...(walked?.broken ?? [])].map(([name, commands]) => ({
+      rule: named.get(name)?.name ?? name,
+      standing: named.get(name)?.standing ?? ("unknown" as const),
+      commands,
+    }));
     return {
       model: model.modelName,
       rules,
       changes,
+      ...(walked === undefined
+        ? {}
+        : {
+            walked: {
+              runs: asked.count ?? 40,
+              sent: walked.sent,
+              broke,
+              failures: walked.failures,
+            },
+          }),
       search,
       unread: unread ?? [],
       undone: [
@@ -1173,6 +1235,15 @@ export const report = (
                 `${rule.name}: the engine reaches it, and ${rule.real.why}: it is not shown to happen in the code`,
               ]
             : [],
+        ),
+        // A run of the real model broke a rule the engine did not: the engine says more
+        // than the code keeps, whether it proved the rule or searched and found nothing.
+        ...broke.flatMap((one) =>
+          one.standing === "broken"
+            ? []
+            : [
+                `${one.rule}: a run of the real model breaks it, by ${one.commands.join(" ; ")}, and the engine says ${one.standing === "unknown" ? "nothing of it" : one.standing}${one.standing === "proved" ? ": the proof is wrong, and that is a fault of the engine to report" : ""}`,
+              ],
         ),
         ...required(rules, require),
         ...unlocked.reasons,
@@ -1382,6 +1453,19 @@ const renderModel = (report: Report): string => {
               : "not run: `rewrites: false` was asked for";
       out.push(`  ${mark} ${change.name}, a ${change.kind} of ${change.of}: ${said}`);
     }
+  }
+  if (report.walked !== undefined) {
+    const { runs, sent, broke, failures } = report.walked;
+    const beyond = broke.filter((one) => one.standing !== "broken");
+    out.push(
+      "",
+      `Ran the real model ${count(runs)} times at random, ${count(sent)} commands in all: ${
+        beyond.length === 0
+          ? "no run broke a rule the engine did not"
+          : `${count(beyond.length)} ${beyond.length === 1 ? "rule" : "rules"} broke that the engine did not break`
+      }`,
+    );
+    for (const failure of failures) out.push(`  - a run did not end as one should: ${failure}`);
   }
   const search = report.search;
   out.push(
