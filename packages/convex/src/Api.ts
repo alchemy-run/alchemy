@@ -1,5 +1,6 @@
 import { anyApi, type ApiFromModules, type FilterApi, type FunctionReference } from "convex/server";
-import type { FunctionEntry, ServedFunction } from "./Serve.ts";
+import type { FunctionEntry, Served, ServedFunction } from "./Serve.ts";
+import type { ServerFunction, ServerFunctions } from "./ServerResource.ts";
 
 type PathOf<Fns extends ReadonlyArray<ServedFunction>> =
   Fns[number] extends ServedFunction<infer F> ? F["path"] : never;
@@ -29,6 +30,14 @@ export type ApiFromFunctions<Fns extends ReadonlyArray<ServedFunction>> = Filter
   FunctionReference<any, "public">
 >;
 
+/** The served functions of a list, or of a `Convex.Server`. */
+export type FunctionsOf<T> =
+  T extends ReadonlyArray<ServedFunction>
+    ? T
+    : T extends ServerFunctions<infer Fns extends ReadonlyArray<ServerFunction>>
+      ? { readonly [K in keyof Fns]: ServedFunction<Fns[K], Served<Fns[K]>> }
+      : never;
+
 /**
  * The typed `api` of an app without a `convex/` folder, for `useQuery`,
  * `useMutation` and every other Convex client. Import only the type of the
@@ -42,7 +51,12 @@ export type ApiFromFunctions<Fns extends ReadonlyArray<ServedFunction>> = Filter
  * const api = apiOf<typeof functions>();
  * const messages = useQuery(api.messages.list, { channel: "general" });
  * ```
+ *
+ * Give it the type of a `Convex.Server` to type the functions it declares:
+ * `apiOf<typeof Backend>()`.
  */
-export const api = <const Fns extends ReadonlyArray<ServedFunction>>(): ApiFromFunctions<Fns> =>
+export const api = <
+  const T extends ReadonlyArray<ServedFunction> | ServerFunctions<ReadonlyArray<ServerFunction>>,
+>(): ApiFromFunctions<FunctionsOf<T>> =>
   // Convex's own generated `api` is this proxy with a type.
-  anyApi as unknown as ApiFromFunctions<Fns>;
+  anyApi as unknown as ApiFromFunctions<FunctionsOf<T>>;

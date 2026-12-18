@@ -6,7 +6,6 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
 import { ConvexHttpClient } from "convex/browser";
-import { anyApi } from "convex/server";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -43,14 +42,13 @@ test.provider(
         ),
       );
 
+      const api = Convex.api<typeof Press>();
       const client = new ConvexHttpClient(backend.url);
-      const accepted: unknown = yield* Effect.tryPromise(() =>
-        client.mutation(anyApi.press!.submit!, { headline: "From one file" }),
+      const accepted = yield* Effect.tryPromise(() =>
+        client.mutation(api.press.submit, { headline: "From one file" }),
       );
-      const read: unknown = yield* Effect.tryPromise(() => client.query(anyApi.press!.read!, {}));
-      const printed: unknown = yield* Effect.tryPromise(() =>
-        client.action(anyApi.print!.edition!, {}),
-      );
+      const read = yield* Effect.tryPromise(() => client.query(api.press.read, {}));
+      const printed = yield* Effect.tryPromise(() => client.action(api.print.edition, {}));
       expect(accepted).toBe(true);
       expect(read).toEqual({ title: "Morning", headlines: ["From one file"] });
       expect(printed).toBe(createHash("sha256").update("Morning\nFrom one file").digest("hex"));

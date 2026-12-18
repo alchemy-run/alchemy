@@ -47,6 +47,13 @@ export interface ServerProps<
   readonly env?: Record<string, string | Redacted.Redacted<string>>;
 }
 
+declare const DeclaredFunctions: unique symbol;
+
+/** Only a type: the functions of a server, which `Convex.api` types a client from. */
+export interface ServerFunctions<Fns extends ReadonlyArray<ServerFunction>> {
+  readonly [DeclaredFunctions]?: Fns;
+}
+
 export interface ServerAttributes {}
 
 /** What the state keeps of a server: the declarations stay in its file. */
@@ -149,7 +156,8 @@ export const Server = <const Fns extends ReadonlyArray<ServerFunction>, R = neve
   Server,
   never,
   Providers | ServerTarget | Exclude<R, PlatformServices | RuntimeContext>
-> => {
+> &
+  ServerFunctions<Fns> => {
   servers.set(id, props);
   return ServerPlatform(
     id,

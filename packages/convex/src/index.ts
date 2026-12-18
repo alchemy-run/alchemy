@@ -37,6 +37,7 @@ export {
   Server,
   ServerPlatform,
   type ServerFunction,
+  type ServerFunctions,
   type ServerProps,
   ServerTarget,
 } from "./ServerResource.ts";
