@@ -266,8 +266,8 @@ export const isServedFunction = (value: unknown): value is ServedFunction =>
  * **Example:** `src/messages.live.ts`
  * ```typescript
  * const here = { main: import.meta.url };
- * export const add = Convex.serve(AddMessage, AddMessageLive, here);
- * export const list = Convex.serve(ListMessages, ListMessagesLive, here);
+ * export const add = Convex.serve(AddMessage, here, AddMessageLive);
+ * export const list = Convex.serve(ListMessages, here, ListMessagesLive);
  * export const messageFunctions = [add, list] as const;
  * ```
  *
@@ -282,8 +282,8 @@ export const isServedFunction = (value: unknown): value is ServedFunction =>
  * const Auth = Convex.Component<AuthApi>("auth", { ...here, from: "@convex-dev/auth/convex.config" });
  * export const { signOut, refreshSession } = setupConvexAuth({ component: Auth.api });
  * export const authFunctions = [
- *   Convex.serve("auth:signOut", signOut, here),
- *   Convex.serve("auth:refreshSession", refreshSession, here),
+ *   Convex.serve("auth:signOut", here, signOut),
+ *   Convex.serve("auth:refreshSession", here, refreshSession),
  * ] as const;
  * ```
  *
@@ -293,23 +293,25 @@ export const isServedFunction = (value: unknown): value is ServedFunction =>
 export function serve<F extends Declaration>(fn: F, layer: Implementation<F>): Served<F>;
 export function serve<F extends Declaration>(
   fn: F,
-  layer: Implementation<F>,
   options: ServeOptions,
+  layer: Implementation<F>,
 ): Served<F> & ServedFunction<F, Served<F>>;
 export function serve<const Path extends string, F extends ConvexFunction>(
   path: Path,
-  fn: F,
   options: ServeOptions,
+  fn: F,
 ): F & ServedFunction<FunctionEntry & { readonly path: Path }, F>;
 export function serve<F extends Declaration>(
   fn: F | string,
-  layer: Implementation<F> | ConvexFunction,
-  options?: ServeOptions,
+  second: Implementation<F> | ServeOptions,
+  third?: Implementation<F> | ConvexFunction,
 ): Served<F> | ConvexFunction {
+  const options = third === undefined || Layer.isLayer(second) ? undefined : second;
+  const layer = third ?? second;
   if (typeof fn === "string" || !Layer.isLayer(layer)) {
-    if (typeof fn !== "string" || !isConvexFunction(layer)) {
+    if (typeof fn !== "string" || options === undefined || !isConvexFunction(layer)) {
       throw new Error(
-        "Pass `Convex.serve` a declaration and its Layer, or a path and a Convex query, mutation or action.",
+        "Pass `Convex.serve` a declaration and its Layer, or a path, `{ main }` and a Convex query, mutation or action.",
       );
     }
     if (isServedFunction(layer)) {

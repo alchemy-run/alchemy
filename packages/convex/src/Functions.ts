@@ -453,14 +453,14 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * **Example:** Serve a mutation and a query in `src/messages.live.ts`
  * ```typescript
  * const here = { main: import.meta.url };
- * export const add = Convex.serve(AddMessage, AddMessageLive, here);
- * export const list = Convex.serve(ListMessages, ListMessagesLive, here);
+ * export const add = Convex.serve(AddMessage, here, AddMessageLive);
+ * export const list = Convex.serve(ListMessages, here, ListMessagesLive);
  * export const messageFunctions = [add, list] as const;
  * ```
  *
  * **Example:** Serve a Node.js action in its own file
  * ```typescript
- * export const digest = Convex.serve(Sha256, DigestLive, { main: import.meta.url, runtime: "node" });
+ * export const digest = Convex.serve(Sha256, { main: import.meta.url, runtime: "node" }, DigestLive);
  * ```
  *
  * **Example:** Deploy the functions, schema and scheduled job
@@ -476,7 +476,7 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * ```
  *
  * **Example:** HTTP routes and an auth provider
- * Export `const AppHttp = Convex.http(routes, { main: import.meta.url })` from the routes file.
+ * Export `const AppHttp = Convex.http({ main: import.meta.url }, routes)` from the routes file.
  * ```typescript
  * yield* Convex.Functions("Functions", {
  *   deployment,

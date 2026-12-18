@@ -23,6 +23,7 @@ export class Hit extends Convex.Mutation<Hit>()("hits:hit", {
 
 export const hit = Convex.serve(
   Hit,
+  { main: import.meta.url },
   Layer.succeed(
     Hit,
     Effect.fn(function* ({ name }) {
@@ -31,7 +32,6 @@ export const hit = Convex.serve(
       return yield* Convex.callQuery(Counter.api.public.count, { name });
     }),
   ),
-  { main: import.meta.url },
 );
 
 export const hitFunctions = [hit] as const;

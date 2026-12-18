@@ -13,11 +13,11 @@ export class CamelCase extends Convex.Action<CamelCase>()("names:camelCase", {
 
 export const camelCase = Convex.serve(
   CamelCase,
+  { main: import.meta.url, runtime: "node" },
   Layer.succeed(
     CamelCase,
     Effect.fn(function* ({ text }) {
       return toCamelCase(text);
     }),
   ),
-  { main: import.meta.url, runtime: "node" },
 );

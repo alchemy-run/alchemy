@@ -33,8 +33,8 @@ const TillLive = Layer.mergeAll(
 );
 
 const here = { main: import.meta.url };
-export const buy = Convex.serve(Buy, TillLive, here);
-export const receipts = Convex.serve(Receipts, TillLive, here);
+export const buy = Convex.serve(Buy, here, TillLive);
+export const receipts = Convex.serve(Receipts, here, TillLive);
 /** Ordinary Convex functions, which the typed `api` also covers. */
 export const echo = queryGeneric({ args: { text: v.string() }, handler: (_, { text }) => text });
 export const hidden = internalQueryGeneric({ args: {}, handler: () => "hidden" });
@@ -42,6 +42,6 @@ export const hidden = internalQueryGeneric({ args: {}, handler: () => "hidden" }
 export const tillFunctions = [
   buy,
   receipts,
-  Convex.serve("plain:echo", echo, here),
-  Convex.serve("plain:hidden", hidden, here),
+  Convex.serve("plain:echo", here, echo),
+  Convex.serve("plain:hidden", here, hidden),
 ] as const;

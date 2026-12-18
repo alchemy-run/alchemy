@@ -22,7 +22,7 @@ const ListMessagesLive = Layer.succeed(
 export const MessagesLive = Layer.mergeAll(AddMessageLive, ListMessagesLive);
 
 const here = { main: import.meta.url };
-export const add = Convex.serve(AddMessage, AddMessageLive, here);
-export const list = Convex.serve(ListMessages, ListMessagesLive, here);
+export const add = Convex.serve(AddMessage, here, AddMessageLive);
+export const list = Convex.serve(ListMessages, here, ListMessagesLive);
 
 export const messageFunctions = [add, list] as const;

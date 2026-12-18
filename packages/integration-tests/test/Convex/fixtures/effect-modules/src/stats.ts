@@ -20,4 +20,4 @@ const StatsLive = Layer.succeed(
   }),
 );
 
-export const countMessages = Convex.serve(CountMessages, StatsLive, { main: import.meta.url });
+export const countMessages = Convex.serve(CountMessages, { main: import.meta.url }, StatsLive);

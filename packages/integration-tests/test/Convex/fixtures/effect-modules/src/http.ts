@@ -34,4 +34,4 @@ const Routes = Layer.mergeAll(
   ),
 );
 
-export const AppHttp = Convex.http(Routes, { main: import.meta.url });
+export const AppHttp = Convex.http({ main: import.meta.url }, Routes);

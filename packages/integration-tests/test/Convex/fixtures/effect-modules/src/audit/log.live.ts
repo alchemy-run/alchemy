@@ -50,10 +50,10 @@ const LogLive = Layer.mergeAll(
 );
 
 const here = { main: import.meta.url };
-export const append = Convex.serve(Append, LogLive, here);
-export const latest = Convex.serve(Latest, LogLive, here);
-export const mark = Convex.serve(Mark, LogLive, here);
-export const variable = Convex.serve(Variable, LogLive, here);
-export const caller = Convex.serve(Caller, LogLive, here);
+export const append = Convex.serve(Append, here, LogLive);
+export const latest = Convex.serve(Latest, here, LogLive);
+export const mark = Convex.serve(Mark, here, LogLive);
+export const variable = Convex.serve(Variable, here, LogLive);
+export const caller = Convex.serve(Caller, here, LogLive);
 
 export const logFunctions = [append, latest, mark, variable, caller] as const;

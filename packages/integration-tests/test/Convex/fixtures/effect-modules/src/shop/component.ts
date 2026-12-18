@@ -45,8 +45,8 @@ const OrdersLive = Layer.mergeAll(
   ),
 );
 
-export const order = Convex.serve(Order, OrdersLive, here);
-export const list = Convex.serve(ListOrders, OrdersLive, here);
+export const order = Convex.serve(Order, here, OrdersLive);
+export const list = Convex.serve(ListOrders, here, OrdersLive);
 
 const Routes = Layer.mergeAll(
   HttpRouter.add(
@@ -70,7 +70,7 @@ const Routes = Layer.mergeAll(
   ),
 );
 
-export const ShopHttp = Convex.http(Routes, here);
+export const ShopHttp = Convex.http(here, Routes);
 
 export const Shop = Convex.Component("shop", {
   functions: [order, list],

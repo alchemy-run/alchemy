@@ -66,7 +66,7 @@ export type ServedHttp = ConvexHttpRouter & { readonly main: string };
  *
  * ```typescript
  * const routes = HttpRouter.add("GET", "/health", HttpServerResponse.text("ok"));
- * export const appHttp = Convex.http(routes, { main: import.meta.url });
+ * export const appHttp = Convex.http({ main: import.meta.url }, routes);
  * ```
  *
  * It also takes a router made with Convex's own `httpRouter`, such as one
@@ -75,15 +75,20 @@ export type ServedHttp = ConvexHttpRouter & { readonly main: string };
  * ```typescript
  * const router = httpRouter();
  * addLibraryRoutes(router);
- * export const appHttp = Convex.http(router, { main: import.meta.url });
+ * export const appHttp = Convex.http({ main: import.meta.url }, router);
  * ```
  */
 export function http(routes: HttpRoutes): ConvexHttpRouter;
-export function http(routes: HttpRoutes | ConvexHttpRouter, options: { main: string }): ServedHttp;
+export function http(options: { main: string }, routes: HttpRoutes | ConvexHttpRouter): ServedHttp;
 export function http(
-  routes: HttpRoutes | ConvexHttpRouter,
-  options?: { main: string },
+  first: HttpRoutes | { main: string },
+  second?: HttpRoutes | ConvexHttpRouter,
 ): ConvexHttpRouter {
+  const options = "main" in first ? first : undefined;
+  const routes = "main" in first ? second : first;
+  if (routes === undefined) {
+    throw new Error("Pass `Convex.http` routes, or `{ main }` and then routes or a Convex router.");
+  }
   if ("isRouter" in routes) return Object.assign(routes, options);
   const app = routes.pipe(
     Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, deploymentVariables)),

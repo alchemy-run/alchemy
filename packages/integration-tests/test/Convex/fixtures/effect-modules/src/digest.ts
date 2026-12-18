@@ -20,4 +20,4 @@ export const DigestLive = Layer.succeed(
   }),
 );
 
-export const digest = Convex.serve(Sha256, DigestLive, { main: import.meta.url, runtime: "node" });
+export const digest = Convex.serve(Sha256, { main: import.meta.url, runtime: "node" }, DigestLive);

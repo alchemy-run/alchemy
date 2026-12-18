@@ -14,6 +14,7 @@ export class CountMarks extends Convex.Query<CountMarks>()("marks:count", {
 
 export const countMarks = Convex.serve(
   CountMarks,
+  { main: import.meta.url },
   Layer.succeed(
     CountMarks,
     Effect.fn(function* () {
@@ -21,5 +22,4 @@ export const countMarks = Convex.serve(
       return entries.filter((entry) => entry.action === "mark").length;
     }),
   ),
-  { main: import.meta.url },
 );

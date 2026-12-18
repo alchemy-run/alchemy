@@ -12,6 +12,7 @@ export class Whoami extends Convex.Query<Whoami>()("identity:whoami", {
 
 export const whoami = Convex.serve(
   Whoami,
+  { main: import.meta.url },
   Layer.succeed(
     Whoami,
     Effect.fn(function* () {
@@ -22,5 +23,4 @@ export const whoami = Convex.serve(
       });
     }),
   ),
-  { main: import.meta.url },
 );

@@ -12,8 +12,8 @@ export class Code extends Convex.Query<Code>()("site:code", {
 const code = (text: string) =>
   Convex.serve(
     Code,
-    Layer.succeed(Code, () => Effect.succeed(text)),
     { main: import.meta.url },
+    Layer.succeed(Code, () => Effect.succeed(text)),
   );
 
 export const codeOne = code("c1");

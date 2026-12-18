@@ -28,6 +28,7 @@ export class CreateUser extends Convex.Mutation<CreateUser>()("users:create", {
 
 export const createUser = Convex.serve(
   CreateUser,
+  { main: import.meta.url },
   Layer.succeed(
     CreateUser,
     Effect.fn(function* ({ method }) {
@@ -35,5 +36,4 @@ export const createUser = Convex.serve(
       return yield* Effect.promise(() => insert("users", { method: method.name }));
     }),
   ),
-  { main: import.meta.url },
 );

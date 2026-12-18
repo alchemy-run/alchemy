@@ -324,7 +324,7 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
     },
   }),
   // @ts-expect-error this Layer does not provide CountMessages
-  Convex.serve(CountMessages, MessagesLive, { main: import.meta.url }),
+  Convex.serve(CountMessages, { main: import.meta.url }, MessagesLive),
   Layer.succeed(
     CountMessages,
     // @ts-expect-error a query cannot call a mutation
@@ -466,7 +466,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
     "never substitutes a router from the same file for the selected router",
     () =>
       Effect.gen(function* () {
-        const http = Convex.http(Layer.empty, { main: AppHttp.main });
+        const http = Convex.http({ main: AppHttp.main }, Layer.empty);
         expect(yield* refusal(specOf({ http }))).toContain("must export the selected HTTP router");
       }),
     local,

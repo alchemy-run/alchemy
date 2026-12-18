@@ -271,13 +271,13 @@ it.effect(
       }) {}
       const add = Convex.serve(
         Add,
-        Layer.succeed(Add, ({ body }) => Effect.succeed(body.length)),
         here,
+        Layer.succeed(Add, ({ body }) => Effect.succeed(body.length)),
       );
       const count = () => queryGeneric({ args: {}, handler: () => 0 });
-      const plain = Convex.serve("notes:count", count(), here);
+      const plain = Convex.serve("notes:count", here, count());
       // A name that every object has already.
-      const inherited = Convex.serve("constructor:count", count(), here);
+      const inherited = Convex.serve("constructor:count", here, count());
 
       const modules = Convex.modules([add, plain, inherited]);
       expect(modules).toEqual({
@@ -286,7 +286,7 @@ it.effect(
         constructor: { count: inherited },
       });
       expect(modules["notes/write"].add.isInternal).toBe(true);
-      expect(() => Convex.serve("notes:total", plain, here)).toThrow(
+      expect(() => Convex.serve("notes:total", here, plain)).toThrow(
         'already served as "notes:count"',
       );
 

@@ -20,6 +20,6 @@ const SealLive = Layer.effect(
   }),
 );
 
-export const seal = Convex.serve(Seal, SealLive, { main: import.meta.url });
+export const seal = Convex.serve(Seal, { main: import.meta.url }, SealLive);
 
 export const Vault = Convex.Component("vault", { functions: [seal] });

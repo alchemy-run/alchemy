@@ -45,10 +45,10 @@ export const { startSignInWithGithub, completeSignInWithGithub } = setupGithub(a
 }).attachUserCallbacks({ createUser: Convex.reference(CreateUser) });
 
 export const authFunctions = [
-  Convex.serve("auth:signOut", signOut, here),
-  Convex.serve("auth:refreshSession", refreshSession, here),
-  Convex.serve("auth:signUp", signUpWithUsernamePassword, here),
-  Convex.serve("auth:signIn", signInWithUsernamePassword, here),
-  Convex.serve("auth:startGithub", startSignInWithGithub, here),
-  Convex.serve("auth:completeGithub", completeSignInWithGithub, here),
+  Convex.serve("auth:signOut", here, signOut),
+  Convex.serve("auth:refreshSession", here, refreshSession),
+  Convex.serve("auth:signUp", here, signUpWithUsernamePassword),
+  Convex.serve("auth:signIn", here, signInWithUsernamePassword),
+  Convex.serve("auth:startGithub", here, startSignInWithGithub),
+  Convex.serve("auth:completeGithub", here, completeSignInWithGithub),
 ] as const;

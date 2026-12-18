@@ -16,16 +16,16 @@ export class Hash extends Convex.Action<Hash>()("node_side:hash", {
 
 export const nodeSide = Convex.serve(
   Hash,
+  { main: import.meta.url, runtime: "node" },
   Layer.succeed(
     Hash,
     Effect.fn(function* ({ text }) {
       return createHash("sha256").update(text).digest("hex");
     }),
   ),
-  { main: import.meta.url, runtime: "node" },
 );
 
 export const HttpInNodeFile = Convex.http(
-  HttpRouter.add("GET", "/health", HttpServerResponse.text("ok")),
   { main: import.meta.url },
+  HttpRouter.add("GET", "/health", HttpServerResponse.text("ok")),
 );

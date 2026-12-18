@@ -50,5 +50,5 @@ const NotesLive = Layer.mergeAll(
 );
 
 const here = { main: import.meta.url };
-export const addNote = Convex.serve(AddNote, NotesLive, here);
-export const listNotes = Convex.serve(ListNotes, NotesLive, here);
+export const addNote = Convex.serve(AddNote, here, NotesLive);
+export const listNotes = Convex.serve(ListNotes, here, NotesLive);

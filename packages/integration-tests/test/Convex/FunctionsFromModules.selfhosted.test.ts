@@ -182,7 +182,7 @@ test.provider(
         import * as Schema from "effect/Schema";
         import { answer } from "../helper.ts";
         class Read extends Convex.Query<Read>()("info:read", { args: Schema.Struct({}), returns: Schema.String }) {}
-        export const read = Convex.serve(Read, Layer.succeed(Read, () => Effect.succeed(answer)), { main: import.meta.url });
+        export const read = Convex.serve(Read, { main: import.meta.url }, Layer.succeed(Read, () => Effect.succeed(answer)));
       `,
       );
       const { read } = yield* Effect.promise(

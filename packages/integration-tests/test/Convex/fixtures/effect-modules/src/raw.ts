@@ -12,6 +12,7 @@ export class InsertRaw extends Convex.Mutation<InsertRaw>()("raw:insert", {
 
 export const insertRaw = Convex.serve(
   InsertRaw,
+  { main: import.meta.url },
   Layer.succeed(
     InsertRaw,
     Effect.fn(function* ({ channel }) {
@@ -20,5 +21,4 @@ export const insertRaw = Convex.serve(
       );
     }),
   ),
-  { main: import.meta.url },
 );

@@ -100,11 +100,11 @@ const AuditedLive = Layer.mergeAll(
 );
 
 const here = { main: import.meta.url };
-export const record = Convex.serve(Record, AuditedLive, here);
-export const recent = Convex.serve(Recent, AuditedLive, here);
-export const direct = Convex.serve(Direct, AuditedLive, here);
-export const variables = Convex.serve(Variables, AuditedLive, here);
-export const caller = Convex.serve(CallerInComponent, AuditedLive, here);
-export const fromAction = Convex.serve(RecordFromAction, AuditedLive, here);
+export const record = Convex.serve(Record, here, AuditedLive);
+export const recent = Convex.serve(Recent, here, AuditedLive);
+export const direct = Convex.serve(Direct, here, AuditedLive);
+export const variables = Convex.serve(Variables, here, AuditedLive);
+export const caller = Convex.serve(CallerInComponent, here, AuditedLive);
+export const fromAction = Convex.serve(RecordFromAction, here, AuditedLive);
 
 export const auditFunctions = [record, recent, direct, variables, caller, fromAction] as const;

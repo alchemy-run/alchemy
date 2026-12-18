@@ -17,13 +17,13 @@ import {
 export { Messages as DeclaredMessages } from "../../../effect/src/messages.ts";
 
 const here = { main: import.meta.url };
-export const list = Convex.serve(ListMessages, MessagesLive, here);
-export const get = Convex.serve(GetMessage, MessagesLive, here);
-export const add = Convex.serve(AddMessage, MessagesLive, here);
-export const addThenFail = Convex.serve(AddThenFail, MessagesLive, here);
-export const markDelivered = Convex.serve(MarkDelivered, MessagesLive, here);
-export const summarize = Convex.serve(Summarize, MessagesLive, here);
-export const whoami = Convex.serve(WhoAmI, MessagesLive, here);
+export const list = Convex.serve(ListMessages, here, MessagesLive);
+export const get = Convex.serve(GetMessage, here, MessagesLive);
+export const add = Convex.serve(AddMessage, here, MessagesLive);
+export const addThenFail = Convex.serve(AddThenFail, here, MessagesLive);
+export const markDelivered = Convex.serve(MarkDelivered, here, MessagesLive);
+export const summarize = Convex.serve(Summarize, here, MessagesLive);
+export const whoami = Convex.serve(WhoAmI, here, MessagesLive);
 
 export const declaredFunctions = [
   list,

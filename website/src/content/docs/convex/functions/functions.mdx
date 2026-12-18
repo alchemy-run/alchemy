@@ -67,8 +67,8 @@ const ListMessagesLive = Layer.succeed(
 );
 
 const here = { main: import.meta.url };
-export const add = Convex.serve(AddMessage, AddMessageLive, here);
-export const list = Convex.serve(ListMessages, ListMessagesLive, here);
+export const add = Convex.serve(AddMessage, here, AddMessageLive);
+export const list = Convex.serve(ListMessages, here, ListMessagesLive);
 ```
 
 Give each implementation its own named export. If the choice depends on the environment, make it in the stack, for example `functions: [isProduction ? liveRead : testRead]`. A conditional export can select a different handler when esbuild builds for production.
@@ -100,7 +100,7 @@ yield* Convex.Functions("Functions", {
 });
 ```
 
-Keep Node.js actions in a separate file. The `digest` export serves `digest:sha256` using `Convex.serve(Sha256, DigestLive, { main: import.meta.url, runtime: "node" })`.
+Keep Node.js actions in a separate file. The `digest` export serves `digest:sha256` using `Convex.serve(Sha256, { main: import.meta.url, runtime: "node" }, DigestLive)`.
 
 ## Use ordinary Convex functions
 
@@ -119,8 +119,8 @@ export const Auth = Convex.Component<ComponentApi>("auth", {
 export const { signOut, refreshSession } = setupConvexAuth({ component: Auth.api });
 
 export const authFunctions = [
-  Convex.serve("auth:signOut", signOut, here),
-  Convex.serve("auth:refreshSession", refreshSession, here),
+  Convex.serve("auth:signOut", here, signOut),
+  Convex.serve("auth:refreshSession", here, refreshSession),
 ] as const;
 ```
 
@@ -205,7 +205,7 @@ const routes = HttpRouter.add(
   }),
 );
 
-export const AppHttp = Convex.http(routes, { main: import.meta.url });
+export const AppHttp = Convex.http({ main: import.meta.url }, routes);
 ```
 
 For a direct push, `main` tells Alchemy where to find each exported function or router. In a conventional folder, use `export default Convex.http(routes)` in `convex/http.ts` and `Convex.serve(fn, layer)` for the functions. Omit `import.meta.url` in both files because Convex isolates reject it.
@@ -217,7 +217,7 @@ import { httpRouter } from "convex/server";
 
 const router = httpRouter();
 auth.addHttpRoutes(router);
-export const AppHttp = Convex.http(router, { main: import.meta.url });
+export const AppHttp = Convex.http({ main: import.meta.url }, router);
 ```
 
 The `auth` option takes Convex's public provider settings, including outputs from other resources. You can pass an Effect for the whole configuration or for individual fields. Alchemy stores these settings in state and bundles them with the app. For a provider that reads a deployment environment variable, keep a conventional `convex/auth.config.ts`.
