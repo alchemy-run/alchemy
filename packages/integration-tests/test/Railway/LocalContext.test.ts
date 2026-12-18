@@ -90,6 +90,7 @@ layer(BunServices.layer)("Railway local context", (test) => {
             "RUN --mount=type=cache,target=/usr/local/cargo/registry \\",
             "    --mount=type=cache,id=target,dst=/app/target \\",
             "    --mount=type=cache,id=s/svc-kept,target=/kept \\",
+            "    --mount=type=cache,target=/tight\\",
             "    --mount=type=secret,id=token \\",
             "    cargo build --release",
           ].join("\n"),
@@ -107,6 +108,7 @@ layer(BunServices.layer)("Railway local context", (test) => {
         expect(tar).toContain("--mount=type=cache,id=s/svc-target,dst=/app/target");
         expect(tar).toContain("--mount=type=cache,id=s/svc-kept,target=/kept");
         expect(tar).toContain("--mount=type=secret,id=token ");
+        expect(tar).toContain("--mount=type=cache,target=/tight,id=s/svc-/tight\\\n");
       }).pipe(Effect.scoped),
     { tags: ["unit", "provider:railway", "local"] },
   );

@@ -336,7 +336,7 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
  */
 const prefixCacheMounts = (dockerfile: string, serviceId: string) => {
   const prefix = `s/${serviceId}-`;
-  return dockerfile.replace(/--mount=(\S+)/g, (flag, spec: string) => {
+  return dockerfile.replace(/--mount=([^\s\\]+)/g, (flag, spec: string) => {
     const fields = spec.split(",");
     const value = (...keys: string[]) => {
       const field = fields.find((field) => keys.some((key) => field.startsWith(`${key}=`)));
