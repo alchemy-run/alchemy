@@ -76,3 +76,14 @@ until the destroy command finishes.
 (cd coding && pnpm exec alchemy destroy)
 (cd cluster && pnpm exec alchemy destroy)
 ```
+
+## Read a turn from a native runner
+
+Use the URL and bearer token for an existing Nanocode runner. Set
+`NANOCODE_SESSION` and `NANOCODE_REQUEST_ID` to the values used when
+submitting the prompt. The example prints the saved status without resubmitting.
+
+```sh
+NANOCODE_URL="$URL" NANOCODE_TOKEN="$TOKEN" \
+  NANOCODE_SESSION=notes NANOCODE_REQUEST_ID=ticket-123 bun remote.ts
+```

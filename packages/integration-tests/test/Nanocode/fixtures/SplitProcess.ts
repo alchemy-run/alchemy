@@ -150,7 +150,12 @@ export default class SplitProcess extends Worker<SplitProcess>()(
           );
           yield* session.interrupt;
           const outcome = yield* Fiber.join(reply);
-          return yield* HttpServerResponse.json({ item, state, outcome: outcome._tag });
+          return yield* HttpServerResponse.json({
+            item,
+            state,
+            outcome: outcome._tag,
+            reason: outcome._tag === "Failure" ? outcome.failure.message : undefined,
+          });
         }
         const session = notes.get("process");
         const reply = yield* session.prompt("Hello", { requestId: "process-first" });

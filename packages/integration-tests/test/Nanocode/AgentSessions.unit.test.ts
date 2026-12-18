@@ -198,7 +198,10 @@ test.effect(
         fetch: async (request: globalThis.Request) => {
           if (request.method === "GET") return globalThis.Response.json({ result: "vision" });
           turns.push(await request.json());
-          return globalThis.Response.json({ status: "queued" }, { status: 202 });
+          return globalThis.Response.json(
+            { request_id: "child", status: "queued" },
+            { status: 202 },
+          );
         },
       },
     };

@@ -10,7 +10,7 @@ import * as PgClient from "@effect/sql-pg/PgClient";
 import { RuntimeConfigProviderLive } from "alchemy/Runtime";
 import { entrypointLayer, stackFromEnv } from "alchemy/Runtime/Bootstrap";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { ClusterWorkflowEngine, RunnerAddress } from "effect/cluster";
+import { ClusterWorkflowEngine, RunnerAddress, ShardId, Sharding } from "effect/cluster";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -108,6 +108,13 @@ await Effect.runPromise(
       yield* Effect.gen(function* () {
         for (const layer of services) yield* Layer.build(layer as Layer.Layer<never>);
         if (phase === "kill") {
+          // The first owner must hold the only shard before it can accept the durable send.
+          const sharding = yield* Sharding.Sharding;
+          const shard = ShardId.make("default", 1);
+          const acquired = yield* Effect.sync(() => sharding.hasShardId(shard)).pipe(
+            Effect.repeat({ until: Boolean, times: 8, schedule: Schedule.spaced("500 millis") }),
+          );
+          assert.ok(acquired, "The initial runner never acquired its shard");
           yield* session.send("survive", { requestId: "durable" });
           return yield* Effect.never;
         }

@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
-import { describe, hostTools, resolveHostTool } from "./hostTools.ts";
+import { describe, hostTools, mixedTools, resolveHostTool } from "./hostTools.ts";
 import { sessionSandbox } from "./sessionSandbox.ts";
 import { workspaceHost } from "./workspace.ts";
 
@@ -114,7 +114,8 @@ export const toolset = Effect.fn(function* (
 ) {
   const context = yield* Effect.context<RuntimeContext | ThreadStateStore>();
   const sandbox = yield* sessionSandbox(sandboxes, key, grantsOf(grants, session));
-  const { listed, codeMode } = hostTools(refs);
+  const { listed, codeMode, mixed } = hostTools(refs);
+  if (mixed) return yield* failure(mixedTools);
   const coding = CodingTools.tools.filter((tag) => listed.has(tag));
   const native = coding.filter((tag: Context.Key<unknown, ToolTagService>) => {
     const impl = Context.getUnsafe(context, tag);

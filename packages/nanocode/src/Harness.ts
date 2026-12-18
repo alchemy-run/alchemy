@@ -34,7 +34,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { type AgentRuntime, Contracts } from "nanocode-ts";
 import { ModelUnavailable, RecoveryError } from "./Errors.ts";
-import { progress, publishedProgress, transcript } from "./internal/history.ts";
+import { Progress, publishedProgress, transcript } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
 import { store } from "./internal/store.ts";
@@ -197,10 +197,16 @@ function makeEngine(
         state = { ...state, live };
         emit({ type: "live", ...live });
       };
+      const progress = new Progress();
       const observe = (events: Contracts.LoggedEvent[], stored = false) => {
         for (const event of events) {
           if (!driving || event.request_id !== current?.active) continue;
-          const next = progress(event, stored, state.live, timing && ((tool) => timing.tool(tool)));
+          const next = progress.update(
+            event,
+            stored,
+            state.live,
+            timing && ((tool) => timing.tool(tool)),
+          );
           if (next) live(next);
         }
       };
@@ -360,6 +366,8 @@ function makeEngine(
           ),
         );
         if (workspace && !native?.config.workspace) entry.cwd = workspace.root;
+        const services = native?.services?.({ name, id: entry.id, acting });
+        const socket = services?.socket;
         const dispatch: Contracts.RuntimeOptions["dispatch"] = async (request, signal, timing) => {
           if (native && request.provider === null) return native.dispatch(request, signal, timing);
           if (native)
@@ -446,6 +454,29 @@ function makeEngine(
               instructions: options.instructions,
               fetch,
               workspace: workspace?.host,
+              mcp: services?.mcp,
+              // Recovery reconciles external tool receipts in the HTTP request body.
+              socket: receipts
+                ? undefined
+                : socket && {
+                    open: (request, signal, timing) =>
+                      run(
+                        Effect.tryPromise({
+                          try: () => socket.open(request, signal, timing),
+                          catch: failure,
+                        }).pipe(model.round(acting)),
+                        { signal },
+                      ),
+                    // The runtime authorizes each send, including reuse of a warm connection.
+                    admit: (origin, subagent) =>
+                      run(
+                        Effect.tryPromise({
+                          try: () => socket.admit(origin, subagent),
+                          catch: failure,
+                        }).pipe(model.round(acting)),
+                      ),
+                    release: socket.release?.bind(socket),
+                  },
               ...bridge,
             },
             {
@@ -591,7 +622,7 @@ function makeEngine(
             Deferred.doneUnsafe(waiter, Effect.fail(failure(error)));
           }
         }
-        live({ text: "", tools: [] });
+        live(progress.reset());
         return { ...idle, stopReason, usage, ...(error === undefined ? {} : { error }) };
       };
       const drain = async () => {

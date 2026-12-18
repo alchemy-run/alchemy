@@ -77,3 +77,44 @@ test.live(
     }),
   { timeout: 5000, tags: ["unit", "provider:nanocode"] },
 );
+
+for (const [code, expected] of [
+  [1000, 2],
+  [1008, 1],
+] as const) {
+  test.live(
+    `a stalled socket closing with ${code} opens ${expected} time(s)`,
+    () =>
+      Effect.promise(async () => {
+        let count = 0;
+        const server = Bun.serve({
+          port: 0,
+          fetch(request, server) {
+            if (!server.upgrade(request)) return new Response(null, { status: 400 });
+          },
+          websocket: {
+            open(ws) {
+              count++;
+              ws.close(code);
+            },
+            message() {},
+          },
+        });
+        try {
+          await new Promise<void>((resolve) => {
+            socket({
+              url: server.url.href,
+              session: "stalled",
+              onFrame() {},
+              onClose: () => resolve(),
+              reconnect: { attempts: 1, delayMs: 5 },
+            });
+          });
+          expect(count).toBe(expected);
+        } finally {
+          server.stop(true);
+        }
+      }),
+    { timeout: 5000, tags: ["unit", "provider:nanocode"] },
+  );
+}

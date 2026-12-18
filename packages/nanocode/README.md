@@ -60,6 +60,9 @@ that shares prompts, history and live events with the native API. It can steer o
 interrupt the current turn. Use `Agent` from `@alchemy.run/nanocode/Cloudflare`
 to deploy the runner with a model, bearer token and optional private sandbox.
 Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSocket commands.
+Use [`Nanocode.Api`](../../examples/nanocode/remote.ts) for the Distilled Effect
+client. It covers session and turn operations, cancellation, event streams,
+files, blobs and hands. Provide a credentials layer per caller.
 The [deployment examples](../../examples/nanocode) cover a multi-account API,
 an E2B coding sandbox and a PostgreSQL-backed Effect Cluster.
 
@@ -70,7 +73,8 @@ For direct tools on one backend, import both `DurableObjectStorage` and
 `claude` or `codex` from `@alchemy.run/nanocode/Cloudflare/Storage` and pass
 the module to the factory. The Worker then bundles only the selected module.
 
-Nanocode runs `AI.CodeMode` groups in native cells. The harness denies cell
+Nanocode runs `AI.CodeMode` groups in native cells. Code Mode applies to the
+entire session, so mixing direct and Code Mode tools fails at setup. The harness denies cell
 HTTP requests by default. Supply `harness({ fetch })` to enforce your own
 outbound request policy. Use `image(block)` to send
 an MCP image to the model. `open` returns the SDK's AgentRuntime and releases
@@ -117,9 +121,10 @@ const read = Effect.gen(function* () {
 }).pipe(Effect.scoped, Effect.provide(PostgresStorage(url, { schema: "agents" })));
 ```
 
-Within the scope of `open`, `Nanocode.controls(agent)` exposes `sideQuestion(text)`,
-`compact` and `setThinking(level)` as Effects. The SDK's minimum write set
-does not retain queued edits.
+Within the scope of `open`, use `Nanocode.controls(agent)` for typed Effects
+over submissions, drive steps, hands, snapshots, branch transfer, settings,
+`sideQuestion(text)`, `compact` and `setThinking(level)`. The SDK's minimum
+write set rejects `replaceQueued` with a `HarnessError`.
 
 Persist the same session UUID and scope across restarts. The SDK writes gates
 while driving a turn. Save pending inputs separately if they must survive a

@@ -1,6 +1,9 @@
 import * as AI from "@alchemy.run/ai";
 import {
   CodingTools,
+  Contracts,
+  controls,
+  open,
   HarnessLive,
   harness,
   configuredModel,
@@ -109,6 +112,45 @@ const gemini = [
 ];
 
 describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("native controls report unsupported edits and publish a checkpoint branch", () =>
+    Effect.gen(function* () {
+      const scope = "scope";
+      const source = Contracts.sessionUuid();
+      const runtime = yield* open(
+        {
+          scope,
+          session_id: source,
+          provider: "claude",
+          model: "claude-haiku-5-5",
+          endpoint: "https://api.anthropic.com",
+          subscription: false,
+          claude_orchestration: "direct",
+        },
+        { dispatch: async () => stream(claude) },
+      );
+      const session = controls(runtime);
+      const input = { request_id: "queued", prompt: "draft", metadata: {} };
+      yield* session.submit(scope, input);
+      const refusal = yield* Effect.flip(
+        session.replaceQueued(scope, input.request_id, "edit", "final"),
+      );
+      expect(refusal.message).toContain("a minimum write set session keeps no queued edits");
+      expect((yield* session.drive(input.request_id)).finished?.report.status).toBe("completed");
+      expect(yield* session.snapshot()).toEqual({ snapshot: true });
+      const exported = yield* session.exportBranch(source, "latest");
+      expect(exported.boundary.source_session_id).toBe(source);
+      const target = Contracts.sessionUuid();
+      let cursor = yield* session.importBranch(target, exported);
+      while (cursor) {
+        const page = yield* session.exportPage(source, exported, cursor, 65536);
+        cursor = yield* session.importPage(target, exported, page);
+      }
+      const branch = yield* session.publishBranch(target, exported);
+      expect(branch.record.session_id).toBe(target);
+      expect(branch.record.branch?.source_session_id).toBe(source);
+    }).pipe(Effect.scoped, Effect.provide(SqliteStorage(":memory:"))),
+  );
+
   test.effect("a workspace root cannot widen a process's read-only tool selection", () => {
     class Reader extends (AI.Process<Reader>()("Reader", {
       description: "Search the repository.",
@@ -276,6 +318,8 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
     "native MCP discovery and execution keep the server and model credentials separate",
     () => {
       const url = "https://catalog.example/mcp";
+      const catalogs = new Map<string, string>();
+      let identity: string | undefined;
       const methods: string[] = [];
       const metrics: SessionMetric[] = [];
       const tool = Promise.withResolvers<void>();
@@ -285,6 +329,19 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
         model: "claude-haiku-5-5",
         code_mode: false,
         claude_orchestration: "direct",
+        services: (session) => {
+          identity = session.name;
+          return {
+            mcp: {
+              store: {
+                get: async (key) => catalogs.get(key),
+                put: async (key, value) => {
+                  catalogs.set(key, value);
+                },
+              },
+            },
+          };
+        },
         mcp_servers: [{ name: "catalog", url, bearer_token: "catalog-key" }],
         apiKey: Redacted.make("model-key"),
         fetch: async (request) => {
@@ -381,6 +438,8 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
         );
         expect(metrics.find((e) => e.type === "turn")?.firstTextMs).toBeDefined();
         expect(methods).toEqual(["initialize", "tools/list", "tools/call"]);
+        expect(identity).toContain("catalog");
+        expect([...catalogs.values()].some((value) => value.includes("lookup"))).toBe(true);
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {

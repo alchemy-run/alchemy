@@ -70,11 +70,27 @@ export const open: (
 
 /** Effect operations for an open native session. Keep the runtime in its opening scope. */
 export function controls(runtime: AgentRuntime.AgentRuntime) {
+  const call =
+    <Args extends unknown[], A>(method: (...args: Args) => Promise<A>) =>
+    (...args: Args) =>
+      Effect.tryPromise({ try: () => method(...args), catch: failure });
   return {
-    compact: Effect.tryPromise({ try: () => runtime.compact(), catch: failure }),
-    sideQuestion: (question: string) =>
-      Effect.tryPromise({ try: () => runtime.sideQuestion({ question }), catch: failure }),
-    setThinking: (level: Contracts.Thinking) =>
-      Effect.tryPromise({ try: () => runtime.setThinking(level), catch: failure }),
+    submit: call(runtime.submit.bind(runtime)),
+    drive: call(runtime.drive.bind(runtime)),
+    attach: call(runtime.attach.bind(runtime)),
+    detach: call(runtime.detach.bind(runtime)),
+    pending: call(runtime.pending.bind(runtime)),
+    replaceQueued: call(runtime.replaceQueued.bind(runtime)),
+    snapshot: call(runtime.snapshot.bind(runtime)),
+    exportBranch: call(runtime.exportBranch.bind(runtime)),
+    exportPage: call(runtime.exportPage.bind(runtime)),
+    importBranch: call(runtime.importBranch.bind(runtime)),
+    importPage: call(runtime.importPage.bind(runtime)),
+    publishBranch: call(runtime.publishBranch.bind(runtime)),
+    settings: call(runtime.settings.bind(runtime)),
+    preconnect: call(runtime.preconnect.bind(runtime))(),
+    compact: call(runtime.compact.bind(runtime))(),
+    sideQuestion: (question: string) => call(runtime.sideQuestion.bind(runtime))({ question }),
+    setThinking: call(runtime.setThinking.bind(runtime)),
   };
 }

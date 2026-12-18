@@ -397,7 +397,9 @@ const client = socket({
 ```
 
 Use a trusted client with a WebSocket-compatible bearer token. Reconnecting
-retains the native cursor and sends no commands automatically. Use
+retains the native cursor and sends no commands automatically. Only a new
+persisted sequence resets the retry budget. A policy violation (1008) ends
+the connection immediately. Use
 `client.cancel(requestId)` to interrupt a turn and `client.close()` to
 disconnect. For SDK streaming, attachments, hands and subagent controls,
 import `create` from the same module. Supply `url`, `headers()`, `model()`

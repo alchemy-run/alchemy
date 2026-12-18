@@ -24,7 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { Contracts } from "nanocode-ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
-import { hostTools } from "../internal/hostTools.ts";
+import { hostTools, mixedTools } from "../internal/hostTools.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
 import { declareToolWorker, type ToolWorker, type Recover } from "./ToolWorker.ts";
 
@@ -85,18 +85,24 @@ export function AgentSessions<
     throw new Error("Effect models supply their own egress");
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
   const refs = Array.from(processReferences(layer.definition), ({ ref }) => ref);
-  const { listed, codeMode } = hostTools(refs);
+  const { listed, codeMode, mixed } = hostTools(refs);
+  if (mixed) throw new Error(mixedTools);
   const coding = CodingTools.tools.filter((tag) => listed.has(tag));
   const self = layer.definition.refs.includes(Self);
   const mcp = Object.keys(props.mcp ?? {});
+  const unused = new Set(mcp);
   for (const ref of listed) {
-    if (isMcpServer(ref) && !mcp.includes(ref.serverName))
-      throw new Error("Bind a private MCP Worker for " + ref.serverName);
+    if (isMcpServer(ref)) {
+      if (!mcp.includes(ref.serverName))
+        throw new Error("Bind a private MCP Worker for " + ref.serverName);
+      unused.delete(ref.serverName);
+    }
     if (!isModel(ref)) continue;
     if (models.has(ref.modelName) && models.get(ref.modelName) !== ref)
       throw new Error("Conflicting Nanocode model declarations for " + ref.modelName);
     models.set(ref.modelName, ref);
   }
+  if (unused.size) throw new Error("Undeclared MCP server: " + [...unused].join(", "));
   if (self && props.authority) throw new Error("Self needs a token-backed Split process");
   if (sandboxes && props.workspace) throw new Error("Choose one sandbox for the process");
   if (coding.length && !sandboxes && props.workspace === false)

@@ -13,6 +13,7 @@
     "lib": ["DOM", "DOM.Iterable", "ES2023"]
   },
   "references": [
+    { "path": "../../submodules/distilled/packages/nanocode/tsconfig.json" },
     { "path": "../alchemy/tsconfig.json" },
     { "path": "../ai/tsconfig.json" },
     { "path": "../cloudflare/tsconfig.json" },

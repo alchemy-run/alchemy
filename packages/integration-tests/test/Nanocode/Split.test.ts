@@ -135,11 +135,13 @@ test(
   Effect.gen(function* () {
     const { client, url } = yield* deployed;
     const control = yield* requestWorker(HttpClientRequest.get(new URL("/control", client).href));
-    expect(yield* control.json).toMatchObject({
+    const observed = (yield* control.json) as { reason?: string };
+    expect(observed).toMatchObject({
       state: { status: "working", queued: [] },
       outcome: "Failure",
       item: { type: "item", seq: 1, item: { text: "hold-for-interrupt" } },
     });
+    expect(observed.reason).toContain("cancel");
     const report = HttpClientRequest.bearerToken(
       HttpClientRequest.get(url + "/sessions/SplitNotes%2Fcontrol/turns/stop-me"),
       token,

@@ -96,6 +96,7 @@
   },
   "dependencies": {
     "@alchemy.run/ai": "workspace:*",
+    "@distilled.cloud/nanocode": "workspace:*",
     "nanocode-ts": "https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz"
   },
   "devDependencies": {

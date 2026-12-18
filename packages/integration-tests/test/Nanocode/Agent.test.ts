@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareApiLive } from "@alchemy.run/cloudflare/Providers";
+import { Api } from "@alchemy.run/nanocode";
 import { Remote, Models, subagents } from "@alchemy.run/nanocode";
 import { create, socket, type SocketFrame } from "@alchemy.run/nanocode/Client";
 import { Agent } from "@alchemy.run/nanocode/Cloudflare";
@@ -171,6 +172,26 @@ test(
       expect(await (await transport.files!.read(file.path)).text()).toBe("attachment");
       expect(await transport.hands()).toEqual([]);
     });
+    yield* Effect.gen(function* () {
+      const session = "one/two";
+      expect(yield* Api.getTurn({ session, requestId: "first" })).toMatchObject({
+        status: "completed",
+      });
+      expect((yield* Api.listEvents({ session })).events.length).toBeGreaterThan(0);
+      expect((yield* Api.listHands({ session })).hands).toEqual([]);
+      const bytes = new TextEncoder().encode("shared attachment");
+      const file = yield* Api.uploadFile({ session, name: "shared.txt", body: bytes });
+      expect(yield* Api.getFile({ session, path: file.path })).toEqual(bytes);
+      expect(
+        (yield* Api.listFiles({
+          session,
+          path: file.path.slice(0, file.path.lastIndexOf("/")),
+        })).entries.some((entry) => entry.name === file.name),
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(async () => (await transport.files!.read(file.path)).text()),
+      ).toBe("shared attachment");
+    }).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })));
     expect(Array.isArray(yield* subagents(transport).agents)).toBe(true);
     const attach = (hand: { url: string; token: string }) =>
       Effect.callback<string | number>((resume) => {
@@ -185,7 +206,9 @@ test(
       }).pipe(Effect.timeout("10 seconds"));
     const hand = yield* Effect.promise(() => transport.hand());
     expect(yield* attach(hand!)).toBe(Remote.handAccepted);
-    yield* Effect.promise(() => transport.handToken());
+    yield* Api.createHand({ session: "one/two" }).pipe(
+      Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })),
+    );
     expect(yield* attach(hand!)).toBe(1008);
     const files = yield* r2
       .listObjects({ accountId, bucketName })

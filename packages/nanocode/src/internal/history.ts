@@ -1,5 +1,6 @@
 import type { LiveTool, SessionLive, SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
 import type { AgentRuntime, Contracts } from "nanocode-ts";
+import { LiveEvent } from "nanocode-ts/client";
 
 export function agentEvent(event: Contracts.LoggedEvent) {
   const envelope = event.event as {
@@ -84,53 +85,83 @@ export async function transcript(
 
 export const publishedProgress = ["tool.call", "tool.notification", "tool.result"];
 
-export function progress(
-  event: Contracts.LoggedEvent,
-  published: boolean,
-  live: SessionLive = { text: "", tools: [] },
-  timed?: (tool: LiveTool) => void,
-): SessionLive | undefined {
-  const agent = agentEvent(event);
-  if (!agent || publishedProgress.includes(agent.type) !== published) return;
-  const { type, payload: p } = agent;
-  switch (type) {
-    case "model.call.started":
-      return { text: "", tools: [] };
-    case "assistant.delta":
-      return { ...live, text: live.text + String(p.text) };
-    case "reasoning.summary.delta":
-      return { ...live, reasoning: (live.reasoning ?? "") + String(p.text) };
-    case "tool.input.delta":
-    case "tool.call":
-    case "tool.notification":
-    case "tool.result": {
-      const callId = String(p.call_id);
-      const previous = live.tools.find((tool) => tool.callId === callId);
-      const tool: LiveTool = {
-        callId,
-        name: typeof p.tool === "string" ? p.tool : (previous?.name ?? ""),
-        parent: typeof p.parent_call_id === "string" ? p.parent_call_id : previous?.parent,
-        input: p.arguments ?? previous?.input,
-        status: "in_progress",
-      };
-      let next = tool;
-      if (type === "tool.input.delta")
-        next = {
-          ...tool,
-          status: "pending",
-          input: (typeof previous?.input === "string" ? previous.input : "") + String(p.text),
-        };
-      if (type === "tool.notification")
-        next = { ...tool, output: ((previous?.output ?? "") + String(p.text)).slice(-4096) };
-      if (type === "tool.result") {
-        const { output, isError } = toolResult(p);
-        next = { ...tool, status: isError ? "failed" : "completed", output: output.slice(-4096) };
+// The SDK's animated Transcript queues rendering on timers. Both the Durable
+// Object index and the live harness need the next SessionLive synchronously.
+function append(previous: string, delta: unknown, offset: unknown, received: number) {
+  const text = String(delta);
+  const overlap = typeof offset === "number" ? Math.max(0, received - offset) : 0;
+  return previous + text.slice(overlap);
+}
+
+export class Progress {
+  private readonly received = new Map<unknown, number>();
+
+  reset(): SessionLive {
+    this.received.clear();
+    return { text: "", tools: [] };
+  }
+
+  update(
+    event: Contracts.LoggedEvent,
+    published: boolean,
+    live: SessionLive = { text: "", tools: [] },
+    timed?: (tool: LiveTool) => void,
+  ): SessionLive | undefined {
+    const agent = agentEvent(event);
+    if (!agent || publishedProgress.includes(agent.type) !== published) return;
+    if (agent.type === "model.call.started") {
+      return this.reset();
+    }
+    const frame = LiveEvent.fromLogged(event);
+    if (!frame) return;
+    switch (frame.type) {
+      case "text": {
+        const have = this.received.get(frame.item) ?? 0;
+        const text = append(live.text, frame.delta, frame.offset, have);
+        if (text === live.text) return;
+        this.received.set(
+          frame.item,
+          Math.max(have, typeof frame.offset === "number" ? frame.offset : have) +
+            text.length -
+            live.text.length,
+        );
+        return { ...live, text };
       }
-      if (type === "tool.call" || type === "tool.result") timed?.(next);
-      const tools = previous
-        ? live.tools.map((t) => (t === previous ? next : t))
-        : [...live.tools, next];
-      return { ...live, tools };
+      case "reasoning":
+        return { ...live, reasoning: (live.reasoning ?? "") + String(frame.delta) };
+      case "tool_input":
+      case "tool_start":
+      case "tool_output":
+      case "tool_end": {
+        const callId = String(frame.call_id);
+        const previous = live.tools.find((tool) => tool.callId === callId);
+        const tool: LiveTool = {
+          callId,
+          name: typeof frame.name === "string" ? frame.name : (previous?.name ?? ""),
+          parent: typeof frame.parent === "string" ? frame.parent : previous?.parent,
+          input: frame.args ?? previous?.input,
+          status: "in_progress",
+        };
+        let next = tool;
+        if (frame.type === "tool_input") {
+          if (previous && previous.status !== "pending") return;
+          const input = typeof previous?.input === "string" ? previous.input : "";
+          const value = append(input, frame.delta, frame.offset, input.length);
+          if (previous && value === input) return;
+          next = { ...tool, status: "pending", input: value };
+        }
+        if (frame.type === "tool_output")
+          next = { ...tool, output: ((previous?.output ?? "") + String(frame.text)).slice(-4096) };
+        if (frame.type === "tool_end") {
+          const { output, isError } = toolResult(agent.payload);
+          next = { ...tool, status: isError ? "failed" : "completed", output: output.slice(-4096) };
+        }
+        if (frame.type === "tool_start" || frame.type === "tool_end") timed?.(next);
+        const tools = previous
+          ? live.tools.map((t) => (t === previous ? next : t))
+          : [...live.tools, next];
+        return { ...live, tools };
+      }
     }
   }
 }

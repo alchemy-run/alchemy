@@ -1,4 +1,5 @@
 import { type Contracts, Remote } from "nanocode-ts";
+export { LiveEvent, Transcript } from "nanocode-ts/client";
 import * as Transport from "nanocode-ts/cloudflare/transport";
 
 /** The SDK transport supports streaming, resume, attachments, hands and subagents. */
@@ -70,7 +71,6 @@ export function socket(options: SocketOptions) {
       options.token ? Remote.bearerProtocols(options.token) : undefined,
     );
     connection.onopen = () => {
-      attempts = 0;
       if (!closed && !opened) {
         opened = true;
         options.onOpen?.();
@@ -87,11 +87,12 @@ export function socket(options: SocketOptions) {
       if (frame.type === "event") {
         if (!Number.isSafeInteger(frame.event?.seq) || frame.event.seq <= cursor) return;
         cursor = frame.event.seq;
+        attempts = 0;
       }
       options.onFrame(frame);
     };
     connection.onclose = (event) => {
-      if (!closed && attempts < (options.reconnect?.attempts ?? 0)) {
+      if (!closed && event.code !== 1008 && attempts < (options.reconnect?.attempts ?? 0)) {
         attempts++;
         timer = setTimeout(connect, options.reconnect?.delayMs ?? 0);
       } else if (!closed) options.onClose?.(event);

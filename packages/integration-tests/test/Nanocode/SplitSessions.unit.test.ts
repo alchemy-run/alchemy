@@ -8,6 +8,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -35,16 +36,28 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
       expect(path).toBe("/sessions/team-notes.v1%2Ffirst/turns");
     }).pipe(
       Effect.provide(
-        SplitSessions(Notes, { runner: Worker, provider: "claude", model: "claude-sonnet-5-5" }),
+        SplitSessions(Notes, {
+          runner: Worker,
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          credential: Effect.succeed(Redacted.make("bound-token")),
+        }),
       ),
       Effect.provideService(WorkerEnvironment, {
         team_notes_v1NanocodeRunner: {
           async fetch(request: Request) {
+            expect(request.headers.get("authorization")).toBe("Bearer bound-token");
             path = new URL(request.url).pathname;
-            return Response.json({ status: "queued" }, { status: 202 });
+            return Response.json({ request_id: "queued", status: "queued" }, { status: 202 });
           },
         },
       }),
+      Effect.provideService(
+        FetchHttpClient.Fetch,
+        Object.assign(async () => new Response(null, { status: 403 }), {
+          preconnect: fetch.preconnect,
+        }),
+      ),
       Effect.provide([worker, RuntimeContext.phantom]),
     );
   });
@@ -106,6 +119,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
               }),
               terminal,
             ],
+            next_cursor: terminal.seq,
             has_more: false,
           }),
         ),
@@ -119,12 +133,15 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       expect(yield* session.status).toMatchObject({ status: "working", queued: [] });
       const events = yield* session
         .events({ after: 1 })
-        .pipe(Stream.take(6), Stream.runCollect, Effect.timeout("5 seconds"));
+        .pipe(Stream.take(9), Stream.runCollect, Effect.timeout("5 seconds"));
       expect(cursors).toEqual(["140", "180"]);
       expect(events).toMatchObject([
         { type: "status", status: "working" },
         { type: "live", text: "" },
+        { type: "live", text: "o" },
         { type: "live", text: "ok" },
+        { type: "live", tools: [{ input: "ab" }] },
+        { type: "live", tools: [{ input: "abc" }] },
         { type: "item", seq: 2, item: { text: "ok" } },
         { type: "live", text: "" },
         { type: "status", status: "idle" },
@@ -147,15 +164,71 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             "data: " + JSON.stringify(logged(180, "assistant.message", { text: "ok" })) + "\n\n";
           if (cursors.length === 1)
             return sse(
-              "event: live\ndata: " +
-                JSON.stringify(logged(0, "assistant.delta", { text: "ok" })) +
-                "\n\n",
+              [
+                logged(0, "assistant.delta", { item_id: "a", text: "o", offset: 0 }),
+                logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
+                logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
+                logged(0, "tool.input.delta", { call_id: "t", text: "ab", offset: 0 }),
+                logged(0, "tool.input.delta", { call_id: "t", text: "bc", offset: 1 }),
+              ]
+                .map(
+                  ({ seq: _, ...event }) => "event: live\ndata: " + JSON.stringify(event) + "\n\n",
+                )
+                .join(""),
             );
           return sse(message + "data: " + JSON.stringify(logged(190, "run.completed")) + "\n\n");
         }),
       ),
     );
   });
+  test.live(
+    "late input cannot revert a running tool and each turn starts with fresh offsets",
+    () => {
+      const delta = logged(0, "assistant.delta", { item_id: "0", text: "hi", offset: 0 });
+      const frames = [
+        delta,
+        logged(150, "tool.call", { tool: "read", call_id: "t", arguments: { path: "file" } }),
+        logged(0, "tool.input.delta", { call_id: "t", text: "late", offset: 0 }),
+        logged(160, "run.completed"),
+        { ...logged(170, "run.started"), request_id: "turn/b" },
+        { ...delta, request_id: "turn/b" },
+      ];
+      return Effect.gen(function* () {
+        const session = (yield* Notes).get("one");
+        const events = yield* session.events({ after: 1 }).pipe(
+          Stream.filter((event) => event.type === "live"),
+          Stream.take(5),
+          Stream.runCollect,
+          Effect.timeout("5 seconds"),
+        );
+        expect(events).toMatchObject([
+          { text: "" },
+          { text: "hi" },
+          { tools: [{ status: "in_progress", input: { path: "file" } }] },
+          { text: "", tools: [] },
+          { text: "hi", tools: [] },
+        ]);
+      }).pipe(
+        Effect.provide(
+          client(async (request) =>
+            new URL(request.url).searchParams.has("live")
+              ? sse(
+                  frames
+                    .map(
+                      (event) =>
+                        (event.seq === 0 ? "event: live\n" : "") +
+                        "data: " +
+                        JSON.stringify(event) +
+                        "\n\n",
+                    )
+                    .join(""),
+                )
+              : Response.json({ events: running, next_cursor: 140, has_more: false }),
+          ),
+        ),
+      );
+    },
+  );
   test.effect("a fresh client interrupts only the running ID and refuses unsafe withdrawal", () => {
     const calls: string[] = [];
     let active = true;
@@ -170,9 +243,10 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(
         client(async (request) => {
           const path = new URL(request.url).pathname.split("/").slice(3).join("/");
-          if (path === "events") return Response.json({ events: running, has_more: false });
+          if (path === "events")
+            return Response.json({ events: running, next_cursor: 140, has_more: false });
           if (request.method === "POST") calls.push(path);
-          return Response.json({ status: active ? "running" : "completed" });
+          return Response.json({ request_id: "turn/a", status: active ? "running" : "completed" });
         }),
       ),
     );
@@ -201,9 +275,10 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             if (request.method === "DELETE")
               return new Response(null, { status: allow ? 204 : 403 });
             if (request.method === "GET")
-              return Response.json({ events: running, has_more: false });
+              return Response.json({ events: running, next_cursor: 140, has_more: false });
             bodies.push(await request.json());
-            if (bodies.length === 2) return Response.json({ status: "queued" }, { status: 202 });
+            if (bodies.length === 2)
+              return Response.json({ request_id: "queued", status: "queued" }, { status: 202 });
             return Response.json(
               {
                 error:
@@ -233,7 +308,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             methods.push(request.method + " " + request.headers.get("accept"));
             return request.method === "POST"
               ? sse("")
-              : Response.json({ status: "completed", ok: { message: "done" } });
+              : Response.json({ request_id: "a", status: "completed", ok: { message: "done" } });
           }),
         ),
       );
@@ -255,6 +330,22 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
       class Other extends AI.Model<Other>()("claude-haiku-5-5") {}
       const reader = AgentSessions("Notes", notes`Use ${AI.Read}.`, options, Layer.empty);
       expect(reader.declaration?.nativeWorkspace).toBe(false);
+      expect(() =>
+        AgentSessions(
+          "Notes",
+          notes`Use ${AI.Read} and ${AI.CodeMode(AI.Grep)}.`,
+          options,
+          Layer.empty,
+        ),
+      ).toThrow("whole session");
+      expect(() =>
+        AgentSessions(
+          "Notes",
+          notes`Read.`,
+          { ...options, mcp: { hidden: Worker.ref("Hidden") } },
+          Layer.empty,
+        ),
+      ).toThrow("Undeclared MCP server: hidden");
       expect(() => AgentSessions("Notes", notes`Use ${Other}.`, options, Layer.empty)).toThrow(
         "Conflicting Nanocode model",
       );
@@ -292,11 +383,11 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
         Effect.provide(
           client(async (request) =>
             request.method === "POST"
-              ? Response.json({ status: "queued" }, { status: 202 })
+              ? Response.json({ request_id: "queued", status: "queued" }, { status: 202 })
               : Response.json(
                   ++polls < 11
-                    ? { status: "running" }
-                    : { status: "completed", ok: { message: "finished" } },
+                    ? { request_id: "queued", status: "running" }
+                    : { request_id: "queued", status: "completed", ok: { message: "finished" } },
                 ),
           ),
         ),

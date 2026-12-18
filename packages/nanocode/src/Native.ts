@@ -37,10 +37,17 @@ type Configuration = Omit<
   "session_id" | "scope" | "tools" | "instructions" | "endpoint" | "subscription"
 >;
 
-export type NativeOptions = Configuration & {
-  readonly provider: Contracts.ModelProvider;
-  readonly model: string;
-} & (
+interface NativeServices {
+  /** Create model socket and discovery hosts for this session. Keep authenticated caches scoped to the caller. */
+  readonly services?: (
+    session: SessionIdentity,
+  ) => Pick<Contracts.RuntimeOptions, "socket" | "mcp">;
+}
+export type NativeOptions = Configuration &
+  NativeServices & {
+    readonly provider: Contracts.ModelProvider;
+    readonly model: string;
+  } & (
     | {
         readonly apiKey: Redacted.Redacted<string>;
         /** Send Claude Messages to this AWS region using a Bedrock API key. */
@@ -124,7 +131,9 @@ export class Native implements ModelOptions {
   readonly images = true;
   readonly contextWindow: number | undefined;
   readonly identity: { provider: Contracts.ModelProvider; model: string };
-  constructor(options: NativeOptions) {
+  readonly services: NativeServices["services"];
+  constructor({ services, ...options }: NativeOptions) {
+    this.services = services;
     const { provider, model } = options;
     this.identity = { provider, model };
     this.contextWindow = contextWindow(provider, model);

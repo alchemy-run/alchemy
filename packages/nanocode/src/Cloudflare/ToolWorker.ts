@@ -34,7 +34,7 @@ import { RecoveryError, storageError } from "../Errors.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import { effectModel } from "../internal/effectModel.ts";
 import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
-import { describe, hostTools, resolveHostTool } from "../internal/hostTools.ts";
+import { describe, hostTools, mixedTools, resolveHostTool } from "../internal/hostTools.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, sessionState, stateStore } from "../internal/sessionState.ts";
 import {
@@ -159,7 +159,9 @@ export function makeToolService<R>(
       const sandboxes: Sandboxes["Service"] = yield* Sandboxes;
       if (prepared?.grants.length && !options.sandboxes)
         throw new Error("Provide external sandboxes for Nanocode process grants");
-      for (const tool of hostTools(prepared?.tools ?? tools).listed) {
+      const { listed, mixed } = hostTools(prepared?.tools ?? tools);
+      if (mixed) throw new Error(mixedTools);
+      for (const tool of listed) {
         if (isMcpServer(tool) && declaration?.mcp.includes(tool.serverName)) continue;
         if (!isTool(tool) && !isToolTag(tool)) throw new Error("Unsupported Nanocode process tool");
         if (

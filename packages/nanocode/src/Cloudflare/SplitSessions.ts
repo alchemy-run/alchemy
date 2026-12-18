@@ -14,6 +14,7 @@ import {
 import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import * as Remote from "@distilled.cloud/nanocode";
 import * as RequestContext from "alchemy/RequestContext";
 import { sanitizeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
@@ -21,11 +22,13 @@ import type * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Sse from "effect/encoding/Sse";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
@@ -86,7 +89,12 @@ export interface SplitSessionsOptions<R> {
   readonly deleteSessions?: boolean;
 }
 
-type TurnReport = Contracts.TurnReport & { readonly ok?: { readonly message?: string } };
+// Nanocode omits seq from live frames because they have no persisted cursor.
+const LiveEvent = Schema.Struct({
+  ...Remote.LoggedEvent.fields,
+  seq: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+});
+type TurnReport = typeof Remote.TurnReport.Type;
 
 type Fetcher = { fetch(request: Request): Promise<Response> };
 
@@ -208,6 +216,27 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           : { project_instructions: options.instructions }),
       };
 
+      const nameOf = (key: string) => process.processName + "/" + key;
+      const http = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+      const fetchRunner = (async (input, init) => {
+        const runner = (env as Record<string, Fetcher | undefined>)[binding];
+        if (!runner) throw new Error("Missing service binding " + binding);
+        return runner.fetch(new Request(input, { ...init, redirect: "manual" }));
+      }) as typeof globalThis.fetch;
+      const remote = <A, E>(
+        call: Effect.Effect<A, E, Remote.Credentials | HttpClient.HttpClient>,
+      ) =>
+        Effect.flatMap(credential, (token) =>
+          call.pipe(
+            Effect.provideService(
+              Remote.Credentials,
+              Effect.succeed({ baseUrl: "https://runner", token }),
+            ),
+            Effect.provideService(HttpClient.HttpClient, http),
+            Effect.provideService(FetchHttpClient.Fetch, fetchRunner),
+          ),
+        );
+      // Session state, creation and deletion belong to the Alchemy Worker.
       const open = async (
         token: Redacted.Redacted<string> | undefined,
         key: string,
@@ -215,7 +244,6 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         path: string,
         signal: AbortSignal,
         body?: unknown,
-        stream = false,
       ) => {
         const start = path === "start";
         const fetcher = (env as Record<string, Fetcher | undefined>)[
@@ -223,14 +251,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         ];
         if (start) path = "alchemy";
         if (!fetcher) throw new Error("Missing service binding " + binding);
-        const name = encodeURIComponent(process.processName + "/" + key);
+        const name = encodeURIComponent(nameOf(key));
         return fetcher.fetch(
           new Request(`https://runner/sessions/${name}${path ? `/${path}` : ""}`, {
             method,
             signal,
             redirect: "manual",
             headers: {
-              accept: stream ? "text/event-stream" : "application/json",
+              accept: "application/json",
               ...(body === undefined ? {} : { "content-type": "application/json" }),
               ...(token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` }),
             },
@@ -300,60 +328,36 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return chosen;
         });
 
-      const frames = (response: Response) =>
-        Stream.fromReadableStream({
-          evaluate: () => response.body!,
-          onError: failure,
-        }).pipe(
-          Stream.decodeText,
-          Stream.pipeThroughChannel(Sse.decode()),
-          Stream.mapError(failure),
-        );
-
+      const remoteFailure = (cause: unknown) =>
+        cause instanceof HarnessError
+          ? cause
+          : cause instanceof Remote.Forbidden
+            ? refused(403, cause.message)
+            : cause instanceof Remote.Unauthorized
+              ? refused(401, cause.message)
+              : cause instanceof Error
+                ? new HarnessError({ message: cause.message, cause })
+                : failure(cause);
       const follow = (key: string, log: SplitLog) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const bearer = yield* credential;
-            const response = yield* Effect.tryPromise({
-              try: (signal) =>
-                open(
-                  bearer,
-                  key,
-                  "GET",
-                  "events?live=1&after=" + log.cursor,
-                  signal,
-                  undefined,
-                  true,
-                ),
-              catch: failure,
-            });
-            if (
-              !response.ok ||
-              !response.body ||
-              !response.headers.get("content-type")?.includes("text/event-stream")
-            )
-              return yield* refused(response.status, "Expected an event stream");
-            return frames(response).pipe(
-              Stream.mapEffect((frame) =>
-                Effect.try({
-                  try: () => log.accept(JSON.parse(frame.data), frame.event === "live"),
-                  catch: failure,
-                }),
-              ),
-              Stream.flatMap(Stream.fromIterable),
-              Stream.concat(
-                Stream.fail(new HarnessError({ message: "Nanocode event stream ended" })),
-              ),
-            );
-          }),
+        Remote.streamEvents({ session: nameOf(key), after: log.cursor }).pipe(
+          remote,
+          Stream.unwrap,
+          Stream.mapEffect((frame) =>
+            Schema.decodeUnknownEffect(frame.event === "live" ? LiveEvent : Remote.LoggedEvent)(
+              frame.data,
+            ).pipe(Effect.map((event) => log.accept(event, frame.event === "live"))),
+          ),
+          Stream.mapError(remoteFailure),
+          Stream.flatMap(Stream.fromIterable),
+          Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
 
       const replay = (key: string, log: SplitLog) =>
         Stream.paginate(log.cursor, (after) =>
           Effect.gen(function* () {
-            const answer = yield* request(key, "GET", "events?after=" + after);
-            if (answer.status !== 200) return yield* refused(answer.status, answer.text);
-            const page = answer.json as Contracts.LogPage;
+            const page = yield* remote(Remote.listEvents({ session: nameOf(key), after })).pipe(
+              Effect.mapError(remoteFailure),
+            );
             const updates = page.events.flatMap((event) => log.accept(event));
             if (!page.has_more || page.next_cursor >= childSequence)
               return [updates, Option.none<number>()] as const;
@@ -407,42 +411,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           };
         });
 
-      const promptTurn = (key: string, body: unknown) =>
+      const promptTurn = (session: string, body: typeof Remote.TurnBody.Type) =>
         Effect.gen(function* () {
-          const bearer = yield* credential;
-          const response = yield* Effect.tryPromise({
-            try: (signal) => open(bearer, key, "POST", "turns", signal, body, true),
-            catch: failure,
-          });
-          if (
-            !response.headers.get("content-type")?.includes("text/event-stream") ||
-            !response.body
-          ) {
-            const text = yield* Effect.tryPromise({ try: () => response.text(), catch: failure });
-            return {
-              status: response.status,
-              text,
-              json: response.ok
-                ? yield* Effect.try({ try: () => JSON.parse(text), catch: failure })
-                : undefined,
-            };
-          }
-          let error: { status: number; body: string } | undefined;
-          yield* frames(response).pipe(
-            Stream.runForEach((frame) =>
-              Effect.try({
-                try: () => {
-                  if (frame.event === "error") error = JSON.parse(frame.data);
-                },
-                catch: failure,
-              }),
-            ),
-          );
-          // A streamed turn ends without a report. Read the persisted answer by ID,
-          // including on replay when the runner emits no new log entries.
-          return error
-            ? { status: error.status, text: error.body, json: undefined }
-            : { status: 202, text: "", json: { status: "running" } };
+          const frames = yield* remote(Remote.streamTurn({ session, body }));
+          // A live turn can finish without a final report. Read it by the same ID.
+          const last = yield* Stream.runLast(frames);
+          if (Option.isSome(last) && last.value.event === "report")
+            return yield* Schema.decodeUnknownEffect(Remote.TurnReport)(last.value.data);
+          return { request_id: body.request_id, status: "running" } satisfies TurnReport;
         });
 
       const submit = (
@@ -469,34 +445,33 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             request_id: requestId,
             ...(steer ? { steer: true } : {}),
           };
-          let answer = yield* (
-            delivery === "prompt" ? promptTurn(key, body) : request(key, "POST", "turns", body)
+          const session = nameOf(key);
+          const send = (input: typeof Remote.TurnBody.Type) =>
+            remote(Remote.createTurn({ session, body: input }));
+          const report = yield* (
+            delivery === "prompt" ? promptTurn(session, body) : send(body)
           ).pipe(
-            Effect.repeat({
+            Effect.retry({
               schedule: Schedule.spaced("500 millis"),
-              until: (answer) =>
-                answer.status !== 503 &&
-                !(
-                  answer.status === 409 &&
-                  (answer.text.includes("runner lease moved") ||
-                    answer.text.includes('"code":"lease_moved"'))
-                ),
+              while: (error) =>
+                error instanceof Remote.ServiceUnavailable ||
+                (error instanceof Remote.Conflict &&
+                  (error.message.includes("runner lease moved") ||
+                    error.message.includes('"code":"lease_moved"'))),
               times: 4,
             }),
+            Effect.catchTag("Conflict", (error) =>
+              steer &&
+              error.message ===
+                JSON.stringify({
+                  error: "no running turn takes steering; submit the message as a turn",
+                })
+                ? send({ ...body, steer: false })
+                : Effect.fail(error),
+            ),
+            Effect.mapError(remoteFailure),
           );
-          if (
-            steer &&
-            answer.status === 409 &&
-            answer.text ===
-              JSON.stringify({
-                error: "no running turn takes steering; submit the message as a turn",
-              })
-          ) {
-            answer = yield* request(key, "POST", "turns", { ...body, steer: false });
-          }
-          if (answer.status !== 200 && answer.status !== 202)
-            return yield* refused(answer.status, answer.text);
-          return { requestId, report: answer.json as TurnReport };
+          return { requestId, report };
         });
 
       const replyOf = (report: TurnReport): Effect.Effect<Reply, HarnessError> => {
@@ -510,14 +485,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       };
 
       const settle = (key: string, requestId: string) =>
-        request(key, "GET", `turns/${encodeURIComponent(requestId)}`).pipe(
-          Effect.flatMap((answer) =>
-            answer.status === 404 || answer.status === 503
-              ? Effect.succeed(undefined)
-              : answer.status === 200
-                ? Effect.succeed(answer.json as TurnReport)
-                : Effect.fail(refused(answer.status, answer.text)),
-          ),
+        remote(Remote.getTurn({ session: nameOf(key), requestId })).pipe(
+          Effect.catchTag(["NotFound", "ServiceUnavailable"], () => Effect.succeed(undefined)),
+          Effect.mapError(remoteFailure),
           // The prompt deadline covers both submission and waiting for the persisted report.
           (poll) =>
             Stream.fromEffectSchedule(
@@ -560,13 +530,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           interrupt: Effect.gen(function* () {
             const { log } = yield* snapshot(key);
             if (!log.active) return;
-            const path = "turns/" + encodeURIComponent(log.active);
-            const current = yield* request(key, "GET", path);
-            if (current.status !== 200) return yield* refused(current.status, current.text);
-            if (current.json.status !== "running" && current.json.status !== "waiting") return;
-            const result = yield* request(key, "POST", path + "/cancel");
-            if (result.status !== 200 && result.status !== 202)
-              return yield* refused(result.status, result.text);
+            const turn = { session: nameOf(key), requestId: log.active };
+            const current = yield* remote(Remote.getTurn(turn)).pipe(
+              Effect.mapError(remoteFailure),
+            );
+            if (current.status !== "running" && current.status !== "waiting") return;
+            yield* remote(Remote.cancelTurn(turn)).pipe(Effect.mapError(remoteFailure));
           }),
           status: snapshot(key).pipe(Effect.map(({ log }) => log.state())),
           state: (declared) => {
@@ -603,7 +572,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 // Catch up from the persisted log before reopening the stream.
                 let first = true;
                 const updates = Stream.suspend(() => {
-                  const live = follow(key, log);
+                  const live = Stream.suspend(() => follow(key, log));
                   if (!first) return Stream.concat(replay(key, log), live);
                   first = false;
                   return live;
@@ -613,13 +582,22 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
                   Stream.flatMap(() => replay(key, log)),
                 );
+                let retries = 0;
+                let cursor = log.cursor;
                 return Stream.concat(
                   Stream.fromArray(initial),
                   Stream.merge(updates, catchUp).pipe(
                     Stream.filter((update) => update.type !== "item" || update.seq > after),
                     Stream.retry(
-                      Schedule.recurs(4).pipe(
-                        Schedule.addDelay(() => Effect.succeed("500 millis")),
+                      Schedule.spaced("500 millis").pipe(
+                        Schedule.while(({ input }: { input: HarnessError }) => {
+                          if (input.cause instanceof AuthorizationError) return false;
+                          if (cursor !== log.cursor) {
+                            cursor = log.cursor;
+                            retries = 0;
+                          }
+                          return ++retries <= 4;
+                        }),
                       ),
                     ),
                   ),
