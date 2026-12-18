@@ -155,6 +155,27 @@ test.provider(
       expect(updated.description).toBe(described.Description);
       expect(described.VersionIdsToStages?.[updated.versionId!]).toContain("AWSCURRENT");
 
+      // Redeploying the same value, with a metadata change and then forced,
+      // writes no new version.
+      const unchanged = (description: string) =>
+        Secret("LifecycleSecret", {
+          description,
+          secretString: Redacted.make("updated-value"),
+          tags: { Environment: "test" },
+        });
+      const relabeled = yield* stack.deploy(unchanged("lifecycle v3"));
+      expect(relabeled.versionId).toBe(updated.versionId);
+      const forced = yield* stack.deploy(unchanged("lifecycle v3"), { force: true });
+      expect(forced.versionId).toBe(updated.versionId);
+      const { described: afterRedeploys } = yield* readCurrentSecret(
+        secret.secretArn,
+        updated.versionId!,
+        "lifecycle v3",
+      );
+      expect(Object.keys(afterRedeploys.VersionIdsToStages ?? {}).sort()).toEqual(
+        Object.keys(described.VersionIdsToStages ?? {}).sort(),
+      );
+
       yield* stack.destroy();
 
       yield* assertSecretDeleted(secret.secretArn);
@@ -666,6 +687,24 @@ test.provider(
       expect(described.Description).toBe("binary lifecycle v2");
       expect(updated.description).toBe(described.Description);
       expect(described.VersionIdsToStages?.[updated.versionId!]).toContain("AWSCURRENT");
+
+      // A forced redeploy of the same bytes writes no new version.
+      const forced = yield* stack.deploy(
+        Secret("BinaryLifecycleSecret", {
+          description: "binary lifecycle v2",
+          secretBinary: Redacted.make(BINARY_V2),
+        }),
+        { force: true },
+      );
+      expect(forced.versionId).toBe(updated.versionId);
+      const { described: afterForce } = yield* readCurrentSecret(
+        secret.secretArn,
+        updated.versionId!,
+        "binary lifecycle v2",
+      );
+      expect(Object.keys(afterForce.VersionIdsToStages ?? {}).sort()).toEqual(
+        Object.keys(described.VersionIdsToStages ?? {}).sort(),
+      );
 
       yield* stack.destroy();
       yield* assertSecretDeleted(secret.secretArn);

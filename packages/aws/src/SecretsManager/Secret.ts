@@ -49,11 +49,13 @@ export interface SecretProps {
    */
   kmsKeyId?: string;
   /**
-   * Plain string secret value.
+   * Plain string secret value. A deploy writes a new version only when the
+   * secret's current value differs from this one.
    */
   secretString?: Redacted.Redacted<string>;
   /**
-   * Binary secret value.
+   * Binary secret value. A deploy writes a new version only when the
+   * secret's current value differs from this one.
    */
   secretBinary?: Redacted.Redacted<Uint8Array<ArrayBufferLike>>;
   /**
@@ -205,8 +207,9 @@ export type SecretLookup =
  * Adopting a populated secret or restoring it from pending deletion preserves
  * its current generated value. Recreating a physically deleted secret
  * initializes a fresh value. Explicit `secretBinary` or `secretString` inputs
- * take precedence over generation and retain their declared-value
- * reconciliation behavior, including repair of out-of-band value changes.
+ * take precedence over generation. A deploy writes a new version only when
+ * the current value differs from the declared one, so an out-of-band change
+ * is repaired and an unchanged value is never rewritten.
  *
  * **Example:** Change the description without rotating the password
  * ```typescript
@@ -392,6 +395,25 @@ export const SecretProvider = () =>
         }
 
         return {} as const;
+      });
+
+      /**
+       * Whether the secret's `AWSCURRENT` version already holds the declared
+       * `secretBinary` or `secretString`, so reconcile writes no new version.
+       */
+      const holdsDeclaredValue = Effect.fn(function* (
+        secretArn: string,
+        described: secretsmanager.DescribeSecretResponse,
+        props: SecretProps,
+      ) {
+        if (currentVersionId(described) === undefined) return false;
+        const current = yield* secretsmanager
+          .getSecretValue({ SecretId: secretArn })
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
+        if (current === undefined) return false;
+        return props.secretBinary !== undefined
+          ? deepEqual(current.SecretBinary, props.secretBinary)
+          : deepEqual(current.SecretString, props.secretString);
       });
 
       /**
@@ -593,18 +615,20 @@ export const SecretProvider = () =>
 
           // A successful CreateSecret already initialized the value. When
           // adopting or restoring a secret without prior props, retain an
-          // existing generated password. Explicit values still converge on
-          // every reconcile: drift repair hands us observed attributes, not
-          // the previous version, and must be able to restore a declared value.
+          // existing generated password. An explicit value is compared with
+          // the observed `AWSCURRENT` value, not with `olds`: drift repair
+          // must restore a declared value written over out of band, and an
+          // unchanged one must not become a new version on every deploy.
           const rotationApplied =
             rotationToken !== undefined &&
             observed.VersionIdsToStages?.[rotationToken] !== undefined;
           const writeValue =
             created === undefined &&
             hasValue &&
-            (generator === undefined ||
-              (!rotationApplied &&
-                (currentVersionId(observed) === undefined || generationChanged)));
+            (generator === undefined
+              ? !(yield* holdsDeclaredValue(secretArn, observed, news))
+              : !rotationApplied &&
+                (currentVersionId(observed) === undefined || generationChanged));
           let writtenVersionId = hasValue ? created?.VersionId : undefined;
 
           // Metadata-only UpdateSecret requests do not create a version.
