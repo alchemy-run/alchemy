@@ -322,14 +322,42 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           };
         });
 
+      const settle = (session: string, requestId: string) =>
+        remote(Remote.getTurn({ session, requestId })).pipe(
+          Effect.catchTag(["NotFound", "ServiceUnavailable"], () =>
+            Effect.succeed(pending(requestId)),
+          ),
+          Effect.mapError(remoteFailure),
+          // The prompt deadline covers both submission and waiting for the persisted report.
+          Effect.repeat({
+            while: (report) => unfinished.has(report.status),
+            schedule: Schedule.min([
+              Schedule.exponential("500 millis"),
+              Schedule.spaced("5 seconds"),
+            ]),
+          }),
+        );
+
       const promptTurn = (session: string, body: typeof Remote.TurnBody.Type) =>
         Effect.gen(function* () {
           const frames = yield* remote(Remote.streamTurn({ session, body }));
-          // A live turn can finish without a final report. Read it by the same ID.
-          const last = yield* Stream.runLast(frames);
-          if (Option.isSome(last) && last.value.event === "report")
-            return yield* Schema.decodeUnknownEffect(Remote.TurnReport)(last.value.data);
-          return pending(body.request_id);
+          const persisted = settle(session, body.request_id);
+          const streamed = Stream.runLast(frames).pipe(
+            Effect.flatMap((last) =>
+              Option.isSome(last) && last.value.event === "report"
+                ? Schema.decodeUnknownEffect(Remote.TurnReport)(last.value.data)
+                : Effect.succeed(pending(body.request_id)),
+            ),
+          );
+          // Cancellation can reach the turn endpoint before the response stream closes.
+          const backgroundPoll = Effect.delay(persisted, "5 seconds");
+          const report = yield* Effect.raceFirst(streamed, backgroundPoll);
+          if (
+            unfinished.has(report.status) ||
+            (report.status === "completed" && report.ok?.message === undefined)
+          )
+            return yield* persisted;
+          return report;
         });
 
       const submit = (
@@ -359,9 +387,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const session = nameOf(key);
           const send = (input: typeof Remote.TurnBody.Type) =>
             remote(Remote.createTurn({ session, body: input }));
-          const report = yield* (
-            delivery === "prompt" ? promptTurn(session, body) : send(body)
-          ).pipe(
+          return yield* (delivery === "prompt" ? promptTurn(session, body) : send(body)).pipe(
             Effect.retry({
               schedule: Schedule.spaced("500 millis"),
               while: (error) =>
@@ -374,7 +400,6 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             ),
             Effect.mapError(remoteFailure),
           );
-          return { requestId, report };
         });
 
       const replyOf = (report: TurnReport): Effect.Effect<Reply, HarnessError> => {
@@ -387,33 +412,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         );
       };
 
-      const settle = (key: string, requestId: string) =>
-        remote(Remote.getTurn({ session: nameOf(key), requestId })).pipe(
-          Effect.catchTag(["NotFound", "ServiceUnavailable"], () =>
-            Effect.succeed(pending(requestId)),
-          ),
-          Effect.mapError(remoteFailure),
-          // The prompt deadline covers both submission and waiting for the persisted report.
-          Effect.repeat({
-            while: (report) => unfinished.has(report.status),
-            schedule: Schedule.min([
-              Schedule.exponential("500 millis"),
-              Schedule.spaced("5 seconds"),
-            ]),
-          }),
-          Effect.flatMap(replyOf),
-        );
-
       const session = (key: string): Session => ({
         send: (text, given) => Effect.asVoid(submit(key, text, given)),
         steer: (text, given) => Effect.asVoid(submit(key, text, given, "steer")),
         prompt: (text, given) =>
-          Effect.flatMap(submit(key, text, given, "prompt"), ({ requestId, report }) =>
-            unfinished.has(report.status) ||
-            (report.status === "completed" && report.ok?.message === undefined)
-              ? settle(key, requestId)
-              : replyOf(report),
-          ).pipe(
+          submit(key, text, given, "prompt").pipe(
+            Effect.flatMap(replyOf),
             Effect.timeoutOrElse({
               duration: timeout,
               orElse: () => Effect.fail(new HarnessError({ message: "Nanocode prompt timed out" })),

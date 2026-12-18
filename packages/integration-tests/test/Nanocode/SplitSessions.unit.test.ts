@@ -298,6 +298,37 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
     },
   );
   test.effect(
+    "a cancelled turn completes the prompt while its response stream is still open",
+    () => {
+      const methods: string[] = [];
+      return Effect.gen(function* () {
+        const session = (yield* Notes).get("one");
+        const reply = yield* session
+          .prompt("hold", { requestId: "turn/a" })
+          .pipe(Effect.flip, Effect.timeout("12 seconds"), Effect.forkChild);
+        yield* TestClock.adjust("13 seconds");
+        const failure = yield* Fiber.join(reply);
+        expect(failure.message).toContain("cancelled");
+        expect(methods).toEqual(["POST", "GET"]);
+      }).pipe(
+        Effect.provide(
+          client(async (request) => {
+            methods.push(request.method);
+            if (request.method === "POST")
+              return new Response(new ReadableStream(), {
+                headers: { "content-type": "text/event-stream" },
+              });
+            expect(new URL(request.url).pathname).toBe(
+              "/sessions/team-notes.v1%2Fone/turns/turn%2Fa",
+            );
+            return Response.json({ request_id: "turn/a", status: "cancelled" });
+          }),
+        ),
+        Effect.provide(TestClock.layer()),
+      );
+    },
+  );
+  test.effect(
     "a streamed prompt reads the persisted answer even when replay emits no frames",
     () => {
       const methods: string[] = [];
