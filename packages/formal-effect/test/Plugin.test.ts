@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { Input } from "./fixtures/Clock.ts";
 import { make, outcome, site } from "./models/harness.ts";
 
@@ -144,5 +145,40 @@ it.effect(
       expect(limited._tag).toBe("Effect");
       // Which ends first is a condition of the inputs: the run takes a side.
       yield* outcome((limited as Value.V & { readonly _tag: "Effect" }).run);
+    }),
+);
+
+// A request context, as a library built on the prover declares one: a tag
+// with the schema of what it provides.
+class Tenant {
+  static readonly key = "app/Tenant";
+  static readonly schema = Schema.Struct({ id: Schema.String });
+}
+const contexts: Plugin.Plugin = {
+  inputs: (tag) => (tag === Tenant ? { key: Tenant.key, schema: Tenant.schema } : undefined),
+};
+
+it.effect(
+  "Effect.serviceOption of a request context is there or not as the inputs say, and its value an input",
+  () =>
+    Effect.gen(function* () {
+      const asked = (there: boolean) =>
+        Effect.gen(function* () {
+          const run = new Value.Run([]);
+          const reading = Interpreter.makeUnsafe(loader, run, [contexts]);
+          run.branch(run.constant("app/Tenant is there", "Bool").text, there);
+          const option = yield* reading.call(
+            { _tag: "Lib", module: "effect/Effect", path: ["serviceOption"] } as Value.V,
+            [{ _tag: "Host", value: Tenant, name: "Tenant" }],
+            site,
+          );
+          return [yield* reading.settle(option, site), run] as const;
+        });
+      const [some, run] = yield* asked(true);
+      expect(some).toMatchObject({ _tag: "Obj", fields: { _tag: Value.str("Some") } });
+      expect(run.contexts.has("app/Tenant")).toBe(true);
+      const [none, without] = yield* asked(false);
+      expect(none).toEqual(Value.none);
+      expect(without.contexts.size).toBe(0);
     }),
 );
