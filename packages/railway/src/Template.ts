@@ -12,6 +12,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { RailwayEnvironment } from "./Environment.ts";
@@ -300,9 +301,6 @@ const workspaceIdOf = (value: unknown): string | undefined => {
     : undefined;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 const isGoneProject = (project: CloudProject | undefined) =>
   project === undefined || project.deletedAt != null;
 
@@ -450,10 +448,10 @@ const parseConfig = (config: unknown) =>
   });
 
 const normalizeVariables = (variables: unknown): unknown => {
-  if (!isRecord(variables)) return variables;
+  if (!Predicate.isObject(variables)) return variables;
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(variables)) {
-    if (!isRecord(item)) {
+    if (!Predicate.isObject(item)) {
       out[key] = item;
       continue;
     }
@@ -469,10 +467,10 @@ const normalizeVariables = (variables: unknown): unknown => {
 };
 
 const normalizeConfig = (config: unknown): unknown => {
-  if (!isRecord(config) || !isRecord(config.services)) return config;
+  if (!Predicate.isObject(config) || !Predicate.isObject(config.services)) return config;
   const services: Record<string, unknown> = {};
   for (const [id, service] of Object.entries(config.services)) {
-    if (!isRecord(service)) {
+    if (!Predicate.isObject(service)) {
       services[id] = service;
       continue;
     }
