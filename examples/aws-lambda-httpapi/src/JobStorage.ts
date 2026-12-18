@@ -3,6 +3,7 @@ import * as Lambda from "@alchemy.run/aws/Lambda";
 import * as S3 from "@alchemy.run/aws/S3";
 import * as SQS from "@alchemy.run/aws/SQS";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -25,8 +26,8 @@ export class GetJobError extends Data.TaggedError("GetJobError")<{
 export class JobStorage extends Context.Service<
   JobStorage,
   {
-    putJob(job: Job): Effect.Effect<Job, PutJobError>;
-    getJob(jobId: string): Effect.Effect<Job | undefined, GetJobError>;
+    putJob(job: Job): Effect.Effect<Job, PutJobError, RuntimeContext>;
+    getJob(jobId: string): Effect.Effect<Job | undefined, GetJobError, RuntimeContext>;
   }
 >()("JobStorage") {}
 

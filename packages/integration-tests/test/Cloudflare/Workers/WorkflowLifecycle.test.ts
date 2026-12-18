@@ -99,8 +99,9 @@ const probeWorkflow = Effect.fn(function* (url: string, className = "LifecycleWo
       status.status === "errored" &&
       ((status.error?.name === "Error" && status.error.message === "Worker not found.") ||
         (status.error?.name === "TypeError" &&
-          status.error.message ===
-            `The entrypoint name ${className} was not found in this worker. Ensure the worker exports an entrypoint with that name.`))
+          (status.error.message === 'The RPC receiver does not implement the method "run".' ||
+            status.error.message ===
+              `The entrypoint name ${className} was not found in this worker. Ensure the worker exports an entrypoint with that name.`)))
     ) {
       return false;
     }

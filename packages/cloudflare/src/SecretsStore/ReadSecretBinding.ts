@@ -38,14 +38,11 @@ export const ReadSecretBinding = Layer.effect(
             }),
         });
 
-      const getEffect = raw.pipe(
+      const get = raw.pipe(
         Effect.flatMap((raw) => tryPromise(() => raw.get().then(Redacted.make))),
       );
 
-      return Object.assign(getEffect, {
-        raw,
-        get: () => getEffect,
-      });
+      return { raw, get: () => get };
     });
   }),
 );

@@ -259,7 +259,7 @@ export const AccountApiTokenProvider = () =>
         if (!result.value) {
           return yield* Effect.die(`Cloudflare did not return a value for token "${name}".`);
         }
-        return buildAttributes(result, Redacted.make(result.value), accountId);
+        return buildAttributes(result, result.value, accountId);
       }
 
       // Sync — the update API replaces all mutable fields (name,

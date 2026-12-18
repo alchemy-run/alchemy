@@ -35,6 +35,7 @@ import { hasNodejsAls, hasNodejsCompat } from "@alchemy.run/cloudflare-runtime/r
  */
 import type { CloudflareVitePluginOptions } from "@alchemy.run/cloudflare-runtime/vite";
 import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
+import { optionalEnv } from "alchemy/Util/Env";
 import type { AstroConfig, AstroPrerenderer, StaticPathsResult } from "astro";
 import { deserializeRouteData, serializeRouteData } from "astro/app/manifest";
 import type * as Context from "effect/Context";
@@ -47,6 +48,15 @@ import { PlatformServices } from "../Platform.ts";
 import { readFramedPrerenderResponse } from "./prerender-response.ts";
 import type { PrerenderRequest, StaticPathsResponse } from "./runtime/prerender-types.ts";
 import { PRERENDER_ENDPOINT, STATIC_PATHS_ENDPOINT } from "./runtime/utils/prerender-constants.ts";
+
+/**
+ * Cloudflare credentials, resolved on first use. Only remote bindings read
+ * them, so a local-only dev server starts without any.
+ */
+const lazyCredentials = Layer.succeed(
+  Credentials.Credentials,
+  Credentials.resolveFromEnv.pipe(Effect.orDie),
+);
 
 /** The subdirectory of the server output dir that hosts the prerender build. */
 const PRERENDER_OUTPUT_SUBDIR = "./.prerender/";
@@ -296,13 +306,13 @@ const moduleForFile = async (absolute: string, relative: string): Promise<Module
 const buildDefaultContext = (
   scope: Scope.Scope,
 ): Promise<Context.Context<RuntimeServices.RuntimeServices>> =>
-  RuntimeServices.layerRuntime({
-    api: {
-      accountId: process.env.CLOUDFLARE_ACCOUNT_ID!,
-    },
-  }).pipe(
+  Layer.unwrap(
+    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
+    ),
+  ).pipe(
     Layer.provideMerge(PlatformServices),
-    Layer.provide(Layer.merge(Credentials.fromEnv(), FetchHttpClient.layer)),
+    Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
     Layer.buildWithScope(scope),
     Effect.runPromise,
   );

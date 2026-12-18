@@ -5,6 +5,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
+
+const fixture = (name: string) => new URL(`./fixtures/${name}`, import.meta.url).pathname;
 
 const describe = layer(NodeServices.layer);
 
@@ -166,6 +169,53 @@ describe("classifyMigrationHistory", (it) => {
           expect(change.changed).toEqual([]);
           expect(change.removed).toEqual(["0001_init.sql"]);
         }
+      }),
+    { tags: ["unit", "local"] },
+  );
+});
+
+// A plan answers what a deploy would refuse before anything is applied: the
+// directory's layout and records are local files, so `diff` reads them
+// exactly as reconcile does.
+describe("classifyMigrationHistory, layout", (it) => {
+  const classify = (migrations: string | { dir: string }) =>
+    classifyMigrationHistory({
+      news: { migrations },
+      output: { migrationsTable: "__alchemy_migrations", migrationsHashes: {} },
+    });
+
+  it.effect(
+    "refuses a drizzle-kit 0.x layout",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(classify(fixture("drizzle-v0")));
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure._tag).toBe("DrizzleV0LayoutError");
+        }
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "accepts what reconcile accepts",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const empty = yield* writeDir({});
+        // Reconcile reads no records when there is no .sql file to apply.
+        const journalOnly = yield* writeDir({});
+        yield* fs.makeDirectory(path.join(journalOnly, "meta"));
+        yield* fs.writeFileString(path.join(journalOnly, "meta", "_journal.json"), "{}");
+        expect(yield* classifyMigrationHistory({ news: {}, output: undefined })).toEqual({
+          kind: "none",
+        });
+        expect((yield* classify(empty)).kind).toBe("none");
+        expect((yield* classify(journalOnly)).kind).toBe("none");
+        expect((yield* classify(fixture("flat"))).kind).toBe("pending");
+        expect((yield* classify(fixture("drizzle-v1"))).kind).toBe("pending");
+        expect((yield* classify({ dir: fixture("prisma") })).kind).toBe("pending");
       }),
     { tags: ["unit", "local"] },
   );

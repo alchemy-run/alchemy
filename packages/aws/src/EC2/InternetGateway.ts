@@ -1,5 +1,6 @@
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import { Unowned } from "alchemy/AdoptPolicy";
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { Resource } from "alchemy/Resource";
@@ -24,11 +25,28 @@ import { getDefaultVpcScope } from "./defaultVpcScope.ts";
 import { retryWhileLingeringEnis } from "./LingeringEnis.ts";
 import type { VpcId } from "./Vpc.ts";
 
+export class AdoptedInternetGatewayNotFound extends Data.TaggedError(
+  "AdoptedInternetGatewayNotFound",
+)<{
+  readonly message: string;
+  readonly internetGatewayId: string;
+}> {}
+
 export type InternetGatewayId<ID extends string = string> = `igw-${ID}`;
 export const InternetGatewayId = <ID extends string>(id: ID): ID & InternetGatewayId<ID> =>
   `igw-${id}` as ID & InternetGatewayId<ID>;
 
 export interface InternetGatewayProps {
+  /**
+   * ID of an existing internet gateway to adopt, e.g. one created by another
+   * tool or in the console. The first deploy takes over this gateway instead
+   * of creating one, and destroying the stack deletes it. An id that does not
+   * exist fails with `AdoptedInternetGatewayNotFound` rather than creating a
+   * new gateway. Pointing at a different gateway later replaces with that
+   * one.
+   */
+  internetGatewayId?: string;
+
   /**
    * The VPC to attach the internet gateway to.
    * If provided, the internet gateway will be automatically attached to the VPC.
@@ -278,11 +296,32 @@ export const InternetGatewayProvider = () =>
           if (!match?.InternetGatewayId) return undefined;
           return toAttributes(match, region, accountId);
         }),
-        read: Effect.fn(function* ({ id, instanceId, olds, output }) {
+        diff: Effect.fn(function* ({ news, olds, output }) {
+          if (!isResolved(news)) return;
+          // Pointing `internetGatewayId` at a gateway this resource doesn't
+          // track adopts it as a replacement.
+          if (
+            news.internetGatewayId !== undefined &&
+            news.internetGatewayId !== olds.internetGatewayId &&
+            news.internetGatewayId !== output?.internetGatewayId
+          ) {
+            return { action: "replace" };
+          }
+        }),
+        read: Effect.fn(function* ({ id, instanceId, olds, output, previous }) {
           const { accountId, region } = yield* AWSEnvironment.current;
-          const igw = output?.internetGatewayId
+          // A gateway named by `internetGatewayId` is adopted on purpose,
+          // whatever its tags say. A replacement whose pin is the generation
+          // being replaced creates a new gateway.
+          const adopting =
+            output === undefined &&
+            olds?.internetGatewayId !== undefined &&
+            olds.internetGatewayId !== previous?.internetGatewayId;
+          const trackedId =
+            output?.internetGatewayId ?? (adopting ? olds?.internetGatewayId : undefined);
+          const igw = trackedId
             ? (yield* ec2
-                .describeInternetGateways({ InternetGatewayIds: [output.internetGatewayId] })
+                .describeInternetGateways({ InternetGatewayIds: [trackedId] })
                 .pipe(
                   Effect.catchTag("InvalidInternetGatewayID.NotFound", () =>
                     Effect.succeed({ InternetGateways: [] }),
@@ -293,9 +332,17 @@ export const InternetGatewayProvider = () =>
                 instanceId,
                 typeof olds?.vpcId === "string" ? olds.vpcId : undefined,
               );
-          if (!igw?.InternetGatewayId) return undefined;
+          if (!igw?.InternetGatewayId) {
+            if (adopting) {
+              return yield* new AdoptedInternetGatewayNotFound({
+                message: `Internet gateway '${trackedId}' does not exist.`,
+                internetGatewayId: trackedId!,
+              });
+            }
+            return undefined;
+          }
           const attrs = toAttributes(igw, region, accountId);
-          return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
+          return adopting || (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
         }),
 
         list: () =>

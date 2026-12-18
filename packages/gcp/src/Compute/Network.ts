@@ -123,8 +123,6 @@ export type Network = Resource<
     gatewayIPv4: string | undefined;
     /** Associated firewall policy URL, if any. */
     firewallPolicy: string | undefined;
-    /** Subnetwork self-links. */
-    subnetworks: ReadonlyArray<string> | undefined;
   },
   never,
   Providers,
@@ -280,7 +278,9 @@ const toAttrs = (network: compute.Network, project: string): Network["Attributes
     networkProfile: network.networkProfile,
     gatewayIPv4: network.gatewayIPv4,
     firewallPolicy: network.firewallPolicy,
-    subnetworks: network.subnetworks,
+    // `subnetworks` is left out on purpose: it changes whenever a subnetwork is
+    // added to or removed from the VPC, which would read as drift on an
+    // untouched network.
   };
 };
 

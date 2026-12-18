@@ -6,6 +6,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { BindingsCache, DevBox } from "./resources.ts";
 import * as Toolbox from "./toolbox.ts";
@@ -151,7 +152,13 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
                 times: 10,
               }),
             );
-          yield* sandbox.expireSignedPortPreviewUrl({ port: 8080, token: signed.token });
+          yield* sandbox.expireSignedPortPreviewUrl({
+            port: 8080,
+            token:
+              typeof signed.token === "string"
+                ? signed.token
+                : Redacted.value<string>(signed.token),
+          });
 
           const ssh = yield* sandbox.createSshAccess({ expiresInMinutes: 5 });
           yield* sandbox.revokeSshAccess({ token: ssh.token });
@@ -194,7 +201,9 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
             Effect.map((e) => e._tag),
           );
           // Re-initializing the daemon sets its auth token; the toolbox keeps working.
-          const initialized = yield* sandbox.server.initialize({ token: `alchemy-${prefix}` });
+          const initialized = yield* sandbox.server.initialize({
+            token: Redacted.make(`alchemy-${prefix}`),
+          });
           const afterInit = yield* sandbox.exec("echo init-ok");
           // Daytona Cloud serves telemetry from its Analytics API (below); the
           // sandbox-scoped endpoints are switched off.

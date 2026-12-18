@@ -3,7 +3,9 @@ import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -49,7 +51,7 @@ test.provider(
             region,
             description: "frontend tls a",
             certificate: CERT_A_PEM,
-            privateKey: KEY_A_PEM,
+            privateKey: Redacted.make(KEY_A_PEM),
           });
         }),
       );
@@ -66,8 +68,16 @@ test.provider(
       expect(created.type).toEqual("SELF_MANAGED");
       expect(created.description).toEqual("frontend tls a");
       expect(created.certificate).toContain("MIIDIDCCAgigAwIBAgIUD2oKsfjRQWSWaAiVXJCmak8GeWMw");
-      expect(created.expireTime).toEqual(expect.any(String));
       expect(created.selfLink).toEqual(expect.any(String));
+      // Service-mutated managed lifecycle fields are left out so issuance and renewals do not read as drift.
+      expect(created).not.toHaveProperty("expireTime");
+      expect(created).not.toHaveProperty("managedStatus");
+      expect(created).not.toHaveProperty("managedDomainStatus");
+
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.FrontendTls?.action).toEqual("unchanged");
 
       const fetched = yield* compute.getRegionSslCertificates({
         project,
@@ -80,6 +90,7 @@ test.provider(
       expect(fetched.description).toContain("frontend tls a");
       expect(fetched.certificate).toContain("BEGIN CERTIFICATE");
       expect(fetched.certificate).toContain("MIIDIDCCAgigAwIBAgIUD2oKsfjRQWSWaAiVXJCmak8GeWMw");
+      expect(fetched.expireTime).toEqual(expect.any(String));
 
       const listed = yield* compute.listRegionSslCertificates({
         project,
@@ -97,7 +108,7 @@ test.provider(
             region,
             description: "frontend tls b",
             certificate: CERT_B_PEM,
-            privateKey: KEY_B_PEM,
+            privateKey: Redacted.make(KEY_B_PEM),
           });
         }),
       );

@@ -315,8 +315,10 @@ const toRequest = (req) => {
 const writeResponse = async (res, response) => {
   const headers = {};
   response.headers.forEach((value, key) => {
-    headers[key] = value;
+    if (key !== "set-cookie") headers[key] = value;
   });
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length > 0) headers["set-cookie"] = cookies;
   res.writeHead(response.status, headers);
   if (response.body) {
     Readable.fromWeb(response.body).pipe(res);

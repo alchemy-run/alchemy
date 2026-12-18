@@ -359,9 +359,19 @@ export const ConfigurationRecorderProvider = () =>
                 ),
               );
             if (news.recording && !status) {
-              yield* config.startConfigurationRecorder({
-                ConfigurationRecorderName: name,
-              });
+              // A channel declared in the same deploy can only be created
+              // once the recorder exists, so it may still be in flight —
+              // retry on a bounded schedule (~40s) while it catches up.
+              yield* config
+                .startConfigurationRecorder({
+                  ConfigurationRecorderName: name,
+                })
+                .pipe(
+                  Effect.retry({
+                    while: (e) => e._tag === "NoAvailableDeliveryChannelException",
+                    schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(20)]),
+                  }),
+                );
             } else if (!news.recording && status) {
               yield* config.stopConfigurationRecorder({
                 ConfigurationRecorderName: name,

@@ -1,6 +1,8 @@
 import type { BuildCacheOptions } from "@alchemy.run/docker/BuildCache";
+import type { ContainerRuntime } from "@alchemy.run/docker/ContainerRuntime";
 import type { InlineDockerfile } from "@alchemy.run/docker/Dockerfile";
 import type { DockerfileBuild, DockerfileBuildOptions } from "@alchemy.run/docker/ImageSource";
+import type { ImageRegistry } from "@alchemy.run/docker/Registry";
 import * as Containers from "@distilled.cloud/cloudflare/containers";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
@@ -18,39 +20,21 @@ import { LocalContainerProvider } from "./LocalContainerProvider.ts";
 export { Credentials } from "@distilled.cloud/cloudflare/Credentials";
 
 export namespace ContainerApplication {
-  export type InstanceType = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["instanceType"]
-  >;
-  export type SchedulingPolicy = NonNullable<
-    Containers.CreateContainerApplicationRequest["schedulingPolicy"]
-  >;
-  export type Observability = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["observability"]
-  >;
-  export type Secret = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["secrets"]
-  >[number];
-  export type Disk = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["disk"]
-  >;
-  export type EnvironmentVariable = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["environmentVariables"]
-  >[number];
-  export type Label = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["labels"]
-  >[number];
-  export type Network = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["network"]
-  >;
-  export type Dns = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["dns"]
-  >;
-  export type Port = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["ports"]
-  >[number];
-  export type Check = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["checks"]
-  >[number];
+  export type InstanceType = Containers.InstanceType | (string & {});
+  export type SchedulingPolicy =
+    | Containers.CreateApplicationRequestSchedulingPolicy
+    | (string & {});
+  export type Observability = Containers.DeploymentObservability;
+  // Cloudflare's spec types secrets, disk, labels, DNS, ports and checks as
+  // untyped documents.
+  export type Secret = unknown;
+  export type Disk = unknown;
+  export type EnvironmentVariable = Containers.EnvironmentVariable;
+  export type Label = unknown;
+  export type Network = Containers.ContainerNetwork;
+  export type Dns = unknown;
+  export type Port = unknown;
+  export type Check = unknown;
   export type Region =
     | "ENAM"
     | "WNAM"
@@ -80,7 +64,7 @@ export namespace ContainerApplication {
   export type Affinities = {
     colocation?: "datacenter";
   };
-  export type Configuration = Containers.CreateContainerApplicationRequest["configuration"];
+  export type Configuration = Containers.ModifyUserDeploymentConfiguration;
   export interface Rollout {
     strategy?: "rolling" | "immediate";
     kind?: "full_auto";
@@ -305,7 +289,7 @@ export interface EffectfulImageProps {
    * entrypoint. The image must be able to run the {@link runtime}.
    * Exclusive with {@link dockerfile}.
    *
-   * @default `oven/bun:1` for `runtime: "bun"`, `node:22-slim` for `runtime: "node"`
+   * @default the {@link runtime}'s base image (`node:26-slim`)
    */
   image?: string;
   /**
@@ -322,11 +306,13 @@ export interface EffectfulImageProps {
    */
   handler?: string;
   /**
-   * Runtime environment for the container program.
+   * Runtime the program runs on: `node` or `bun`, optionally with the
+   * version the base image is tagged with. `"node"` runs on `node:26-slim`,
+   * `"node24"` on `node:24-slim`, `"bun1.3.13"` on `oven/bun:1.3.13`.
    *
-   * @default "bun"
+   * @default "node"
    */
-  runtime?: "bun" | "node";
+  runtime?: ContainerRuntime;
   /**
    * Module specifiers that Rolldown should mark as external when bundling
    * the container entrypoint. The matching packages are installed inside the
@@ -427,6 +413,8 @@ export interface RemoteContainerProps extends ContainerApplicationPropsBase {
    * deployed as-is and the docker pull/push round-trip is skipped entirely.
    */
   image: string;
+  /** Credentials for pulling a private {@link image}, used instead of an ambient `docker login`. */
+  registry?: ImageRegistry;
 }
 
 /** SSH access to a container application's instances. */
@@ -448,9 +436,9 @@ export interface DurableObjectApplicationSettings {
    */
   ssh?: ContainerSshConfiguration;
   /** SSH public keys allowed to access instances. Removing this property clears previously managed keys. */
-  authorizedKeys?: Containers.UserSSHPublicKeyList;
+  authorizedKeys?: Containers.UserSSHPublicKey[];
   /** Application-wide logging. Removing a previously declared value disables logs. Changes do not restart running containers. */
-  observability?: Containers.ContainerApplicationObservability;
+  observability?: Containers.DeploymentObservability;
 }
 
 /**
@@ -515,6 +503,8 @@ export interface DurableObjectContainerProps
    * `--platform linux/amd64`, the platform Cloudflare runs.
    */
   image?: string;
+  /** Credentials for pulling a private {@link image}, used instead of an ambient `docker login`. */
+  registry?: ImageRegistry;
   /**
    * Docker build context. Setting `context` or `dockerfile` builds the image;
    * `context` defaults to the current directory.
@@ -565,7 +555,7 @@ export interface AnyContainerApplicationProps extends Omit<
 > {
   schedulingPolicy?: ContainerApplication.SchedulingPolicy;
   ssh?: ContainerSshConfiguration;
-  authorizedKeys?: Containers.UserSSHPublicKeyList;
+  authorizedKeys?: Containers.UserSSHPublicKey[];
   imagePreparationTimeout?: Duration.Input;
   /**
    * @internal Dockerfile lines contributed by mount bindings, folded in from
@@ -574,10 +564,11 @@ export interface AnyContainerApplicationProps extends Omit<
   imageInstall?: ReadonlyArray<string>;
   main?: string;
   image?: string;
+  registry?: ImageRegistry;
   context?: string;
   dockerfile?: string | InlineDockerfile;
   handler?: string;
-  runtime?: "bun" | "node";
+  runtime?: ContainerRuntime;
   external?: string[];
   autoInstallExternals?: boolean;
   /** Bundler config for `main`; Docker build args and secrets for `context`; the layer cache for both. */
@@ -664,8 +655,8 @@ export type ContainerShape = Main<ContainerServices>;
  * managed registry instead of building anything.
  *
  * ### Bundling & Dependencies
- * By default the entrypoint is bundled for the `bun` runtime. Use `runtime` to
- * switch to Node, `external` to keep native/precompiled packages out of the
+ * By default the entrypoint runs on Node.js 26. Use `runtime` to pick another
+ * version or Bun (`"node24"`, `"bun1.3"`), `external` to keep native/precompiled packages out of the
  * bundle (auto-installed in the image unless `autoInstallExternals` is `false`),
  * `image` (or an inline `dockerfile`) to pick the environment the generated
  * Dockerfile starts `FROM`, and `registryId` to override the registry host.
@@ -963,9 +954,12 @@ export interface ContainerApplication<Shape = unknown> extends Resource<
      * Durable Object-managed applications configure each instance at start().
      */
     configuration: Partial<ContainerApplication.Configuration> &
-      Containers.DurableObjectContainerConfiguration;
+      Pick<
+        Containers.DurableObjectApplicationConfiguration,
+        "authorizedKeys" | "wranglerSsh" | "experimentalFlags"
+      >;
     /** Application-wide logging declared by a Durable Object-managed Container. */
-    observability?: Containers.ContainerApplicationObservability;
+    observability?: Containers.DeploymentObservability;
     /**
      * The prepared, digest-pinned image of a Durable Object-managed Container,
      * or its local image key in `alchemy dev`. Unset when the Container
@@ -1058,6 +1052,8 @@ export declare namespace DevContainerImage {
   }
   export interface Pull extends Base {
     readonly imageUri: string;
+    /** Credentials the local runtime pulls {@link imageUri} with. */
+    readonly registry?: ImageRegistry;
   }
   export interface Ref extends Base {
     readonly tag: string;

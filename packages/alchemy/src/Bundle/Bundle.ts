@@ -14,6 +14,7 @@ import { dotAlchemyDirectory } from "../AlchemyContext.ts";
 import { encodeFqn } from "../FQN.ts";
 import { ResourceContext } from "../ResourceContext.ts";
 import { StackContext } from "../StackContext.ts";
+import { optionalEnv } from "../Util/Env.ts";
 import { LogAnnotation } from "../Util/LogAnnotation.ts";
 import { sha256, sha256Object } from "../Util/sha256.ts";
 import { bundleAnalyzerPlugin, type BundleAnalyzerPluginOptions } from "./BundleAnalyzerPlugin.ts";
@@ -175,6 +176,14 @@ const ALCHEMY_DEFINE: Record<string, string> = {
 };
 
 /**
+ * `globalThis.__ALCHEMY_GATEWAY__` says whether the bundle is a sandbox
+ * gateway's. It is folded to `false` in every bundle but a gateway's, whose
+ * build sets it to `true` (`Gateway.programPlugin`), so the half of a
+ * binding that runs only in a gateway ships only there.
+ */
+const GATEWAY_DEFINE = "globalThis.__ALCHEMY_GATEWAY__";
+
+/**
  * Default rolldown `moduleTypes` applied to every bundle, mirroring the
  * `Text` module rules Wrangler applies to Workers (and alchemy's own
  * {@link defaultModuleRules} for prebuilt bundles): importing a `.sql`,
@@ -210,6 +219,7 @@ const withAlchemyDefine = (inputOptions: rolldown.InputOptions): rolldown.InputO
   transform: {
     ...inputOptions.transform,
     define: {
+      [GATEWAY_DEFINE]: "false",
       ...inputOptions.transform?.define,
       ...ALCHEMY_DEFINE,
     },
@@ -264,9 +274,11 @@ const stableSourcePath =
  * Default `sourcemapPathTransform` to {@link stableSourcePath} for a one-shot
  * build, so its source map, and with it the bundle hash, is the same wherever
  * it is built. `watch` keeps rolldown's paths: they lead from the map to the
- * files on disk, which a debugger attached to a dev session needs.
+ * files on disk, which a debugger attached to a dev session needs. A watcher
+ * that compares its builds with a deployed bundle's hash passes its output
+ * options through this, so an unchanged source hashes the same.
  */
-const withStableSourcePaths = (
+export const withStableSourcePaths = (
   inputOptions: rolldown.InputOptions,
   outputOptions?: rolldown.OutputOptions,
 ): rolldown.OutputOptions => ({
@@ -340,11 +352,18 @@ const resolveOutputOptions = (outputOptions?: rolldown.OutputOptions) =>
  * dev session starting one watcher per function) peaks at gigabytes of RSS.
  * Override with `ALCHEMY_BUNDLE_CONCURRENCY`.
  */
-const bundleConcurrency = (() => {
-  const configured = Number(process.env.ALCHEMY_BUNDLE_CONCURRENCY);
-  return Number.isInteger(configured) && configured > 0 ? configured : 4;
-})();
-const buildPermits = Semaphore.makeUnsafe(bundleConcurrency);
+let permits: Semaphore.Semaphore | undefined;
+const buildPermits: Effect.Effect<Semaphore.Semaphore> = Effect.suspend(() =>
+  permits !== undefined
+    ? Effect.succeed(permits)
+    : Effect.map(optionalEnv("ALCHEMY_BUNDLE_CONCURRENCY"), (value) => {
+        const configured = Number(value);
+        permits ??= Semaphore.makeUnsafe(
+          Number.isInteger(configured) && configured > 0 ? configured : 4,
+        );
+        return permits;
+      }),
+);
 
 /**
  * Rolldown's own logs (warnings such as `UNRESOLVED_IMPORT`, plugin timings)
@@ -411,7 +430,7 @@ export const build = (
           return result.output;
         },
         catch: bundleErrorFromUnknown,
-      }).pipe(buildPermits.withPermits(1)),
+      }).pipe((build) => Effect.flatMap(buildPermits, (permits) => permits.withPermits(1)(build))),
     ),
     Effect.flatMap(Effect.forEach(bundleFileFromOutputChunk)),
     Effect.flatMap(bundleOutputFromFiles),
@@ -461,6 +480,26 @@ const frameworkSourceGlobs = (() => {
   return [`${repoRoot}/packages/*/src/**`, `${repoRoot}/submodules/**`];
 })();
 
+/**
+ * Rolldown watches only the files its own loader reads: a module whose
+ * contents a plugin's `load` hook returned (a `.sql` or `.graphql` loader)
+ * would never trigger a rebuild when edited. Watch every module's file,
+ * whoever loaded it, as Rollup does. The watcher's `exclude` still applies,
+ * so dependencies and the framework's sources stay unwatched.
+ */
+const watchLoadedFiles: rolldown.Plugin = {
+  name: "alchemy:watch-loaded-files",
+  transform: {
+    filter: { id: { exclude: [/^\0/, /[\\/]node_modules[\\/]/] } },
+    handler(_code, id) {
+      // `./schema.sql?raw` is the file `./schema.sql`.
+      const file = id.replace(/\?.*$/s, "");
+      if (pathe.isAbsolute(file)) this.addWatchFile(file);
+      return null;
+    },
+  },
+};
+
 const watchResolved =
   (inputOptions: rolldown.InputOptions, extra: BundleExtraOptions | undefined) =>
   (outputOptions: rolldown.OutputOptions): Stream.Stream<BundleWatchEvent> =>
@@ -479,6 +518,7 @@ const watchResolved =
           plugins: [
             inputOptions.plugins,
             await builtInPlugins(extra),
+            watchLoadedFiles,
             // The watcher event listener does not receive the bundle output, so we grab it using a plugin.
             {
               name: "alchemy:watch-bundle",
@@ -529,13 +569,14 @@ const watchResolved =
       return Effect.acquireRelease(
         Effect.gen(function* () {
           // Hold a build permit until the watcher's initial build settles.
-          yield* buildPermits.take(1);
+          const permits = yield* buildPermits;
+          yield* permits.take(1);
           const context = yield* Effect.context();
           let initialBuildSettled = false;
           const settleInitialBuild = () => {
             if (initialBuildSettled) return;
             initialBuildSettled = true;
-            Effect.runForkWith(context)(buildPermits.release(1));
+            Effect.runForkWith(context)(permits.release(1));
           };
           const watcher = yield* Effect.promise(() => createWatcher(settleInitialBuild)).pipe(
             Effect.onError(() => Effect.sync(settleInitialBuild)),

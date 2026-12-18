@@ -7,6 +7,7 @@ import * as route53 from "@distilled.cloud/aws/route-53";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { stageHash } from "../../stageHash.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -42,7 +43,7 @@ test.provider(
         }),
       );
 
-      expect(zone.id).toBeDefined();
+      expect(zone.hostedZoneId).toBeDefined();
       expect(zone.name).toBe(zoneName);
       // Public zones get exactly 4 authoritative name servers.
       expect(zone.nameServers.length).toBe(4);
@@ -50,13 +51,13 @@ test.provider(
 
       // Verify out of band.
       const observed = yield* route53.getHostedZone({
-        Id: normalizeId(zone.id),
+        Id: normalizeId(zone.hostedZoneId),
       });
       expect(observed.HostedZone.Config?.Comment).toBe("initial comment");
 
       const tags = yield* route53.listTagsForResource({
         ResourceType: "hostedzone",
-        ResourceId: normalizeId(zone.id),
+        ResourceId: normalizeId(zone.hostedZoneId),
       });
       const tagMap = Object.fromEntries(
         (tags.ResourceTagSet.Tags ?? []).map((t) => [t.Key, t.Value]),
@@ -74,17 +75,17 @@ test.provider(
           });
         }),
       );
-      expect(updated.id).toBe(zone.id);
+      expect(updated.hostedZoneId).toBe(zone.hostedZoneId);
       expect(updated.comment).toBe("updated comment");
 
       const observed2 = yield* route53.getHostedZone({
-        Id: normalizeId(zone.id),
+        Id: normalizeId(zone.hostedZoneId),
       });
       expect(observed2.HostedZone.Config?.Comment).toBe("updated comment");
 
       const tags2 = yield* route53.listTagsForResource({
         ResourceType: "hostedzone",
-        ResourceId: normalizeId(zone.id),
+        ResourceId: normalizeId(zone.hostedZoneId),
       });
       const tagMap2 = Object.fromEntries(
         (tags2.ResourceTagSet.Tags ?? []).map((t) => [t.Key, t.Value]),
@@ -92,9 +93,94 @@ test.provider(
       expect(tagMap2.env).toBe("prod");
 
       yield* stack.destroy();
-      yield* assertZoneGone(zone.id);
+      yield* assertZoneGone(zone.hostedZoneId);
     }),
   { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 180_000 },
+);
+
+// Reproduce a persisted v0 row using a real deployment's identity and attributes.
+const restoreLegacyZone = Effect.fn(function* (stack: { name: string; stage: string }) {
+  const state = yield* yield* State;
+  const scope = { stack: stack.name, stage: stack.stage };
+  const [fqn] = yield* state.list(scope);
+  const key = { ...scope, fqn };
+  const row = yield* state.get(key);
+  if (!isResourceState(row) || row.resourceType !== "AWS.Route53.HostedZone" || !row.attr) {
+    return yield* Effect.die(new Error("Expected a deployed hosted zone"));
+  }
+  const { hostedZoneId, ...rest } = row.attr;
+  yield* state.set({
+    ...key,
+    value: { ...row, providerVersion: 0, attr: { ...rest, id: hostedZoneId } },
+  });
+  return key;
+});
+
+test.provider(
+  "HostedZone migrates provider version 0 to 1 exactly once without replacing the zone",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const zone = HostedZone("Zone", { name: "alchemy-hostedzone-version.alchemy." });
+      const created = yield* stack.deploy(zone);
+      const key = yield* restoreLegacyZone(stack);
+      const state = yield* yield* State;
+      const legacy = yield* state.get(key);
+      if (!isResourceState(legacy)) return yield* Effect.die(new Error("Missing legacy zone"));
+      expect(legacy.providerVersion).toBe(0);
+      expect(legacy.attr?.id).toBe(created.hostedZoneId);
+      expect(legacy.attr?.hostedZoneId).toBeUndefined();
+
+      // No new consumers or prop changes should be needed to trigger the upgrade.
+      expect((yield* stack.plan(zone)).resources.Zone?.action).toBe("update");
+      const upgraded = yield* stack.deploy(zone);
+      expect(upgraded.hostedZoneId).toBe(created.hostedZoneId);
+      const migrated = yield* state.get(key);
+      if (!isResourceState(migrated)) return yield* Effect.die(new Error("Missing migrated zone"));
+      expect(migrated.instanceId).toBe(legacy.instanceId);
+      expect(migrated.providerVersion).toBe(1);
+      expect(migrated.attr?.hostedZoneId).toBe(created.hostedZoneId);
+      expect(migrated.attr?.id).toBeUndefined();
+      expect((yield* stack.plan(zone)).resources.Zone?.action).toBe("noop");
+
+      yield* stack.destroy();
+      yield* assertZoneGone(created.hostedZoneId);
+    }),
+  { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "an unchanged v0 hosted zone upgrades in place and supplies its ID to a record",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = "alchemy-hostedzone-migration.alchemy.";
+      const zone = HostedZone("Zone", { name });
+      const created = yield* stack.deploy(zone);
+      yield* restoreLegacyZone(stack);
+      const record = yield* stack.deploy(
+        Effect.gen(function* () {
+          const current = yield* zone;
+          return yield* AWS.Route53.Record("Record", {
+            hostedZoneId: current.hostedZoneId,
+            name: `www.${name}`,
+            type: "A",
+            records: ["192.0.2.1"],
+            ttl: "1 minute",
+          });
+        }),
+      );
+      expect(record.hostedZoneId).toBe(created.hostedZoneId);
+      const observed = yield* route53.listResourceRecordSets({
+        HostedZoneId: created.hostedZoneId,
+      });
+      expect(observed.ResourceRecordSets?.some((record) => record.Name === `www.${name}`)).toBe(
+        true,
+      );
+      yield* stack.destroy();
+      yield* assertZoneGone(created.hostedZoneId);
+    }),
+  { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 120_000 },
 );
 
 const forceZoneName = "alchemy-hostedzone-force.alchemy.";
@@ -117,7 +203,7 @@ test.provider(
       // Seed a leftover record out of band so the zone is non-empty.
       yield* route53
         .changeResourceRecordSets({
-          HostedZoneId: normalizeId(zone.id),
+          HostedZoneId: normalizeId(zone.hostedZoneId),
           ChangeBatch: {
             Comment: "leftover record",
             Changes: [
@@ -135,9 +221,10 @@ test.provider(
         })
         .pipe(Effect.asVoid);
 
-      // destroy() must purge the record then delete the zone.
+      // Direct destroy must also accept legacy state without a migration deploy.
+      yield* restoreLegacyZone(stack);
       yield* stack.destroy();
-      yield* assertZoneGone(zone.id);
+      yield* assertZoneGone(zone.hostedZoneId);
     }),
   { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 180_000 },
 );
@@ -178,13 +265,13 @@ test.provider(
         );
 
       const created = yield* deployZone();
-      expect(created.id).toBeDefined();
+      expect(created.hostedZoneId).toBeDefined();
 
       // Safety net: if the recovery redeploy defects (the pre-fix crash), the
       // zone would otherwise leak — a fresh zone only holds its SOA/NS records
       // so it deletes cleanly; on the happy path it's already gone (ignored).
       yield* Effect.addFinalizer(() =>
-        route53.deleteHostedZone({ Id: normalizeId(created.id) }).pipe(Effect.ignore),
+        route53.deleteHostedZone({ Id: normalizeId(created.hostedZoneId) }).pipe(Effect.ignore),
       );
 
       // Rewrite the zone's persisted row into the wedged shape an interrupted
@@ -220,11 +307,11 @@ test.provider(
       // Before the fix this crashed in plan with
       // `TypeError: undefined is not an object (evaluating 'name.endsWith')`.
       const recovered = yield* deployZone();
-      expect(recovered.id).toEqual(created.id);
+      expect(recovered.hostedZoneId).toEqual(created.hostedZoneId);
       expect(recovered.name).toBe(recoveryZoneName);
 
       yield* stack.destroy();
-      yield* assertZoneGone(created.id);
+      yield* assertZoneGone(created.hostedZoneId);
     }),
   { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 240_000 },
 );
@@ -233,8 +320,7 @@ test.provider(
 // the same name is the normal pattern), so name-only lookups must never adopt
 // another resource's zone. Names derive from the stage so concurrent users and
 // worktrees never see each other's zones.
-const stageZoneName = (stage: string, label: string) =>
-  `${label}-${stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}.alchemy.`;
+const stageZoneName = (stage: string, label: string) => `${label}-${stageHash(stage)}.alchemy.`;
 const VPC_REGION = "us-west-2";
 
 test.provider(
@@ -279,18 +365,24 @@ test.provider(
         }),
       );
 
-      expect(normalizeId(second.zoneA.id)).toBe(normalizeId(first.zoneA.id));
-      expect(normalizeId(second.zoneB.id)).not.toBe(normalizeId(first.zoneA.id));
+      expect(normalizeId(second.zoneA.hostedZoneId)).toBe(normalizeId(first.zoneA.hostedZoneId));
+      expect(normalizeId(second.zoneB.hostedZoneId)).not.toBe(
+        normalizeId(first.zoneA.hostedZoneId),
+      );
 
-      const observedA = yield* route53.getHostedZone({ Id: normalizeId(second.zoneA.id) });
+      const observedA = yield* route53.getHostedZone({
+        Id: normalizeId(second.zoneA.hostedZoneId),
+      });
       expect(observedA.VPCs?.map((v) => v.VPCId)).toEqual([second.vpcA.vpcId]);
-      const observedB = yield* route53.getHostedZone({ Id: normalizeId(second.zoneB.id) });
+      const observedB = yield* route53.getHostedZone({
+        Id: normalizeId(second.zoneB.hostedZoneId),
+      });
       expect(observedB.VPCs?.map((v) => v.VPCId)).toEqual([second.vpcB.vpcId]);
 
       // Zone A still belongs to ZoneA, not retagged as ZoneB.
       const tagsA = yield* route53.listTagsForResource({
         ResourceType: "hostedzone",
-        ResourceId: normalizeId(second.zoneA.id),
+        ResourceId: normalizeId(second.zoneA.hostedZoneId),
       });
       const tagMapA = Object.fromEntries(
         (tagsA.ResourceTagSet.Tags ?? []).map((t) => [t.Key, t.Value]),
@@ -298,8 +390,8 @@ test.provider(
       expect(tagMapA["alchemy::id"]).toBe("ZoneA");
 
       yield* stack.destroy();
-      yield* assertZoneGone(second.zoneA.id);
-      yield* assertZoneGone(second.zoneB.id);
+      yield* assertZoneGone(second.zoneA.hostedZoneId);
+      yield* assertZoneGone(second.zoneB.hostedZoneId);
     }),
   { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 300_000 },
 );
@@ -327,7 +419,7 @@ test.provider(
           return yield* HostedZone("Zone", { name });
         }),
       );
-      expect(normalizeId(created.id)).not.toBe(existingId);
+      expect(normalizeId(created.hostedZoneId)).not.toBe(existingId);
       const untouched = yield* route53.listTagsForResource({
         ResourceType: "hostedzone",
         ResourceId: existingId,
@@ -342,8 +434,8 @@ test.provider(
           return yield* HostedZone("Zone", { name, hostedZoneId: existingId });
         }),
       );
-      expect(normalizeId(adopted.id)).toBe(existingId);
-      yield* assertZoneGone(created.id);
+      expect(normalizeId(adopted.hostedZoneId)).toBe(existingId);
+      yield* assertZoneGone(created.hostedZoneId);
       const adoptedTags = yield* route53.listTagsForResource({
         ResourceType: "hostedzone",
         ResourceId: existingId,
@@ -381,7 +473,7 @@ test.provider(
           return yield* HostedZone("Zone", { name, hostedZoneId: anotherId });
         }),
       );
-      expect(normalizeId(fresh.id)).toBe(anotherId);
+      expect(normalizeId(fresh.hostedZoneId)).toBe(anotherId);
 
       yield* stack.destroy();
       yield* assertZoneGone(anotherId);

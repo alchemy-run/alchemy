@@ -327,8 +327,8 @@ export const ServiceTokenProvider = () =>
           accountId: acct,
           clientId: created.clientId,
           clientSecret:
-            "clientSecret" in created && typeof created.clientSecret === "string"
-              ? Redacted.make(created.clientSecret)
+            "clientSecret" in created && created.clientSecret
+              ? created.clientSecret
               : output?.clientSecret,
           name: created.name ?? name,
           duration: created.duration ?? news.duration,
@@ -370,8 +370,8 @@ export const ServiceTokenProvider = () =>
           serviceTokenId: synced.id!,
           previousClientSecretExpiresAt: news.previousClientSecretExpiresAt,
         });
-        if (typeof rotated.clientSecret === "string") {
-          clientSecret = Redacted.make(rotated.clientSecret);
+        if (rotated.clientSecret) {
+          clientSecret = rotated.clientSecret;
         }
         synced = {
           ...synced,
@@ -429,7 +429,7 @@ const differs = (desired: string | undefined, observed: string | null | undefine
 type ObservedToken = {
   id?: string;
   clientId?: string | null;
-  clientSecret?: string | null;
+  clientSecret?: Redacted.Redacted<string> | null;
   name?: string | null;
   duration?: string | null;
   expiresAt?: string | null;

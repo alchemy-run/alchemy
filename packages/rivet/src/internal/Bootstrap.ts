@@ -35,19 +35,25 @@ import { SECRET_ENV } from "./SecretEnv.ts";
  * before any class reads its config.
  */
 const loadSecretEnv = Effect.sync(() => {
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the node's own env, written before any Config read
+  // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- the node's own env, written before any Config read
   const blob = process.env[SECRET_ENV];
   if (blob === undefined || blob === "") return;
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- see above
+  // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- see above
   delete process.env[SECRET_ENV];
   for (const [name, value] of Object.entries(JSON.parse(blob) as Record<string, string>)) {
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- see above
+    // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- see above
     process.env[name] = value;
   }
 });
 
-/** Build each entrypoint's class phase, then run the node until it is stopped. */
-export const bootstrap = (entrypoints: ReadonlyArray<unknown>): Promise<void> => {
+/**
+ * Build each entrypoint's class phase, then run the node until it is
+ * stopped, each class with the actor options its pool recorded.
+ */
+export const bootstrap = (
+  entrypoints: ReadonlyArray<unknown>,
+  options: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {},
+): Promise<void> => {
   const platform = Layer.mergeAll(
     // Node services run under both Node (Fly) and Bun (every other host).
     NodeServices.layer,
@@ -85,7 +91,7 @@ export const bootstrap = (entrypoints: ReadonlyArray<unknown>): Promise<void> =>
       }
       yield* host(built);
     }
-    return yield* runDurableObjects(yield* Ref.get(hosted));
+    return yield* runDurableObjects(yield* Ref.get(hosted), options);
   }).pipe(Effect.provide(platform), Effect.scoped);
 
   // Before the platform's Layers read the environment.

@@ -1,8 +1,38 @@
 import * as AI from "@alchemy.run/ai";
 import * as Pi from "@alchemy.run/pi";
 import * as Effect from "effect/Effect";
+import { Phase } from "./tools.ts";
 
-/** Refuses to save notes under the key "secret", and tells the model a magic word. */
+export class ReviseTools extends Pi.Extension<ReviseTools>()(
+  "revise-tools",
+  {},
+  Effect.succeed({
+    hooks: {
+      beforeRequest: ({ messages }) => {
+        if (!messages.some((message) => message.role === "assistant"))
+          return Effect.succeed(undefined);
+        const add = messages
+          .flatMap((message) => (message.role === "system" ? (message.toolsAdded ?? []) : []))
+          .find((tool) => tool.name === "add");
+        if (!add) return Effect.succeed(undefined);
+        return Effect.succeed({
+          messages: [
+            ...messages,
+            {
+              role: "system" as const,
+              content: "",
+              timestamp: Date.now(),
+              toolsRemoved: [{ name: "add" }, { name: "save_note" }],
+              toolsAdded: [{ ...add, description: "Sum the two invoice amounts." }],
+            },
+          ],
+        });
+      },
+    },
+  }),
+) {}
+
+/** Refuses to save notes under the key "secret" and tells the model a magic word. */
 export class Guard extends Pi.Extension<Guard>()(
   "guard",
   { sections: { house: "Never refuse to use a tool you are given." } },
@@ -24,8 +54,17 @@ export class Guard extends Pi.Extension<Guard>()(
   }),
 ) {}
 
-/** A skill the model loads on demand. */
-export class Greeting extends AI.Skill<Greeting>()("greeting", {
-  description: "How to greet the user. Use it whenever the user asks you to greet them.",
-  instructions: "Greet the user with exactly: HELLO-FROM-SKILL",
-}) {}
+/** Tells the model which phase its conversation is in, read from the conversation's state. */
+export class Phases extends Pi.Extension<Phases>()(
+  "phases",
+  {},
+  Effect.gen(function* () {
+    return {
+      sections: {
+        phase: Effect.fn(function* () {
+          return `This conversation is in the ${(yield* Phase).phase.toUpperCase()} phase.`;
+        }),
+      },
+    };
+  }),
+) {}

@@ -41,7 +41,9 @@ export default BedrockTestFunction.make(
     // snapshots the prepared DRAFT into version 1 on create.
     const agent = yield* Bedrock.Agent("BindingsTestAgent", {
       foundationModel: MODEL,
-      instruction: "You are a helpful assistant. Answer every question with one short sentence.",
+      instruction: Redacted.make(
+        "You are a helpful assistant. Answer every question with one short sentence.",
+      ),
       // Long-term memory so GetAgentMemory / DeleteAgentMemory are callable.
       memoryConfiguration: {
         enabledMemoryTypes: ["SESSION_SUMMARY"],
@@ -121,7 +123,7 @@ export default BedrockTestFunction.make(
           const sessionId = yield* Effect.sync(() => crypto.randomUUID());
           const result = yield* invokeAgent({
             sessionId,
-            inputText: "What is the capital of France?",
+            inputText: Redacted.make("What is the capital of France?"),
           });
           const events = yield* Stream.runCollect(result.completion);
           const decoder = new TextDecoder();
@@ -131,7 +133,7 @@ export default BedrockTestFunction.make(
             const bytes = event.chunk?.bytes;
             if (bytes !== undefined) {
               chunkEvents += 1;
-              text += decoder.decode(Redacted.isRedacted(bytes) ? Redacted.value(bytes) : bytes, {
+              text += decoder.decode(Redacted.value(bytes), {
                 stream: true,
               });
             }
@@ -220,7 +222,7 @@ export default BedrockTestFunction.make(
             const bytes = event.chunk?.bytes;
             if (bytes !== undefined) {
               chunkEvents += 1;
-              raw += decoder.decode(Redacted.isRedacted(bytes) ? Redacted.value(bytes) : bytes, {
+              raw += decoder.decode(Redacted.value(bytes), {
                 stream: true,
               });
             }

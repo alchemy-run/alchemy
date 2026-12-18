@@ -4,7 +4,8 @@
  * that starts a saga, a saga that writes to another aggregate, a policy that
  * schedules and cancels a command, and a decision that commits across two
  * instances, plus a view that refuses every reader, a view behind a
- * middleware whose verdict runs out, and a command that dies.
+ * middleware whose verdict runs out, a command that dies, and a policy that
+ * relays a command from one aggregate instance to the next.
  * Between them the platform hosts every kind of object, runs its workflow
  * engine and its durable timers, and commits atomically across instances.
  */
@@ -13,10 +14,20 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import { Activity } from "effect/workflow";
-import { latencyAggregates, latencyViews } from "./latency-model.ts";
+import {
+  latencyAggregates,
+  latencyProjections,
+  latencyStreams,
+  latencyViews,
+  LagMeterLive,
+  LoggedWriterLive,
+} from "./latency-model.ts";
 
 export class Incremented extends Domain.Event("Incremented", { by: Schema.Int }) {}
 export class TooBig extends Domain.Rejection("TooBig", { max: Schema.Int }) {}
@@ -40,6 +51,39 @@ export class Give extends Domain.Command("Give", {
   reply: { total: Schema.Int },
 }) {}
 
+/** Whose counter a caller's own commands are for. */
+export class Owner extends Domain.RequestContext<Owner>()("Conformance/Owner", Schema.String) {}
+export class Unsigned extends Domain.Rejection("Unsigned") {}
+
+/** Says who is calling, from the `x-owner` header. */
+export class OwnerSession extends RpcMiddleware.Service<OwnerSession, { provides: Owner }>()(
+  "Conformance/OwnerSession",
+  { error: Unsigned },
+) {}
+
+export const OwnerSessionLive = Layer.succeed(OwnerSession, (effect, { headers }) => {
+  const owner = headers["x-owner"];
+  return owner === undefined
+    ? Effect.fail(new Unsigned())
+    : Effect.provideService(effect, Owner, owner);
+});
+
+/** Add to the caller's own counter: its input names no counter. */
+export class IncrementOwn extends Domain.Command("IncrementOwn", {
+  middleware: [OwnerSession],
+  input: { by: Schema.Int },
+  events: [Incremented],
+}) {}
+
+/** Move part of the caller's own counter's total to another. */
+export class GiveOwn extends Domain.Command("GiveOwn", {
+  middleware: [OwnerSession],
+  input: { to: Schema.String, by: Schema.Int },
+  events: [Taken, Received],
+  rejects: [Short],
+  reply: { total: Schema.Int },
+}) {}
+
 /** A command whose handler dies, with internals in the defect a client must never see. */
 export class Explode extends Domain.Command("Explode", {
   input: { id: Schema.String },
@@ -53,10 +97,15 @@ export class Counter extends Domain.Aggregate("Counter", {
   id: Schema.String,
   state: Schema.Struct({ total: Schema.Int }),
   initial: { total: 0 },
-  commands: [Increment, Explode],
-  keyOf: (command) => command.id,
+  commands: [Increment, Explode, IncrementOwn],
+  // `IncrementOwn` is for its caller's counter. The others have no caller, and name theirs.
+  keyOf: Effect.fn(function* (command) {
+    if (!Predicate.isTagged(command, "IncrementOwn")) return command.id;
+    return Option.getOrThrow(yield* Effect.serviceOption(Owner));
+  }),
   events: [Taken, Received],
   decide: {
+    IncrementOwn: (_, command) => [new Incremented({ by: command.by })],
     Increment: (_, command) =>
       command.by > 10 ? new TooBig({ max: 10 }) : [new Incremented({ by: command.by })],
     Explode: () => Effect.die(new Error(SECRET)),
@@ -74,6 +123,19 @@ export class Counter extends Domain.Aggregate("Counter", {
 export class Giving extends Domain.Decision(Give, {
   reads: { from: Counter, to: Counter },
   keyOf: (command) => ({ from: command.from, to: command.to }),
+  decide: ({ from, to }, command) =>
+    command.by > from.state.total
+      ? new Short({ total: from.state.total })
+      : [from.record(new Taken({ by: command.by })), to.record(new Received({ by: command.by }))],
+  reply: ({ from }) => ({ total: from.total }),
+}) {}
+
+/** {@link Giving} out of the caller's own counter: `keyOf` reads whose it is. */
+export class GivingOwn extends Domain.Decision(GiveOwn, {
+  reads: { from: Counter, to: Counter },
+  keyOf: Effect.fn(function* (command) {
+    return { from: yield* Owner, to: command.to };
+  }),
   decide: ({ from, to }, command) =>
     command.by > from.state.total
       ? new Short({ total: from.state.total })
@@ -104,6 +166,26 @@ export class Echo extends Domain.Aggregate("Echo", {
 }) {}
 
 export class CounterTotal extends Domain.View("CounterTotal", {
+  from: [Counter],
+  key: Counter,
+  state: Schema.Struct({ total: Schema.Int, increments: Schema.Int }),
+  initial: { total: 0, increments: 0 },
+  evolve: {
+    Incremented: (view, event) => ({
+      total: view.total + event.by,
+      increments: view.increments + 1,
+    }),
+    Taken: (view, event) => ({ ...view, total: view.total - event.by }),
+    Received: (view, event) => ({ ...view, total: view.total + event.by }),
+  },
+}) {}
+
+/**
+ * The same fold as {@link CounterTotal}, added by the model's next version
+ * ({@link ConformanceV1}): deployed after the counters have recorded events,
+ * it is backfilled from their history.
+ */
+export class CounterReplay extends Domain.View("CounterReplay", {
   from: [Counter],
   key: Counter,
   state: Schema.Struct({ total: Schema.Int, increments: Schema.Int }),
@@ -282,6 +364,45 @@ const TallyWriterV1Live = TallyWriterV1.toLayer(
   { version: 1 },
 );
 
+/** A backlog run's key, for a counter of the backlog case (`<run>.<n>`); other counters have none. */
+export const backlogKey = (counter: string): string | undefined =>
+  counter.startsWith("backlog-") && counter.includes(".") ? counter.split(".")[0] : undefined;
+
+export class BacklogHandled extends Domain.Event("BacklogHandled", { counter: Schema.String }) {}
+
+/** Which counters of a backlog run its key has handled, in the order it handled them. */
+export class Drained extends Domain.Stream("Drained", {
+  key: Schema.String,
+  entries: [BacklogHandled],
+}) {}
+
+/**
+ * Every counter of a backlog run feeds one key, which takes {@link BACKLOG_DELAY}
+ * over each input: a backlog that takes minutes to drain, with nothing else arriving.
+ */
+export class BacklogWriter extends Domain.Projection("BacklogWriter", {
+  from: [Counter],
+  key: Schema.String,
+  keyOf: { Incremented: ({ source }) => backlogKey(source.id) },
+  on: [Incremented],
+  writes: [Drained],
+}) {}
+
+/** How long the backlog's key takes over each input. */
+export const BACKLOG_DELAY = "1 second";
+
+const BacklogWriterLive = BacklogWriter.toLayer(
+  Effect.gen(function* () {
+    const drained = yield* Drained;
+    return Effect.fn(function* (batch) {
+      for (const input of batch) {
+        yield* Effect.sleep(BACKLOG_DELAY);
+        yield* drained.append(input, new BacklogHandled({ counter: input.source.id }));
+      }
+    });
+  }),
+);
+
 /**
  * Mirrors a counter's first increment onto its Echo; one run per counter.
  * Its step fails its first attempt after it sends, so the step runs again:
@@ -327,6 +448,16 @@ const StartMirrorLive = StartMirror.toLayer(
 
 /** How long a hold lasts before it expires, unless it is released first. */
 export const HOLD_WINDOW = "4 seconds";
+
+/**
+ * How long every platform's front keeps command receipts: short, so the
+ * retention case sees one expire. Long enough that nothing else in the
+ * suite sends a command again after it: a saga step that a killed runner
+ * left unfinished runs again, and sends its commands again, only once
+ * Effect Cluster gives the runner's shards to another, after its shard
+ * locks expire (`shardLockExpiration`, 35 seconds).
+ */
+export const RECEIPT_RETENTION = "60 seconds";
 /** The command id a hold's expiry is scheduled under. */
 export const EXPIRY = "expire";
 
@@ -394,38 +525,164 @@ const HoldDeadlineLive = HoldDeadline.toLayer(
   }),
 );
 
+// ---------------------------------------------------------------- a memo, rewritten and compacted
+
+const MemoState = Schema.Struct({ lines: Schema.Array(Schema.String) });
+export class Written extends Domain.Event("Written", { text: Schema.String }) {}
+export class MemoBroughtForward extends Domain.Event("MemoBroughtForward", {
+  state: MemoState,
+}) {}
+export class Write extends Domain.Command("Write", {
+  input: { id: Schema.String, text: Schema.String },
+  events: [Written],
+}) {}
+
+/** Lines of text: what the rewrite and compaction cases change the history of. */
+export class Memo extends Domain.Aggregate("Memo", {
+  id: Schema.String,
+  state: MemoState,
+  initial: { lines: [] },
+  commands: [Write],
+  events: [MemoBroughtForward],
+  keyOf: (command) => command.id,
+  decide: { Write: (_, { text }) => [new Written({ text })] },
+  evolve: {
+    Written: (memo, e) => ({ lines: [...memo.lines, e.text] }),
+    MemoBroughtForward: (_, e) => e.state,
+  },
+}) {}
+
+/** A memo as a client reads it: its lines, joined. */
+export class MemoText extends Domain.View("MemoText", {
+  from: [Memo],
+  key: Memo,
+  state: Schema.Struct({ text: Schema.String }),
+  initial: { text: "" },
+  evolve: {
+    Written: (memo, e) => ({ text: memo.text === "" ? e.text : `${memo.text}|${e.text}` }),
+    MemoBroughtForward: (_, e) => ({ text: e.state.lines.join("|") }),
+  },
+}) {}
+
+/** Blanks every line that mentions a word. */
+export class Redact extends Domain.Rewrite("Redact", {
+  of: Memo,
+  input: { word: Schema.String },
+  events: {
+    Written: (event, { word }) => (event.text.includes(word) ? new Written({ text: "" }) : event),
+    // What a compacted memo holds: the same lines, in its roll-up.
+    MemoBroughtForward: (event, { word }) =>
+      event.state.lines.some((line) => line.includes(word))
+        ? new MemoBroughtForward({
+            state: { lines: event.state.lines.map((line) => (line.includes(word) ? "" : line)) },
+          })
+        : event,
+  },
+}) {}
+
+/** Replaces a memo's history with one event carrying its lines. */
+export class MemoForward extends Domain.Compaction("MemoForward", {
+  of: Memo,
+  rollup: (memo) => [new MemoBroughtForward({ state: memo })],
+}) {}
+
+/** The replaced events go nowhere: the case checks what the instance keeps. */
+const MemoForwardLive = MemoForward.toLayer(
+  Effect.succeed(Effect.fn(function* (_batch: Domain.Compaction.Batch<typeof Memo>) {})),
+);
+
+// ---------------------------------------------------------------- a relay of hops
+
+export class Passed extends Domain.Event("Passed", { chain: Schema.String, left: Schema.Int }) {}
+
+export class Pass extends Domain.Command("Pass", {
+  input: { id: Schema.String, chain: Schema.String, left: Schema.Int },
+  events: [Passed],
+}) {}
+
+/** One hop of a relay, `<chain>-<left>`: hop 0 is the last. */
+export class Hop extends Domain.Aggregate("Hop", {
+  id: Schema.String,
+  state: Schema.Struct({ passed: Schema.Boolean }),
+  initial: { passed: false },
+  commands: [Pass],
+  keyOf: (command) => command.id,
+  decide: { Pass: (_, { chain, left }) => [new Passed({ chain, left })] },
+  evolve: { Passed: () => ({ passed: true }) },
+}) {}
+
+/** Passes the relay on to the next hop, until none are left. */
+export class PassOn extends Domain.Policy("PassOn", { from: Hop, on: [Passed] }) {}
+
+const PassOnLive = PassOn.toLayer(
+  Effect.gen(function* () {
+    const hops = yield* Hop;
+    return Effect.fn(function* ({ event }) {
+      if (event.left === 0) return;
+      const left = event.left - 1;
+      yield* hops.send(new Pass({ id: `${event.chain}-${left}`, chain: event.chain, left }));
+    });
+  }),
+);
+
 export class Conformance extends Domain.Model("Conformance", {
-  aggregates: [Counter, Echo, Hold, ...latencyAggregates],
-  decisions: [Giving],
-  views: [CounterTotal, CounterTimes, HiddenTotal, TicketedTotal, ...latencyViews],
-  projections: [TotalWriter, TallyWriter],
-  streams: [Recorded, Tallies],
-  policies: [StartMirror, HoldDeadline],
+  aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
+  decisions: [Giving, GivingOwn],
+  views: [CounterTotal, CounterTimes, HiddenTotal, TicketedTotal, MemoText, ...latencyViews],
+  projections: [TotalWriter, TallyWriter, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
+  policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
+  rewrites: [Redact],
+  compactions: [MemoForward],
 }) {}
 
-/** The model's next version: {@link TallyWriterV1} in place of {@link TallyWriter}. */
+/**
+ * The model's next version: {@link TallyWriterV1} in place of {@link TallyWriter},
+ * and a view it adds, {@link CounterReplay}.
+ */
 export class ConformanceV1 extends Domain.Model("Conformance", {
-  aggregates: [Counter, Echo, Hold, ...latencyAggregates],
-  decisions: [Giving],
-  views: [CounterTotal, CounterTimes, HiddenTotal, TicketedTotal, ...latencyViews],
-  projections: [TotalWriter, TallyWriterV1],
-  streams: [Recorded, Tallies],
-  policies: [StartMirror, HoldDeadline],
+  aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
+  decisions: [Giving, GivingOwn],
+  views: [
+    CounterTotal,
+    CounterTimes,
+    HiddenTotal,
+    TicketedTotal,
+    MemoText,
+    CounterReplay,
+    ...latencyViews,
+  ],
+  projections: [TotalWriter, TallyWriterV1, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
+  policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
+  rewrites: [Redact],
+  compactions: [MemoForward],
 }) {}
 
-/** The model's Api: its counter and views, served at the front's `/api` (with {@link TicketLive}). */
+/**
+ * The model's Api: its counter and views, served at the front's `/api` (with
+ * {@link TicketLive} and {@link OwnerSessionLive}).
+ */
 export class ConformanceApi extends Domain.Api("ConformanceApi", {
   model: Conformance,
-  commands: ["Increment", "Explode", "Give"],
+  commands: ["Increment", "Explode", "Give", "IncrementOwn", "GiveOwn"],
   views: ["CounterTotal", "HiddenTotal", "TicketedTotal"],
 }) {}
 
 /** What the latency benchmark sends and reads: see `latency-model.ts`. */
 export class LatencyApi extends Domain.Api("LatencyApi", {
   model: Conformance,
-  commands: ["Increment", "TickBare", "TickOne", "TickFour", "TickChain", "TickShared"],
+  commands: [
+    "Increment",
+    "TickBare",
+    "TickOne",
+    "TickFour",
+    "TickChain",
+    "TickShared",
+    "TickLagged",
+  ],
   views: ["CounterTotal", "OneView", "ChainSecond", "SharedByGroup"],
 }) {}
 
@@ -433,13 +690,35 @@ const handlers = Layer.mergeAll(
   StartMirrorLive,
   MirrorFirstLive,
   HoldDeadlineLive,
+  PassOnLive,
   HiddenTotalLive,
   TicketedTotalLive,
   TotalWriterLive,
+  BacklogWriterLive,
+  MemoForwardLive,
+  LoggedWriterLive,
+  LagMeterLive,
+);
+
+/**
+ * A Vault whose keys live on the model's own host, one object per subject,
+ * each wrapped under a root key.
+ */
+const ConformanceVault = Domain.VaultLive.pipe(
+  Layer.provide(
+    Layer.merge(Domain.HostKeyStore, Domain.RootKeyWrap(Redacted.make("c0".repeat(32)))),
+  ),
 );
 
 /** The model's Layer, given the platform it runs on. */
-export const ConformanceLive = Conformance.layer(Layer.merge(handlers, TallyWriterLive));
+export const ConformanceLive = Conformance.layer(Layer.merge(handlers, TallyWriterLive)).pipe(
+  Layer.provideMerge(ConformanceVault),
+);
 
-/** The next version's Layer: deployed over {@link ConformanceLive}, it rebuilds the tallies. */
-export const ConformanceLiveV1 = ConformanceV1.layer(Layer.merge(handlers, TallyWriterV1Live));
+/**
+ * The next version's Layer: deployed over {@link ConformanceLive}, it rebuilds
+ * the tallies and backfills {@link CounterReplay}.
+ */
+export const ConformanceLiveV1 = ConformanceV1.layer(Layer.merge(handlers, TallyWriterV1Live)).pipe(
+  Layer.provideMerge(ConformanceVault),
+);

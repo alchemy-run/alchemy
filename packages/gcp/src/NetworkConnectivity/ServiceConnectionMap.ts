@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -88,7 +90,7 @@ export type ServiceConnectionMapProps = {
   /**
    * Consumer-provided token that authenticates PSC connection creation.
    */
-  token?: string;
+  token?: Redacted.Redacted<string>;
   /**
    * Producer-side PSC configurations (service attachments).
    */
@@ -124,7 +126,7 @@ export type ServiceConnectionMap = Resource<
     /** Service class URI (output-only). */
     serviceClassUri: string | undefined;
     /** Consumer-provided token. */
-    token: string | undefined;
+    token: Redacted.Redacted<string> | undefined;
     /** Producer PSC configs. */
     producerPscConfigs: ProducerPscConfig[];
     /** Consumer PSC configs. */
@@ -422,7 +424,7 @@ export const ServiceConnectionMapProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
-      const tokenChanged = (current.token ?? "") !== (news.token ?? "");
+      const tokenChanged = !sameValue(current.token, news.token);
       const producerChanged = !sameJson(
         (current.producerPscConfigs ?? []).map(toProducer),
         producerPscConfigs,

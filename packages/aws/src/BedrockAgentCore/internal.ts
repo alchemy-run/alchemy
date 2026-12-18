@@ -3,7 +3,6 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { diffTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 /**
@@ -13,15 +12,6 @@ import * as Schedule from "effect/Schedule";
 export class AgentCoreProvisioningFailed extends Data.TaggedError("AgentCoreProvisioningFailed")<{
   message: string;
 }> {}
-
-/**
- * Unwrap an AgentCore `SensitiveString` (decoded as `Redacted`) to its plain
- * string value. `String(redacted)` would yield `"<redacted>"`, not the value.
- */
-export const unredact = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * AgentCore Memory / Runtime / CodeInterpreter / Browser names must match
@@ -35,6 +25,15 @@ export const createAgentCoreName = Effect.fn(function* (id: string) {
     delimiter: "_",
   });
   return name.replaceAll("-", "_");
+});
+
+/**
+ * Payment manager names must match `[a-zA-Z][a-zA-Z0-9]{0,47}` — letters and
+ * digits only. Derive a deterministic physical name and drop its delimiters.
+ */
+export const createPaymentManagerName = Effect.fn(function* (id: string) {
+  const name = yield* createPhysicalName({ id, maxLength: 48 });
+  return name.replaceAll(/[^a-zA-Z0-9]/g, "");
 });
 
 /**

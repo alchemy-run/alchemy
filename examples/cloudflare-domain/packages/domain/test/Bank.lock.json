@@ -24,7 +24,7 @@
       },
       "Account.OnlyAnAgentChangesTheOwner": {
         "kind": "transition",
-        "source": "Effect.fn(function* ({ before, after }) {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      return (yield* CurrentActor)._tag === \"Agent\";\n    })"
+        "source": "({ before, after, events }) => {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      // The event that changes the owner records who did it.\n      return events.some((event) => event._tag === \"OwnerChanged\" && event.by._tag === \"Agent\");\n    }"
       },
       "RegisterCustomer.TheNameGoesToWhoRegistered": {
         "kind": "transition",
@@ -61,6 +61,10 @@
       "Bank.ARegisteredCustomerHoldsTheirName": {
         "kind": "relation",
         "source": "({ customer, claim }) =>\n        customer.state._tag !== \"Registered\" ||\n        customer.state.username !== claim.id ||\n        (claim.state._tag === \"Claimed\" && claim.state.customerId === customer.id)"
+      },
+      "ContactDetails.AnAddressIsSealedForItsCustomer": {
+        "kind": "transition",
+        "source": "({ command, after }) =>\n      after.address === null || after.address.subject === command.customerId"
       }
     },
     "Account": {
@@ -82,7 +86,7 @@
       },
       "OnlyAnAgentChangesTheOwner": {
         "kind": "transition",
-        "source": "Effect.fn(function* ({ before, after }) {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      return (yield* CurrentActor)._tag === \"Agent\";\n    })"
+        "source": "({ before, after, events }) => {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      // The event that changes the owner records who did it.\n      return events.some((event) => event._tag === \"OwnerChanged\" && event.by._tag === \"Agent\");\n    }"
       }
     }
   }

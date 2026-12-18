@@ -4,6 +4,7 @@ import type { ListPagination } from "@distilled.cloud/modal/volume";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import type * as Stream from "effect/Stream";
 
 /**
  * Modal object names: letters, digits, `-`, `.` and `_`, shorter than 64
@@ -137,8 +138,15 @@ export const operations = <
     return resolved as { readonly [K in keyof Ops]: Effect.Success<Ops[K]> };
   });
 
-/** The error of a resolved distilled call (or any function returning an Effect). */
-export type ErrorOf<F> = F extends (...args: any[]) => Effect.Effect<any, infer E, any> ? E : never;
+/**
+ * The error of a resolved distilled call (or any function returning an
+ * Effect), or of a streaming call's stream.
+ */
+export type ErrorOf<F> = F extends (...args: any[]) => Effect.Effect<any, infer E, any>
+  ? E
+  : F extends (...args: any[]) => Stream.Stream<any, infer E, any>
+    ? E
+    : never;
 
 /** The error of operation `K` of a resolved operations record. */
 export type OpError<Ops, K extends keyof Ops> = ErrorOf<Ops[K]>;

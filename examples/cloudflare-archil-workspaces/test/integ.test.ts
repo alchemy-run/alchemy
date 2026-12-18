@@ -4,7 +4,6 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import Stack from "../alchemy.run.ts";
@@ -22,30 +21,37 @@ test(
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/+$/, "");
-    const ready = yield* Test.getWhenReady(`${base}/alice/notes`);
+    // A fresh workers.dev route keeps answering Cloudflare's placeholder 404
+    // from some edge locations after others already serve the Worker, so one
+    // ready response doesn't mean the next request lands. Every request
+    // retries through that window.
+    const get = (path: string) => Test.getWhenReady(`${base}${path}`);
+    // The home disk outlives the stack, so a run that failed before its last
+    // step left one behind. Start from a user with no disk.
+    const remove = Test.executeWhenReady(HttpClientRequest.delete(`${base}/alice`));
+    expect((yield* remove).status).toBe(200);
+    const ready = yield* get("/alice/notes");
     expect(ready.status).toBe(200);
+    expect(yield* ready.text).toBe("");
 
     const post = (text: string) =>
-      HttpClient.execute(
+      Test.executeWhenReady(
         HttpClientRequest.post(`${base}/alice/notes`).pipe(HttpClientRequest.bodyText(text)),
       );
     expect((yield* post("first")).status).toBe(200);
     expect((yield* post("second")).status).toBe(200);
 
-    const notes = yield* HttpClient.get(`${base}/alice/notes`).pipe(Effect.flatMap((r) => r.text));
+    const notes = yield* get("/alice/notes").pipe(Effect.flatMap((r) => r.text));
     expect(notes).toBe("- first\n- second\n");
 
-    const session = yield* HttpClient.get(`${base}/alice/session`).pipe(
-      Effect.flatMap((r) => r.json),
-    );
+    const session = yield* get("/alice/session").pipe(Effect.flatMap((r) => r.json));
     expect((session as { fromCheckpoint: string }).fromCheckpoint).toBe("seeded");
 
-    const count = yield* HttpClient.get(`${base}/alice/run`).pipe(Effect.flatMap((r) => r.text));
+    const count = yield* get("/alice/run").pipe(Effect.flatMap((r) => r.text));
     expect(count.trim().startsWith("2")).toBe(true);
 
     // The home disk outlives the stack, so the test removes the user.
-    const removed = yield* HttpClient.execute(HttpClientRequest.delete(`${base}/alice`));
-    expect(removed.status).toBe(200);
+    expect((yield* remove).status).toBe(200);
   }),
   { timeout: 300_000 },
 );

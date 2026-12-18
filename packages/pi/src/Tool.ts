@@ -1,4 +1,5 @@
 import { Sandbox, type Sandboxes } from "@alchemy.run/ai/Sandbox";
+import { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import {
   callTool,
   isToolGroup,
@@ -33,7 +34,7 @@ import { makeSandbox } from "./Env.ts";
 import { messageOf } from "./internal/promise.ts";
 
 /** The services every tool handler on a Pi harness may use. */
-export type ToolServices = Sandbox | ToolCall | RuntimeContext;
+export type ToolServices = Sandbox | ToolCall | ThreadStateStore | RuntimeContext;
 
 /** Anything a Pi harness lists as a tool: an `AI.Tool`, a tool tag (`AI.Bash`), or a group. */
 export type AnyTool = ToolRef | ToolGroup<ReadonlyArray<ToolRef>>;
@@ -75,10 +76,19 @@ export interface NativeTool {
 const jsonSchemaOf = (schema: Schema.Top): object =>
   AiTool.getJsonSchemaFromSchema(schema) as object;
 
+/**
+ * The registration field holding the JSON Schema of a tool's declared
+ * `failure`, which code mode renders into the tool's declaration.
+ */
+export const FAILURE_SCHEMA = "~alchemy/failureSchema";
+
+const declaresFailure = (spec: ToolSpec): spec is ToolSpec & { failure: Schema.Top } =>
+  spec.failure !== undefined && spec.failure.ast._tag !== "Never";
+
 /** Runs a tool's Effect where the harness was yielded. */
 export type RunTool = <A, E>(
   effect: Effect.Effect<A, E, ToolServices>,
-  services: Context.Context<Sandbox | ToolCall>,
+  services: Context.Context<Sandbox | ToolCall | ThreadStateStore>,
   signal: AbortSignal | undefined,
 ) => Promise<Exit.Exit<A, E>>;
 
@@ -92,6 +102,8 @@ export const toRegistration = (
   spec: ToolSpec,
   handler: ToolHandler<ToolSpec>,
   run: RunTool,
+  /** The state of a conversation, by its id. */
+  stateOf: (conversationId: string) => ThreadStateStore["Service"],
 ): ToolRegistration => {
   // A tool that returns nothing has no value for a program to read.
   const returns = spec.success.ast._tag !== "Void";
@@ -100,21 +112,29 @@ export const toRegistration = (
     description: spec.description,
     parameters: parametersJsonSchema(spec),
     ...(returns ? { structuredOutputSchema: jsonSchemaOf(spec.success) } : {}),
+    ...(declaresFailure(spec) ? { [FAILURE_SCHEMA]: jsonSchemaOf(spec.failure) } : {}),
     ...(spec.replay ? { replay: spec.replay } : {}),
     execute: async (args, api, context): Promise<ToolExecutionResult> => {
       const services = Context.make(ToolCall, {
         conversationId: String(api.conversationId),
         callId: api.callId,
-      }).pipe(Context.add(Sandbox, makeSandbox(requireEnv(api.env))));
+      }).pipe(
+        Context.add(Sandbox, makeSandbox(requireEnv(api.env))),
+        Context.add(ThreadStateStore, stateOf(String(api.conversationId))),
+      );
       const exit = await run(callTool(spec, handler, args), services, context.abortSignal);
       // A defect or interruption: Pi turns a throw into the model's error result.
       if (!Exit.isSuccess(exit)) throw new Error(messageOf(exit.cause.pipe(Cause.squash)));
       const result = exit.value;
-      return {
-        ...(result.isError ? { isError: true } : {}),
-        output: [{ type: "text", text: result.text }],
-        ...(returns ? { structuredOutput: result.structured as JsonValue } : {}),
-      };
+      // A declared failure has no structured value: a program would read its
+      // fields as the success type. Pi hands programs the failure's text (its
+      // encoded fields) as the error, and code mode rebuilds it by `_tag`.
+      return result.isError
+        ? { isError: true, output: [{ type: "text", text: result.text }] }
+        : {
+            output: [{ type: "text", text: result.text }],
+            ...(returns ? { structuredOutput: result.structured as JsonValue } : {}),
+          };
     },
   } as ToolRegistration;
 };

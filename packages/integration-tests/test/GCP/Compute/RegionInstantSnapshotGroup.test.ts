@@ -82,28 +82,38 @@ test.provider(
         disk: created.disk.diskName,
       });
 
-      const withGroup = yield* stack.deploy(
-        Effect.gen(function* () {
-          const policy = yield* GCP.Compute.ResourcePolicy("Consistent", {
-            resourcePolicyName: created.policy.resourcePolicyName,
-            region,
-            diskConsistencyGroupPolicy: {},
-          });
-          const disk = yield* GCP.Compute.RegionDisk("Member", {
-            diskName: created.disk.diskName,
-            region,
-            replicaZones: ["us-central1-a", "us-central1-b"],
-            type: "hyperdisk-balanced-high-availability",
-            sizeGb: 4,
-          });
-          const group = yield* GCP.Compute.RegionInstantSnapshotGroup("Checkpoint", {
-            region,
-            sourceConsistencyGroup: policy.selfLink.as<string>(),
-            description: "group checkpoint",
-          });
-          return { policy, disk, group };
-        }),
-      );
+      const withGroup = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const policy = yield* GCP.Compute.ResourcePolicy("Consistent", {
+              resourcePolicyName: created.policy.resourcePolicyName,
+              region,
+              diskConsistencyGroupPolicy: {},
+            });
+            const disk = yield* GCP.Compute.RegionDisk("Member", {
+              diskName: created.disk.diskName,
+              region,
+              replicaZones: ["us-central1-a", "us-central1-b"],
+              type: "hyperdisk-balanced-high-availability",
+              sizeGb: 4,
+            });
+            const group = yield* GCP.Compute.RegionInstantSnapshotGroup("Checkpoint", {
+              region,
+              sourceConsistencyGroup: policy.selfLink.as<string>(),
+              description: "group checkpoint",
+            });
+            return { policy, disk, group };
+          }),
+        )
+        .pipe(
+          // The disk added to the policy above takes a moment to count as a
+          // member of the consistency group.
+          Effect.retry({
+            while: (error) => error._tag === "EmptyConsistencyGroup",
+            schedule: Schedule.spaced("5 seconds"),
+            times: 12,
+          }),
+        );
       yield* expectFound(
         GCP.Compute.RegionInstantSnapshotGroup.lookup({
           instantSnapshotGroupName: withGroup.group.instantSnapshotGroupName,
