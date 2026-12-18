@@ -1,11 +1,11 @@
 ---
 title: Evaluations
-description: Judge what an agent did from its traces with AgentCore evaluators, on a sample of live sessions or a dataset of cases.
+description: Judge what your agents did from their traces with AgentCore evaluators, on a sample of live sessions or a dataset of cases.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-An agent's answers vary from run to run, so you check them by sampling. An **evaluator** is a judge that scores what an agent did from the **traces** it writes: built-in ones judge helpfulness, correctness and tool selection, and a custom one is a model given your instructions and a rating scale. An **online evaluation** runs evaluators on a share of live sessions as they happen, and a **dataset** holds cases to judge an agent against before it ships.
+A process's answers vary from run to run, so a test that passed once proves little. You check them by sampling instead. An **evaluator** is a judge that scores what an agent did from the OpenTelemetry **traces** it writes to CloudWatch: built-in ones judge helpfulness, correctness and tool selection, and a custom one is a model given your instructions and a rating scale. An **online evaluation** runs evaluators on a share of live sessions as they happen, and a **dataset** holds cases to judge an agent against before it ships.
 
 <Tree
   nodes={[

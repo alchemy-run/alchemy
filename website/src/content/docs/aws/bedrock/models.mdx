@@ -1,27 +1,11 @@
 ---
 title: Models
-description: Call a Bedrock model from a Lambda Function through Effect's LanguageModel, signed with the Function's IAM role, with streaming and tool calls over the Converse API.
+description: Back an AI process's model with one Amazon Bedrock hosts, signed with the host's IAM role, or call a Bedrock model directly through Effect AI's LanguageModel.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-Effect's AI surface gives you a single `LanguageModel` service that
-every model provider ships as a `Layer`. Once that layer is in scope,
-the rest of the surface (`generateText`, `streamText`, `Toolkit`,
-`Chat`, …) is provider-agnostic.
-
-`AWS.Bedrock.LanguageModel` builds that layer on top of Amazon
-Bedrock. It speaks Bedrock's [Converse
-API](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html)
-— the unified messages API that works across all conversational
-foundation models (Amazon Nova, Anthropic Claude, Meta Llama,
-Mistral, …) — so one binding covers every model on Bedrock. Requests
-are signed with the Function's IAM role: there is no API key to
-provision, store, or rotate.
-
-## Models and inference profiles
-
-A **foundation model** is a model Bedrock serves, like Anthropic's Claude, Amazon Nova or Meta Llama. Most are called through an **inference profile**, whose id starts with a geography: `us.anthropic.claude-sonnet-5-5` sends each request to a US region with capacity.
+A **foundation model** is an LLM Bedrock runs for you, like Anthropic's Claude, Amazon Nova or Meta Llama. Most are called through an **inference profile**, whose id starts with a geography: `us.anthropic.claude-sonnet-5-5` sends each request to a US region with capacity. Calls are signed with an IAM role, and the role's policy names the models it may call, so there is no API key.
 
 <Tree
   nodes={[
@@ -34,15 +18,78 @@ A **foundation model** is a model Bedrock serves, like Anthropic's Claude, Amazo
   caption="Api calls the inference profile as its own role. The profile sends each request to a US region with capacity, so one id serves the whole geography."
 />
 
-## Bind a model
+## Back a process's model
 
-`yield* AWS.Bedrock.LanguageModel(model)` in the Function's constructor
-phase returns a `LanguageModel` `Layer` and grants the Function
-`bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`
-scoped to exactly that model:
+An [AI process](/ai/processes) names its [model](/ai/models) by a class, and a Layer says which LLM answers. `AIAWS.Model` backs it with one Bedrock hosts:
+
+```typescript title="src/Models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIAWS.Model(Smart, {
+  model: "us.anthropic.claude-sonnet-5-5",
+  contextWindow: 200_000,
+  images: true,
+});
+```
+
+The role of the host that provides the Layer is granted `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on that model alone. Provide it with the harness, and make it the default for processes that name no model:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+// any harness and its coding tools; the next chapters show Bedrock's
+import { CodingTools, Harness } from "./Harness.ts";
+import { Smart, SmartLive } from "./Models.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(CodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(Layer.mergeAll(Harness, SmartLive)),
+    ),
+  ),
+);
+```
+
+Any harness can use it. The Bedrock harnesses in the next chapters, [Claude Managed Agents](/aws/bedrock/managed-agents), an [AgentCore harness](/aws/bedrock/agentcore-harness) and Claude Code on [AgentCore Runtime](/aws/bedrock/agentcore-runtime), take only a model Bedrock hosts.
+
+## Enable the model first
+
+A model must be enabled for the account in the Bedrock console (Model access), or its calls fail with `AccessDeniedException`. Most newer models answer only to their inference profile, so name the profile (`us.`, `eu.`, `global.`), not the bare model id.
+
+## Set parameters
+
+`parameters` are the Converse API's `inferenceConfig`, sent with every call:
 
 ```typescript
-// src/Api.ts
+export const FastLive = AIAWS.Model(Fast, {
+  model: "us.amazon.nova-micro-v1:0",
+  parameters: { temperature: 0, maxTokens: 1024 },
+});
+```
+
+## Meter and check a turn
+
+A model's [middleware](/ai/models#run-every-round-through-middleware) runs as whoever the session acts as, so it can count a person's spend or refuse a turn:
+
+```typescript
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+export const SmartLive = AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }).pipe(
+  Layer.provide(SpendCapLive),
+);
+```
+
+On a harness your program runs, middleware wraps every round. On the Bedrock harnesses, AWS or Claude Code calls the model instead, so it runs once around what your program hands over: a message on Claude Managed Agents, a request on an AgentCore harness (one for the message and one after each of your tools answers), and a run of Claude Code. A refusal stops the turn before the model is asked.
+
+## Call a model without a process
+
+`AWS.Bedrock.LanguageModel` is the Layer under `AIAWS.Model`: Effect AI's `LanguageModel`, over Bedrock's Converse API. Use it to call a model directly from a Function:
+
+```typescript title="src/Api.ts"
 import * as AWS from "@alchemy.run/aws";
 import * as Effect from "effect/Effect";
 import { LanguageModel } from "effect/ai";
@@ -52,16 +99,15 @@ export default class Api extends AWS.Lambda.Function<Api>()(
   "Api",
   { main: import.meta.url, functionUrl: true },
   Effect.gen(function* () {
-    const model = yield* AWS.Bedrock.LanguageModel(
-      "us.amazon.nova-micro-v1:0",
-      { parameters: { maxTokens: 1024, temperature: 0.7 } },
-    );
+    const model = yield* AWS.Bedrock.LanguageModel("us.amazon.nova-micro-v1:0", {
+      parameters: { maxTokens: 1024 },
+    });
 
     return {
       fetch: Effect.gen(function* () {
-        const response = yield* LanguageModel.generateText({
-          prompt: "Say hello.",
-        }).pipe(Effect.orDie);
+        const response = yield* LanguageModel.generateText({ prompt: "Say hello." }).pipe(
+          Effect.orDie,
+        );
         return yield* HttpServerResponse.json({ text: response.text });
       }).pipe(Effect.provide(model)),
     };
@@ -69,85 +115,7 @@ export default class Api extends AWS.Lambda.Function<Api>()(
 ) {}
 ```
 
-`AWS.Bedrock.LanguageModelHttp` is the binding's implementation
-layer. Provide it once at the bottom of the constructor's layer chain — it composes
-the `Converse` and `ConverseStream` bindings, so it is bundled into
-the Lambda and signs requests with the invocation role's credentials.
-
-A model reference may be a foundation-model id
-(`anthropic.claude-sonnet-4-20250514-v1:0`), a cross-region inference
-profile id (`us.amazon.nova-micro-v1:0`), or a full Bedrock ARN.
-Model access is an account entitlement — enable the model in the
-Bedrock console (Model access) before invoking, otherwise calls fail
-with `AccessDeniedException`. Many newer models are only invocable
-through their cross-region inference profile id, not the bare
-foundation-model id.
-
-## Stream text
-
-`streamText` maps Bedrock's `ConverseStream` events onto Effect AI's
-stream parts (`text-start`, `text-delta`, …, `finish`), one part per
-Bedrock event:
-
-```typescript
-import * as Stream from "effect/Stream";
-
-const parts = LanguageModel.streamText({
-  prompt: "Write a haiku about infrastructure.",
-}).pipe(Stream.provide(model));
-
-yield* parts.pipe(
-  Stream.runForEach((part) =>
-    part.type === "text-delta"
-      ? Effect.sync(() => process.stdout.write(part.delta))
-      : Effect.void,
-  ),
-);
-```
-
-The terminal `finish` part carries the mapped stop reason
-(`end_turn` → `stop`, `tool_use` → `tool-calls`, `max_tokens` →
-`length`, …) and real token usage from the stream's `metadata` event,
-including prompt-cache read/write counts.
-
-## Call tools
-
-Effect AI toolkits work unchanged — tool schemas are translated to
-Converse `toolConfig` and Bedrock's structured tool-use blocks are
-decoded back into typed tool calls and results:
-
-```typescript
-import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
-
-const GetWeather = Tool.make("get_weather", {
-  description: "Get the current weather for a city.",
-  parameters: Schema.Struct({ city: Schema.String }),
-  success: Schema.Struct({ temperatureF: Schema.Number }),
-});
-const WeatherToolkit = Toolkit.make(GetWeather);
-
-const response = yield* LanguageModel.generateText({
-  prompt: "What's the weather in Seattle?",
-  toolkit: WeatherToolkit,
-}).pipe(
-  Effect.provide(
-    WeatherToolkit.toLayer({
-      get_weather: ({ city }) => Effect.succeed({ temperatureF: 72 }),
-    }),
-  ),
-  Effect.provide(model),
-);
-
-response.toolResults; // typed results, executed by your handlers
-```
-
-## Configure parameters at runtime
-
-Binding is the IAM boundary — *which models* the Function may call
-is fixed at deploy time. Everything else is a runtime decision. The
-`parameters` passed to the binding are only defaults; scope per-call
-overrides onto any call with `AWS.Bedrock.withModelParameters`:
+`streamText`, toolkits and structured output work as Effect AI documents them. `AWS.Bedrock.withModelParameters` overrides the parameters for the calls inside it:
 
 ```typescript
 const response = yield* LanguageModel.generateText({ prompt }).pipe(
@@ -155,81 +123,8 @@ const response = yield* LanguageModel.generateText({ prompt }).pipe(
 );
 ```
 
-It works on streams the same way:
+A list of models grants all of them, the first being the default, and `withModelParameters({ modelId })` picks one per call. `AWS.Bedrock.Converse`, `ConverseStream` and `InvokeModel` are the raw calls underneath; see the [API reference](/providers/aws/bedrock#converse).
 
-```typescript
-const parts = LanguageModel.streamText({ prompt }).pipe(
-  Stream.provide(model),
-  AWS.Bedrock.withModelParameters({ temperature: 0.9 }),
-);
-```
+Bedrock also has an OpenAI-compatible endpoint, but it takes long-lived Bedrock API keys and covers fewer models. The Converse API is signed with the role and covers every conversational model.
 
-The override is fiber-scoped (a `Context.Reference`), so it applies
-to exactly the calls inside the piped region — concurrent requests
-with different settings never interfere. Defined fields win over the
-binding's defaults; omitted fields fall through.
-
-`parameters` covers the Converse API's portable `inferenceConfig`
-(`maxTokens`, `temperature`, `topP`, `stopSequences`). Anything
-model-specific passes through `additionalModelRequestFields`
-verbatim — e.g. `{ top_k: 50 }` for Anthropic models.
-
-## Multiple models
-
-Bind a list of models to grant IAM for all of them in one layer —
-the first is the default, and `modelId` picks per call:
-
-```typescript
-// Construction: IAM for both models, Nova Micro is the default
-const model = yield* AWS.Bedrock.LanguageModel([
-  "us.amazon.nova-micro-v1:0",
-  "us.anthropic.claude-sonnet-4-20250514-v1:0",
-]);
-
-// runtime: route this request to Claude, tuned for this call
-const response = yield* LanguageModel.generateText({ prompt }).pipe(
-  AWS.Bedrock.withModelParameters({
-    modelId: "us.anthropic.claude-sonnet-4-20250514-v1:0",
-    maxTokens: 2048,
-  }),
-);
-```
-
-Separate `LanguageModel(...)` calls also work — each is its own
-layer with its own grant — when you'd rather select a model by
-providing a different layer per route.
-
-## Why not an OpenAI-compatible endpoint?
-
-Bedrock also exposes an OpenAI-compatible Chat Completions endpoint,
-but it authenticates with long-lived Bedrock API keys and only covers
-a subset of models. The Converse-backed binding uses the Function's
-IAM role (SigV4) with a least-privilege grant scoped to the bound
-model, works with every conversational model on Bedrock, and needs no
-secret material at all.
-
-## Lower-level access
-
-The `LanguageModel` binding is built on the raw Converse bindings,
-which remain available when you want the wire-level API:
-
-- [`AWS.Bedrock.Converse`](/providers/aws/bedrock#converse) — single-shot
-  messages API
-- [`AWS.Bedrock.ConverseStream`](/providers/aws/bedrock#conversestream) —
-  streaming event API
-- [`AWS.Bedrock.InvokeModel`](/providers/aws/bedrock#invokemodel) — raw
-  model-native payloads
-
-## Where to go next
-
-- [Effect AI documentation](https://effect.website/docs/ai/introduction)
-  — the API surface (`generateText`, `streamText`, `Toolkit`,
-  structured outputs).
-- [Lambda](/aws/compute/lambda) — the Function runtime this binding
-  attaches to.
-- [What is Bedrock?](/aws/bedrock/what-is-bedrock) — agents, AgentCore and the
-  rest of Bedrock.
-- [Models in Alchemy AI](/ai/models) — the same models behind an `AI.Process`,
-  with `AIAWS.Model`.
-- [Effect AI on Cloudflare](/cloudflare/ai/effect-ai) — the same
-  `LanguageModel` programs running on Workers AI.
+Next, choose who runs the agent loop, starting with [Claude Managed Agents](/aws/bedrock/managed-agents).

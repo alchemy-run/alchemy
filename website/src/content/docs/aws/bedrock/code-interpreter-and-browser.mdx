@@ -1,17 +1,19 @@
 ---
 title: Code Interpreter and Browser
-description: Run an agent's code in an AgentCore Code Interpreter sandbox, and give it a cloud browser that can keep a signed-in profile.
+description: Give an AI process tools that run code in an AgentCore Code Interpreter sandbox and browse in a cloud browser that can keep a signed-in profile.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-An agent that writes code needs somewhere safe to run it, and one that uses websites needs a browser. AgentCore has both as services. A **Code Interpreter** starts an isolated **session** that runs Python, JavaScript or TypeScript, and a **Browser** starts a browser in the cloud that an agent drives. Each session lives until you stop it or it sits idle past its timeout.
+A session's [sandbox](/ai/sandboxes) is its whole working environment: a shell, its files, its checkout. Sometimes a process needs somewhere else to run one thing: a snippet of Python over data it was handed, apart from its own files, or a browser. AgentCore has both as services. A **Code Interpreter** starts an isolated **session** that runs Python, JavaScript or TypeScript, and a **Browser** starts a browser in the cloud that an agent drives. Each session lives until you stop it or it sits idle past its timeout.
+
+A process reaches them through [tools](/ai/tools) of yours, which start a session, use it and stop it.
 
 <Tree
   nodes={[
     { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["api code", "api browser"], phoneAreas: ["api api", "code browser"], colGap: 8 },
-    { id: "api", label: "Api", type: "Lambda Function · your app", parent: "account", icon: "square-function" },
-    { id: "code", label: "MySandbox", type: "Code Interpreter", parent: "account", icon: "square-terminal", areas: ["c1"] },
+    { id: "api", label: "run_python", type: "your tool · Api", parent: "account", icon: "wrench" },
+    { id: "code", label: "MyInterpreter", type: "Code Interpreter", parent: "account", icon: "square-terminal", areas: ["c1"] },
     { id: "c1", label: "session", type: "runs print(212)", parent: "code", dashed: true, icon: "cpu" },
     { id: "browser", label: "MyBrowser", type: "Browser", parent: "account", icon: "app-window", areas: ["b1"] },
     { id: "b1", label: "session", type: "profile: Support", parent: "browser", dashed: true, icon: "cpu" },
@@ -20,33 +22,68 @@ An agent that writes code needs somewhere safe to run it, and one that uses webs
     { from: "api", to: "code", label: "starts, runs code" },
     { from: "api", to: "browser", label: "starts" },
   ]}
-  caption="Api starts a session on each service as its own role. The browser session begins from the Support profile, so it starts signed in."
+  caption="Tools in Api start a session on each service as Api's role. The browser session begins from the Support profile, so it starts signed in."
 />
 
-## Run code
+## Run code from a tool
 
-```typescript
-const interpreter = yield* AWS.BedrockAgentCore.CodeInterpreter("MySandbox", {});
+The tool starts a session, runs the model's code, and stops it, so each call starts clean:
 
-// init
-const start = yield* AWS.BedrockAgentCore.StartCodeInterpreterSession(interpreter);
-const invoke = yield* AWS.BedrockAgentCore.InvokeCodeInterpreter(interpreter);
-const stop = yield* AWS.BedrockAgentCore.StopCodeInterpreterSession(interpreter);
+```typescript title="src/RunPython.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
-// runtime
-const session = yield* start({ sessionTimeout: "5 minutes" });
-const result = yield* invoke({
-  sessionId: session.sessionId,
-  name: "executeCode",
-  arguments: { language: "python", code: "print(212)" },
-});
-const chunks = yield* Stream.runCollect(result.stream);
-yield* stop({ sessionId: session.sessionId });
+export class RunPython extends AI.Tool<RunPython>()("run_python", {
+  description: "Run a Python program in a fresh sandbox and return what it printed.",
+  parameters: Schema.Struct({ code: Schema.String }),
+  success: Schema.Struct({ stdout: Schema.String, stderr: Schema.String }),
+}) {}
+
+export const RunPythonLive = RunPython.make(
+  Effect.gen(function* () {
+    const interpreter = yield* AWS.BedrockAgentCore.CodeInterpreter("MyInterpreter", {});
+    const start = yield* AWS.BedrockAgentCore.StartCodeInterpreterSession(interpreter);
+    const invoke = yield* AWS.BedrockAgentCore.InvokeCodeInterpreter(interpreter);
+    const stop = yield* AWS.BedrockAgentCore.StopCodeInterpreterSession(interpreter);
+
+    return Effect.fn(function* ({ code }) {
+      const { sessionId } = yield* start({ sessionTimeout: "5 minutes" }).pipe(Effect.orDie);
+      const result = yield* invoke({
+        sessionId,
+        name: "executeCode",
+        arguments: { language: "python", code },
+      }).pipe(Effect.orDie);
+      const outputs = yield* Stream.runCollect(result.stream).pipe(Effect.orDie);
+      yield* stop({ sessionId }).pipe(Effect.ignore);
+      const out = outputs.flatMap((event) => event.result?.structuredContent ?? []);
+      return {
+        stdout: out.map((o) => o.stdout ?? "").join(""),
+        stderr: out.map((o) => o.stderr ?? "").join(""),
+      };
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        AWS.BedrockAgentCore.StartCodeInterpreterSessionHttp,
+        AWS.BedrockAgentCore.InvokeCodeInterpreterHttp,
+        AWS.BedrockAgentCore.StopCodeInterpreterSessionHttp,
+      ),
+    ),
+  ),
+);
 ```
+
+Mention it in a process like any tool: `Work out the totals with ${RunPython}.` The code runs in AWS's sandbox, not the session's, so it sees none of the session's files and none of your program's bindings.
 
 A custom interpreter sets its network mode and execution role. Its settings are fixed when it's created: changing them replaces it.
 
-## Drive a browser
+## Start a browser from a tool
+
+`AWS.BedrockAgentCore.StartBrowserSession` starts a browser, which a tool drives over its automation stream and stops when it's done:
 
 ```typescript
 const browser = yield* AWS.BedrockAgentCore.BrowserCustom("MyBrowser", {});
@@ -60,7 +97,7 @@ const session = yield* startBrowser({ sessionTimeout: "5 minutes" });
 yield* stopBrowser({ sessionId: session.sessionId });
 ```
 
-A **browser profile** keeps a session's cookies and local storage. `AWS.BedrockAgentCore.SaveBrowserSessionProfile` saves into one, and a session started with it begins signed in:
+A **browser profile** keeps a session's cookies and local storage. `AWS.BedrockAgentCore.SaveBrowserSessionProfile` saves into one, and a session started with it begins signed in, so a tool can work in a console the model never sees the password for:
 
 ```typescript
 const profile = yield* AWS.BedrockAgentCore.BrowserProfile("Support", {
@@ -68,4 +105,4 @@ const profile = yield* AWS.BedrockAgentCore.BrowserProfile("Support", {
 });
 ```
 
-These are sandboxes for one call's code or browsing. For a coding agent's whole working environment, with a shell and files that last, see [AgentCore Runtime](/aws/bedrock/agentcore-runtime) and [Session storage](/aws/bedrock/session-storage).
+Next, let a process remember what it learned about a person across sessions with [Memory](/aws/bedrock/memory).

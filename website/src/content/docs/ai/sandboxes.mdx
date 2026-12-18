@@ -103,7 +103,7 @@ Every platform's Layer has the same shape, so changing platform changes the impo
 +export const Sandbox = AIE2B.Sandboxes(Base);
 ```
 
-Nothing in the harness or its tools changes. Each platform has its own page: [Boat](/ai/boat), [E2B](/ai/e2b), [Daytona](/ai/daytona), [Modal](/ai/modal), [Archil](/ai/archil), [Cloudflare Containers](/ai/cloudflare-containers) and [AWS AgentCore](/ai/aws#use-agentcore-runtime-as-sandboxes). `AI.LocalSandboxes` uses the machine the program runs on, such as an AgentCore session's own microVM. For a platform that isn't there, or a Layer that works differently, see [Build your own](/ai/custom-sandboxes).
+Nothing in the harness or its tools changes. Each platform has its own page: [Boat](/ai/boat), [E2B](/ai/e2b), [Daytona](/ai/daytona), [Modal](/ai/modal), [Archil](/ai/archil), [Cloudflare Containers](/ai/cloudflare-containers) and [AWS AgentCore](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes). `AI.LocalSandboxes` uses the machine the program runs on, such as an AgentCore session's own microVM. For a platform that isn't there, or a Layer that works differently, see [Build your own](/ai/custom-sandboxes).
 
 ## Build the image from another resource
 

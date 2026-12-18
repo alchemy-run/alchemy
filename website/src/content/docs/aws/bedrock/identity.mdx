@@ -1,69 +1,171 @@
 ---
-title: Identity and credentials
-description: Keep the API keys and OAuth clients an agent's tools need in AgentCore Identity, read them as a workload identity, and name agents in IAM.
+title: Identity and keys
+description: Keep the API keys and OAuth clients an AI process's tools need in AgentCore Identity, keep every key out of the session's sandbox, and name agents in IAM.
 ---
 
 import Sequence from "../../../../components/diagrams/Sequence.astro";
 
-An agent's tools often call another company's API, and that API wants a key. **AgentCore Identity** keeps it. You store the key once, at deploy, in a **credential provider**. Code that needs it asks as a **workload identity**: a name AgentCore issues tokens for, which your code's IAM role may act as. The key comes back for that call only, so it's in no environment variable, no deploy artifact and no sandbox.
+A process's [tools](/ai/tools) often call another company's API, and that API wants a key. A key in the session's sandbox is a key the model can read, and so can any text the model reads. So a key belongs where only your program reaches it.
+
+**AgentCore Identity** keeps it there. You store the key once, at deploy, in a **credential provider**. A tool that needs it asks as a **workload identity**: a name AgentCore issues tokens for, which your program's IAM role may act as. The key comes back for that call only, so it's in no environment variable, no deploy artifact and no sandbox.
 
 <Sequence
   actors={[
-    { id: "tool", label: "Tickets tool", type: "your Function's role" },
+    { id: "tool", label: "search_tickets", type: "your tool · Api's role" },
     { id: "identity", label: "AgentCore Identity", tone: "accent" },
-    { id: "linear", label: "Linear API" },
+    { id: "tickets", label: "Tickets API" },
   ]}
   steps={[
-    { from: "tool", to: "identity", label: "token for Tickets" },
+    { from: "tool", to: "identity", label: "token for MyTickets" },
     { from: "identity", to: "tool", label: "workload token", dashed: true },
-    { from: "tool", to: "identity", label: "key of LinearKey" },
+    { from: "tool", to: "identity", label: "key of MyTicketsKey" },
     { from: "identity", to: "tool", label: "API key · Redacted", dashed: true },
-    { from: "tool", to: "linear", label: "Bearer <key>" },
+    { from: "tool", to: "tickets", label: "Bearer <key>" },
   ]}
-  caption="The tool's role may act as the Tickets identity, and Tickets may read LinearKey. The key is fetched for the call and never stored with the code."
+  caption="Api's role may act as the MyTickets identity, and MyTickets may read MyTicketsKey. The key is fetched for the call and never stored with the code."
 />
 
-## Keep an API key
+## Give a tool an API key
+
+The tool stores the key in a credential provider, and reads it as a workload identity when the model calls it:
+
+```typescript title="src/Tickets.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AWS from "@alchemy.run/aws";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+
+export class SearchTickets extends AI.Tool<SearchTickets>()("search_tickets", {
+  description: "Search support tickets by text.",
+  parameters: Schema.Struct({ query: Schema.String }),
+  success: Schema.Struct({ tickets: Schema.String }),
+}) {}
+
+export const SearchTicketsLive = SearchTickets.make(
+  Effect.gen(function* () {
+    const key = yield* AWS.BedrockAgentCore.ApiKeyCredentialProvider("MyTicketsKey", {
+      apiKey: Config.Redacted("TICKETS_API_KEY"),
+    });
+    const identity = yield* AWS.BedrockAgentCore.WorkloadIdentity("MyTickets");
+    const readKey = yield* AWS.BedrockAgentCore.GetResourceApiKey(key, { as: identity });
+    const client = yield* HttpClient.HttpClient;
+
+    return Effect.fn(function* ({ query }) {
+      const apiKey = yield* readKey().pipe(Effect.orDie);
+      const response = yield* client
+        .execute(
+          HttpClientRequest.get("https://tickets.example.com/search").pipe(
+            HttpClientRequest.setUrlParam("q", query),
+            HttpClientRequest.bearerToken(Redacted.value(apiKey)),
+          ),
+        )
+        .pipe(Effect.orDie);
+      return { tickets: yield* response.text.pipe(Effect.orDie) };
+    });
+  }).pipe(Effect.provide(AWS.BedrockAgentCore.GetResourceApiKeyHttp)),
+);
+```
+
+The key comes from the deploy's configuration, so it can come from `.env` or a [secret provider](/environments/secret-providers). The host's role is granted that identity's token and that one provider's key, and nothing else in the vault.
+
+Mention the tool in a process and provide `SearchTicketsLive` with the harness's Layers. On [Claude Managed Agents](/aws/bedrock/managed-agents) and an [AgentCore harness](/aws/bedrock/agentcore-harness) the tool runs in your Function, outside the session's microVM. On an [AgentCore Runtime](/aws/bedrock/agentcore-runtime) your program runs in the microVM, so the tool runs there as the Runtime's role.
+
+## Give a tool an OAuth2 token
+
+An OAuth2 credential provider keeps a client id and secret. AgentCore does the token exchange, so the tool gets a short-lived token for the scopes it asks for, and never the client secret:
 
 ```typescript
-const key = yield* AWS.BedrockAgentCore.ApiKeyCredentialProvider("LinearKey", {
-  apiKey: yield* Config.Redacted("LINEAR_API_KEY"),
+const tickets = yield* AWS.BedrockAgentCore.OAuth2CredentialProvider("MyTicketsClient", {
+  credentialProviderVendor: "CustomOauth2",
+  oauth2ProviderConfigInput: {
+    customOauth2ProviderConfig: {
+      oauthDiscovery: { discoveryUrl: "https://auth.example.com/.well-known/openid-configuration" },
+      clientId: yield* Config.String("TICKETS_CLIENT_ID"),
+      clientSecret: yield* Config.Redacted("TICKETS_CLIENT_SECRET"),
+    },
+  },
 });
-```
-
-The value comes from the deploy's configuration, so it can come from `.env` or a [secret provider](/environments/secret-providers).
-
-## Read it as a workload identity
-
-`AWS.BedrockAgentCore.GetResourceApiKey` grants the caller's role the identity's token and that one provider's key, and nothing else:
-
-```typescript
-// init
-const identity = yield* AWS.BedrockAgentCore.WorkloadIdentity("Tickets");
-const readKey = yield* AWS.BedrockAgentCore.GetResourceApiKey(key, { as: identity });
-
-// runtime
-const apiKey = yield* readKey(); // Redacted<string>
-```
-
-Read it in a tool that runs in your program, so a model's sandbox calls the API through the tool and never holds the key.
-
-## OAuth2 clients
-
-An OAuth2 credential provider keeps a client id and secret. AgentCore does the token exchange, so your code gets a short-lived token for the scopes it asks for, and never the client secret:
-
-```typescript
 const getToken = yield* AWS.BedrockAgentCore.GetResourceOauth2Token(tickets, {
   as: identity,
   scopes: ["tickets/read"],
 });
 ```
 
-A [Gateway](/aws/bedrock/gateway) target can name either kind of provider, and the gateway adds the credential to every request it forwards.
+## Let the sandbox push to GitHub
+
+Some keys the sandbox's own programs need: `git push` needs a GitHub token. Mention `GitHub.PushRepository` in the process, and its sessions' commands may clone and push that repository:
+
+```typescript title="src/Engineer.process.ts"
+import * as AI from "@alchemy.run/ai";
+import * as GitHub from "@alchemy.run/github";
+import { Repo } from "./Repo.ts";
+
+export class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
+
+export const EngineerLive = Engineer.toLayer({ description: "Fix an issue and push a branch." })`
+  Fix the issue with ${AI.Bash} and ${AI.Edit}.
+  Your sandbox may run ${GitHub.PushRepository(Repo)}: push your branch with git.
+`;
+```
+
+The token goes to a [sandbox gateway](/ai/sandbox-gateway), a Lambda Function beside your host that forwards git's requests to GitHub with the token added. Provide the binding's Layer, then the gateway beneath it:
+
+```typescript title="src/Layers.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as GitHub from "@alchemy.run/github";
+import * as Gateway from "alchemy/Gateway";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Harness } from "./Harness.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(Harness),
+  Layer.provideMerge(GitHub.PushRepositoryHttp),
+  Layer.provide(
+    Gateway.only(GitHub.PushRepository).pipe(Layer.provide(AWS.Lambda.SandboxGateway)),
+  ),
+);
+```
+
+`Gateway.only` sends only `GitHub.PushRepository` to the gateway; the model, the sandboxes and your tools keep their bindings on the host. A command gets the gateway's URL and a token for that repository that expires after 15 minutes, never the GitHub token.
+
+With Claude Code, the agent runs `git push` itself. On Claude Managed Agents and an AgentCore harness, AWS runs the agent's shell and gives it nothing, so push from a tool of yours, which runs `git` in the session's sandbox with the remote the binding gives it:
+
+```typescript title="src/Push.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as GitHub from "@alchemy.run/github";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Repo } from "./Repo.ts";
+
+export class Push extends AI.Tool<Push>()("push", {
+  description: "Push the working directory's commits to a branch.",
+  parameters: Schema.Struct({ branch: Schema.String }),
+  success: Schema.Struct({ output: Schema.String }),
+}) {}
+
+export const PushLive = Push.make(
+  Effect.gen(function* () {
+    const repo = yield* GitHub.PushRepository(Repo);
+    return Effect.fn(function* ({ branch }) {
+      const sandbox = yield* AI.Sandbox;
+      const { url, env } = yield* repo.remote;
+      const { stdout, stderr } = yield* sandbox
+        .exec(["git", "push", url, `HEAD:refs/heads/${branch}`], { env })
+        .pipe(Effect.orDie);
+      return { output: stdout + stderr };
+    });
+  }),
+);
+```
 
 ## Name agents in IAM
 
-An **IAM workload identity provider** and **template** name a Runtime, or each of its sessions, in IAM. The AWS calls a session makes with the Runtime's role then carry that name, so a policy can admit one agent, or one session, instead of everything on the role:
+Every session shares its Runtime's role, so a policy can't tell one session from another. An **IAM workload identity provider** and **template** name a Runtime, or each of its sessions, in IAM. The AWS calls a session makes then carry that name, which a policy can match and CloudTrail records:
 
 ```typescript
 const identities = yield* AWS.IAM.WorkloadIdentityProvider("MyIdentities", {
@@ -75,6 +177,6 @@ const perSession = yield* AWS.IAM.WorkloadIdentityTemplate("MyTemplate", {
 });
 ```
 
-Pass `workloadIdentityTemplateArn: perSession.workloadIdentityTemplateArn` to a Runtime, a Gateway or a tool runner. An account's providers each need a trust domain of their own, and the feature is in preview.
+Pass `workloadIdentityTemplateArn: perSession.workloadIdentityTemplateArn` to a Runtime, a Gateway or a tool runner. An account's providers each need a trust domain of their own, and the feature is in preview. See [IAM and bindings](/aws/iam) for how bindings grant roles.
 
-See [IAM and bindings](/aws/iam) for how bindings grant roles.
+Next, share tools between agents and check every call against policies with a [Gateway](/aws/bedrock/gateway).

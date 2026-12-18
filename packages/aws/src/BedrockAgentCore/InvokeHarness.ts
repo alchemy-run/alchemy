@@ -33,10 +33,13 @@ export interface InvokeHarnessRequest extends Omit<agentcore.InvokeHarnessReques
  * const response = yield* invoke({
  *   // A session id is at least 33 characters.
  *   runtimeSessionId: `support-${customerId}`.padEnd(33, "0"),
- *   messages: [{ role: "user", content: [{ text: "Why was I charged twice?" }] }],
+ *   messages: [{ role: "user", content: [{ text: Redacted.make("Why was I charged twice?") }] }],
  * });
  * const text = yield* response.stream.pipe(
- *   Stream.map((event) => event.contentBlockDelta?.delta.text ?? ""),
+ *   Stream.map((event) => {
+ *     const delta = event.contentBlockDelta?.delta.text;
+ *     return delta ? Redacted.value(delta) : "";
+ *   }),
  *   Stream.mkString,
  * );
  * ```

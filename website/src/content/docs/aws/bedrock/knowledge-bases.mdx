@@ -1,72 +1,119 @@
 ---
 title: Knowledge bases
-description: Give a model your documents with a Bedrock knowledge base, fed from S3 and queried from a Function with Retrieve or RetrieveAndGenerate.
+description: Give an AI process your documents with a Bedrock knowledge base, fed from S3 and searched by a tool the process mentions.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-A **knowledge base** is Bedrock's retrieval index. Bedrock reads documents from a **data source**, such as an S3 Bucket, splits them into passages, embeds each one with an embedding model, and stores the vectors in a vector store you own. A query is embedded the same way, and the closest passages come back, alone or as the context of a model's answer.
+A model knows what it was trained on, not your runbooks. A **knowledge base** is Bedrock's retrieval index for them. Bedrock reads documents from a **data source**, such as an S3 Bucket, splits them into passages, embeds each one with an embedding model, and stores the vectors in a vector store you own. A query is embedded the same way, and the closest passages come back.
+
+A process reaches it through a [tool](/ai/tools): the model asks a question, the tool retrieves the passages, and the model answers from them.
 
 <Tree
   nodes={[
     { id: "region", label: "us-west-2", type: "region", dashed: true, icon: "map-pin", areas: ["docs kb", "api kb"], colGap: 5 },
     { id: "docs", label: "Docs", type: "S3 Bucket · data source", parent: "region", icon: "archive" },
     { id: "kb", label: "MyKnowledgeBase", type: "knowledge base", parent: "region", tone: "accent", icon: "database", specs: [["embeds with", "Titan Text Embeddings"], ["stores in", "OpenSearch Serverless"]] },
-    { id: "api", label: "Api", type: "Lambda Function", parent: "region", icon: "square-function" },
+    { id: "api", label: "search_docs", type: "your tool · Api", parent: "region", icon: "wrench" },
   ]}
   links={[
     { from: "docs", to: "kb", label: "ingests", dashed: true },
     { from: "api", to: "kb", label: "retrieves" },
   ]}
-  caption="An ingestion job reads the Bucket into the knowledge base. Api queries it as its own role, and gets back the closest passages."
+  caption="An ingestion job reads the Bucket into the knowledge base. The search_docs tool queries it as Api's role, and gets back the closest passages."
 />
 
 ## Declare a knowledge base
 
 The knowledge base names its embedding model and its vector store, which must already exist, and a role Bedrock uses to read both:
 
-```typescript
-const kb = yield* AWS.Bedrock.KnowledgeBase("MyKnowledgeBase", {
-  roleArn: role.roleArn,
-  knowledgeBaseConfiguration: {
-    type: "VECTOR",
-    vectorKnowledgeBaseConfiguration: {
-      embeddingModelArn: "arn:aws:bedrock:us-west-2::foundation-model/amazon.titan-embed-text-v2:0",
-    },
-  },
-  storageConfiguration: {
-    type: "OPENSEARCH_SERVERLESS",
-    opensearchServerlessConfiguration: {
-      collectionArn: collection.arn,
-      vectorIndexName: "bedrock-index",
-      fieldMapping: {
-        vectorField: "bedrock-vector",
-        textField: "bedrock-text",
-        metadataField: "bedrock-metadata",
+```typescript title="src/Docs.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+// the role Bedrock reads with, and the OpenSearch Serverless collection it writes to
+import { Vectors } from "./Vectors.ts";
+
+export const Docs = Effect.gen(function* () {
+  const { role, collection } = yield* Vectors;
+  return yield* AWS.Bedrock.KnowledgeBase("MyKnowledgeBase", {
+    roleArn: role.roleArn,
+    knowledgeBaseConfiguration: {
+      type: "VECTOR",
+      vectorKnowledgeBaseConfiguration: {
+        embeddingModelArn: "arn:aws:bedrock:us-west-2::foundation-model/amazon.titan-embed-text-v2:0",
       },
     },
-  },
+    storageConfiguration: {
+      type: "OPENSEARCH_SERVERLESS",
+      opensearchServerlessConfiguration: {
+        collectionArn: collection.arn,
+        vectorIndexName: "bedrock-index",
+        fieldMapping: {
+          vectorField: "bedrock-vector",
+          textField: "bedrock-text",
+          metadataField: "bedrock-metadata",
+        },
+      },
+    },
+  });
 });
 ```
 
 An `AWS.Bedrock.DataSource` attaches a Bucket to it, and `AWS.Bedrock.StartIngestionJob` reads the Bucket in again after its documents change.
 
-## Query it from a Function
+## Search it from a tool
 
-`AWS.Bedrock.Retrieve` returns the passages closest to a query, and grants the Function's role `bedrock:Retrieve` on this knowledge base only:
+`AWS.Bedrock.Retrieve` returns the passages closest to a query, and grants the host's role `bedrock:Retrieve` on this knowledge base only:
 
-```typescript
-// init
-const retrieve = yield* AWS.Bedrock.Retrieve(kb);
+```typescript title="src/SearchDocs.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Docs } from "./Docs.ts";
 
-// runtime
-const result = yield* retrieve({
-  retrievalQuery: { text: "How do I rotate credentials?" },
-  retrievalConfiguration: { vectorSearchConfiguration: { numberOfResults: 5 } },
-});
-const passages = result.retrievalResults.map((r) => r.content?.text);
+export class SearchDocs extends AI.Tool<SearchDocs>()("search_docs", {
+  description: "Find the passages of the runbooks closest to a question.",
+  parameters: Schema.Struct({ question: Schema.String }),
+  success: Schema.Struct({ passages: Schema.Array(Schema.String) }),
+}) {}
+
+export const SearchDocsLive = SearchDocs.make(
+  Effect.gen(function* () {
+    const retrieve = yield* AWS.Bedrock.Retrieve(yield* Docs);
+    return Effect.fn(function* ({ question }) {
+      const result = yield* retrieve({
+        retrievalQuery: { text: question },
+        retrievalConfiguration: { vectorSearchConfiguration: { numberOfResults: 5 } },
+      }).pipe(Effect.orDie);
+      return { passages: result.retrievalResults.flatMap((r) => r.content.text ?? []) };
+    });
+  }).pipe(Effect.provide(AWS.Bedrock.RetrieveHttp)),
+);
 ```
 
-`AWS.Bedrock.RetrieveAndGenerate` does the retrieval and the model's answer in one call, and `RetrieveAndGenerateStream` streams the answer.
+## Mention it in a process
 
-See the [API reference](/providers/aws/bedrock#knowledgebase) for every option, and [Models](/aws/bedrock/models) to answer with the passages yourself.
+The prose says when to look things up:
+
+```typescript title="src/Support.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { SearchDocs } from "./SearchDocs.tool.ts";
+
+export class Support extends AI.Process<Support>()("Support", {}) {}
+
+export const SupportLive = Support.toLayer({
+  description: "Answer operational questions from the runbooks.",
+})`
+  Before answering, find what the runbooks say with ${SearchDocs}.
+  Quote the passage you relied on.
+`;
+```
+
+Provide `SearchDocsLive` beside the harness's Layers. The tool runs in your program on every harness, so the knowledge base is granted to your host's role, never to a sandbox.
+
+## Without a process
+
+`AWS.Bedrock.RetrieveAndGenerate` does the retrieval and a model's answer in one call, and `RetrieveAndGenerateStream` streams the answer. Use them from a Function that answers questions without an agent loop. See the [API reference](/providers/aws/bedrock#knowledgebase) for every option.
+
+Next, run an agent's code and browsing in sandboxes AWS hosts with [Code Interpreter and Browser](/aws/bedrock/code-interpreter-and-browser).

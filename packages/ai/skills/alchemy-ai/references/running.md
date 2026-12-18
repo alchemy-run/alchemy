@@ -37,7 +37,7 @@ const HarnessLive = Layer.mergeAll(AIAWS.ManagedAgentsCodingTools, AI.DefaultMod
 
 Add `AIAWS.TableStorage(table)` wherever the host can restart.
 
-More: [Run processes on Claude Managed Agents](https://alchemy.run/ai/aws#run-processes-on-claude-managed-agents), [Keep sessions across restarts](https://alchemy.run/ai/aws#keep-sessions-across-restarts).
+More: [Run the process on it](https://alchemy.run/aws/bedrock/managed-agents#run-the-process-on-it), [Keep sessions across restarts](https://alchemy.run/aws/bedrock/managed-agents#keep-sessions-across-restarts).
 
 ## Run on an AgentCore harness or Claude Code (AWS)
 
@@ -65,7 +65,7 @@ const HarnessLive = Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools,
 
 On both, your tools, MCP servers and code mode run in the host: no credential of yours enters the microVM or the sandbox.
 
-More: [Run processes on an AgentCore harness](https://alchemy.run/ai/aws#run-processes-on-an-agentcore-harness), [Run Claude Code in the sandbox](https://alchemy.run/ai/aws#run-claude-code-in-the-sandbox), [Give Claude Code your tools](https://alchemy.run/ai/aws#give-claude-code-your-tools).
+More: [AgentCore harness](https://alchemy.run/aws/bedrock/agentcore-harness#run-the-process-on-it), [Run Claude Code in each session](https://alchemy.run/aws/bedrock/agentcore-runtime#run-claude-code-in-each-session), [Your tools run in the microVM](https://alchemy.run/aws/bedrock/agentcore-runtime#your-tools-run-in-the-microvm).
 
 ## Host the model, then the process
 

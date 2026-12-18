@@ -81,7 +81,7 @@ AI.DirectoryWorkspaces("/data/workspaces")
 
 On a file system every session mounts, a command can read another session's directory, so keep one tenant's sessions on one file system. AgentCore's session storage and a per-session Bucket folder are isolated by AgentCore itself.
 
-How each kind is mounted, what it grants and what it costs is in [Session storage](/aws/bedrock/session-storage).
+How each kind is mounted, what it grants and what it costs is in [Workspaces on AgentCore](/aws/bedrock/workspaces).
 
 ## What survives what
 
@@ -97,6 +97,6 @@ Claude Code keeps a session's transcript in its workspace, so on a workspace tha
 
 ## Workspaces and harness storage
 
-A workspace holds the files a sandbox works on. A harness that runs as a service, like Claude Managed Agents or an AgentCore harness, keeps a session's transcript itself and remembers its sessions in a [harness storage](/ai/aws#keep-sessions-across-restarts) Layer instead, such as `AIAWS.TableStorage`.
+A workspace holds the files a sandbox works on. A harness that runs as a service, like Claude Managed Agents or an AgentCore harness, keeps a session's transcript itself and remembers its sessions in a [harness storage](/aws/bedrock/managed-agents#keep-sessions-across-restarts) Layer instead, such as `AIAWS.TableStorage`.
 
 Workspaces Layers exist for AWS today. See [Alchemy AI on AWS](/ai/aws) to host sessions on AgentCore, and [Sandboxes](/ai/sandboxes) for the platforms a sandbox can run on.

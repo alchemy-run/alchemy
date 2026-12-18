@@ -1,0 +1,141 @@
+---
+title: Workspaces
+description: Keep each AI session's files on AgentCore Runtime, on session storage, EFS, S3 Files or an S3 bucket, and choose by what has to survive.
+---
+
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+A session works in a directory: it clones the repo there, installs packages, and Claude Code keeps the session's transcript there too. That directory is the session's [workspace](/ai/workspaces). On an [AgentCore Runtime](/aws/bedrock/agentcore-runtime), the microVM's own disk goes when the microVM stops, so a workspace that should last lives on storage the Runtime **mounts** at a path under `/mnt/`.
+
+AgentCore mounts four kinds, and they differ in what the files survive. **Session storage** is a disk of each session's own, kept while its microVM stops and resumes, and reset when the Runtime gets a new version. **EFS** and **S3 Files** are file systems you own, mounted in every session, that keep their files until you delete them. An **S3 bucket mount** shows a folder of a Bucket for each session.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "ss", label: "session storage" },
+    { id: "efs", label: "EFS directory" },
+    { id: "s3", label: "bucket folder" },
+  ]}
+  bars={[
+    { lane: "ss", start: 0, end: 6, label: "repo · node_modules" },
+    { lane: "ss", start: 6, end: 6.6, tone: "warn" },
+    { lane: "ss", start: 6.6, end: 10, label: "starts empty" },
+    { lane: "efs", start: 0, end: 10, label: "repo · node_modules" },
+    { lane: "s3", start: 0, end: 10, label: "report.pdf" },
+  ]}
+  marks={[{ at: 3, label: "idle: microVM stops" }, { at: 6, label: "deploy: version 2" }]}
+  legend={[{ tone: "accent", label: "files kept" }, { tone: "warn", label: "reset" }]}
+  caption="One session's files over two events. All three survive its microVM stopping. Only EFS and the bucket folder survive the deploy that makes version 2."
+/>
+
+## Give the sandboxes a workspace
+
+Each kind is a workspaces Layer you provide to the sandboxes. It mounts the storage on the Runtime your program deploys to, grants the Runtime's role the mount, and gives each session the directory `/mnt/workspaces/<key>`:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart, SmartLive } from "./Models.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
+          SmartLive,
+        ),
+      ),
+    ),
+  ),
+);
+```
+
+The Runtime switches to platform version `V2`, which mounts need, unless you set another. Swap the workspaces Layer to move every session's files; the process, its harness and its tools stay as they are.
+
+## Session storage: scratch that's cheap to rebuild
+
+`AIAWS.AgentCoreWorkspaces` keeps each session's files on a disk nothing else sees, and needs no grant. Use it for a checkout, installed packages and build output.
+
+AgentCore resets it on every new version of the Runtime, and after 14 days without a call. A new version is made by any deploy that changes the program, its bindings or the Runtime's settings, so in practice most deploys empty every session's disk, and a Claude Code session forgets its conversation.
+
+## EFS: files that survive every deploy
+
+`AIAWS.EfsWorkspaces` keeps them on an EFS file system, through an **access point**, so a session finds its checkout and its conversation again after a deploy:
+
+```diff lang="typescript" title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
++const Root = Effect.gen(function* () {
++  const fileSystem = yield* AWS.EFS.FileSystem("MyWorkspaces", {});
++  return yield* AWS.EFS.AccessPoint("MyRoot", {
++    fileSystemId: fileSystem.fileSystemId,
++    posixUser: { uid: 1000, gid: 1000 },
++    rootDirectory: {
++      path: "/workspaces",
++      creationInfo: { ownerUid: 1000, ownerGid: 1000, permissions: "755" },
++    },
++  });
++});
+
+-          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
++          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root))),
+```
+
+In the default `PUBLIC` network mode, AgentCore mounts it through EFS's regional endpoint, so there's no VPC and no mount target; that mode is in Preview. The Layer grants the role the mount, both through the endpoint and in a VPC.
+
+Every file operation runs as the access point's user, whoever the program runs as. Give it a user that isn't root: root on EFS needs `elasticfilesystem:ClientRootAccess`, which the mount doesn't grant, and without it a write fails with `EACCES`.
+
+Every session mounts the same file system and works in a directory of its own. Nothing stops a command from reading another session's directory, so keep one tenant's sessions on one file system. EFS bills for the storage used.
+
+## S3 Files: files that are objects too
+
+`AIAWS.S3FilesWorkspaces` does the same on Amazon S3 Files, a POSIX file system whose files are also objects in its Bucket, so what a session writes can be read with the S3 API:
+
+```typescript
+AI.LocalSandboxes().pipe(Layer.provide(AIAWS.S3FilesWorkspaces(Root))); // Root: an AWS.S3Files.AccessPoint
+```
+
+Like EFS, it mounts through the regional endpoint in `PUBLIC` mode, and every session sees the same file system.
+
+## A bucket folder: what a session produces
+
+`AIAWS.BucketWorkspaces` mounts a folder of a Bucket in each session, under `workspaces/<session id>/`, and that session sees only its own folder:
+
+```typescript
+const Outputs = AWS.S3.Bucket("Outputs", {});
+
+AI.LocalSandboxes().pipe(Layer.provide(AIAWS.BucketWorkspaces(Outputs)));
+```
+
+A Bucket isn't a disk. A file can be written whole, replaced and deleted, but not edited in place, appended to or renamed, so git and package managers fail on it. Use it for reports and artifacts, and EFS for a working tree. The Layer grants `s3:ListBucket` on the Bucket and the object actions under the prefix only.
+
+## When a mount fails
+
+A mount that fails makes every call to the session fail with HTTP 424 within about 30 seconds, and AgentCore mounts everything before your program runs. Missing grants, a root access point user and a deleted access point are the usual causes; the Runtime's logs in CloudWatch say which.
+
+## Without a process
+
+Each Layer is built on a mount binding, which a Runtime's program can use directly. Each returns the path it mounted:
+
+```typescript
+// in the Runtime's program
+const scratch = yield* AWS.BedrockAgentCore.MountSessionStorage({ path: "/mnt/scratch" });
+const durable = yield* AWS.EFS.Mount(root, { path: "/mnt/durable" });
+const shared = yield* AWS.S3Files.Mount(accessPoint, { path: "/mnt/shared" });
+const outputs = yield* AWS.S3.MountBucket(Outputs, {
+  path: "/mnt/outputs",
+  prefix: "sessions/{runtimeSessionId}/",
+});
+```
+
+A tool runner takes session storage as a prop, `filesystemConfigurations: [{ sessionStorage: { mountPath } }]`, as [AgentCore Runtime](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes) shows.
+
+Next, keep the keys a session's tools use out of the microVM with [Identity and keys](/aws/bedrock/identity).

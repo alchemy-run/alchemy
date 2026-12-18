@@ -1,11 +1,13 @@
 ---
 title: Gateway and policies
-description: Give agents tools over MCP with an AgentCore Gateway, route and rate-limit its requests, and check every call against Cedar policies.
+description: Share tools between agents over MCP with an AgentCore Gateway, check every call against Cedar policies, and route and rate-limit its requests.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-An **AgentCore Gateway** is an MCP endpoint that gives an agent its tools. Each **target** behind it is a Lambda Function, an HTTP API (an OpenAPI or Smithy model), or another MCP server, and each operation of a target becomes a tool named `<target>___<tool>`. The gateway calls targets as its own role, and adds any key a target needs from [AgentCore Identity](/aws/bedrock/identity), so the agent never holds one.
+A tool a process mentions runs in your program, and only that process's sessions can call it. When many agents should share a tool (your processes, an AgentCore harness's own configuration, agents other teams write), put it behind a Gateway instead.
+
+An **AgentCore Gateway** is an MCP endpoint that gives agents their tools. Each **target** behind it is a Lambda Function, an HTTP API (an OpenAPI or Smithy model), or another MCP server, and each operation of a target becomes a tool named `<target>___<tool>`. The gateway calls targets as its own role, and adds any key a target needs from [AgentCore Identity](/aws/bedrock/identity), so the agent never holds one.
 
 A **policy engine** attached to the gateway checks every call against Cedar policies, with the call's real arguments, before it reaches a target. The check happens outside the agent, so a model can't talk its way past it.
 
@@ -96,6 +98,26 @@ yield* AWS.BedrockAgentCore.GatewayRateLimit("PerTarget", {
 
 See `AWS.BedrockAgentCore.GatewayRule` in the [API reference](/providers/aws/bedrockagentcore#gatewayrule).
 
+## Give a gateway's tools to an AgentCore harness
+
+An [AgentCore harness](/aws/bedrock/agentcore-harness) lists a gateway among its tools, and AWS's loop calls them through it:
+
+```typescript
+const agent = yield* AWS.BedrockAgentCore.Harness("MyAgent", {
+  executionRoleArn: role.roleArn,
+  model: { bedrockModelConfig: { modelId: "us.anthropic.claude-sonnet-5-5" } },
+  tools: [
+    {
+      type: "agentcore_gateway",
+      name: "tickets",
+      config: { agentCoreGateway: { gatewayArn: gateway.gatewayArn } },
+    },
+  ],
+});
+```
+
+A process run through `AIAWS.AgentCoreHarness` allows each turn only the tools its prose mentions, so it doesn't call these. Mention the [tools](/ai/tools) a process needs in its prose, and put a tool behind a gateway when agents outside your program need it too.
+
 ## List what agents may use
 
 A registry is a catalog of the MCP servers, agents and skills an organization's agents may find. A record is a draft until it is approved; `autoApproval` approves what is submitted.
@@ -119,3 +141,5 @@ export const Catalog = Effect.gen(function* () {
 ```
 
 Agent Registry is enabled account by account: an account without it answers every registry call with `AccessDeniedException`.
+
+Next, give a process your documents with a [knowledge base](/aws/bedrock/knowledge-bases).
