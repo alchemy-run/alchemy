@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -7,7 +8,14 @@ import type * as Aggregate from "./Aggregate.ts";
 import type { InstanceOf, SendOptions } from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import type * as Command from "./Command.ts";
-import { runInstantly } from "./internal.ts";
+import {
+  DefinitionError,
+  UndeclaredDecision,
+  UndeclaredEvent,
+  UnhandledCommand,
+  UnreadRecord,
+} from "./DefinitionError.ts";
+import { decidedAt, judge, NeverSettles, runInstantly, settle } from "./internal.ts";
 import { memo, type Thunk } from "./Thunk.ts";
 
 const RecordedOn = Symbol.for("alchemy/Domain/Decision/RecordedOn");
@@ -221,6 +229,246 @@ export const keysNow = (
   return exit !== undefined && Exit.isSuccess(exit) ? exit.value : undefined;
 };
 
+/**
+ * The state and version of each stream a decision may read, by stream:
+ * `Account/a-1`. A stream that is absent is an instance that never
+ * committed: `decide` reads it as `initial`, at version `0`.
+ */
+export type PredictStates = ReadonlyMap<
+  string,
+  { readonly state: unknown; readonly version: number }
+>;
+
+/**
+ * Options for {@link predict}: what the server would give `keyOf` and
+ * `decide`. A command with middleware needs `context`: what its middleware
+ * provides, from a client-side Layer of the same services.
+ */
+export type PredictOptions<R = never> = PredictBase &
+  ([R] extends [never]
+    ? { readonly context?: Context.Context<never> }
+    : { readonly context: Context.Context<R> });
+
+interface PredictBase {
+  /** The time the command is decided at (the server stamps commands with its clock). */
+  readonly now: DateTime.Utc;
+  /** The id the command will be sent with, for `decide` and the predicted envelopes. Defaults to `""`. */
+  readonly commandId?: string;
+  /** Defaults to the command id. */
+  readonly correlationId?: string;
+}
+
+/** One instance a predicted decision read, and what it would record on it. */
+export interface PredictedInstance<Ev = { readonly _tag: string }> {
+  /** Its stream, e.g. `Account/a-1`. */
+  readonly stream: string;
+  /** Its id. */
+  readonly id: string;
+  /** Its version before the decision: `0` for one that never committed. */
+  readonly version: number;
+  /** The events recorded on it, in the order `decide` recorded them: empty when it was only read. */
+  readonly events: ReadonlyArray<Ev>;
+  /** One envelope per event, as the server would stamp it (`seq` from `version`). */
+  readonly envelopes: ReadonlyArray<Aggregate.Envelope>;
+  /** Its state after its events. */
+  readonly state: unknown;
+}
+
+/**
+ * What a decision would do with a command, decided locally: the events it
+ * would record and each instance's state after them, the rejection it would
+ * return, or `Unpredictable` when only the server can tell. `cause` says why:
+ * `keyOf` or `decide` waited on something asynchronous or read a context it
+ * was not given, `decide` died, or it broke its command's declaration through
+ * a cast (a `DefinitionError`, which the server dies on).
+ */
+export type Prediction<R extends Reads = Reads, Ev = { readonly _tag: string }, Rej = unknown> =
+  | {
+      readonly _tag: "Accepted";
+      /** Every event, in the order `decide` recorded them. */
+      readonly events: ReadonlyArray<Ev>;
+      /** Each instance's state after its events, by name: what `reply` and a transition's `after` get. */
+      readonly states: StatesOf<R>;
+      /** Every instance read, each once, in stream order. */
+      readonly instances: ReadonlyArray<PredictedInstance<Ev>>;
+    }
+  | { readonly _tag: "Rejected"; readonly rejection: Rej }
+  | { readonly _tag: "Unpredictable"; readonly cause: Cause.Cause<unknown> };
+
+/**
+ * Run a decision's own `keyOf` and `decide`, and each instance's `evolve` on
+ * what it records, without a platform: the same events and states, or the
+ * same rejection, as the server for the same states, command and time. Use
+ * it to show a command over several instances before the server answers, or
+ * to decide it where the caller already holds the states.
+ *
+ * Two names that `keyOf` gives one id read one instance: `decide` sees it
+ * under both, and its events fold once. An effectful `keyOf` or `decide`
+ * runs here synchronously, with `options.context`, as the kernel runs it: a
+ * rejection fails with itself, and one that suspends or dies gives
+ * `Unpredictable`.
+ */
+export const predict = (
+  decision: Any,
+  states: PredictStates,
+  command: { readonly _tag: string },
+  options: PredictOptions,
+): Prediction => {
+  const def = decision.definition;
+  const cls = decision.command;
+  const name = decision.decisionName;
+  const commandId = options.commandId ?? "";
+  const correlationId = options.correlationId ?? commandId;
+  const context = options.context ?? Context.empty();
+  const broken = (reason: DefinitionError["reason"]): Prediction => ({
+    _tag: "Unpredictable",
+    cause: Cause.die(new DefinitionError({ reason })),
+  });
+  if (command._tag !== cls.tag)
+    return broken(new UnhandledCommand({ aggregate: name, command: command._tag }));
+  // The instances the command is for, as the server reads them.
+  const keys = runInstantly(keysOf(def, command, context));
+  if (keys === undefined || Exit.isFailure(keys))
+    return {
+      _tag: "Unpredictable",
+      cause: keys === undefined ? Cause.die(new NeverSettles()) : keys.cause,
+    };
+  const read = new Map<
+    string,
+    { aggregate: Aggregate.Any; id: string; state: unknown; version: number }
+  >();
+  const streams: Record<string, string | ReadonlyArray<string>> = {};
+  for (const [key, aggregate] of Object.entries(decision.reads)) {
+    const streamOf = (id: string) => {
+      const stream = `${aggregate.aggregateName}/${id}`;
+      if (!read.has(stream)) {
+        const stored = states.get(stream);
+        read.set(stream, {
+          aggregate,
+          id,
+          state: stored ? stored.state : aggregate.definition.initial,
+          version: stored?.version ?? 0,
+        });
+      }
+      return stream;
+    };
+    const id = keys.value[key]!;
+    streams[key] = typeof id === "string" ? streamOf(id) : id.map(streamOf);
+  }
+  const byName = (of: (stream: string) => unknown): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(streams).map(([key, stream]) => [
+        key,
+        typeof stream === "string" ? of(stream) : stream.map(of),
+      ]),
+    );
+  const seen = new Map(
+    [...read].map(([stream, instance]) => [
+      stream,
+      {
+        id: instance.id,
+        stream,
+        state: instance.state,
+        version: instance.version,
+        record: (event: unknown) => recorded(stream, event),
+      },
+    ]),
+  );
+  let decided = def.decide(
+    byName((stream) => seen.get(stream)),
+    command,
+    { commandId, now: options.now },
+  );
+  if (Effect.isEffect(decided)) {
+    // A decide that sleeps or runs fibers is run on time that passes at once.
+    const exit = runInstantly(
+      decidedAt(decided, options.now).pipe(
+        Effect.provideContext(context as Context.Context<unknown>),
+      ),
+    );
+    const settled = settle(exit ?? Exit.die(new NeverSettles()));
+    if (settled._tag === "Failed") return { _tag: "Unpredictable", cause: settled.cause };
+    decided = settled.decision;
+  }
+  if (!Array.isArray(decided)) {
+    // A value that is not an array is a rejection, declared or not.
+    const judged = judge(name, cls, decided);
+    if (judged._tag === "Undeclared")
+      return { _tag: "Unpredictable", cause: Cause.die(judged.error) };
+    return judged as Extract<typeof judged, { readonly _tag: "Rejected" }>;
+  }
+  // Each event goes to the instance it was recorded on, in the order recorded.
+  const made = new Map<string, Array<{ readonly _tag: string }>>();
+  const events: Array<{ readonly _tag: string }> = [];
+  for (const item of decided as ReadonlyArray<unknown>) {
+    const stream = recordedOn(item);
+    if (stream === undefined || !read.has(stream))
+      return broken(
+        new UnreadRecord({
+          decision: name,
+          returned: String((item as { readonly _tag?: string } | null)?._tag ?? item),
+        }),
+      );
+    const event = (item as Recorded<{ readonly _tag: string }>).event;
+    if (!cls.events.some((declared) => declared.tag === event._tag))
+      return broken(
+        new UndeclaredDecision({
+          aggregate: name,
+          command: cls.tag,
+          returned: event._tag,
+          list: "events",
+        }),
+      );
+    const list = made.get(stream);
+    if (list) list.push(event);
+    else made.set(stream, [event]);
+    events.push(event);
+  }
+  const instances: Array<PredictedInstance> = [];
+  for (const stream of [...read.keys()].sort()) {
+    const instance = read.get(stream)!;
+    const def = instance.aggregate.definition;
+    const own = made.get(stream) ?? [];
+    const envelopes: Array<Aggregate.Envelope> = [];
+    let next = instance.state;
+    for (const [index, event] of own.entries()) {
+      if (!def.events.some((declared) => declared.tag === event._tag))
+        return broken(
+          new UndeclaredEvent({ aggregate: instance.aggregate.aggregateName, event: event._tag }),
+        );
+      const envelope: Aggregate.Envelope = {
+        id: instance.id,
+        stream,
+        seq: instance.version + index + 1,
+        at: options.now,
+        commandId,
+        correlationId,
+      };
+      envelopes.push(envelope);
+      next = (def.evolve[event._tag] as (s: unknown, e: unknown, env: unknown) => unknown)(
+        next,
+        event,
+        envelope,
+      );
+    }
+    instances.push({
+      stream,
+      id: instance.id,
+      version: instance.version,
+      events: own,
+      envelopes,
+      state: next,
+    });
+  }
+  const after = new Map(instances.map((instance) => [instance.stream, instance.state]));
+  return {
+    _tag: "Accepted",
+    events,
+    states: byName((stream) => after.get(stream)) as StatesOf<Reads>,
+    instances,
+  };
+};
+
 /** The widened shape of every {@link Definition}. */
 export interface AnyDefinition {
   readonly reads: Reads;
@@ -312,6 +560,29 @@ export interface DecisionClass<
   /** Each name in `reads`, with the aggregate it reads. */
   readonly reads: AggregatesOf<R>;
   readonly definition: AnyDefinition;
+  /**
+   * Decide the command locally, with this decision's own `keyOf` and
+   * `decide` and each instance's `evolve`: the events and states, or the
+   * rejection, the server would give for the same states and time. `states`
+   * holds the state and version of each stream it may read; one left out is
+   * an instance that never committed. See {@link predict}.
+   *
+   * **Example:** Show a transfer before the bank answers
+   * ```typescript
+   * const outcome = Transfer.predict(
+   *   new Map([["Account/a-1", { state: { balance: 100 }, version: 4 }]]),
+   *   new TransferMoney({ from: "a-1", to: "a-2", amount: 30 }),
+   *   { now },
+   * );
+   * if (outcome._tag === "Rejected") showError(outcome.rejection); // InsufficientFunds
+   * if (outcome._tag === "Accepted") showPending(outcome.states.from, outcome.states.to);
+   * ```
+   */
+  predict(
+    states: PredictStates,
+    command: InstanceOf<C>,
+    options: PredictOptions<Command.ContextOf<C>>,
+  ): Prediction<R, InstanceOf<C["events"][number]>, InstanceOf<C["rejects"][number]>>;
 }
 
 /**
@@ -508,6 +779,15 @@ export const make = <C extends Command.Any, const R extends Reads>(
     }
     static get definition(): AnyDefinition {
       return given() as unknown as AnyDefinition;
+    }
+    /** Decide the command locally. See {@link predict}. */
+    static predict(
+      this: Any,
+      states: PredictStates,
+      command: { readonly _tag: string },
+      options: PredictOptions,
+    ) {
+      return predict(this, states, command, options);
     }
   } as unknown as DecisionClass<C, R>;
 };

@@ -529,9 +529,29 @@ export class Transfer extends Domain.Decision(TransferMoney, {
 
 Nothing runs a transition when a command arrives. It's a claim about `decide`, and [verification](/domain/verifying-models#say-what-a-decision-must-keep) proves it for every pair of states and every input, along with each account's own rules.
 
+## Show it before the server answers
+
+`predict` runs the decision's own `keyOf`, `decide` and each account's `evolve` without a platform. Give it the state and version of each stream it may read. A stream you leave out is an account that never committed.
+
+```typescript title="src/Account/previewTransfer.ts"
+import * as DateTime from "effect/DateTime";
+import { AccountId } from "./Account.id.ts";
+import { Transfer } from "./Transfer.decision.ts";
+import { TransferMoney } from "./TransferMoney.command.ts";
+
+export const previewTransfer = (now: DateTime.Utc) =>
+  Transfer.predict(
+    new Map([["Account/a-1", { state: { balance: 1000 }, version: 4 }]]),
+    new TransferMoney({ from: AccountId.make("a-1"), to: AccountId.make("a-2"), amount: 900 }),
+    { now },
+  );
+```
+
+An `Accepted` prediction has the events, each account's state after them under its name in `reads`, and `instances`: every stream it read, with its version before and the envelopes the server would stamp. `Rejected` has the rejection. `Unpredictable` means only the server can tell, for example when `keyOf` reads a context you didn't pass as `context`. See [optimistic updates](/domain/optimistic-updates) for showing a pending write.
+
 ## What it can't do yet
 
-A command a decision implements can't be [scheduled](/domain/command#send-it-later), and it has no `predict` for [optimistic updates](/domain/optimistic-updates). Send it when it's due, and show its result when the receipt arrives.
+A command a decision implements can't be [scheduled](/domain/command#send-it-later). Send it when it's due.
 
 ## Decision, saga or policy?
 
