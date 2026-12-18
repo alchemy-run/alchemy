@@ -120,7 +120,8 @@ const installParamsBody = (p: InstallParams | undefined) =>
 const desired = (news: ApplicationProps): Record<string, unknown> => {
   const body: Record<string, unknown> = {};
   if (news.description !== undefined) body.description = news.description;
-  if (news.tags !== undefined) body.tags = news.tags;
+  // Discord keeps tags as a set and may return them in any order.
+  if (news.tags !== undefined) body.tags = [...news.tags].sort();
   if (news.customInstallUrl !== undefined) body.custom_install_url = news.customInstallUrl;
   if (news.roleConnectionsVerificationUrl !== undefined) {
     body.role_connections_verification_url = news.roleConnectionsVerificationUrl;
@@ -152,6 +153,7 @@ const intentFlags = (intents: PrivilegedIntent[]) =>
 
 const observedValue = (app: App, wire: string): unknown => {
   if (wire === "flags") return Number(app.flags ?? 0) & INTENT_MASK;
+  if (wire === "tags") return [...(app.tags ?? [])].sort();
   const value = (app as unknown as Record<string, unknown>)[wire];
   if (wire !== "integration_types_config" || value === undefined) return value ?? null;
   // Normalize `{ "0": { oauth2_install_params: { scopes, permissions: "8" } } }`

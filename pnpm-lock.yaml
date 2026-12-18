@@ -14769,7 +14769,7 @@ importers:
         specifier: 'catalog:'
         version: 26.6.5
 
-  submodules/distilled/packages/expo-eas:
+  submodules/distilled/packages/expo:
     dependencies:
       '@distilled.cloud/core':
         specifier: workspace:*

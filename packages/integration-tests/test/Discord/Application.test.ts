@@ -28,7 +28,8 @@ test.provider(
       expect(out.publicKey).toMatch(/^[0-9a-f]{64}$/);
       const during = yield* app;
       expect(during.description).toBe(`alchemy ${stack.stage}`);
-      expect(during.tags).toEqual(["alchemy", "test"]);
+      // Discord stores tags as a set; their order comes back arbitrary.
+      expect([...(during.tags ?? [])].sort()).toEqual(["alchemy", "test"]);
       const intents = Number(during.flags ?? 0);
       expect(intents & (1 << 15)).not.toBe(0);
       expect(intents & (1 << 19)).not.toBe(0);
@@ -37,7 +38,7 @@ test.provider(
       yield* stack.destroy();
       const after = yield* app;
       expect(after.description).toBe(before.description);
-      expect(after.tags ?? []).toEqual(before.tags ?? []);
+      expect([...(after.tags ?? [])].sort()).toEqual([...(before.tags ?? [])].sort());
       const mask = (1 << 13) | (1 << 15) | (1 << 19);
       expect(Number(after.flags ?? 0) & mask).toBe(Number(before.flags ?? 0) & mask);
     }),
