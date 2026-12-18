@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -61,7 +62,7 @@ export type DatabasesUserCred = Resource<
      * Plaintext server-generated password. Only populated on create and
      * password reset; later reads preserve the last known value.
      */
-    securePassword: string | undefined;
+    securePassword: Redacted.Redacted<string> | undefined;
     /** Resource Identity principal, if any. */
     principal: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -126,7 +127,7 @@ const resourceName = (databaseName: string, userCredsId: string) =>
 const toAttrs = (
   creds: firestore.GoogleFirestoreAdminV1UserCreds,
   project: string,
-  securePassword?: string,
+  securePassword?: Redacted.Redacted<string>,
 ): DatabasesUserCred["Attributes"] => {
   const name = creds.name ?? "";
   const parsed = parseDatabaseName(name);
@@ -235,11 +236,7 @@ export const DatabasesUserCredProvider = () =>
 
       if (current === undefined) {
         const created = yield* firestore
-          .createProjectsDatabasesUserCreds({
-            parent,
-            userCredsId,
-            body: {},
-          })
+          .createProjectsDatabasesUserCreds({ parent, userCredsId })
           .pipe(
             Effect.catchTag("Conflict", () =>
               listOnDatabase(parent).pipe(

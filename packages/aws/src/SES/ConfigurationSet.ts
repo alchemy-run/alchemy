@@ -10,6 +10,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -131,7 +132,9 @@ export interface ConfigurationSet extends Resource<
      * tracking and VDM options, and the tags, as observed. Lets
      * `alchemy drift` detect out-of-band changes.
      */
-    configuration?: Record<string, unknown>;
+    configuration?: ReturnType<typeof observeConfigurationSetOptions> & {
+      tags?: Record<string, string>;
+    };
   },
   never,
   Providers,
@@ -234,7 +237,7 @@ const toTagRecord = (
 ): Record<string, string> => Object.fromEntries((tags ?? []).map((tag) => [tag.Key, tag.Value]));
 
 const configurationSetArnOf = (region: string, accountId: string, name: string) =>
-  `arn:aws:ses:${region}:${accountId}:configuration-set/${name}`;
+  `arn:${partitionOf(region)}:ses:${region}:${accountId}:configuration-set/${name}`;
 
 const sameReasons = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string>) => {
   const left = [...(a ?? [])].sort();

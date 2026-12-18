@@ -380,9 +380,18 @@ export const Worker = Cloudflare.Worker("Worker", {
 });
 ```
 
-Add `scriptName` to bind a workflow hosted by another Worker script
-— bindings only, so deploy the host first. The full async-handler
-example lives in the API reference.
+To bind a workflow another Worker script hosts, pass its `scriptName`
+and its `workflowName`, which the host's binding exposes:
+
+```typescript
+MY_WORKFLOW: Cloudflare.Workflow<{ value: string }>("MyWorkflow", {
+  className: "MyWorkflow",
+  scriptName: host.workerName,
+  workflowName: host.env.MY_WORKFLOW.workflowName,
+}),
+```
+
+The full async-handler example lives in the API reference.
 
 ## Send lifecycle events to a Queue
 

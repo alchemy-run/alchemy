@@ -1,12 +1,15 @@
 import { STATE_STORE_VERSION } from "alchemy/State/HttpStateApi";
 import type { ReplacedResourceState } from "alchemy/State/ResourceState";
 import {
+  StateAccess,
+  readOnlyStateError,
   State,
   StateStoreError,
   type PersistedState,
   type StateService,
 } from "alchemy/State/State";
-import { encodeState, reviveStateRecursive } from "alchemy/State/StateEncoding";
+import { stateCodec } from "alchemy/State/StateEncryption";
+import { checkStoreFormat, STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -124,7 +127,9 @@ interface Lease {
  * single-connection client, which would have the lock holder vouch for
  * itself, is refused instead of silently trusted. If the process crashes,
  * Postgres releases the session lock when the connection drops; no recovery
- * bookkeeping is needed.
+ * bookkeeping is needed. `alchemy plan` and a drift check read without the
+ * lock and never write, so they need only `select` on the tables and never
+ * block a deploy.
  *
  * ### Using the Postgres State Store
  * **Example:** Connection URL from configuration
@@ -193,11 +198,14 @@ export const makePostgresState = <E = never, R = never>(
 ) =>
   Effect.gen(function* () {
     const prefix = options.lockKeyPrefix ?? "alchemy";
+    const readOnly = (yield* StateAccess) === "read-only";
     const ttlMs = options.leaseCheckTtlMs ?? DEFAULT_LEASE_CHECK_TTL_MS;
     // Captured once, so a `url` Effect that needs services (a custom
     // ConfigProvider, say) can still be resolved later — from inside the
     // service methods, whose own requirements are fixed at `never`.
     const context = yield* Effect.context<R>();
+    // Secrets are encrypted in place when a StateEncryption is provided.
+    const codec = yield* stateCodec;
 
     const toError = (cause: unknown): StateStoreError =>
       cause instanceof StateStoreError
@@ -227,12 +235,25 @@ export const makePostgresState = <E = never, R = never>(
         .withTransaction(
           Effect.gen(function* () {
             yield* sql`select pg_advisory_xact_lock(hashtextextended(${`${prefix}:schema`}, 0))`;
+            // The store's format record. A newer format is refused before
+            // anything is changed.
+            yield* sql`
+              create table if not exists alchemy_state_store (
+                id boolean primary key default true check (id),
+                format integer not null
+              )
+            `;
+            const [stored] = yield* sql`select format from alchemy_state_store`;
+            yield* checkStoreFormat(
+              "Postgres state store",
+              stored === undefined ? undefined : Number(stored.format),
+            );
             yield* sql`
               create table if not exists alchemy_resource_state (
                 stack text not null,
                 stage text not null,
                 fqn text not null,
-                value jsonb not null,
+                data jsonb not null,
                 updated_at timestamptz not null default now(),
                 primary key (stack, stage, fqn)
               )
@@ -241,14 +262,53 @@ export const makePostgresState = <E = never, R = never>(
               create table if not exists alchemy_stack_output (
                 stack text not null,
                 stage text not null,
-                value jsonb not null,
+                data jsonb not null,
                 updated_at timestamptz not null default now(),
                 primary key (stack, stage)
               )
             `;
+            // Format 1 renamed the record column from `value` to `data`.
+            // Versions from before the format record read and write `value`,
+            // so they fail on this store instead of reading an encrypted
+            // secret's ciphertext as the secret.
+            const legacy = yield* sql`
+              select table_name from information_schema.columns
+              where table_schema = current_schema()
+                and table_name in ('alchemy_resource_state', 'alchemy_stack_output')
+                and column_name = 'value'
+            `;
+            for (const row of legacy) {
+              yield* sql`alter table ${sql(String(row.table_name))} rename column value to data`;
+            }
+            yield* sql`
+              insert into alchemy_state_store (id, format) values (true, ${STATE_STORE_FORMAT})
+              on conflict (id) do update set format = excluded.format
+            `;
           }),
         )
         .pipe(stateError);
+
+    const tablesExist = (sql: SqlClient.SqlClient) =>
+      sql`
+        select to_regclass('alchemy_state_store') is not null
+          and to_regclass('alchemy_resource_state') is not null
+          and to_regclass('alchemy_stack_output') is not null as exist
+      `.pipe(
+        Effect.map((rows) => rows[0]?.exist === true),
+        stateError,
+      );
+
+    /** The format check of {@link migrate}, without writing anything. */
+    const checkFormat = (sql: SqlClient.SqlClient) =>
+      sql`select format from alchemy_state_store`.pipe(
+        stateError,
+        Effect.flatMap(([stored]) =>
+          checkStoreFormat(
+            "Postgres state store",
+            stored === undefined ? undefined : Number(stored.format),
+          ),
+        ),
+      );
 
     /**
      * Builds a store-owned `@effect/sql-pg` pool. Its `end` finalizer is
@@ -289,7 +349,16 @@ export const makePostgresState = <E = never, R = never>(
         // The store reads columns by the exact names written below, so a
         // client configured with name transforms must not rewrite them.
         const sql = resolved.withoutTransforms();
-        yield* migrate(sql);
+        // `create table if not exists` needs `create` on the schema even
+        // when the tables exist, which a read-only role lacks: a read-only
+        // run only checks the format of a store that is already set up.
+        if (!readOnly) yield* migrate(sql);
+        else if (yield* tablesExist(sql)) yield* checkFormat(sql);
+        else
+          return yield* new StateStoreError({
+            message:
+              "The Postgres state store is not set up or predates the current format, and this run is read-only. Deploy the stack first to set it up or upgrade it.",
+          });
         return sql;
       }),
     );
@@ -445,6 +514,21 @@ export const makePostgresState = <E = never, R = never>(
         Effect.andThen(op),
       );
 
+    /** A read-only run reads without the lock. */
+    const guardedRead = <A>(
+      request: { stack: string; stage: string },
+      op: Effect.Effect<A, StateStoreError>,
+    ): Effect.Effect<A, StateStoreError> => (readOnly ? op : guarded(request, op));
+
+    /** A read-only run refuses every write. */
+    const guardedWrite = <A>(
+      request: { stack: string; stage: string },
+      op: Effect.Effect<A, StateStoreError>,
+    ): Effect.Effect<A, StateStoreError> =>
+      readOnly
+        ? Effect.fail(readOnlyStateError("Postgres", request.stack, request.stage))
+        : guarded(request, op);
+
     // Operations without a stage cannot name a single lease, so they
     // re-verify every lease this store currently holds instead.
     const verifyHeldLeases: Effect.Effect<void, StateStoreError> = Effect.suspend(() =>
@@ -455,7 +539,22 @@ export const makePostgresState = <E = never, R = never>(
       ),
     );
 
-    const jsonParam = (value: unknown) => JSON.stringify(encodeState(value));
+    const jsonParam = (scope: { stack: string; stage: string }, value: unknown) =>
+      codec.encodeJson(scope, value).pipe(Effect.map((json) => JSON.stringify(json)));
+
+    const writeRecord = (request: { stack: string; stage: string; fqn: string }, value: unknown) =>
+      jsonParam(request, value).pipe(
+        Effect.flatMap((json) =>
+          run(
+            (sql) => sql`
+              insert into alchemy_resource_state (stack, stage, fqn, data, updated_at)
+              values (${request.stack}, ${request.stage}, ${request.fqn}, ${json}::jsonb, now())
+              on conflict (stack, stage, fqn) do update
+                set data = excluded.data, updated_at = excluded.updated_at
+            `,
+          ),
+        ),
+      );
 
     const deleteStage = (stack: string, stage: string) =>
       run(
@@ -495,19 +594,29 @@ export const makePostgresState = <E = never, R = never>(
           Effect.map((rows) => rows.map((row) => String(row.stage))),
         ),
       get: (request) =>
-        guarded(
+        guardedRead(
           request,
           run(
             (sql) =>
-              sql`select value from alchemy_resource_state where stack = ${request.stack} and stage = ${request.stage} and fqn = ${request.fqn}`,
+              sql`select data from alchemy_resource_state where stack = ${request.stack} and stage = ${request.stage} and fqn = ${request.fqn}`,
           ).pipe(
-            Effect.map((rows) => {
+            Effect.flatMap((rows) => {
               const row = rows[0];
-              // Every row was written by `set` through `encodeState`, so
-              // reviving it recovers a PersistedState by construction.
-              return row === undefined
-                ? undefined
-                : (reviveStateRecursive(row.value) as PersistedState);
+              if (row === undefined) return Effect.undefined;
+              // Every row was written by `set` through the codec, so
+              // decoding it recovers a PersistedState by construction.
+              return codec
+                .decodeJson<PersistedState>(request, row.data, `state '${request.fqn}'`)
+                .pipe(
+                  // Seal a secret still in plaintext, or open a sealed one
+                  // while turning encryption off. The stage's lock is held;
+                  // a read-only run holds none and writes nothing.
+                  Effect.tap((value) =>
+                    !readOnly && codec.staleJson(row.data)
+                      ? writeRecord(request, value)
+                      : Effect.void,
+                  ),
+                );
             }),
           ),
         ),
@@ -515,31 +624,30 @@ export const makePostgresState = <E = never, R = never>(
       // re-fetching each one — same semantics as LocalState, without the
       // N+1 round-trips.
       getReplacedResources: (request) =>
-        guarded(
+        guardedRead(
           request,
           run(
             (sql) =>
-              sql`select value from alchemy_resource_state where stack = ${request.stack} and stage = ${request.stage} and value ->> 'status' = 'replaced'`,
+              sql`select data from alchemy_resource_state where stack = ${request.stack} and stage = ${request.stage} and data ->> 'status' = 'replaced'`,
           ).pipe(
-            Effect.map((rows) =>
-              rows.map((row) => reviveStateRecursive(row.value) as ReplacedResourceState),
+            Effect.flatMap((rows) =>
+              Effect.forEach(rows, (row) =>
+                codec.decodeJson<ReplacedResourceState>(
+                  request,
+                  row.data,
+                  "replaced resource state",
+                ),
+              ),
             ),
           ),
         ),
       set: (request) =>
-        guarded(
+        guardedWrite(
           request,
-          run(
-            (sql) => sql`
-              insert into alchemy_resource_state (stack, stage, fqn, value, updated_at)
-              values (${request.stack}, ${request.stage}, ${request.fqn}, ${jsonParam(request.value)}::jsonb, now())
-              on conflict (stack, stage, fqn) do update
-                set value = excluded.value, updated_at = excluded.updated_at
-            `,
-          ).pipe(Effect.map(() => request.value)),
+          writeRecord(request, request.value).pipe(Effect.map(() => request.value)),
         ),
       delete: (request) =>
-        guarded(
+        guardedWrite(
           request,
           run(
             (sql) =>
@@ -551,27 +659,29 @@ export const makePostgresState = <E = never, R = never>(
       // fails the lock instead of racing the delete. The stack-wide sweep
       // that follows runs while all of those stage locks are still held.
       deleteStack: ({ stack, stage }) =>
-        stage === undefined
-          ? verifyHeldLeases.pipe(
-              Effect.andThen(service.listStages(stack)),
-              Effect.flatMap((stages) =>
-                Effect.forEach(
-                  stages,
-                  (found) => guarded({ stack, stage: found }, deleteStage(stack, found)),
-                  { discard: true },
+        readOnly
+          ? Effect.fail(readOnlyStateError("Postgres", stack, stage ?? "*"))
+          : stage === undefined
+            ? verifyHeldLeases.pipe(
+                Effect.andThen(service.listStages(stack)),
+                Effect.flatMap((stages) =>
+                  Effect.forEach(
+                    stages,
+                    (found) => guarded({ stack, stage: found }, deleteStage(stack, found)),
+                    { discard: true },
+                  ),
                 ),
-              ),
-              Effect.andThen(
-                run((sql) => sql`delete from alchemy_resource_state where stack = ${stack}`),
-              ),
-              Effect.andThen(
-                run((sql) => sql`delete from alchemy_stack_output where stack = ${stack}`),
-              ),
-              Effect.asVoid,
-            )
-          : guarded({ stack, stage }, deleteStage(stack, stage)),
+                Effect.andThen(
+                  run((sql) => sql`delete from alchemy_resource_state where stack = ${stack}`),
+                ),
+                Effect.andThen(
+                  run((sql) => sql`delete from alchemy_stack_output where stack = ${stack}`),
+                ),
+                Effect.asVoid,
+              )
+            : guarded({ stack, stage }, deleteStage(stack, stage)),
       list: (request) =>
-        guarded(
+        guardedRead(
           request,
           run(
             (sql) =>
@@ -579,29 +689,36 @@ export const makePostgresState = <E = never, R = never>(
           ).pipe(Effect.map((rows) => rows.map((row) => String(row.fqn)))),
         ),
       getOutput: (request) =>
-        guarded(
+        guardedRead(
           request,
           run(
             (sql) =>
-              sql`select value from alchemy_stack_output where stack = ${request.stack} and stage = ${request.stage}`,
+              sql`select data from alchemy_stack_output where stack = ${request.stack} and stage = ${request.stage}`,
           ).pipe(
-            Effect.map((rows) => {
+            Effect.flatMap((rows) => {
               const row = rows[0];
-              return row === undefined ? undefined : reviveStateRecursive(row.value);
+              return row === undefined
+                ? Effect.undefined
+                : codec.decodeJson<unknown>(request, row.data, "stack output");
             }),
           ),
         ),
       setOutput: (request) =>
-        guarded(
+        guardedWrite(
           request,
-          run(
-            (sql) => sql`
-              insert into alchemy_stack_output (stack, stage, value, updated_at)
-              values (${request.stack}, ${request.stage}, ${jsonParam(request.value)}::jsonb, now())
-              on conflict (stack, stage) do update
-                set value = excluded.value, updated_at = excluded.updated_at
-            `,
-          ).pipe(Effect.map(() => request.value)),
+          jsonParam(request, request.value).pipe(
+            Effect.flatMap((json) =>
+              run(
+                (sql) => sql`
+                  insert into alchemy_stack_output (stack, stage, data, updated_at)
+                  values (${request.stack}, ${request.stage}, ${json}::jsonb, now())
+                  on conflict (stack, stage) do update
+                    set data = excluded.data, updated_at = excluded.updated_at
+                `,
+              ),
+            ),
+            Effect.map(() => request.value),
+          ),
         ),
     };
     return service;

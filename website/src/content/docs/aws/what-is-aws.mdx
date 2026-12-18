@@ -215,7 +215,13 @@ yield* AWS.CloudWatch.Dashboard("Api", {
 
 `functionName` is only known once the Function is deployed, so the body is built from it with `Output.map`.
 
-See [CloudWatch](/aws/observability/cloudwatch).
+Your own code's spans, metrics and logs go to CloudWatch too, over **OpenTelemetry**. Each export is signed with the runtime's own role, so there's no token to manage:
+
+```typescript title="src/api.ts"
+Effect.provide(AWS.CloudWatch.Telemetry({ traces: true, metrics: true }));
+```
+
+See [Observability on AWS](/aws/observability/overview).
 
 ## State: Alchemy's record in your account
 

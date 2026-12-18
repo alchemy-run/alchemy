@@ -17,7 +17,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { uploadBuildContext } from "./internal/BuildContext.ts";
 import { declarable } from "./internal/Declared.ts";

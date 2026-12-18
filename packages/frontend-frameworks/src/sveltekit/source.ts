@@ -17,6 +17,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import type { ServerSourcemap } from "../core/Sourcemaps.ts";
 import {
   makeSourceModule,
   makeWorkerSource,
@@ -75,6 +76,12 @@ export interface SvelteKitSourceOptions {
   readonly kit?: Record<string, unknown> | undefined;
   /** Options for the wrangler-free Cloudflare adapter. */
   readonly adapter?: SvelteKitAdapterOptions | undefined;
+  /**
+   * Source maps for the Worker bundle, chained through the maps kit's
+   * server build wrote and uploaded with the Worker.
+   * @default "hidden"
+   */
+  readonly sourcemap?: ServerSourcemap | undefined;
 }
 
 /**
@@ -111,6 +118,7 @@ export interface SvelteKitBuildChildConfig {
   readonly compatibilityFlags: Array<string>;
   readonly kit: Record<string, unknown> | undefined;
   readonly adapter: SvelteKitAdapterOptions | undefined;
+  readonly sourcemap: ServerSourcemap;
 }
 
 export const buildInChild = (config: SvelteKitBuildChildConfig) =>
@@ -122,6 +130,7 @@ export const buildInChild = (config: SvelteKitBuildChildConfig) =>
       compatibilityFlags: config.compatibilityFlags,
       kit: config.kit,
       adapter: config.adapter,
+      sourcemap: config.sourcemap,
     });
     return yield* framework.build({ root: config.rootDir });
   });
@@ -146,6 +155,8 @@ export const makeSvelteKitSource = (
         compatibilityFlags: ctx.compatibility.flags,
         kit: options.kit,
         adapter: options.adapter,
+        // Match `Cloudflare.Worker`, which uploads hidden maps by default.
+        sourcemap: options.sourcemap ?? "hidden",
       }) satisfies SvelteKitBuildChildConfig,
     // The dev platform proxy serves kit's static directory to `ASSETS`.
     devAssetsBinding: true,

@@ -12,65 +12,64 @@ const TARGET = "view:V#1";
  * - every source routes the target live again, and no backfill state is left behind;
  * - the root reports the target complete.
  */
-const verify = (sim: Sim) =>
-  Effect.gen(function* () {
-    const expected = new Map<string, Array<string>>();
-    for (const source of sim.sources.values()) {
-      const stream = `${source.ref.source}/${source.ref.id}`;
-      for (const event of source.events) {
-        for (const target of sim.targets) {
-          for (const key of event.keys.map((k) => sim.keyOf(target, k))) {
-            const list = expected.get(key) ?? [];
-            list.push(`${stream}#${event.seq}`);
-            expected.set(key, list);
-          }
+const verify = Effect.fn(function* (sim: Sim) {
+  const expected = new Map<string, Array<string>>();
+  for (const source of sim.sources.values()) {
+    const stream = `${source.ref.source}/${source.ref.id}`;
+    for (const event of source.events) {
+      for (const target of sim.targets) {
+        for (const key of event.keys.map((k) => sim.keyOf(target, k))) {
+          const list = expected.get(key) ?? [];
+          list.push(`${stream}#${event.seq}`);
+          expected.set(key, list);
         }
       }
     }
-    for (const [key, events] of expected) {
-      const applied = sim.keys.get(key)?.applied ?? [];
-      const ids = applied.map(({ delivery }) => `${delivery.source}#${delivery.seq}`);
-      // Exactly once each.
-      expect([...ids].sort()).toEqual([...events].sort());
-      // In seq order per source.
-      const last = new Map<string, number>();
-      for (const { delivery } of applied) {
-        expect(delivery.seq).toBeGreaterThan(last.get(delivery.source) ?? 0);
-        last.set(delivery.source, delivery.seq);
-      }
-      // Everything the merge pulled is applied in timestamp order. Live deliveries
-      // keep their source's order, but may arrive after a later one was applied.
-      const backfilled = applied
-        .filter(({ backfilling, delivery }) => backfilling && delivery.history)
-        .map(({ delivery }) => delivery);
-      const order = (d: (typeof backfilled)[number]) =>
-        [String(d.envelope.at).padStart(15, "0"), d.source, String(d.seq).padStart(12, "0")].join(
-          ":",
-        );
-      expect(backfilled.map(order)).toEqual([...backfilled.map(order)].sort());
+  }
+  for (const [key, events] of expected) {
+    const applied = sim.keys.get(key)?.applied ?? [];
+    const ids = applied.map(({ delivery }) => `${delivery.source}#${delivery.seq}`);
+    // Exactly once each.
+    expect([...ids].sort()).toEqual([...events].sort());
+    // In seq order per source.
+    const last = new Map<string, number>();
+    for (const { delivery } of applied) {
+      expect(delivery.seq).toBeGreaterThan(last.get(delivery.source) ?? 0);
+      last.set(delivery.source, delivery.seq);
     }
-    for (const source of sim.sources.values()) {
-      for (const target of sim.targets.filter((t) => sim.feeds(source.ref.source, t))) {
-        expect(
-          (source.object.data.get("routed") as Record<string, number> | undefined)?.[target],
-        ).toBe(source.events.length);
-      }
+    // Everything the merge pulled is applied in timestamp order. Live deliveries
+    // keep their source's order, but may arrive after a later one was applied.
+    const backfilled = applied
+      .filter(({ backfilling, delivery }) => backfilling && delivery.history)
+      .map(({ delivery }) => delivery);
+    const order = (d: (typeof backfilled)[number]) =>
+      [String(d.envelope.at).padStart(15, "0"), d.source, String(d.seq).padStart(12, "0")].join(
+        ":",
+      );
+    expect(backfilled.map(order)).toEqual([...backfilled.map(order)].sort());
+  }
+  for (const source of sim.sources.values()) {
+    for (const target of sim.targets.filter((t) => sim.feeds(source.ref.source, t))) {
       expect(
-        // A source keeps where its reader started (`bf:from:`), for a reader that asks again.
-        [...source.object.data.keys()].filter(
-          (key) => key.startsWith("bf:") && !key.startsWith("bf:q-") && !key.startsWith("bf:from:"),
-        ),
-      ).toEqual([]);
+        (source.object.data.get("routed") as Record<string, number> | undefined)?.[target],
+      ).toBe(source.events.length);
     }
-    for (const key of sim.keys.values()) {
-      expect(
-        [...key.object.data.keys()].filter(
-          (row) => row.startsWith("bf:") && !row.startsWith("bf:done:"),
-        ),
-      ).toEqual([]);
-    }
-    for (const target of sim.targets) expect((yield* sim.status()).complete).toContain(target);
-  });
+    expect(
+      // A source keeps where its reader started (`bf:from:`), for a reader that asks again.
+      [...source.object.data.keys()].filter(
+        (key) => key.startsWith("bf:") && !key.startsWith("bf:q-") && !key.startsWith("bf:from:"),
+      ),
+    ).toEqual([]);
+  }
+  for (const key of sim.keys.values()) {
+    expect(
+      [...key.object.data.keys()].filter(
+        (row) => row.startsWith("bf:") && !row.startsWith("bf:done:"),
+      ),
+    ).toEqual([]);
+  }
+  for (const target of sim.targets) expect((yield* sim.status()).complete).toContain(target);
+});
 
 /** Commit `count` events on `sources` instances, each routed to one of `keys` keys. */
 const history = (sim: Sim, sources: number, count: number, keys: number, prefix = "s") =>
@@ -112,12 +111,11 @@ const scenario = (
   );
 
 /** History recorded before the consumer existed, then a deploy, then the backfill. */
-const backfill = (sim: Sim, sources: number, events: number, keys: number) =>
-  Effect.gen(function* () {
-    for (const commit of history(sim, sources, events, keys)) yield* commit();
-    yield* sim.deploy();
-    yield* sim.run();
-  });
+const backfill = Effect.fn(function* (sim: Sim, sources: number, events: number, keys: number) {
+  for (const commit of history(sim, sources, events, keys)) yield* commit();
+  yield* sim.deploy();
+  yield* sim.run();
+});
 
 describe("Domain backfill (simulated)", { tags: ["unit", "local"] }, () => {
   scenario("a consumer with no history completes", (sim) =>
@@ -168,6 +166,62 @@ describe("Domain backfill (simulated)", { tags: ["unit", "local"] }, () => {
         yield* sim.run();
         expect(interjected).toBe(true);
       }),
+  );
+
+  // An instance lists itself in the directory after its first commit returns. A consumer
+  // deployed in between can run its whole sweep without finding it.
+  scenario(
+    "an instance committed but not yet listed when a run lists the directory is caught up once it lists itself",
+    (sim) =>
+      Effect.gen(function* () {
+        for (const commit of history(sim, 4, 12, 3)) yield* commit();
+        sim.holdListing = true;
+        sim.now += 1;
+        yield* sim.commit("A/gap", ["k0"]);
+        yield* sim.deploy();
+        // The run finishes without it: its leaf holds no instance of it.
+        yield* sim.run();
+        expect([...sim.nodes.values()].some((node) => node.object.data.has("i:A:gap"))).toBe(false);
+        // It lists itself, and asks for a reader though nothing commits on it again.
+        yield* sim.list("A/gap");
+        yield* sim.run();
+      }),
+  );
+
+  scenario(
+    "an instance committed but not yet listed is caught up by the next commit, before it lists itself",
+    (sim) =>
+      Effect.gen(function* () {
+        for (const commit of history(sim, 4, 12, 3)) yield* commit();
+        sim.holdListing = true;
+        sim.now += 1;
+        yield* sim.commit("A/gap", ["k0"]);
+        yield* sim.deploy();
+        yield* sim.run([
+          () => {
+            sim.now += 1;
+            return sim.commit("A/gap", ["k1"]);
+          },
+        ]);
+        yield* sim.list("A/gap");
+        yield* sim.run();
+      }),
+  );
+
+  scenario(
+    "an instance that lists itself while a run lists the directory is caught up, with faults",
+    (sim) =>
+      Effect.gen(function* () {
+        for (const commit of history(sim, 4, 12, 3)) yield* commit();
+        sim.holdListing = true;
+        for (let i = 0; i < 4; i++) {
+          sim.now += 1;
+          yield* sim.commit(`A/gap${i}`, [`k${i % 3}`]);
+        }
+        yield* sim.deploy();
+        yield* sim.run(Array.from({ length: 4 }, (_, i) => () => sim.list(`A/gap${i}`)));
+      }),
+    { faults: { callBefore: 0.05, callAfter: 0.05, crash: 0.05 }, seeds: 30 },
   );
 
   /** Commit `count` events, each to the key named after its instance: a view keyed by its source. */

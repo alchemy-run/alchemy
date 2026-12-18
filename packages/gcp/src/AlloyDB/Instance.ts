@@ -195,7 +195,7 @@ export type InstanceProps = {
   /**
    * Password of `migrationsUser`.
    */
-  migrationsPassword?: string | Redacted.Redacted<string>;
+  migrationsPassword?: Redacted.Redacted<string>;
 };
 
 export type Instance = Resource<
@@ -340,7 +340,7 @@ export interface InstanceLookup {
  * ```typescript
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * const primary = yield* GCP.AlloyDB.Instance("Primary", {
  *   cluster: cluster.name,
@@ -348,7 +348,7 @@ export interface InstanceLookup {
  *   dataApiAccess: "ENABLED",
  *   migrations: "./migrations",
  *   migrationsUser: "postgres",
- *   migrationsPassword: "change-me",
+ *   migrationsPassword: Redacted.make("change-me"),
  * });
  * ```
  *
@@ -868,15 +868,11 @@ export const InstanceProvider = () =>
         yield* (
           instanceType === "SECONDARY"
             ? alloydb.createsecondaryProjectsLocationsClustersInstances({
+                ...body,
                 parent,
                 instanceId,
-                body,
               })
-            : alloydb.createProjectsLocationsClustersInstances({
-                parent,
-                instanceId,
-                body,
-              })
+            : alloydb.createProjectsLocationsClustersInstances({ ...body, parent, instanceId })
         ).pipe(
           Effect.catchTag("Conflict", () => Effect.undefined),
           Effect.tap((created) =>
@@ -996,27 +992,24 @@ export const InstanceProvider = () =>
 
         const patched = yield* alloydb
           .patchProjectsLocationsClustersInstances({
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: news.annotations,
+            machineConfig,
+            availabilityType: news.availabilityType,
+            gceZone: news.gceZone,
+            activationPolicy: news.activationPolicy,
+            databaseFlags: news.databaseFlags,
+            readPoolConfig,
+            queryInsightsConfig: news.queryInsightsConfig,
+            observabilityConfig: news.observabilityConfig,
+            clientConnectionConfig: news.clientConnectionConfig,
+            networkConfig: news.networkConfig,
+            pscInstanceConfig: news.pscInstanceConfig,
+            connectionPoolConfig: news.connectionPoolConfig,
+            dataApiAccess: news.dataApiAccess,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: news.annotations,
-              machineConfig,
-              availabilityType: news.availabilityType,
-              gceZone: news.gceZone,
-              activationPolicy: news.activationPolicy,
-              databaseFlags: news.databaseFlags,
-              readPoolConfig,
-              queryInsightsConfig: news.queryInsightsConfig,
-              observabilityConfig: news.observabilityConfig,
-              clientConnectionConfig: news.clientConnectionConfig,
-              networkConfig: news.networkConfig,
-              pscInstanceConfig: news.pscInstanceConfig,
-              connectionPoolConfig: news.connectionPoolConfig,
-              dataApiAccess: news.dataApiAccess,
-            },
           })
           .pipe(
             Effect.retry({

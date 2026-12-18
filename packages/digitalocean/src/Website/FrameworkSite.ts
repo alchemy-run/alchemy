@@ -3,6 +3,7 @@ import type { MemoOptions } from "alchemy/Command/Memo";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -104,12 +105,7 @@ export const unwrapEnv = (
 ): Record<string, string | Output.Output<string | undefined>> | undefined =>
   env === undefined
     ? undefined
-    : Object.fromEntries(
-        Object.entries(env).map(([key, value]) => [
-          key,
-          Redacted.isRedacted(value) ? Redacted.value(value) : value,
-        ]),
-      );
+    : Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 
 /** The App props every website shares. */
 export const appProps = (
