@@ -3,7 +3,6 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { boatName, isGeneratedName } from "./internal/Ownership.ts";
@@ -234,7 +233,7 @@ export const ApiKeyProvider = () =>
                 : Effect.fail(error),
             ),
           );
-          return attributesOf(created.apiKey, toRedacted(created.secret));
+          return attributesOf(created.apiKey, created.secret);
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* revokeApiKey(output.apiKeyId);

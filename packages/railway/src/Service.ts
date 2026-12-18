@@ -339,7 +339,7 @@ export interface ServiceProps extends PlatformProps {
    */
   registryCredentials?: {
     username: string;
-    password: Redacted.Redacted<string> | string;
+    password: Redacted.Redacted<string>;
   };
 }
 

@@ -2,7 +2,6 @@ import * as apiKeys from "@distilled.cloud/e2b/api_keys";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { E2BUnexpectedResponse } from "./Errors.ts";
@@ -103,7 +102,7 @@ export const ApiKeyProvider = () =>
             return {
               apiKeyId: created.id,
               name: created.name,
-              key: toRedacted(created.key),
+              key: created.key,
               mask: maskOf(created.mask),
             };
           }

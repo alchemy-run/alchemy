@@ -5,7 +5,6 @@ import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
 import type { RegionName } from "@distilled.cloud/aws/Region";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as objectStorage from "@distilled.cloud/daytona/object_storage";
-import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -34,8 +33,8 @@ export const uploadBuildContext = Effect.fn(function* (plan: BuildPlan.BuildPlan
     fromCredentials(
       {
         accessKeyId: Redacted.make(access.accessKey),
-        secretAccessKey: toRedacted(access.secret),
-        sessionToken: toRedacted(access.sessionToken),
+        secretAccessKey: access.secret,
+        sessionToken: access.sessionToken,
       },
       access.region as RegionName,
     ),

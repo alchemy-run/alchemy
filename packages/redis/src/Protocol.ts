@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { CommandError, ProtocolError, type UrlMissing } from "./Errors.ts";
@@ -24,13 +25,13 @@ export interface RedisUrl {
   readonly port: number;
   readonly tls: boolean;
   readonly username: string;
-  readonly password: string;
+  readonly password: Redacted.Redacted<string>;
   readonly db: number | undefined;
 }
 
 /** Parse a `redis://` or `rediss://` URL. */
-export const parseUrl = (url: string): RedisUrl => {
-  const parsed = new URL(url);
+export const parseUrl = (url: Redacted.Redacted<string>): RedisUrl => {
+  const parsed = new URL(Redacted.value(url));
   const tls = parsed.protocol === "rediss:";
   const path = parsed.pathname.startsWith("/") ? parsed.pathname.slice(1) : parsed.pathname;
   const dbRaw = path.length === 0 ? undefined : Number(path);
@@ -39,7 +40,7 @@ export const parseUrl = (url: string): RedisUrl => {
     port: Number(parsed.port || (tls ? TLS_PORT : DEFAULT_PORT)),
     tls,
     username: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
+    password: Redacted.make(decodeURIComponent(parsed.password)),
     db: dbRaw !== undefined && Number.isInteger(dbRaw) && dbRaw >= 0 ? dbRaw : undefined,
   };
 };
@@ -48,15 +49,17 @@ export const parseUrl = (url: string): RedisUrl => {
 export const connectionUrl = (input: {
   host: string;
   port: number;
-  password: string;
+  password: Redacted.Redacted<string>;
   username?: string;
   db?: number;
   tls?: boolean;
-}): string => {
+}): Redacted.Redacted<string> => {
   const username = input.username ?? "default";
   const scheme = input.tls ? "rediss" : "redis";
   const db = input.db !== undefined ? `/${input.db}` : "";
-  return `${scheme}://${username}:${encodeURIComponent(input.password)}@${input.host}:${input.port}${db}`;
+  return Redacted.make(
+    `${scheme}://${username}:${input.password.pipe(Redacted.value, encodeURIComponent)}@${input.host}:${input.port}${db}`,
+  );
 };
 
 const commandError = (command: string, cause: unknown): CommandError =>
@@ -296,7 +299,9 @@ const readReplies = (
  * is released. Concurrent `send`/`pipeline` calls on one connection
  * are serialized so replies stay ordered.
  */
-export const connect = (url: string): Effect.Effect<Connection, CommandError, Scope.Scope> =>
+export const connect = (
+  url: Redacted.Redacted<string>,
+): Effect.Effect<Connection, CommandError, Scope.Scope> =>
   Effect.gen(function* () {
     const options = yield* Effect.try({
       try: () => parseUrl(url),
@@ -322,11 +327,12 @@ export const connect = (url: string): Effect.Effect<Connection, CommandError, Sc
         }),
       );
 
-    if (options.password.length > 0) {
+    const password = Redacted.value(options.password);
+    if (password.length > 0) {
       const authArgs =
         options.username.length > 0 && options.username !== "default"
-          ? [options.username, options.password]
-          : [options.password];
+          ? [options.username, password]
+          : [password];
       const replies = yield* request(encodeCommand("AUTH", authArgs), 1, "AUTH");
       yield* expectStatus(replies[0] ?? null, "AUTH");
     }
@@ -367,7 +373,7 @@ const scoped = <A>(
  * Send one Redis command over RESP and close the connection.
  */
 export const run = (
-  url: string,
+  url: Redacted.Redacted<string>,
   command: string,
   args: readonly Arg[] = [],
 ): Effect.Effect<Reply, CommandError> =>
@@ -383,7 +389,7 @@ export const run = (
  * Pipeline several commands on one connection, then close it.
  */
 export const pipeline = (
-  url: string,
+  url: Redacted.Redacted<string>,
   commands: ReadonlyArray<readonly [string, ...Arg[]]>,
 ): Effect.Effect<readonly Reply[], CommandError> =>
   scoped(
@@ -395,7 +401,7 @@ export const pipeline = (
   );
 
 export const command = (
-  url: Effect.Effect<string, UrlMissing, RuntimeContext>,
+  url: Effect.Effect<Redacted.Redacted<string>, UrlMissing, RuntimeContext>,
   name: string,
   args: readonly Arg[] = [],
 ): Effect.Effect<Reply, CommandError | UrlMissing, RuntimeContext> =>
@@ -405,7 +411,7 @@ export const command = (
   });
 
 export const commandPipeline = (
-  url: Effect.Effect<string, UrlMissing, RuntimeContext>,
+  url: Effect.Effect<Redacted.Redacted<string>, UrlMissing, RuntimeContext>,
   commands: ReadonlyArray<readonly [string, ...Arg[]]>,
 ): Effect.Effect<readonly Reply[], CommandError | UrlMissing, RuntimeContext> =>
   Effect.gen(function* () {

@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import {
@@ -30,7 +30,7 @@ export interface IdentityProviderProps {
   /** OIDC client ID. */
   clientId: string;
   /** OIDC client secret. Updated in place. */
-  clientSecret: string | Redacted.Redacted<string>;
+  clientSecret: Redacted.Redacted<string>;
   /** Scopes to request. @default "openid email profile" */
   scope?: string;
   /** Email domains that sign in through this provider. */
@@ -143,9 +143,7 @@ export const IdentityProviderProvider = () =>
         const oidcConfig = {
           issuerUrl: news.issuerUrl,
           clientId: news.clientId,
-          clientSecret: Redacted.isRedacted(news.clientSecret)
-            ? news.clientSecret
-            : Redacted.make(news.clientSecret),
+          clientSecret: news.clientSecret,
           scope: news.scope,
         };
         // Observe

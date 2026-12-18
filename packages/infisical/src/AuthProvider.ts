@@ -101,16 +101,14 @@ const accessTokenFields: ReadonlyArray<ConfigureField> = [
 
 const toCredentials = Effect.fnUntraced(function* (
   response: {
-    readonly accessToken: string | Redacted.Redacted<string>;
+    readonly accessToken: Redacted.Redacted<string>;
     readonly expiresIn: number;
   },
   apiBaseUrl: string | undefined,
 ) {
   const now = yield* Clock.currentTimeMillis;
   return {
-    token: Redacted.isRedacted(response.accessToken)
-      ? response.accessToken
-      : Redacted.make(response.accessToken),
+    token: response.accessToken,
     apiBaseUrl: apiBaseUrl ?? DEFAULT_API_BASE_URL,
     expires: now + response.expiresIn * 1000,
   } satisfies InfisicalResolvedCredentials;

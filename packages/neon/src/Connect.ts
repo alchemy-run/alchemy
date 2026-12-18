@@ -85,8 +85,8 @@ export const connectEnvKeys = (database: Pick<Branch | Project, "FQN">) => {
 export const connectEnv = (database: Branch | Project) => {
   const keys = connectEnvKeys(database);
   return {
-    [keys.pooledConnectionString]: database.pooledConnectionUri.pipe(Output.map(Redacted.make)),
-    [keys.directConnectionString]: database.connectionUri.pipe(Output.map(Redacted.make)),
+    [keys.pooledConnectionString]: database.pooledConnectionUri,
+    [keys.directConnectionString]: database.connectionUri,
   };
 };
 
@@ -145,13 +145,13 @@ export const ConnectHttp = Layer.effect(
         yield* context.set(
           keys.pooledConnectionString,
           Output.all(injected, database.pooledConnectionUri).pipe(
-            Output.map(([sameBranch, uri]) => (sameBranch ? "" : Redacted.make(uri))),
+            Output.map(([sameBranch, uri]) => (sameBranch ? "" : uri)),
           ),
         );
         yield* context.set(
           keys.directConnectionString,
           Output.all(injected, database.connectionUri).pipe(
-            Output.map(([sameBranch, uri]) => (sameBranch ? "" : Redacted.make(uri))),
+            Output.map(([sameBranch, uri]) => (sameBranch ? "" : uri)),
           ),
         );
       }
