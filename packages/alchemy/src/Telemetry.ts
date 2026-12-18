@@ -123,7 +123,7 @@ export const layer = (exporter: TelemetryLayer): Layer.Layer<never> =>
  */
 export type OtlpHeaderValue =
   | Input<string | Redacted.Redacted<string>>
-  | Effect.Effect<string | Redacted.Redacted<string>>;
+  | Effect.Effect<string | Redacted.Redacted<string>, never, any>;
 
 /**
  * OTLP configuration for one signal. `url` and header values accept plain
@@ -132,7 +132,7 @@ export type OtlpHeaderValue =
  */
 export interface OtlpSignalOptions {
   /** The OTLP/HTTP URL exports for this signal are POSTed to. */
-  url: Input<string> | Effect.Effect<string>;
+  url: Input<string> | Effect.Effect<string, never, any>;
   /**
    * Headers sent with each export request (e.g. auth tokens). `Redacted`
    * values bind as secrets.
@@ -147,7 +147,7 @@ export interface OtlpSignalOptions {
  */
 export interface OtlpOptions {
   /** Base OTLP/HTTP URL; `/v1/{traces,logs,metrics}` is appended per signal. */
-  url?: Input<string> | Effect.Effect<string> | undefined;
+  url?: Input<string> | Effect.Effect<string, never, any> | undefined;
   /** Headers for every signal; per-signal `headers` take precedence. */
   headers?: Record<string, OtlpHeaderValue> | undefined;
   traces?: OtlpSignalOptions | undefined;
@@ -157,7 +157,7 @@ export interface OtlpOptions {
    * The exported `service.name`. Takes precedence over `OTEL_SERVICE_NAME`.
    * @default the deployed Function/Worker's physical name
    */
-  serviceName?: Input<string> | Effect.Effect<string> | undefined;
+  serviceName?: Input<string> | Effect.Effect<string, never, any> | undefined;
   /**
    * Signs every export request to this destination, for receivers that
    * authenticate each request (AWS SigV4) rather than with a fixed header.
