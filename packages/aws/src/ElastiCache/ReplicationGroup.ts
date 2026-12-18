@@ -49,14 +49,14 @@ export interface ReplicationGroupProps {
   snapshotWindow?: string;
   autoMinorVersionUpgrade?: boolean;
   /**
-   * TLS for client connections. `false` (or `{ enabled: false }`) turns it
-   * off. `mode` picks whether clients may still connect without TLS
-   * (`"preferred"`) or must use it (`"required"`). An existing group without
-   * TLS turns it on in `"preferred"` mode; set `"required"` once clients use
-   * TLS.
-   * @default { enabled: true }
+   * TLS for client connections. `true` turns it on in ElastiCache's default
+   * mode, `false` turns it off, and `{ enabled, mode }` picks the mode:
+   * whether clients may still connect without TLS (`"preferred"`) or must
+   * use it (`"required"`). An existing group without TLS turns it on in
+   * `"preferred"` mode; set `"required"` once clients use TLS.
+   * @default true
    */
-  transitEncryption?: false | TransitEncryption;
+  transitEncryption?: boolean | TransitEncryption;
   atRestEncryptionEnabled?: boolean;
   kmsKeyId?: string;
   networkType?: elasticache.NetworkType;
@@ -160,7 +160,7 @@ export const validateReplicationGroupProps = (
     return invalid("multiAzEnabled requires automaticFailoverEnabled to be true");
   }
   if (
-    props.transitEncryption &&
+    typeof props.transitEncryption === "object" &&
     props.transitEncryption.enabled === false &&
     props.transitEncryption.mode !== undefined
   ) {
@@ -374,11 +374,12 @@ export const ReplicationGroupProvider = () =>
             ...(yield* createInternalTags(id)),
             ...props.tags,
           };
-          const transitEncryptionEnabled =
-            props.transitEncryption !== false && props.transitEncryption?.enabled !== false;
-          const transitEncryptionMode = props.transitEncryption
-            ? props.transitEncryption.mode
-            : undefined;
+          const transitEncryption: TransitEncryption =
+            typeof props.transitEncryption === "object"
+              ? props.transitEncryption
+              : { enabled: props.transitEncryption };
+          const transitEncryptionEnabled = transitEncryption.enabled !== false;
+          const transitEncryptionMode = transitEncryption.mode;
           let group = yield* readGroup(name);
           if (!group) {
             yield* elasticache
