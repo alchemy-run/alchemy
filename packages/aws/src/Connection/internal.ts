@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 import * as Redacted from "effect/Redacted";
 
 /**
@@ -83,12 +84,7 @@ export const formatSqlConnectionUrl = (
   options: SqlConnectionUrlOptions,
 ): Redacted.Redacted<string> => {
   const scheme = options.scheme ?? "postgresql";
-  const password =
-    options.password === undefined
-      ? undefined
-      : typeof options.password === "string"
-        ? options.password
-        : Redacted.value(options.password);
+  const password = reveal(options.password);
   const auth =
     options.username !== undefined
       ? password !== undefined

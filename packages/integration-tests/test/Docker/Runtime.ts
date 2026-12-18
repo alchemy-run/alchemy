@@ -180,6 +180,37 @@ export const localRegistry = Effect.fn(function* () {
   return { host, credentials, manifestDigest };
 });
 
+/**
+ * Create a Buildx builder on the `docker-container` driver for the current
+ * scope and return the environment that selects it. Its BuildKit runs in a
+ * container of its own, so a build's result stays in the builder's cache
+ * and never reaches the engine's image store unless the build exports it:
+ * the behavior of every remote builder, and of the builder
+ * `docker/setup-buildx-action` makes current in CI. The builder shares the
+ * host's network, so `localhost:<port>` reaches a scoped registry.
+ */
+export const containerBuilder = Effect.fn(function* (name: string) {
+  const docker = yield* Docker;
+  const remove = docker.run(["buildx", "rm", "--force", name]).pipe(Effect.ignore);
+  // A killed run cannot release its builder; start from a fresh one.
+  yield* remove;
+  yield* Effect.acquireRelease(
+    docker.run([
+      "buildx",
+      "create",
+      "--name",
+      name,
+      "--driver",
+      "docker-container",
+      "--driver-opt",
+      "network=host",
+    ]),
+    () => remove,
+  );
+  yield* docker.run(["buildx", "inspect", "--bootstrap", name]);
+  return { BUILDX_BUILDER: name };
+});
+
 const buildxAsset = (version: string) =>
   Effect.sync(() => {
     const os = process.platform === "win32" ? "windows" : process.platform;
@@ -263,5 +294,81 @@ export const scopedBuildx = Effect.fn(function* (version: string | undefined) {
       ),
     );
   }
-  return { config };
+  return { config, endpoint };
+});
+
+/**
+ * The local URL of a Docker service's port. Test services publish their port
+ * on one Swarm picks, so a suite runs beside itself in other worktrees, and
+ * read it back from the service's `ports` after the deploy.
+ */
+export const publishedUrl = (
+  ports: ReadonlyArray<{ readonly external?: number; readonly internal: number }>,
+  internal = 3000,
+) => `http://localhost:${ports.find((port) => port.internal === internal)?.external}`;
+
+/**
+ * Push `mendhak/http-https-echo` (an echo server on port 8080) for
+ * `linux/amd64` to an {@link authenticatedRegistry} for the current scope,
+ * then untag the pushed copy locally, so a deploy or `alchemy dev` that runs
+ * it has to pull it with the registry's credentials.
+ */
+export const privateEchoImage = Effect.fn(function* () {
+  const docker = yield* Docker;
+  const registry = yield* authenticatedRegistry();
+  const image = `${registry.host}/echo:1`;
+  yield* Effect.addFinalizer(() => docker.image.remove(image, true).pipe(Effect.ignore));
+  yield* docker.image.pull("mendhak/http-https-echo:latest", "linux/amd64");
+  yield* docker.image.tag("mendhak/http-https-echo:latest", image);
+  yield* docker.image.push(image, registry.credentials, "linux/amd64");
+  yield* docker.image.remove(image, true);
+  return { image, credentials: registry.credentials };
+});
+
+/**
+ * Run a disposable Docker Engine (`docker:dind`) that accepts only mutual
+ * TLS, on a localhost port Docker picks, for the current scope. It stands in
+ * for a remote engine: no CLI context names it, and `spec` is the value a
+ * user passes to `Docker.Context({ docker })`. The client certificates are
+ * copied out to `certs` on this machine; Swarm tests may init and leave it.
+ */
+export const tlsEngine = Effect.fn(function* () {
+  const docker = yield* Docker;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const certs = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-test-tls-engine-" });
+  const { stdout } = yield* docker.run([
+    "run",
+    "-d",
+    "--privileged",
+    "-e",
+    "DOCKER_TLS_CERTDIR=/certs",
+    "-p",
+    "127.0.0.1::2376",
+    "docker:29-dind",
+  ]);
+  const id = stdout.trim();
+  yield* Effect.addFinalizer(() => docker.run(["rm", "-f", "-v", id]).pipe(Effect.ignore));
+  const published = (yield* docker.run(["port", id, "2376/tcp"])).stdout.trim().split("\n")[0];
+  const host = `tcp://${published}`;
+  const ca = path.join(certs, "ca.pem");
+  const cert = path.join(certs, "cert.pem");
+  const key = path.join(certs, "key.pem");
+  const tls = [
+    "--host",
+    host,
+    "--tlsverify",
+    "--tlscacert",
+    ca,
+    "--tlscert",
+    cert,
+    "--tlskey",
+    key,
+  ];
+  // The engine writes its client certificates before it starts listening.
+  yield* Effect.gen(function* () {
+    yield* docker.run(["cp", `${id}:/certs/client/.`, certs]);
+    yield* docker.run([...tls, "info", "--format", "{{.ID}}"]);
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }));
+  return { host, ca, cert, key, certs, spec: `host=${host},ca=${ca},cert=${cert},key=${key}` };
 });

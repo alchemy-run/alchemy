@@ -2,6 +2,7 @@ import type * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as Binding from "alchemy/Binding";
 import type { Input } from "alchemy/Input";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import type * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { connectEnvPrefix as makeConnectEnvPrefix } from "../Connection/internal.ts";
@@ -178,12 +179,7 @@ export interface MongoConnectionUrlOptions {
 export const formatMongoConnectionUrl = (
   options: MongoConnectionUrlOptions,
 ): Redacted.Redacted<string> => {
-  const password =
-    options.password === undefined
-      ? undefined
-      : typeof options.password === "string"
-        ? options.password
-        : Redacted.value(options.password);
+  const password = reveal(options.password);
   const auth =
     options.username !== undefined
       ? password !== undefined

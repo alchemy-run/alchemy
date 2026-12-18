@@ -18,7 +18,7 @@ const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getLiveSetting = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  return yield* workers.getAccountSetting({ accountId }).pipe(
+  return yield* workers.getAccountSettings({ accountId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

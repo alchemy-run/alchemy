@@ -25,17 +25,13 @@ export interface ExportD1DatabaseResult {
  */
 export const exportDatabase = (
   options: ExportD1DatabaseOptions,
-): Effect.Effect<
-  ExportD1DatabaseResult,
-  d1.ExportDatabaseError,
-  Credentials | HttpClient.HttpClient
-> =>
+): Effect.Effect<ExportD1DatabaseResult, d1.ExportD1Error, Credentials | HttpClient.HttpClient> =>
   Effect.gen(function* () {
-    const exportDb = yield* d1.exportDatabase;
+    const exportDb = yield* d1.exportD1;
 
     const poll = (
       currentBookmark?: string,
-    ): Effect.Effect<ExportD1DatabaseResult, d1.ExportDatabaseError, never> =>
+    ): Effect.Effect<ExportD1DatabaseResult, d1.ExportD1Error, never> =>
       Effect.gen(function* () {
         const data = yield* exportDb({
           accountId: options.accountId,

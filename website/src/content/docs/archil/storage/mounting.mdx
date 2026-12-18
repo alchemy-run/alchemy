@@ -85,36 +85,39 @@ The Worker makes the token with `home.createToken(name)` and revokes it with `ho
 
 ## Share a disk between hosts
 
-`mode` picks how this mount shares the disk. An `exclusive` mount, the default, locks the whole disk for one writer, and every other client can only mount it read-only:
+Many hosts can mount and write one disk. Archil gives each mount the write lock on the paths it's writing, so a host writing alone runs at local-disk speed:
 
 <Boundaries
   nodes={[
-    { id: "indexer", label: "Indexer", type: "exclusive", col: 0, row: 1, tone: "accent" },
-    { id: "job", label: "Job", type: "exclusive", col: 1, row: 0 },
+    { id: "indexer", label: "Indexer", type: "MountDisk", col: 0, row: 1, tone: "accent" },
+    { id: "job", label: "Job", type: "MountDisk", col: 1, row: 0 },
     { id: "api", label: "Api", type: "read-only", col: 2, row: 1 },
-    { id: "files", label: "/", type: "locked by Indexer", col: 1, row: 1 },
+    { id: "index", label: "index/", type: "locked by Indexer", col: 1, row: 1 },
+    { id: "results", label: "results/", type: "locked by Job", col: 1, row: 2 },
   ]}
-  zones={[{ id: "dataset", label: "Dataset", type: "disk", nodes: ["files"], labelAt: "right" }]}
+  zones={[{ id: "dataset", label: "Dataset", type: "disk", nodes: ["index", "results"], labelAt: "right" }]}
   links={[
-    { from: "indexer", to: "files", label: "writes" },
-    { from: "api", to: "files", label: "reads" },
-    { from: "job", to: "dataset", kind: "blocked" },
+    { from: "indexer", to: "index", label: "writes" },
+    { from: "job", to: "results", label: "writes" },
+    { from: "api", to: "index", label: "reads" },
   ]}
-  caption="The Indexer holds the disk's write lock, so the Api only reads it and the Job can't write until the Indexer unmounts. Mount both writers conditional and both can write."
+  caption="The Indexer and the Job both write the Dataset. Archil gives each the lock on the directory it writes; the Api only reads."
 />
 
+`mode: "exclusive"` holds the whole disk for one host instead, and any other mount fails until it unmounts:
+
 ```typescript
-const dataset = yield* Archil.MountDisk(Dataset, { path: "/data", mode: "shared" });
+const dataset = yield* Archil.MountDisk(Dataset, { path: "/data", mode: "exclusive" });
 ```
 
-`exclusive` (the default) owns writes; `shared` lets many clients mount and write only paths they check out; `conditional` lets many clients write anywhere; `read-only` never writes. Mount a branch with `branch: "session-42"`. `shared`, `branch`, and `force` are FUSE-client options: a sandbox mounts with `exclusive`, `conditional`, or `read-only`, and takes `queueMs`.
+`queueMs` makes an exclusive mount wait for the disk rather than fail, and `mode: "read-only"` never writes. On your own hosts you can also mount a branch with `branch: "session-42"`, or take the disk from a crashed client with `force`; a sandbox can't.
 
 ## Pass a mount to a sandbox
 
 A mount reference has the same fields as a sandbox `mounts` entry, so it goes straight into a sandbox created at run time:
 
 ```typescript
-const workspace = yield* Archil.MountDisk(Workspace, { path: "/workspace", mode: "conditional" });
+const workspace = yield* Archil.MountDisk(Workspace, { path: "/workspace" });
 const sandboxes = yield* Archil.CreateSandbox();
 const sandbox = yield* sandboxes.create({ name: `task-${id}`, mounts: [workspace] });
 ```

@@ -1,9 +1,9 @@
 import * as Lambda from "@alchemy.run/aws/Lambda";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -62,7 +62,7 @@ export default LambdaBindingsTestFunction.make(
             : [];
           const decoder = new TextDecoder();
           const decodeChunk = (chunk: unknown): string => {
-            const value = Redacted.isRedacted(chunk) ? Redacted.value(chunk) : chunk;
+            const value = reveal(chunk);
             if (value instanceof Uint8Array) return decoder.decode(value);
             if (typeof value === "string") return value;
             return "";

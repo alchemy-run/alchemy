@@ -1,9 +1,14 @@
+import type * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import type { ResourceBinding } from "alchemy/Resource";
-import { packEnvValue } from "alchemy/RuntimeContext";
+import { envString } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
+  type BoundVolume,
   defaultComputeServiceAccount,
+  fnv1a64,
   deleteHostServiceAccount,
   ensureHostServiceAccount,
   hostServiceAccountEmail,
@@ -12,6 +17,7 @@ import {
   syncHostIam,
   type AppliedIamGrant,
   type GcpHostBinding,
+  type GcpIamGrant,
 } from "./Host.ts";
 
 /**
@@ -74,6 +80,11 @@ export const resolveHostIdentity = Effect.fn(function* (options: {
   effectNative: boolean;
   bindings: readonly ResourceBinding<GcpHostBinding>[];
   output: Partial<HostIdentityAttrs> | undefined;
+  /**
+   * Grants the host's own provider needs, such as reading its secret env.
+   * They don't decide whether Alchemy mints the account.
+   */
+  grants?: readonly GcpIamGrant[];
 }) {
   const hasGrants = options.bindings.some((binding) => (binding.data?.iam?.length ?? 0) > 0);
   const userSa =
@@ -108,7 +119,10 @@ export const resolveHostIdentity = Effect.fn(function* (options: {
     project: options.project,
     serviceAccount,
     managed,
-    bindings: options.bindings,
+    bindings:
+      options.grants === undefined || options.grants.length === 0
+        ? options.bindings
+        : [...options.bindings, { sid: "GCP.Run.secretEnv", data: { iam: [...options.grants] } }],
     previous,
   }).pipe(
     Effect.tapError(() =>
@@ -179,7 +193,7 @@ export const alchemyRuntimeEnv = Effect.gen(function* () {
 
 export interface ContainerEnvVar {
   name?: string;
-  value?: string;
+  value?: string | Redacted.Redacted<string>;
   valueSource?: unknown;
 }
 
@@ -188,6 +202,10 @@ export interface ContainerEnvVar {
  * Later sources win by name; an explicit entry already on the container
  * (the user's own `containers[].env`) wins over every injected value, and
  * a name never appears twice (Cloud Run rejects duplicates).
+ *
+ * A `Redacted` value stays `Redacted` (around the string the process
+ * reads), so the host's provider moves it to Secret Manager; see
+ * `sealSecretEnv`.
  */
 export const mergeContainerEnv = <V extends ContainerEnvVar>(
   explicit: readonly V[] | undefined,
@@ -196,14 +214,11 @@ export const mergeContainerEnv = <V extends ContainerEnvVar>(
   const byName = new Map<string, V>();
   for (const source of injected) {
     for (const [name, value] of Object.entries(source ?? {})) {
-      if (value === undefined) continue;
-      // A string is already an env value — the runtime context packed its
-      // bound values (a `Redacted` marker among them) when it recorded them;
-      // packing it again would wrap the marker in a second layer of JSON
-      // that the runtime `get` unwraps only once.
+      const text = envString(value);
+      if (text === undefined) continue;
       byName.set(name, {
         name,
-        value: typeof value === "string" ? value : packEnvValue(value),
+        value: Redacted.isRedacted(value) ? Redacted.make(text) : text,
       } as V);
     }
   }
@@ -220,7 +235,8 @@ export const mergeContainerEnv = <V extends ContainerEnvVar>(
 export const CLOUD_SQL_VOLUME = "cloudsql";
 export const CLOUD_SQL_MOUNT_PATH = "/cloudsql";
 
-type CloudSqlTemplate = {
+type MountTemplate = {
+  vpcAccess?: { networkInterfaces?: Array<{ tags?: string[] }> };
   volumes?: Array<{
     name?: string;
     cloudSqlInstance?: { instances?: string[] };
@@ -231,12 +247,42 @@ type CloudSqlTemplate = {
 };
 
 /**
+ * Network tag on the Direct VPC egress interface an NFS mount gives its
+ * host, so a later deploy can tell it from one the user configured.
+ */
+export const BOUND_NETWORK_TAG = "alchemy-mount";
+
+const hasBoundNetwork = (template: MountTemplate | undefined) =>
+  (template?.vpcAccess?.networkInterfaces ?? []).some((item) =>
+    (item.tags ?? []).includes(BOUND_NETWORK_TAG),
+  );
+
+/** Prefix of the volume names Alchemy gives bound volumes. */
+const BOUND_VOLUME_PREFIX = "alchemy-";
+
+/** The name Alchemy gives a bound volume: derived from its mount path. */
+export const boundVolumeName = (mountPath: string) =>
+  `${BOUND_VOLUME_PREFIX}${fnv1a64(mountPath).slice(0, 12)}`;
+
+/** Whether a volume was attached by a `Mount*` binding. */
+export const isBoundVolume = (volume: { name?: string }) =>
+  (volume.name ?? "").startsWith(BOUND_VOLUME_PREFIX);
+
+/** Whether any binding attaches a volume or a Cloud SQL socket. */
+export const hasBoundVolumes = (bindings: readonly ResourceBinding<GcpHostBinding>[]) =>
+  bindings.some(
+    (binding) =>
+      (binding.data?.volumes ?? []).length > 0 ||
+      (binding.data?.cloudSqlInstances ?? []).length > 0,
+  );
+
+/**
  * Mount the Cloud SQL instances requested by bindings (`cloudSqlInstances`)
  * as the `cloudsql` volume on the first container, so each instance's
  * socket appears at `/cloudsql/{connectionName}`. Instances the user
  * already declared on a `cloudsql` volume are kept.
  */
-export const mountCloudSqlInstances = <T extends CloudSqlTemplate>(
+const mountCloudSqlInstances = <T extends MountTemplate>(
   template: T,
   bindings: readonly ResourceBinding<GcpHostBinding>[],
 ): T => {
@@ -263,6 +309,156 @@ export const mountCloudSqlInstances = <T extends CloudSqlTemplate>(
   );
   return { ...template, volumes, containers };
 };
+
+/**
+ * Mount every volume the host's bindings attach: the `Mount*` bindings'
+ * volumes (named after their mount path, see {@link boundVolumeName}) and
+ * the Cloud SQL sockets `GCP.SQL.Connect` asks for, all on the first
+ * (main) container. Bound volumes left over from bindings that are gone
+ * are dropped; volumes the user declared are kept.
+ */
+export const mountBoundVolumes = <T extends MountTemplate>(
+  template: T,
+  bindings: readonly ResourceBinding<GcpHostBinding>[],
+): T => {
+  const bound = new Map<string, BoundVolume>();
+  for (const volume of bindings.flatMap((binding) => binding.data?.volumes ?? [])) {
+    bound.set(volume.mountPath, volume);
+  }
+  const ordered = [...bound.values()].sort((left, right) =>
+    left.mountPath.localeCompare(right.mountPath),
+  );
+  const names = new Set(ordered.map((volume) => boundVolumeName(volume.mountPath)));
+  const declared = (template.volumes ?? []).filter((volume) => !isBoundVolume(volume));
+  const volumes = [
+    ...declared,
+    ...ordered.map((volume) => ({ ...volume.source, name: boundVolumeName(volume.mountPath) })),
+  ];
+  const containers = (template.containers ?? []).map((container, index) => {
+    if (index !== 0) return container;
+    const mounts = (container.volumeMounts ?? []).filter(
+      (mount) => !isBoundVolume(mount) || names.has(mount.name!),
+    );
+    const mounted = new Set(mounts.map((mount) => mount.name));
+    if (ordered.length === 0 && mounts.length === (container.volumeMounts ?? []).length) {
+      return container;
+    }
+    return {
+      ...container,
+      volumeMounts: [
+        ...mounts,
+        ...ordered
+          .map((volume) => ({
+            name: boundVolumeName(volume.mountPath),
+            mountPath: volume.mountPath,
+          }))
+          .filter((mount) => !mounted.has(mount.name)),
+      ],
+    };
+  });
+  return mountCloudSqlInstances(
+    {
+      ...template,
+      volumes: template.volumes === undefined && volumes.length === 0 ? undefined : volumes,
+      containers: template.containers === undefined ? undefined : containers,
+    },
+    bindings,
+  );
+};
+
+/**
+ * When the live template still has volumes a binding that is now gone
+ * attached, make the desired template state its volumes and main-container
+ * mounts explicitly (an empty list rather than "unmanaged"), so the host
+ * sees the difference and removes them.
+ */
+export const clearStaleBoundVolumes = <T extends MountTemplate>(
+  template: T,
+  observed: MountTemplate | undefined,
+): T => {
+  const staleVolumes =
+    (observed?.volumes ?? []).some(isBoundVolume) ||
+    (observed?.containers?.[0]?.volumeMounts ?? []).some(isBoundVolume);
+  if (!staleVolumes) return template;
+  return {
+    ...template,
+    volumes: template.volumes ?? [],
+    containers: template.containers?.map((container, index) =>
+      index === 0 ? { ...container, volumeMounts: container.volumeMounts ?? [] } : container,
+    ),
+  };
+};
+
+/**
+ * Whether the live template still has the VPC egress an NFS mount added
+ * though no mount needs it and the user declares none. A Job keeps its
+ * observed `vpcAccess` when none is declared, so it must drop this one
+ * explicitly, by sending its template without `vpcAccess` (Cloud Run
+ * rejects an empty one). A Service or WorkerPool replaces its whole
+ * template, so removing the mount's volume removes the egress too.
+ */
+export const hasStaleBoundNetwork = (
+  template: { vpcAccess?: unknown },
+  observed: MountTemplate | undefined,
+) => template.vpcAccess === undefined && hasBoundNetwork(observed);
+
+/** Two mounted volumes need Direct VPC egress on different networks. */
+export class BoundNetworkConflict extends Data.TaggedError("GCP.BoundNetworkConflict")<{
+  networks: string[];
+}> {
+  override get message() {
+    return `The host's mounts are on different VPC networks (${this.networks.join(", ")}), but Direct VPC egress uses one. Set the host's vpcAccess to reach them all.`;
+  }
+}
+
+type NetworkTemplate = {
+  vpcAccess?: cloudrun.GoogleCloudRunV2VpcAccess;
+  executionEnvironment?: string;
+};
+
+/**
+ * Give the host what its mounted volumes need to be reached: Direct VPC
+ * egress on the network an NFS volume lives on (unless the host declares
+ * its own `vpcAccess`), and the second-generation sandbox NFS needs
+ * (unless the host declares its execution environment).
+ */
+export const connectBoundVolumes = <T extends NetworkTemplate>(
+  template: T,
+  bindings: readonly ResourceBinding<GcpHostBinding>[],
+  options: { executionEnvironment: boolean } = { executionEnvironment: true },
+): Effect.Effect<T, BoundNetworkConflict> =>
+  Effect.gen(function* () {
+    const volumes = bindings.flatMap((binding) => binding.data?.volumes ?? []);
+    const interfaces = new Map<string, { network: string; subnetwork?: string; tags: string[] }>();
+    for (const volume of volumes) {
+      if (volume.network === undefined || volume.network === "") continue;
+      interfaces.set(
+        `${volume.network}/${volume.subnetwork ?? ""}`,
+        volume.subnetwork === undefined
+          ? { network: volume.network, tags: [BOUND_NETWORK_TAG] }
+          : { network: volume.network, subnetwork: volume.subnetwork, tags: [BOUND_NETWORK_TAG] },
+      );
+    }
+    const next = { ...template };
+    if (next.vpcAccess === undefined && interfaces.size > 0) {
+      const networks = [...new Set([...interfaces.values()].map((item) => item.network))];
+      if (interfaces.size > 1) {
+        return yield* new BoundNetworkConflict({ networks });
+      }
+      next.vpcAccess = {
+        networkInterfaces: [...interfaces.values()],
+        egress: "PRIVATE_RANGES_ONLY",
+      };
+    }
+    if (
+      options.executionEnvironment &&
+      next.executionEnvironment === undefined &&
+      volumes.some((volume) => volume.source.nfs !== undefined)
+    ) {
+      next.executionEnvironment = "EXECUTION_ENVIRONMENT_GEN2";
+    }
+    return next;
+  });
 
 /**
  * Generated entry for an Effect-native GCP container: imports only

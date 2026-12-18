@@ -24,7 +24,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 const keysEntitled = !!process.env.CLOUDFLARE_TEST_IMAGES_KEYS;
 
 const listKeyNames = (accountId: string) =>
-  images.listV1Keys({ accountId }).pipe(Effect.map((r) => (r.keys ?? []).map((k) => k.name)));
+  images.listKeys({ accountId }).pipe(Effect.map((r) => (r.keys ?? []).map((k) => k.name)));
 
 // Poll the key list until the named key disappears — list reads are
 // eventually consistent after a DELETE.
@@ -77,7 +77,7 @@ test.provider.skipIf(keysEntitled)(
       // The testing account's Images subscription does not include the
       // signing-keys API — the distilled call must fail with the typed
       // entitlement tag (Cloudflare error code 5403).
-      const error = yield* images.listV1Keys({ accountId }).pipe(Effect.flip);
+      const error = yield* images.listKeys({ accountId }).pipe(Effect.flip);
       expect(error._tag).toEqual("ImagesAccessNotEnabled");
 
       yield* stack.destroy();

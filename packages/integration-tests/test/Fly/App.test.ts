@@ -8,6 +8,7 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { expectGeneratedAppName, longAppName } from "./names.ts";
 
 const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
@@ -44,9 +45,7 @@ describe.concurrent("App", () => {
 
         expect(created.appId).toEqual(expect.any(String));
         expect(created.appName).toEqual(expect.any(String));
-        expect(created.appName.length).toBeGreaterThan(0);
-        expect(created.appName.length).toBeLessThanOrEqual(30);
-        expect(created.appName).toMatch(/^[a-z][a-z0-9-]*$/);
+        expectGeneratedAppName(stack, "Site", created.appName);
         expect(created.url).toEqual(`https://${created.appName}.fly.dev`);
         expect(created.orgSlug).toEqual(expect.any(String));
 
@@ -116,6 +115,115 @@ describe.concurrent("App", () => {
         yield* stack.destroy();
 
         const gone = yield* waitUntilGone(replaced.appName);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "keep an explicit name longer than 30 characters",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const name = longAppName(stack.stage, "fly-long-name");
+
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.App("LongNameSite", { name });
+          }),
+        );
+
+        expect(created.appName).toEqual(name);
+        expect(created.url).toEqual(`https://${name}.fly.dev`);
+        const fetched = yield* machines.getApp({ app_name: name });
+        expect(fetched.name).toEqual(name);
+
+        const redeployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.App("LongNameSite", { name });
+          }),
+        );
+        expect(redeployed.appId).toEqual(created.appId);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(name);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "an explicit org and network redeploy in place",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const network = `alchemy-app-${stack.stage}`.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+        // Fly reports the "personal" org under its real slug.
+        const app = Fly.App("NetworkSite", { orgSlug: "personal", network });
+
+        const created = yield* stack.deploy(app);
+        expect(created.orgSlug).not.toEqual("personal");
+        expect(created.network).toEqual(network);
+
+        // An unchanged redeploy plans no replacement.
+        const plan = yield* stack.plan(app);
+        expect(plan.resources.NetworkSite?.action).toEqual("noop");
+
+        const redeployed = yield* stack.deploy(app);
+        expect(redeployed.appId).toEqual(created.appId);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(created.appName);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "destroy deletes an app with a running machine alchemy doesn't track",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.App("ForeignMachineSite");
+          }),
+        );
+
+        // A Machine started outside the stack, as `fly deploy` would.
+        const foreign = yield* machines.createMachine({
+          app_name: deployed.appName,
+          name: "foreign-running",
+          region: "iad",
+          config: {
+            image: "nginx:alpine",
+            guest: { cpu_kind: "shared", cpus: 1, memory_mb: 256 },
+          },
+        });
+        yield* machines.waitMachine({
+          app_name: deployed.appName,
+          machine_id: foreign.id!,
+          state: "started",
+          timeout: 60,
+        });
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(deployed.appName);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {

@@ -111,10 +111,10 @@ const deployWithMigrations = Effect.fn(function* (params: {
   scriptName: string;
   script: string;
   bindings: { logicalId: string; className: string }[];
-  migrations: workers.PutScriptRequest["metadata"]["migrations"];
+  migrations: workers.PutScriptMetadataMigrations | undefined;
 }) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  yield* workers.putScript({
+  yield* workers.updateLegacyScript({
     accountId,
     scriptName: params.scriptName,
     metadata: {
@@ -135,7 +135,11 @@ const deployWithMigrations = Effect.fn(function* (params: {
     },
     files: [new File([params.script], "main.js", { type: "application/javascript+module" })],
   });
-  yield* workers.createScriptSubdomain({ accountId, scriptName: params.scriptName, enabled: true });
+  yield* workers.createLegacyScriptSubdomain({
+    accountId,
+    scriptName: params.scriptName,
+    enabled: true,
+  });
   const { subdomain } = yield* workers.getSubdomain({ accountId });
   return `https://${params.scriptName}.${subdomain}.workers.dev`;
 });
@@ -148,10 +152,10 @@ const deployWithExports = Effect.fn(function* (params: {
   scriptName: string;
   script: string;
   bindings: string[];
-  exports: workers.PutScriptRequest["metadata"]["exports"];
+  exports: workers.PutScriptMetadataExports | undefined;
 }) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  yield* workers.putScript({
+  yield* workers.updateLegacyScript({
     accountId,
     scriptName: params.scriptName,
     metadata: {
@@ -166,7 +170,11 @@ const deployWithExports = Effect.fn(function* (params: {
     },
     files: [new File([params.script], "main.js", { type: "application/javascript+module" })],
   });
-  yield* workers.createScriptSubdomain({ accountId, scriptName: params.scriptName, enabled: true });
+  yield* workers.createLegacyScriptSubdomain({
+    accountId,
+    scriptName: params.scriptName,
+    enabled: true,
+  });
   const { subdomain } = yield* workers.getSubdomain({ accountId });
   return `https://${params.scriptName}.${subdomain}.workers.dev`;
 });
@@ -174,7 +182,7 @@ const deployWithExports = Effect.fn(function* (params: {
 const deleteScript = Effect.fn(function* (scriptName: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
   yield* workers
-    .deleteScript({ accountId, scriptName, force: true })
+    .deleteLegacyScript({ accountId, scriptName, force: true })
     .pipe(Effect.catchTag("WorkerNotFound", () => Effect.void));
 });
 
@@ -206,7 +214,7 @@ const stageTransfer = Effect.fn(function* (params: {
   className: string;
 }) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  yield* workers.putScript({
+  yield* workers.updateLegacyScript({
     accountId,
     scriptName: params.scriptName,
     metadata: {
@@ -241,7 +249,7 @@ const commitTransfer = Effect.fn(function* (params: {
   className: string;
 }) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  yield* workers.patchScriptScriptAndVersionSetting({
+  yield* workers.editLegacyScriptAndVersionSettings({
     accountId,
     scriptName: params.fromScript,
     settings: {
@@ -249,7 +257,7 @@ const commitTransfer = Effect.fn(function* (params: {
         [params.className]: {
           type: "durable-object",
           state: "transferred",
-          transferred_to: params.toScript,
+          transferredTo: params.toScript,
         },
       },
     },
@@ -462,7 +470,7 @@ describe.concurrent(
           const gradual = yield* scratch.deploy(program("v2", 50));
           expect(gradual.workerName).toBe(scriptName);
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const { deployments } = yield* workers.listScriptDeployments({ accountId, scriptName });
+          const { deployments } = yield* workers.listDeployments({ accountId, scriptName });
           expect(deployments[0]?.versions.map((v) => v.percentage).sort()).toEqual([50, 50]);
 
           yield* scratch.destroy();
@@ -509,7 +517,7 @@ export default { fetch() { return new Response("canary"); } };
           expect(canary.versionOf).toBe(parent.workerName);
 
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const { deployments } = yield* workers.listScriptDeployments({ accountId, scriptName });
+          const { deployments } = yield* workers.listDeployments({ accountId, scriptName });
           expect(deployments[0]?.versions.map((v) => v.percentage).sort()).toEqual([25, 75]);
 
           yield* scratch.destroy();
@@ -570,7 +578,7 @@ export default { fetch() { return new Response("canary"); } };
           // `Unbound` is exported and provisioned but has no binding: the
           // earlier release only tracked `Counter`.
           const { accountId } = yield* yield* CloudflareEnvironment;
-          yield* workers.putScript({
+          yield* workers.updateLegacyScript({
             accountId,
             scriptName,
             metadata: {
@@ -827,7 +835,7 @@ export default { fetch() { return new Response("canary"); } };
           yield* scratch.deploy(
             Cloudflare.WorkersForPlatforms.DispatchNamespace("Ns", { name: namespaceName }),
           );
-          yield* wfp.putDispatchNamespaceScript({
+          yield* wfp.updateDispatchNamespaceScript({
             accountId,
             dispatchNamespace: namespaceName,
             scriptName,
@@ -860,7 +868,7 @@ export default { fetch() { return new Response("canary"); } };
 
           // The upload moved to exports: a later migrations upload is refused.
           const reverted = yield* wfp
-            .putDispatchNamespaceScript({
+            .updateDispatchNamespaceScript({
               accountId,
               dispatchNamespace: namespaceName,
               scriptName,
@@ -1078,7 +1086,7 @@ export default { fetch() { return new Response("canary"); } };
           yield* scratch.deploy(
             Cloudflare.WorkersForPlatforms.DispatchNamespace("Ns", { name: namespaceName }),
           );
-          yield* wfp.putDispatchNamespaceScript({
+          yield* wfp.updateDispatchNamespaceScript({
             accountId,
             dispatchNamespace: namespaceName,
             scriptName,
