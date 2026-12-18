@@ -1,6 +1,7 @@
 export * from "./Agent.ts";
 export * from "./AuthProvider.ts";
 export * from "./ClaudeCodeGroupSettings.ts";
+export * from "./ClaudeTagSlackChannel.ts";
 export * from "./ComplianceSettings.ts";
 export * from "./CountMessageTokens.ts";
 export * from "./CountMessageTokensHttp.ts";
@@ -30,6 +31,7 @@ export * from "./Invite.ts";
 export * from "./IpAllowlist.ts";
 export * from "./Memory.ts";
 export * from "./MemoryStore.ts";
+export * from "./Plugin.ts";
 export * from "./PollWork.ts";
 export * from "./PollWorkHttp.ts";
 export * from "./Providers.ts";

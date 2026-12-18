@@ -34,11 +34,15 @@ const INTERNAL: ReadonlyArray<readonly [pattern: RegExp, reason: string]> = [
     /^getAnalytics(Artifacts|ChatProjects|Connectors|Plugins|Skills|Summaries|Users|CostReport|UsageReport|UserCostReport|UserUsageReport)$/,
     "claude.ai product analytics; needs the read:analytics scope",
   ],
-  [/Plugin/, "Claude Code plugin marketplace administration; needs the read:plugins scope"],
   [
-    /(Bundle|SlackChannel|SlackWorkspace)/,
-    "Claude Tag (Claude in Slack), an experimental beta; needs the claude_tag scopes",
+    /^(getPluginMarketplace|listPluginMarketplaces|updatePluginMarketplace|validatePluginMarketplaceArchive|validatePluginMarketplaceRepository|listPlugins|listPluginVersions|getPluginVersion|getPluginVersionContent|listPluginShares|listPluginInstallationSettings|removePluginInstallationSetting)$/,
+    "plugin marketplace administration beyond publishing a plugin: not built",
   ],
+  [
+    /(Bundle|SlackWorkspace)/,
+    "Claude Tag bundles and workspace-wide settings: not built; one channel's settings are ClaudeTagSlackChannel",
+  ],
+  [/^getSlackChannel$/, "a channel's settings are found by its Slack ids"],
   [
     /^(getClaudeCodeManagedSettingsConfiguration|updateClaudeCodeManagedSettingsConfiguration|getClaudeCodeRbacGroupDefaultManagedSettings|updateClaudeCodeRbacGroupDefaultManagedSettings)$/,
     "organization-wide Claude Code settings mode and group order: not built",
