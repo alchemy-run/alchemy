@@ -425,24 +425,28 @@ describe(
         Effect.gen(function* () {
           yield* ensureDockerSwarm;
           const docker = yield* Docker.Docker;
-          const secretName = "alchemy-test-service-update-secret";
-          const configName = "alchemy-test-service-update-config";
+          yield* stack.destroy();
+          // Swarm caps secret and config names at 64 characters; a stage's
+          // tail carries its user and worktree.
+          const stage = stack.stage.slice(-40);
+          const secretName = `svc-update-secret-${stage}`;
+          const configName = `svc-update-config-${stage}`;
 
           // Alchemy has no swarm secret/config resource; services reference
-          // existing ones by name.
-          yield* docker
-            .run(["secret", "rm", secretName])
-            .pipe(Effect.catchCause(() => Effect.void));
-          yield* docker
-            .run(["config", "rm", configName])
-            .pipe(Effect.catchCause(() => Effect.void));
+          // existing ones by name. A run interrupted before its finalizer
+          // leaves a service holding them, so `rm` fails and a fresh `create`
+          // would collide: reuse whichever already exists instead.
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-docker-secret-" });
           const secretFile = path.join(dir, "secret");
           yield* fs.writeFileString(secretFile, "value");
-          yield* docker.run(["secret", "create", secretName, secretFile]);
-          yield* docker.run(["config", "create", configName, secretFile]);
+          const ensure = (kind: "secret" | "config", name: string) =>
+            docker
+              .run([kind, "inspect", name])
+              .pipe(Effect.catchCause(() => docker.run([kind, "create", name, secretFile])));
+          yield* ensure("secret", secretName);
+          yield* ensure("config", configName);
           yield* Effect.addFinalizer(() =>
             Effect.all([
               docker.run(["secret", "rm", secretName]).pipe(Effect.ignore),
@@ -455,12 +459,12 @@ describe(
           const deploy = (image: string) =>
             stack.deploy(
               Effect.gen(function* () {
+                // Engine-generated names: a leftover from an interrupted run
+                // never collides with this one.
                 const network = yield* Docker.Network("secret-service-network", {
-                  name: "alchemy-test-service-secret-update-net",
                   driver: "overlay",
                 });
                 const service = yield* Docker.Service("secret-service", {
-                  name: "alchemy-test-service-secret-update",
                   image,
                   secrets: [{ source: secretName, target: "app_secret" }],
                   configs: [{ source: configName, target: "/etc/app.conf" }],
