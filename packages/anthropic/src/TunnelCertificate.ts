@@ -2,7 +2,7 @@ import * as tunnels from "@distilled.cloud/anthropic/unstable/beta_tunnels";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { base64ToBytes, bytesToBase64 } from "alchemy/Util/Base64";
+import { base64ToBytes, bytesToBase64 } from "alchemy/Util/base64";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
