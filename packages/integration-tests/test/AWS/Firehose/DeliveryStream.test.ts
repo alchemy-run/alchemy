@@ -22,7 +22,7 @@ import HttpCollectorLive, {
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-describe.skipIf(!!process.env.FAST)(
+describe.concurrent.skipIf(!!process.env.FAST)(
   "AWS.Firehose.DeliveryStream",
   { tags: ["provider:aws", "provider:aws:firehose", "provider:aws:s3", "live"] },
   () => {
