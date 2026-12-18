@@ -1,7 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import type * as Script from "../../Explore/internal/Script.ts";
 import { loose, probe, Story } from "../../Story.ts";
+import * as Histories from "./Histories.ts";
 
 // What the engine reports, held against the code as it runs: the sequence it says breaks a
 // rule, or reaches what the model says can happen, is sent to the real model in memory, and
@@ -550,4 +552,111 @@ export const walks = (
       }
     }
     return { broken, reached, judged, failures, sent };
+  });
+
+/**
+ * Put each rewrite and each compaction of a model into real runs of it, at every place a
+ * caller could have run one, and say what each leaves: see `Histories.check`. The runs
+ * are of commands picked at random from what the engine sent, the same for the same seed.
+ */
+export const rewritten = (
+  model: unknown,
+  tried: Tried,
+  options: {
+    /** How many sequences, and of how many commands. */
+    readonly count: number;
+    readonly length: number;
+    readonly seed: number;
+    /** The most runs with a rewrite or a compaction put in. */
+    readonly budget: number;
+    readonly layer?: Layer.Any | undefined;
+    readonly contexts?: ReadonlyArray<readonly [string, unknown]>;
+    readonly externals?: ReadonlyArray<AnExternal>;
+  },
+): Effect.Effect<Histories.Report & { readonly unrun?: string }> =>
+  Effect.gen(function* () {
+    const given = model as AModel;
+    const classOf = (name: string) => given.commands.find((command) => command.name === name);
+    const commands = tried.commands.filter(
+      (command) =>
+        Object.values(command.fields).every((values) => values.length > 0) && classOf(command.name),
+    );
+    const none: Histories.Report = { rules: [], runs: 0, truncated: false, uninstantiated: [] };
+    if (commands.length === 0) return none;
+    const tags = new Map(options.contexts ?? []);
+    const contexts = Object.entries(tried.contexts).filter(([name]) => tags.has(name));
+    // An external system gives the first answer the engine tried: a run with a rewrite put
+    // in is held against the same run without, so each has to be answered the same.
+    const layer = withSystems(
+      options.layer as Layer.Layer<never> | undefined,
+      answering(options.externals ?? [], tried, (from) => from[0]!),
+    );
+    const story = Story.make(given as never, (layer ? { layer } : {}) as never) as (
+      ...steps: ReadonlyArray<unknown>
+    ) => Effect.Effect<void, Error>;
+    // Nothing is said of what a command records: a command may be refused, and events
+    // go unasserted, which a story otherwise ends on.
+    const run = (...steps: ReadonlyArray<unknown>) =>
+      story(loose, ...steps).pipe(
+        Effect.catchIf(
+          (error) => String(error).includes("committed events no step asserts"),
+          () => Effect.void,
+        ),
+      );
+    const stepOf = (op: Script.Op): ReadonlyArray<unknown> =>
+      op._tag === "Provide"
+        ? [Story.provide(op.tag as never, op.value as never)]
+        : op._tag === "When"
+          ? [Story.when(op.command as never)]
+          : [];
+    const sequences: Array<Histories.Sequence> = [];
+    /** Why the first sequence the real model did not run stopped. */
+    let unrun: string | undefined;
+    for (let at = 0; at < options.count; at++) {
+      const next = seeded(options.seed * 104729 + at);
+      const pick = <T>(from: ReadonlyArray<T>): T => from[Math.floor(next() * from.length)]!;
+      const ops: Array<Script.Op> = [];
+      const lines: Array<string> = ["story("];
+      for (let turn = 0; turn < options.length; turn++) {
+        const command = pick(commands);
+        const input = Object.fromEntries(
+          Object.entries(command.fields).map(([field, values]) => [field, revived(pick(values))]),
+        );
+        for (const [name, values] of contexts) {
+          const value = revived(pick(values));
+          ops.push({ _tag: "Provide", name, tag: tags.get(name), value });
+          lines.push(`  Story.provide(${name}, ${JSON.stringify(value)}),`);
+        }
+        ops.push({
+          _tag: "When",
+          aggregate: "",
+          id: "",
+          command: new (classOf(command.name)!)(input),
+        });
+        lines.push(`  Story.when(new ${command.name}(${JSON.stringify(input)})),`);
+      }
+      lines.push(")");
+      // Which instances have recorded before each step: the run says, as the steps do not.
+      const before: Array<ReadonlyArray<{ readonly aggregate: string; readonly id: string }>> = [];
+      const steps: Array<unknown> = [];
+      for (const op of ops) {
+        steps.push(probe(({ committed }) => Effect.sync(() => void before.push(committed()))));
+        steps.push(...stepOf(op));
+      }
+      steps.push(probe(({ committed }) => Effect.sync(() => void before.push(committed()))));
+      const ran = yield* Effect.exit(run(...steps));
+      // A sequence the real model does not run to its end is none to put anything into.
+      if (ran._tag === "Failure" || before.length !== ops.length + 1) {
+        if (unrun === undefined && ran._tag === "Failure") unrun = String(ran.cause).slice(0, 300);
+        continue;
+      }
+      sequences.push({ ops, lines, held: (place) => before[place] ?? [] });
+    }
+    const checked = yield* Histories.check(model as never, sequences, run as never, stepOf, {
+      budget: options.budget,
+      lossy: [],
+      proved: new Set(),
+    });
+    // With no sequence run, nothing was put anywhere: that is said, with why.
+    return sequences.length === 0 && unrun !== undefined ? { ...checked, unrun } : checked;
   });

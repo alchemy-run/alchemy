@@ -368,7 +368,7 @@ export interface Change {
   readonly runs: number;
   readonly broken:
     | {
-        readonly story: ModelSearch.Story;
+        readonly story?: ModelSearch.Story | undefined;
         /** The sequence as a story, with the rewrite or the compaction where it was put in. */
         readonly script: string;
         readonly shown: string;
@@ -782,7 +782,9 @@ export const replayed = (
         ? yield* Histories.check(
             model,
             // Each sequence that runs as a story, and does what the explorer read.
-            runs.filter((run) => !failing.has(run.story)),
+            runs
+              .filter((run) => !failing.has(run.story))
+              .map((run) => Histories.sequenceOf(run.story)),
             story,
             stepOf(model),
             {
@@ -927,6 +929,20 @@ export interface Options extends Omit<Native.Options, "source" | "apis"> {
      * none.
      */
     readonly walks?: { readonly count?: number; readonly length?: number; readonly seed?: number };
+    /**
+     * Runs of the real model with each rewrite and each compaction put in, at
+     * every place a caller could have run one: a compaction is refused nowhere
+     * and changes no instance, a view built after one holds what it does built
+     * from the events, and a rewrite leaves every instance in its rules. 12
+     * sequences of up to 3 commands, and at most 400 runs, unless said
+     * otherwise: `{ count: 0 }` runs none.
+     */
+    readonly histories?: {
+      readonly count?: number;
+      readonly length?: number;
+      readonly seed?: number;
+      readonly budget?: number;
+    };
   };
 }
 
@@ -1018,6 +1034,27 @@ export interface Report {
     }>;
     /** Runs that did not end as a run should, and why. */
     readonly failures: ReadonlyArray<string>;
+  };
+  /**
+   * With `Options.real`, for a model with rewrites or compactions: what runs
+   * of the real model with each put in found. `broke` is each thing a run
+   * showed false, with the sequence as a story and what it showed.
+   */
+  readonly histories?: {
+    readonly runs: number;
+    /** Whether the runs stopped at the budget before every place was tried. */
+    readonly truncated: boolean;
+    readonly held: ReadonlyArray<{
+      readonly name: string;
+      readonly kind: string;
+      readonly runs: number;
+    }>;
+    readonly broke: ReadonlyArray<{
+      readonly name: string;
+      readonly kind: string;
+      readonly script: string;
+      readonly shown: string;
+    }>;
   };
   /** What the engine searched, for the rules no proof settled. */
   readonly search: Omit<
@@ -1205,6 +1242,27 @@ export const report = (
             contexts: contexts.map((context) => [context.name, context] as const),
             externals: (options.externals ?? []) as never,
           });
+    // Each rewrite and each compaction, put into real runs.
+    const writers =
+      (model.definitions.rewrites ?? []).length + (model.definitions.compactions ?? []).length;
+    const into = real?.histories ?? {};
+    const put =
+      // Told that no operator runs one by itself, none is put in by itself here either.
+      real === undefined ||
+      tried === undefined ||
+      writers === 0 ||
+      options.rewrites === false ||
+      (into.count ?? 12) === 0
+        ? undefined
+        : yield* Confirm.rewritten(model, tried, {
+            count: into.count ?? 12,
+            length: into.length ?? 3,
+            seed: into.seed ?? 1,
+            budget: into.budget ?? 400,
+            layer: real.layer,
+            contexts: contexts.map((context) => [context.name, context] as const),
+            externals: (options.externals ?? []) as never,
+          });
     // A rule of the real model is named as the engine names it.
     const named = new Map(found.map((rule, at) => [rule.name, rules[at]!]));
     const broke = [...(walked?.broken ?? [])].map(([name, commands]) => ({
@@ -1224,6 +1282,29 @@ export const report = (
               sent: walked.sent,
               broke,
               failures: walked.failures,
+            },
+          }),
+      ...(put === undefined
+        ? {}
+        : {
+            histories: {
+              runs: put.runs,
+              truncated: put.truncated,
+              held: put.rules
+                .filter((rule) => rule.broken === undefined)
+                .map((rule) => ({ name: rule.name, kind: rule.kind, runs: rule.runs })),
+              broke: put.rules.flatMap((rule) =>
+                rule.broken === undefined
+                  ? []
+                  : [
+                      {
+                        name: rule.name,
+                        kind: rule.kind,
+                        script: rule.broken.script,
+                        shown: rule.broken.shown,
+                      },
+                    ],
+              ),
             },
           }),
       search,
@@ -1251,6 +1332,18 @@ export const report = (
                 `${rule.name}: the engine reaches it, and ${rule.real.why}: it is not shown to happen in the code`,
               ]
             : [],
+        ),
+        // Nothing was put into a real run: the model did not run one to its end.
+        ...(put?.unrun === undefined
+          ? []
+          : [
+              `no rewrite or compaction was put into the real model, which ran no sequence to its end: ${put.unrun}`,
+            ]),
+        // A rewrite or a compaction that a real run shows does not do what it promises.
+        ...(put?.rules ?? []).flatMap((rule) =>
+          rule.broken === undefined
+            ? []
+            : [`${rule.name}, a ${rule.kind}, on the real model: ${rule.broken.shown}`],
         ),
         // A run of the real model broke a rule the engine did not: the engine says more
         // than the code keeps, whether it proved the rule or searched and found nothing.
@@ -1468,6 +1561,19 @@ const renderModel = (report: Report): string => {
               ? `breaks ${change.breaks.join(", ")}: see the commands above`
               : "not run: `rewrites: false` was asked for";
       out.push(`  ${mark} ${change.name}, a ${change.kind} of ${change.of}: ${said}`);
+    }
+  }
+  if (report.histories !== undefined) {
+    const { runs, truncated, broke } = report.histories;
+    out.push(
+      "",
+      `Put each rewrite and compaction into the real model, ${count(runs)} runs${truncated ? ", and stopped at the most it runs" : ""}: ${
+        broke.length === 0 ? "each did what it promises" : `${count(broke.length)} did not`
+      }`,
+    );
+    for (const one of broke) {
+      out.push(`  ✗ ${one.name}: ${one.shown}`);
+      out.push(...one.script.split("\n").map((line) => `      ${line}`));
     }
   }
   if (report.walked !== undefined) {

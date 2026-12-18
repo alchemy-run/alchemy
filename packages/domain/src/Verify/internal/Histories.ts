@@ -91,9 +91,38 @@ export interface Checked {
   readonly allowed?: true;
   /** The first run that broke it: the sequence, as a story, and what it showed. */
   broken:
-    | { readonly story: ModelSearch.Story; readonly script: string; readonly shown: string }
+    | {
+        /** The sequence, where a search written in TypeScript found it. */
+        readonly story?: ModelSearch.Story | undefined;
+        readonly script: string;
+        readonly shown: string;
+      }
     | undefined;
 }
+
+/**
+ * A sequence a rewrite or a compaction is put into: its steps, each as one line of the
+ * script it is shown as, after the line that opens it.
+ */
+export interface Sequence {
+  readonly story?: ModelSearch.Story | undefined;
+  readonly ops: ReadonlyArray<Script.Op>;
+  readonly lines: ReadonlyArray<string>;
+  /**
+   * The instances that have recorded before the step at a place, where the steps do not
+   * say what each command recorded: one of a search that says so is read off its `Then`s.
+   */
+  readonly held?: (
+    at: number,
+  ) => ReadonlyArray<{ readonly aggregate: string; readonly id: string }>;
+}
+
+/** A sequence a search written in TypeScript found, as one to put a rewrite or a compaction into. */
+export const sequenceOf = (story: ModelSearch.Story): Sequence => ({
+  story,
+  ops: Script.ops(story),
+  lines: Script.script(story).split("\n"),
+});
 
 export interface Report {
   readonly rules: ReadonlyArray<Checked>;
@@ -172,7 +201,7 @@ export interface Options {
  */
 export const check = Effect.fn(function* (
   model: Model.Any,
-  found: ReadonlyArray<{ readonly story: ModelSearch.Story }>,
+  found: ReadonlyArray<Sequence>,
   run: (...steps: ReadonlyArray<unknown>) => Effect.Effect<void, unknown>,
   stepOf: (op: Script.Op) => ReadonlyArray<unknown>,
   options: Options,
@@ -245,10 +274,8 @@ export const check = Effect.fn(function* (
     return undefined;
   };
 
-  for (const { story } of found) {
+  for (const { story, ops, lines, held: heldAt } of found) {
     if (compactions.length === 0 && rewrites.length === 0) break;
-    const ops = Script.ops(story);
-    const lines = Script.script(story).split("\n");
     /** The story with the lines of the steps put in before the op at `at`: each op is one line, after `story(`. */
     const scriptWith = (at: number, extra: ReadonlyArray<string>) =>
       [
@@ -273,9 +300,12 @@ export const check = Effect.fn(function* (
     let base: Seen | undefined;
     for (const at of places) {
       const held = new Map<string, { readonly aggregate: string; readonly id: string }>();
+      for (const one of heldAt?.(at) ?? []) held.set(`${one.aggregate}/${one.id}`, one);
       for (const op of ops.slice(0, at))
         if (op._tag === "Then" && op.events.length > 0)
           held.set(`${op.aggregate}/${op.id}`, { aggregate: op.aggregate, id: op.id });
+      // An id is a value a rewrite can be given.
+      for (const one of held.values()) values.push(one.id);
       for (const instance of held.values()) {
         const cls = aggregates.get(instance.aggregate);
         if (!cls) continue;
