@@ -753,6 +753,32 @@ const PASS_MS = 5_000;
  * per hop until the host refuses the call (Cloudflare limits how deep a
  * chain of calls may go).
  */
+/**
+ * For each key of `target` the outbox holds deliveries for (staged, or sent
+ * and not yet answered), the highest of their seqs. See `SourceHost.pending`.
+ */
+const pendingDeliveries = Effect.fn(function* (state: ObjectStateShape, target: string) {
+  const pending: Record<string, number> = {};
+  let after: string | undefined;
+  while (true) {
+    const page = yield* state.storage.list<Delivery>({
+      prefix: "outbox:",
+      limit: CALL_ROWS,
+      ...(after === undefined ? {} : { startAfter: after }),
+    });
+    for (const [row, delivery] of page) {
+      after = row;
+      if (
+        delivery.target.kind !== "policy" &&
+        delivery.revision === undefined &&
+        targetId(delivery.target) === target
+      )
+        pending[delivery.key] = Math.max(pending[delivery.key] ?? 0, delivery.seq);
+    }
+    if (page.size < CALL_ROWS) return pending;
+  }
+});
+
 /** An outbox's lanes: one per target object, which takes its deliveries in order. */
 const DELIVERY_LANES = {
   lane: (delivery: Delivery) => `${delivery.target.kind}\0${delivery.target.name}\0${delivery.key}`,
@@ -1645,6 +1671,7 @@ const aggregateObject = Effect.fn(function* (
         ),
       version: runtime.provide(Effect.map(currentMeta, (meta) => meta.version)),
       routed: runtime.provide(state.storage.get<Routed>("routed")),
+      pending: (target) => runtime.provide(pendingDeliveries(state, target)),
       markLive: (target) =>
         runtime.provide(
           Effect.gen(function* () {
@@ -1833,8 +1860,7 @@ const aggregateObject = Effect.fn(function* (
       result.deliveries,
     );
     // The events, the state after them, the routing and the deliveries, in one put.
-    // Each delivery to a key says the seq this instance sent the key before it.
-    yield* outbox.stage(yield* sourceFor(id).stamp(live.send), [
+    yield* outbox.stage(live.send, [
       ...result.events.map((event) => [`event:${pad(event.envelope.seq)}`, event] as const),
       ["meta", { state: result.state, version: result.version }],
       ["routed", live.routed],
@@ -2862,7 +2888,7 @@ const viewObject = Effect.fn(function* (
         result.downstream,
       );
       yield* state.storage.put("routed", live.routed);
-      yield* outbox.stage(yield* sourceFor(key).stamp(live.send));
+      yield* outbox.stage(live.send);
       after.push(
         broadcast(
           Effect.fn(function* ({ key, subscription }) {
@@ -3002,7 +3028,7 @@ const viewObject = Effect.fn(function* (
       n: stamped.last,
       recalls,
     } satisfies ViewRevisions);
-    yield* outbox.stage([...stamped.deliveries, ...(yield* sourceFor(key).stamp(live.send))]);
+    yield* outbox.stage([...stamped.deliveries, ...live.send]);
     yield* note(stamped.sent);
     after.push(broadcast(({ key, subscription }) => kit.push(key, subscription, snapshot, [])));
   });
@@ -3106,6 +3132,7 @@ const viewObject = Effect.fn(function* (
         ),
       version: runtime.provide(Effect.map(read, (snapshot) => snapshot.seq)),
       routed: runtime.provide(state.storage.get<Routed>("routed")),
+      pending: (target) => runtime.provide(pendingDeliveries(state, target)),
       markLive: (target) =>
         runtime.provide(
           Effect.gen(function* () {

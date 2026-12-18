@@ -119,10 +119,11 @@ export interface SourceRpc {
    */
   readonly cursor: (ref: SourceRef, target: string) => Effect.Effect<number>;
   /**
-   * For each key of `target` it delivered to live, the last seq it sent that
-   * key up to where its reader starts (`cursor`): the `prev` of the first row
-   * the reader gives the key. Kept with the cursor. Older code doesn't have it:
-   * a reader then gives its first rows no `prev`.
+   * For each key of `target` it still had live deliveries staged for when its
+   * reader first asked for the `cursor`, the highest of their seqs: the `prev`
+   * of the first row the reader gives the key, which the key refuses until it
+   * has them. Kept with the cursor. Older code doesn't have it: a reader then
+   * gives its first rows no `prev`.
    */
   readonly floors?: (
     ref: SourceRef,
@@ -628,9 +629,6 @@ const floorsAt = (net: Network, ref: SourceRef, target: string) =>
         Effect.catchCause(() => Effect.succeed({} as Readonly<Record<string, number>>)),
       );
 
-/** The most keys of one target a source gives floors for: past it, it gives none. */
-const FLOOR_KEYS = 1_000;
-
 /**
  * A source's durable outbox of control messages: staged with the state change
  * that produced them, sent in order, deleted once sent. One flush at a time.
@@ -708,6 +706,12 @@ export interface SourceHost {
   readonly markLive: (target: string) => Effect.Effect<void>;
   /** Its stored rows after `after`, as stored: what a reader routes with its own code. */
   readonly log: (after: number, limit: number) => Effect.Effect<ReadonlyArray<unknown>>;
+  /**
+   * For each key of `target` it has deliveries for that it hasn't sent yet, the
+   * highest of their seqs. A host whose deliveries reach their keys before its
+   * commit returns leaves it out.
+   */
+  readonly pending?: (target: string) => Effect.Effect<Readonly<Record<string, number>>>;
 }
 
 /**
@@ -730,58 +734,8 @@ export const makeSource = (
   const kickedKey = (target: string) => `bf:kick:${enc(target)}`;
 
   const fromKey = (target: string) => `bf:from:${enc(target)}`;
-  /** The last seq a commit sent one key of `target`: the next one's `prev`. */
-  const sentPrefix = (target: string) => `bf:sent:${enc(target)}:`;
-  const sentKey = (target: string, key: string) => `${sentPrefix(target)}${enc(key)}`;
   /** `floors` as they were when a reader first asked for `target`'s cursor. */
   const floorsKey = (target: string) => `bf:floors:${enc(target)}`;
-
-  /**
-   * Give each delivery to a view or projection key the seq this instance last
-   * sent that key, and keep its own as the last. Call inside the commit's
-   * exclusive section, with the deliveries it stages, in order. A key it has no
-   * row for (one it last sent on older code, or never) gets no `prev`: the key
-   * takes that delivery by its seq.
-   */
-  const stamp = (deliveries: ReadonlyArray<Delivery>) =>
-    Effect.gen(function* () {
-      const rowOf = (delivery: Delivery) =>
-        delivery.target.kind === "policy" || delivery.revision !== undefined
-          ? undefined
-          : sentKey(targetId(delivery.target), delivery.key);
-      const last = new Map<string, number | undefined>();
-      for (const delivery of deliveries) {
-        const row = rowOf(delivery);
-        if (row !== undefined && !last.has(row)) last.set(row, yield* storage.get<number>(row));
-      }
-      if (last.size === 0) return deliveries;
-      const stamped = deliveries.map((delivery) => {
-        const row = rowOf(delivery);
-        if (row === undefined) return delivery;
-        const prev = last.get(row);
-        last.set(row, delivery.seq);
-        return prev === undefined ? delivery : { ...delivery, prev };
-      });
-      yield* storage.put(Object.fromEntries(last));
-      return stamped;
-    });
-
-  /**
-   * The last seq sent each key of `target`: at or below where live routing
-   * stopped, since a commit counts what it stages as routed. None past
-   * `FLOOR_KEYS` keys.
-   */
-  const floorsOf = (target: string) =>
-    Effect.gen(function* () {
-      const sent = yield* storage.list<number>({
-        prefix: sentPrefix(target),
-        limit: FLOOR_KEYS + 1,
-      });
-      if (sent.length > FLOOR_KEYS) return {};
-      return Object.fromEntries(
-        sent.map(([row, seq]) => [decodeURIComponent(row.slice(sentPrefix(target).length)), seq]),
-      );
-    });
 
   /**
    * Where live routing to `target` stopped (see `SourceRpc.cursor`), as it was
@@ -795,7 +749,9 @@ export const makeSource = (
         if (kept !== undefined) return kept;
         const routed = yield* host.routed;
         const from = routed === undefined ? yield* host.version : (routed[target] ?? 0);
-        const floors = yield* floorsOf(target);
+        // A key may not have yet what was staged for it before here: its reader's
+        // first row follows the last of it.
+        const floors = host.pending === undefined ? {} : yield* host.pending(target);
         yield* storage.put({
           [fromKey(target)]: from,
           ...(Object.keys(floors).length > 0 ? { [floorsKey(target)]: floors } : {}),
@@ -864,9 +820,6 @@ export const makeSource = (
       yield* cursor(target);
       return (yield* storage.get<Record<string, number>>(floorsKey(target))) ?? {};
     }),
-
-    /** See `stamp`: call inside the commit's exclusive section. */
-    stamp,
 
     read: Effect.fn(function* (
       target: string,
