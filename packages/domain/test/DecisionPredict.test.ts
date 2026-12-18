@@ -239,3 +239,49 @@ it("an event not recorded on an instance it read is unpredictable", () => {
   if (outcome._tag !== "Unpredictable") return;
   expect(defect(outcome.cause).reason).toMatchObject({ _tag: "UnreadRecord", returned: "Sent" });
 });
+
+// Where a decision breaks more than one declaration, the server names the
+// first it meets, and so does a prediction.
+
+it("an undeclared event before an unread one is named first, as the server checks them in order", () => {
+  class Mixed extends Domain.Decision(
+    Domain.Command("Mixed", { input: { id: Schema.String }, events: [Sent] }),
+    {
+      reads: { purse: Purse },
+      keyOf: (cmd) => ({ purse: cmd.id }),
+      decide: ({ purse }) =>
+        [purse.record(new Received({ amount: 1 })), new Sent({ amount: 1 })] as never,
+    },
+  ) {}
+  const outcome = Mixed.predict(purses({}), { _tag: "Mixed", id: "p-1" } as never, { now });
+  expect(outcome._tag).toBe("Unpredictable");
+  if (outcome._tag !== "Unpredictable") return;
+  expect(defect(outcome.cause).reason).toMatchObject({
+    _tag: "UndeclaredDecision",
+    returned: "Received",
+    list: "events",
+  });
+});
+
+it("of two instances given events their aggregate does not declare, the first stream is named", () => {
+  class Early extends Domain.Event("Early") {}
+  class Late extends Domain.Event("Late") {}
+  class Scatter extends Domain.Command("Scatter", {
+    input: { from: Schema.String, to: Schema.String },
+    events: [Early, Late],
+  }) {}
+  class Scattering extends Domain.Decision(Scatter, {
+    reads: { from: Purse, to: Purse },
+    keyOf: (cmd) => ({ from: cmd.from, to: cmd.to }),
+    // Recorded on p-2 first; the server checks Purse/p-1 first.
+    decide: ({ from, to }) =>
+      [
+        from.record(new Early() as unknown as Sent),
+        to.record(new Late() as unknown as Sent),
+      ] as never,
+  }) {}
+  const outcome = Scattering.predict(purses({}), new Scatter({ from: "p-2", to: "p-1" }), { now });
+  expect(outcome._tag).toBe("Unpredictable");
+  if (outcome._tag !== "Unpredictable") return;
+  expect(defect(outcome.cause).reason).toMatchObject({ _tag: "UndeclaredEvent", event: "Late" });
+});

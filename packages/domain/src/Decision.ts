@@ -10,6 +10,7 @@ import type { Annotations } from "./Annotations.ts";
 import type * as Command from "./Command.ts";
 import {
   DefinitionError,
+  UndeclaredDecision,
   UndeclaredEvent,
   UnhandledCommand,
   UnreadRecord,
@@ -360,42 +361,52 @@ export const predict = (
     : ({ _tag: "Decided", decision: decided } as const);
   if (settled._tag === "Failed") return unpredictable(settled.cause);
   const outcome = settled.decision;
-  const placed = (Array.isArray(outcome) ? (outcome as ReadonlyArray<unknown>) : []).map(
-    (item) => ({ item, stream: recordedOn(item) }),
-  );
-  const unread = placed.find(({ stream }) => stream === undefined || !read.has(stream));
-  if (unread)
-    return broken(
-      new UnreadRecord({
-        decision: name,
-        returned: String((unread.item as { readonly _tag?: string } | null)?._tag ?? unread.item),
-      }),
+  if (!Array.isArray(outcome)) {
+    // A rejection, against the command's declaration.
+    const judged = judge(name, cls, outcome);
+    return judged._tag === "Undeclared"
+      ? unpredictable(Cause.die(judged.error))
+      : (judged as Extract<typeof judged, { readonly _tag: "Rejected" }>);
+  }
+  // Each event in the order recorded, as the server checks them: recorded on
+  // an instance it read, and declared by the command.
+  const records: Array<{ readonly stream: string; readonly event: { readonly _tag: string } }> = [];
+  for (const item of outcome as ReadonlyArray<unknown>) {
+    const stream = recordedOn(item);
+    if (stream === undefined || !read.has(stream))
+      return broken(
+        new UnreadRecord({
+          decision: name,
+          returned: String((item as { readonly _tag?: string } | null)?._tag ?? item),
+        }),
+      );
+    const event = (item as Recorded<{ readonly _tag: string }>).event;
+    if (!cls.events.some((declared) => declared.tag === event._tag))
+      return broken(
+        new UndeclaredDecision({
+          aggregate: name,
+          command: cls.tag,
+          returned: event._tag,
+          list: "events",
+        }),
+      );
+    records.push({ stream, event });
+  }
+  // Then each instance in stream order: every event declared by its aggregate.
+  const ordered = [...read.keys()].sort();
+  for (const stream of ordered) {
+    const { aggregate } = read.get(stream)!;
+    const stray = records.find(
+      (record) =>
+        record.stream === stream &&
+        !aggregate.definition.events.some((declared) => declared.tag === record.event._tag),
     );
-  const records = placed.map(({ item, stream }) => ({
-    stream: stream!,
-    event: (item as Recorded<{ readonly _tag: string }>).event,
-  }));
-  // The rejection, or the events, against the command's declaration.
-  const judged = judge(
-    name,
-    cls,
-    Array.isArray(outcome) ? records.map((record) => record.event) : outcome,
-  );
-  if (judged._tag === "Undeclared") return unpredictable(Cause.die(judged.error));
-  if (judged._tag === "Rejected") return judged;
-  // And each event against the aggregate of the instance it is recorded on.
-  const stray = records.find(
-    ({ stream, event }) =>
-      !read.get(stream)!.aggregate.definition.events.some((e) => e.tag === event._tag),
-  );
-  if (stray)
-    return broken(
-      new UndeclaredEvent({
-        aggregate: read.get(stray.stream)!.aggregate.aggregateName,
-        event: stray.event._tag,
-      }),
-    );
-  const instances = [...read.keys()].sort().map((stream): PredictedInstance => {
+    if (stray)
+      return broken(
+        new UndeclaredEvent({ aggregate: aggregate.aggregateName, event: stray.event._tag }),
+      );
+  }
+  const instances = ordered.map((stream): PredictedInstance => {
     const { aggregate, seen } = read.get(stream)!;
     const events = records.filter((record) => record.stream === stream).map((r) => r.event);
     const envelopes = events.map((_, index): Aggregate.Envelope => ({
@@ -422,7 +433,7 @@ export const predict = (
   const after = new Map(instances.map((instance) => [instance.stream, instance.state]));
   return {
     _tag: "Accepted",
-    events: judged.events,
+    events: records.map((record) => record.event),
     states: byName(streams, (stream) => after.get(stream)) as StatesOf<Reads>,
     instances,
   };
