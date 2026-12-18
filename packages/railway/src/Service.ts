@@ -66,7 +66,10 @@ export interface ServiceProps extends PlatformProps {
   /**
    * Local Docker context uploaded with Railway `up`. Paths are relative to the
    * initial working directory. Limited to a 32 MiB archive, 10,000 entries,
-   * ASCII paths, and no symlinks; Docker ignore files apply.
+   * ASCII paths, and no symlinks; Docker ignore files apply. BuildKit cache
+   * mounts (`RUN --mount=type=cache,...`) get the `s/<service id>-` id prefix
+   * Railway requires in the uploaded Dockerfile, so write them as you would
+   * for any other builder.
    */
   context?: string;
   /**
@@ -336,7 +339,7 @@ export interface ServiceProps extends PlatformProps {
    */
   registryCredentials?: {
     username: string;
-    password: Redacted.Redacted<string> | string;
+    password: Redacted.Redacted<string>;
   };
 }
 

@@ -32,6 +32,8 @@ export CLOUDFLARE_API_KEY=alchemy-fake-local-cloudflare-key
 export CLOUDFLARE_EMAIL=alchemy-local@example.invalid
 export CLOUDFLARE_ACCOUNT_EMAIL="$CLOUDFLARE_EMAIL"
 
+export DISCORD_BOT_TOKEN=alchemy-fake-local-discord-token
+
 export DOPPLER_TOKEN=alchemy-fake-local-doppler-token
 export ANTHROPIC_API_KEY=alchemy-fake-local-anthropic-api-key
 export ANTHROPIC_ADMIN_API_KEY=alchemy-fake-local-anthropic-admin-api-key

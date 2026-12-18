@@ -44,7 +44,7 @@ The noun graph and its semantics: Stacks of Resources and Actions, data flow via
 - [Providers](https://alchemy.run/infrastructure-as-code/provider) — Providers implement the lifecycle operations for a resource type — reconcile, delete, diff, read, and more.
 - [Custom Provider](https://alchemy.run/infrastructure-as-code/custom-provider) — Add support for a new cloud or third-party API by declaring a Resource type and implementing its lifecycle as an Effect Layer.
 - [Local Provider](https://alchemy.run/infrastructure-as-code/local-provider) — Build the local implementation of a resource — dual registration with ProviderLayer.dual and the LocalProvider runner for long-running processes.
-- [DNS Adapters](https://alchemy.run/infrastructure-as-code/dns-adapters) — Publish a custom domain's DNS records in Route 53, Cloudflare, or Hetzner DNS from any platform, and build an adapter for another DNS host.
+- [DNS Adapters](https://alchemy.run/infrastructure-as-code/dns-adapters) — Publish a custom domain's DNS records in Route 53, Cloudflare, Hetzner DNS, Google Cloud DNS, or Azure DNS from any platform, and build an adapter for another DNS host.
 - [Provider Contributions](https://alchemy.run/infrastructure-as-code/contributions) — Ship a provider's auth, state stores and CLI commands in a package, so the alchemy CLI finds them without a stack.
 
 ## Infrastructure as Effects
@@ -1349,6 +1349,14 @@ Observability as Stack resources — datasets, monitors, notifiers. The exporter
 - [Dashboards as code](https://alchemy.run/axiom/guides/dashboards) — Declare Axiom dashboards — charts, layout, filter bars, saved views, and deploy annotations — as alchemy resources next to the services they observe.
 - [Deploy markers & annotations](https://alchemy.run/axiom/guides/annotations) — Overlay deploys, incidents, and flag flips as vertical markers on Axiom charts — point or range annotations, scoped to one or more datasets, declared as alchemy resources.
 
+## Discord
+
+Discord guild channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, bot bindings for runtimes, and verified interactions on Workers.
+
+- [Discord](https://alchemy.run/discord) — Discord channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, with bot bindings and verified interactions for Workers.
+- [What is Discord?](https://alchemy.run/discord/what-is-discord) — Guilds, channels, roles, permissions, applications, bots, webhooks and interactions.
+- [Setup](https://alchemy.run/discord/setup) — Create a Discord application and bot, invite it to a server, and connect its token to alchemy.
+
 ## GitHub
 
 Repos, secrets, variables, and repository event sources as Stack resources; the CI/CD guides live under Guides and each cloud's tutorial part 5.
@@ -1636,4 +1644,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~369 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~370 KB) — only fetch it when you need to locate a specific resource's reference page.

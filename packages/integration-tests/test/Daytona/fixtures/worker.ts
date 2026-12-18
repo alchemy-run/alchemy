@@ -71,7 +71,7 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
           });
           const secret = yield* secrets.put({
             name: `alchemy-tagged-${prefix}`,
-            value: "tagged",
+            value: Redacted.make("tagged"),
             description: "tag test",
           });
           return yield* HttpServerResponse.json({
@@ -334,8 +334,16 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
 
         if (url.pathname === "/secret") {
           const name = `alchemy-bindings-${prefix}`;
-          const first = yield* secrets.put({ name, value: "one", hosts: ["api.github.com"] });
-          const second = yield* secrets.put({ name, value: "two", hosts: ["api.github.com"] });
+          const first = yield* secrets.put({
+            name,
+            value: Redacted.make("one"),
+            hosts: ["api.github.com"],
+          });
+          const second = yield* secrets.put({
+            name,
+            value: Redacted.make("two"),
+            hosts: ["api.github.com"],
+          });
           const found = yield* secrets.get(name);
           yield* secrets.delete(name);
           const after = yield* secrets.get(name);
