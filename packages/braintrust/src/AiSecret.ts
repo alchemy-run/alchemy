@@ -128,12 +128,7 @@ const toAttributes = (secret: braintrust.AISecret): AiSecretAttributes => ({
   name: secret.name,
   type: secret.type ?? undefined,
   metadata: secret.metadata ?? undefined,
-  previewSecret:
-    secret.preview_secret == null
-      ? undefined
-      : Redacted.isRedacted(secret.preview_secret)
-        ? secret.preview_secret
-        : Redacted.make(secret.preview_secret),
+  previewSecret: secret.preview_secret ?? undefined,
   secretUpdatedAt: secret.secret_updated_at ?? undefined,
   created: secret.created ?? undefined,
 });

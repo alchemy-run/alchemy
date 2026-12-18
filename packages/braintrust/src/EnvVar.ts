@@ -168,12 +168,7 @@ const toAttributes = (envVar: braintrust.EnvVar): EnvVarAttributes => ({
   metadata: envVar.metadata ?? undefined,
   secretType: envVar.secret_type ?? undefined,
   secretCategory: envVar.secret_category,
-  previewSecret:
-    envVar.preview_secret == null
-      ? undefined
-      : Redacted.isRedacted(envVar.preview_secret)
-        ? envVar.preview_secret
-        : Redacted.make(envVar.preview_secret),
+  previewSecret: envVar.preview_secret ?? undefined,
   secretUpdatedAt: envVar.secret_updated_at ?? undefined,
   created: envVar.created ?? undefined,
 });

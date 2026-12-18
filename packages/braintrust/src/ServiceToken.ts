@@ -186,8 +186,7 @@ export const ServiceTokenProvider = () =>
               return limit ? create(limit) : Effect.fail(error);
             }),
           );
-          const key = Redacted.isRedacted(created.key) ? created.key : Redacted.make(created.key);
-          return toAttributes(created, key);
+          return toAttributes(created, created.key);
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* braintrust
