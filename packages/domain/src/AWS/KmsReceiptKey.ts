@@ -92,15 +92,14 @@ export const KmsReceiptKey = <E = never, R = never>(
           { key: Uint8Array<ArrayBuffer>; wrapped: Uint8Array<ArrayBuffer> },
           ReceiptKeyError
         >,
-        unwrap: ((wrapped: Uint8Array<ArrayBuffer>) =>
-          Effect.gen(function* () {
-            const opened = yield* decrypt({
-              CiphertextBlob: wrapped,
-              EncryptionContext: CONTEXT,
-            }).pipe(Effect.mapError(failed));
-            if (opened.Plaintext === undefined) return yield* missing();
-            return plain(opened.Plaintext);
-          })) as unknown as (
+        unwrap: Effect.fn(function* (wrapped: Uint8Array<ArrayBuffer>) {
+          const opened = yield* decrypt({
+            CiphertextBlob: wrapped,
+            EncryptionContext: CONTEXT,
+          }).pipe(Effect.mapError(failed));
+          if (opened.Plaintext === undefined) return yield* missing();
+          return plain(opened.Plaintext);
+        }) as unknown as (
           wrapped: Uint8Array<ArrayBuffer>,
         ) => Effect.Effect<Uint8Array<ArrayBuffer>, ReceiptKeyError>,
       });

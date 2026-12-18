@@ -110,14 +110,13 @@ export const make = (
       ),
     );
   /** The pair the code gives, as what a sink ends with. */
-  const ended = (to: Handing, pair: V): Effect.Effect<End, Held> =>
-    Effect.gen(function* () {
-      const [value, left] = yield* to.read(tools.items(to.name, pair, to.site));
-      if (unset(left)) return [value ?? Value.undef] as const;
-      const leftover = yield* to.read(tools.items(to.name, left, to.site));
-      // A pair with something left over has a value before it.
-      return [value!, leftover.length > 0 ? (leftover as Some) : undefined] as const;
-    });
+  const ended = Effect.fn(function* (to: Handing, pair: V): Effect.fn.Return<End, Held> {
+    const [value, left] = yield* to.read(tools.items(to.name, pair, to.site));
+    if (unset(left)) return [value ?? Value.undef] as const;
+    const leftover = yield* to.read(tools.items(to.name, left, to.site));
+    // A pair with something left over has a value before it.
+    return [value!, leftover.length > 0 ? (leftover as Some) : undefined] as const;
+  });
 
   /**
    * A sink that keeps a state and asks a function of the code whether to go
@@ -132,8 +131,8 @@ export const make = (
     readonly step: (state: S, item: V) => Effect.Effect<S, Held>;
     readonly out: (state: S) => V;
   }): RealSink =>
-    Sink.fromTransform((upstream: Pull.Pull<Some, never, void>) =>
-      Effect.gen(function* () {
+    Sink.fromTransform(
+      Effect.fn(function* (upstream: Pull.Pull<Some, never, void>) {
         let state = yield* options.initial;
         if (options.first && !(yield* options.goesOn(state))) return [options.out(state)] as End;
         return yield* Pull.catchDone(
@@ -162,8 +161,8 @@ export const make = (
     readonly goesOn: (state: V) => Effect.Effect<boolean, Held>;
     readonly step: (state: V, chunk: Some) => Effect.Effect<V, Held>;
   }): RealSink =>
-    Sink.fromTransform((upstream: Pull.Pull<Some, never, void>) =>
-      Effect.gen(function* () {
+    Sink.fromTransform(
+      Effect.fn(function* (upstream: Pull.Pull<Some, never, void>) {
         let state = yield* options.initial;
         if (options.first && !(yield* options.goesOn(state))) return [state] as End;
         return yield* Pull.catchDone(
@@ -666,8 +665,8 @@ export const make = (
     ),
     // What an effect gives before the sink starts and after it ends, and a function of the two.
     "effect/Sink:summarized": on("Sink.summarized", (to, self, [summary, f]) =>
-      Sink.fromTransform((upstream: Pull.Pull<Some, never, void>, scope) =>
-        Effect.gen(function* () {
+      Sink.fromTransform(
+        Effect.fn(function* (upstream: Pull.Pull<Some, never, void>, scope) {
           const start = yield* to.eff(summary);
           const [value, left] = yield* self.transform(upstream, scope);
           const end = yield* to.eff(summary);

@@ -113,13 +113,12 @@ const peopleOn = (platform: keyof typeof platforms) =>
   );
 
 /** The events the model stored for a customer, with the view's state of them, as text. */
-const storedText = (id: string) =>
-  Effect.gen(function* () {
-    const { aggregates } = yield* Internals;
-    const events = yield* aggregates.get("Customer")!.events!(id);
-    const card = yield* (yield* Card).get(Customer.ref(id));
-    return JSON.stringify({ events, card: Option.getOrNull(card) });
-  });
+const storedText = Effect.fn(function* (id: string) {
+  const { aggregates } = yield* Internals;
+  const events = yield* aggregates.get("Customer")!.events!(id);
+  const card = yield* (yield* Card).get(Customer.ref(id));
+  return JSON.stringify({ events, card: Option.getOrNull(card) });
+});
 
 const dieOf = <A, E>(exit: Exit.Exit<A, E>) =>
   Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
@@ -361,18 +360,21 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
   it.live("a key store under a root key holds nothing that opens a value on its own", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
-      const seal = (root: string) =>
-        Effect.gen(function* () {
+      const seal = Effect.fn(
+        function* (root: string) {
           const vault = yield* Domain.Vault;
           return yield* vault.seal(Name, "c-1", "Sam");
-        }).pipe(
-          Effect.provide(
-            Domain.VaultLive.pipe(
-              Layer.provide(Domain.RootKeyWrap(Redacted.make(root))),
-              Layer.provide(Layer.succeed(Domain.KeyStore, store)),
+        },
+        (effect, root) =>
+          effect.pipe(
+            Effect.provide(
+              Domain.VaultLive.pipe(
+                Layer.provide(Domain.RootKeyWrap(Redacted.make(root))),
+                Layer.provide(Layer.succeed(Domain.KeyStore, store)),
+              ),
             ),
           ),
-        );
+      );
       const sealed = yield* seal("a".repeat(64));
       // What is stored is not the key: it is the key under the root key.
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the in-memory store needs no runtime
