@@ -11,6 +11,7 @@ import {
   type WebsiteAssetsProps,
   type WebsiteNotFoundHandling,
 } from "alchemy/Website/assets";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import { packSiteExtraFiles } from "alchemy/Website/packExtraFiles";
 import { Server as FrameworkServer, type ServerDevProps } from "alchemy/Website/Server";
 import * as Data from "effect/Data";
@@ -33,7 +34,7 @@ export type Ref<T> = T | Effect.Effect<T, never, Providers>;
 const resolveRef = <T>(ref: Ref<T>): Effect.Effect<T, never, Providers> =>
   Effect.isEffect(ref) ? ref : Effect.succeed(ref);
 
-/** Default listen port. Hetzner `deployUnit` curls `/health` whenever `PORT` is set. */
+/** Default listen port. The deploy probes the serve entry's `/__alchemy/health` on it. */
 export const DEFAULT_WEBSITE_PORT = 3000;
 
 export type { ServerDevProps, WebsiteAssetsProps, WebsiteNotFoundHandling };
@@ -403,6 +404,7 @@ const runFrameworkSite = Effect.fn("Hetzner.Website.FrameworkSite")(function* (
       destination: string;
     }>,
     port,
+    healthPath: WEBSITE_HEALTH_PATH,
     env,
     isExternal: true,
     build:

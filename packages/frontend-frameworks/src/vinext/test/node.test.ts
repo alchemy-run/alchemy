@@ -182,12 +182,13 @@ describe("makeNodeTarget", () => {
     expect(node.bundle?.external ?? []).not.toContain("@aws-sdk/");
   });
 
-  it("writes a startProdServer serve entry with /health, not a Worker fetch handler", () => {
+  it("writes a startProdServer serve entry with /__alchemy/health, not a Worker fetch handler", () => {
     const source = makeVinextServeEntrySource();
     expect(SERVER_ENTRY_NAME).toBe("server/serve-node.mjs");
     expect(source).toContain('from "vinext/server/prod-server"');
     expect(source).toContain("startProdServer");
-    expect(source).toContain("/health");
+    expect(source).toContain("/__alchemy/health");
+    expect(source).not.toContain('"/health"');
     expect(source).toContain("process.env.PORT");
     expect(source).not.toContain("vinext/server/fetch-handler");
     expect(source).not.toContain("aws-lambda");

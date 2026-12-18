@@ -39,7 +39,7 @@ export type RepositoryProps = {
    * Artifact Registry location (`us-central1`, `us`, `europe`, …).
    * Immutable — changing it replaces the repository. `US-CENTRAL1` is
    * accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
