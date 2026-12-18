@@ -136,6 +136,17 @@ The model never reads state. To tell it something, return it from a tool, or put
 
 State is not part of the transcript, so starting a session over or compacting it leaves the state as it is.
 
+Deleting a session removes its state with it. The same key opened again starts from each state's `initial`:
+
+```typescript
+yield* writer.delete(pieceId);
+yield* writer.get(pieceId).state(Phase); // { phase: "research" }
+```
+
+## A write is stored before the tool's result
+
+A tool's write to state is stored as soon as it is made, on its own, not together with the tool's result. On [Pi](/ai/pi#surviving-a-crash), if the session's object is evicted after the write but before the result is stored, the write stays. The call runs again only if its tool is `replay: "safe"`; otherwise the model is told it was interrupted, and may call the tool again. Either way the write can be made twice, so a count may run one ahead.
+
 ## Fork it with the thread
 
 On [Pi](/ai/pi), state is stored with the transcript, so a conversation forked at an entry starts with the state as it was at that entry. The two then change separately:
