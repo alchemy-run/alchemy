@@ -137,30 +137,3 @@ export const uploadDeployTarball = Effect.fn(function* (input: {
     }),
   );
 });
-
-export const uploadMessage = (id: string, codeHash: string) => `alchemy ${id} ${codeHash}`;
-
-const uploadBuildingOrBuilt = (status: string | null | undefined) =>
-  status === "QUEUED" ||
-  status === "WAITING" ||
-  status === "NEEDS_APPROVAL" ||
-  status === "INITIALIZING" ||
-  status === "BUILDING" ||
-  status === "DEPLOYING" ||
-  status === "SUCCESS" ||
-  status === "SLEEPING";
-
-/**
- * The latest deployment, when it is an upload of `message` still building or
- * built, so a rerun waits for it instead of uploading again.
- */
-export const queuedUploadOf = (
-  latest: { id: string; status?: string | null; meta?: unknown } | null | undefined,
-  message: string,
-): string | undefined => {
-  if (latest == null || !uploadBuildingOrBuilt(latest.status)) return undefined;
-  const meta = latest.meta;
-  const cliMessage =
-    typeof meta === "object" && meta !== null && "cliMessage" in meta ? meta.cliMessage : undefined;
-  return cliMessage === message ? latest.id : undefined;
-};
