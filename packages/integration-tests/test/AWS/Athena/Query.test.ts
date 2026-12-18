@@ -148,8 +148,8 @@ describe(
             rows: string[][];
           };
           expect(body.state).toBe("SUCCEEDED");
-          // SELECT 1 → header row then the value row.
-          expect(body.rows.at(-1)?.[0]).toBe("1");
+          // SELECT 1 → the value row alone; the header row is dropped.
+          expect(body.rows).toEqual([["1"]]);
         }),
       { timeout: 180_000 },
     );
@@ -164,20 +164,24 @@ describe(
             state: string;
             columns: string[];
             types: string[];
-            rows: number;
-            values: Array<Array<string | null>>;
+            count: number;
+            nulls: number;
+            sample: Record<string, Array<string | null>>;
           };
           expect(body.state).toBe("SUCCEEDED");
           expect(body.columns).toEqual(["x", "y"]);
           expect(body.types).toEqual(["bigint", "bigint"]);
-          // The header row, then 2,500 data rows across three pages of at most 1,000.
-          expect(body.rows).toBe(2501);
-          expect(body.values.length).toBe(2500);
-          expect(body.values[0]).toEqual(["1", "1"]);
-          expect(body.values[1]).toEqual(["2", null]);
-          expect(body.values[1999]).toEqual(["2000", null]);
-          expect(body.values[2499]).toEqual(["2500", null]);
-          expect(body.values.filter((row) => row[1] === null).length).toBe(1250);
+          // 2,500 data rows across three pages of at most 1,000, without the header row.
+          expect(body.count).toBe(2500);
+          expect(body.nulls).toBe(1250);
+          expect(body.sample).toEqual({
+            "0": ["1", "1"],
+            "1": ["2", null],
+            "999": ["1000", null],
+            "1000": ["1001", "1001"],
+            "1999": ["2000", null],
+            "2499": ["2500", null],
+          });
         }),
       { timeout: 120_000 },
     );
@@ -198,10 +202,23 @@ describe(
             rows: string[][];
           };
           expect(body.state).toBe("SUCCEEDED");
-          // Three CSV rows → COUNT(*) = 3 (last row is the value, first is header).
-          expect(body.rows.at(-1)?.[0]).toBe("3");
+          // Three CSV rows → COUNT(*) = 3, with no header row.
+          expect(body.rows).toEqual([["3"]]);
         }),
       { timeout: 180_000 },
+    );
+
+    test.provider(
+      "keeps the first row of a statement that has no header row",
+      () =>
+        Effect.gen(function* () {
+          const response = yield* send(HttpClientRequest.get(`${baseUrl}/show-databases`));
+          expect(response.status).toBe(200);
+          const body = (yield* response.json) as { columns: string[]; rows: string[][] };
+          // SHOW DATABASES LIKE matches one database; its row is the first and only row.
+          expect(body.rows).toEqual([["alchemy_athena_e2e"]]);
+        }),
+      { timeout: 120_000 },
     );
 
     // One completed SELECT 1 execution shared by every query-execution binding

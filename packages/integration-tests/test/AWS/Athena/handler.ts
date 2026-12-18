@@ -159,7 +159,7 @@ export default AthenaTestFunction.make(
           return yield* HttpServerResponse.json({
             state: result.state,
             columns: result.columns,
-            rows: result.rows,
+            rows: yield* Stream.runCollect(result.rows),
           });
         }
 
@@ -169,7 +169,16 @@ export default AthenaTestFunction.make(
           return yield* HttpServerResponse.json({
             state: result.state,
             columns: result.columns,
-            rows: result.rows,
+            rows: yield* Stream.runCollect(result.rows),
+          });
+        }
+
+        // A statement other than SELECT: Athena returns no header row for it.
+        if (request.method === "GET" && pathname === "/show-databases") {
+          const result = yield* runQuery({ QueryString: `SHOW DATABASES LIKE '${DATABASE}'` });
+          return yield* HttpServerResponse.json({
+            columns: result.columns,
+            rows: yield* Stream.runCollect(result.rows),
           });
         }
 
@@ -180,12 +189,25 @@ export default AthenaTestFunction.make(
             QueryString:
               "SELECT x, IF(x % 2 = 0, NULL, x) AS y FROM UNNEST(sequence(1, 2500)) AS t(x) ORDER BY x",
           });
+          // Fold the stream rather than collect it: a reader never holds more than a page.
+          const summary = yield* result.rows.pipe(
+            Stream.runFold(
+              () => ({ count: 0, nulls: 0, sample: {} as Record<number, Array<string | null>> }),
+              (acc, row) => {
+                if ([0, 1, 999, 1000, 1999, 2499].includes(acc.count)) acc.sample[acc.count] = row;
+                return {
+                  ...acc,
+                  count: acc.count + 1,
+                  nulls: acc.nulls + (row[1] === null ? 1 : 0),
+                };
+              },
+            ),
+          );
           return yield* HttpServerResponse.json({
             state: result.state,
             columns: result.columns,
             types: result.types,
-            rows: result.rows.length,
-            values: result.values,
+            ...summary,
           });
         }
 

@@ -114,30 +114,29 @@ export const QueryHttp = Layer.effect(
           return yield* new AthenaQueryFailed({ queryExecutionId, state, reason });
         }
 
-        // Every page: `GetQueryResults` returns at most 1,000 rows per call. The operation
-        // `withCredentials` resolved keeps distilled's `.pages`, which follows `NextToken`.
-        const pages = yield* Stream.runCollect(
-          getQueryResults.pages({ QueryExecutionId: queryExecutionId }),
+        // `GetQueryResults` returns at most 1,000 rows a page. Read the first page now for the
+        // column metadata; `rows` reads every later page only as the caller pulls it.
+        const first = yield* getQueryResults({ QueryExecutionId: queryExecutionId });
+        const info = first.ResultSet?.ResultSetMetadata?.ColumnInfo ?? [];
+        // A `SELECT`'s first row repeats the column names; other statements have no header.
+        const header = exec?.SubstatementType?.toUpperCase() === "SELECT" ? 1 : 0;
+        const rest =
+          first.NextToken === undefined
+            ? Stream.empty
+            : getQueryResults
+                .pages({ QueryExecutionId: queryExecutionId, NextToken: first.NextToken })
+                .pipe(Stream.flatMap((page) => Stream.fromIterable(page.ResultSet?.Rows ?? [])));
+        const rows = Stream.fromIterable((first.ResultSet?.Rows ?? []).slice(header)).pipe(
+          Stream.concat(rest),
+          Stream.map((row) => (row.Data ?? []).map((d) => d.VarCharValue ?? null)),
         );
-        const info = pages[0]?.ResultSet?.ResultSetMetadata?.ColumnInfo ?? [];
-        const columns = info.map((c) => c.Name);
-        const data = pages.flatMap((page) => page.ResultSet?.Rows ?? []);
-        const rows = data.map((row) => (row.Data ?? []).map((d) => d.VarCharValue ?? ""));
-        const cells = data.map((row) => (row.Data ?? []).map((d) => d.VarCharValue ?? null));
-        // A `SELECT`'s first row repeats the column names.
-        const [first] = cells;
-        const header =
-          first !== undefined &&
-          first.length === columns.length &&
-          first.every((cell, i) => cell === columns[i]);
         return {
           queryExecutionId,
           state,
           stateChangeReason: reason,
-          columns,
+          columns: info.map((c) => c.Name),
           types: info.map((c) => c.Type),
           rows,
-          values: header ? cells.slice(1) : cells,
         } satisfies QueryResult;
       });
     });
