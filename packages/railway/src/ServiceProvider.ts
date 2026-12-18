@@ -1,7 +1,6 @@
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import {
   Railway,
-  type Builder,
   type DeploymentTriggerCreateInput,
   type DeploymentTriggerUpdateInput,
   type RestartPolicyType,
@@ -18,6 +17,8 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
+import { sha256Object } from "alchemy/Util/sha256";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -25,7 +26,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
-import { waitUntilDeleted, projectServices } from "./GraphQL.ts";
+import { environmentPatchCommit, waitUntilDeleted, projectServices } from "./GraphQL.ts";
 import {
   collectBindingState,
   createRailwayHostedSupport,
@@ -33,6 +34,7 @@ import {
   plainEnvValue,
   toEnvRecord,
 } from "./hosted.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import {
   hashRailwayLocalContext,
   prepareRailwayLocalContext,
@@ -44,12 +46,19 @@ import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { assertHostDisk, type MountSpec } from "./MountVolume.ts";
 import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
-import { Service } from "./Service.ts";
+import { Service, type ServiceProps } from "./Service.ts";
+import {
+  readServiceBuilder,
+  syncServiceBuilder,
+  validateServiceBuilder,
+} from "./ServiceBuilder.ts";
 import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
+import { readServiceConfigFile, syncServiceConfigFile } from "./ServiceConfigFile.ts";
 import {
   deleteOwnedServiceDomain,
   ensureServiceDomain,
   findServiceDomainById,
+  listServiceDomains,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
 import {
@@ -65,6 +74,8 @@ import { withEnvironmentConfigLock } from "./transient.ts";
 import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
 
+export { ServiceBuilderConflict, ServiceBuilderNotApplied } from "./ServiceBuilder.ts";
+export { ServiceConfigFileNotApplied } from "./ServiceConfigFile.ts";
 export { ServiceIpv6EgressNotApplied } from "./ServiceIpv6Egress.ts";
 export {
   ServiceImageUpdatesInvalid,
@@ -92,7 +103,6 @@ const instanceFields = <E>(instance: Query<RailwayServiceInstance, E>) => ({
     Query.map((deployment) => ({ id: deployment.id, status: deployment.status })),
   ),
   buildCommand: instance.buildCommand,
-  builder: instance.builder,
   cronSchedule: instance.cronSchedule,
   dockerfilePath: instance.dockerfilePath,
   drainingSeconds: instance.drainingSeconds,
@@ -126,6 +136,8 @@ export {
 export class ServiceNotCreated extends Data.TaggedError("Railway.ServiceNotCreated")<{
   resourceName: string;
   projectId: string;
+  /** Railway's rejection of `serviceCreate`, when there was one. */
+  cause?: unknown;
 }> {}
 
 export class ServiceProjectRequired extends Data.TaggedError("Railway.ServiceProjectRequired")<{
@@ -148,7 +160,11 @@ export class ServiceDeployFailed extends Data.TaggedError("Railway.ServiceDeploy
 class ServicePending extends Data.TaggedError("Railway.ServicePending")<{
   serviceId: string;
   status: string;
-}> {}
+}> {
+  override get message() {
+    return `Railway has no instance of service ${this.serviceId} in this environment yet (${this.status})`;
+  }
+}
 
 class ServiceDeployPending extends Data.TaggedError("Railway.ServiceDeployPending")<{
   serviceId: string;
@@ -266,7 +282,7 @@ const instanceSettingsDelta = (input: {
   instance: ServiceInstanceResponse | undefined;
   sourceImage: string | undefined;
   sourceRepo: string | undefined;
-  registryCredentials: { username: string; password: string } | undefined;
+  registryCredentials: { username: string; password: Redacted.Redacted<string> } | undefined;
   props: {
     rootDirectory?: string;
     buildCommand?: string;
@@ -282,7 +298,6 @@ const instanceSettingsDelta = (input: {
     overlapSeconds?: number;
     sleepApplication?: boolean;
     dockerfilePath?: string | null;
-    builder?: Builder;
     watchPatterns?: string[];
   };
 }): ServiceInstanceUpdateInput | undefined => {
@@ -399,7 +414,6 @@ const instanceSettingsDelta = (input: {
       input.props.dockerfilePath,
       instance?.dockerfilePath,
     ) || changed;
-  changed = assignIfChanged(delta, "builder", input.props.builder, instance?.builder) || changed;
 
   const watchPatterns = input.props.watchPatterns;
   if (watchPatterns !== undefined && !sameWatchPatterns(instance?.watchPatterns, watchPatterns)) {
@@ -444,6 +458,25 @@ const deploymentTriggerUpdate = Query.fn(
 
 const deploymentTriggerDelete = Query.fn((id: string) => Railway.deploymentTriggerDelete({ id }));
 
+class DeploymentTriggerPending extends Data.TaggedError("Railway.DeploymentTriggerPending")<{
+  serviceId: string;
+}> {}
+
+/** Waits a bounded interval for a service's first deployment trigger to list. */
+const awaitDeploymentTrigger = (projectId: string, environmentId: string, serviceId: string) =>
+  listDeploymentTriggers(projectId, environmentId, serviceId).pipe(
+    Effect.flatMap(([trigger]) =>
+      trigger === undefined
+        ? Effect.fail(new DeploymentTriggerPending({ serviceId }))
+        : Effect.succeed(trigger),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "Railway.DeploymentTriggerPending",
+      times: 6,
+      schedule: Schedule.spaced("5 seconds"),
+    }),
+  );
+
 const syncBranch = Effect.fn(function* (input: {
   projectId: string;
   environmentId: string;
@@ -457,18 +490,28 @@ const syncBranch = Effect.fn(function* (input: {
     input.environmentId,
     input.serviceId,
   );
-  const current = triggers[0];
-  if (current === undefined) {
-    yield* deploymentTriggerCreate({
+  const current =
+    triggers[0] ??
+    (yield* deploymentTriggerCreate({
       branch: input.branch,
       environmentId: input.environmentId,
       projectId: input.projectId,
       provider: "github",
       repository: input.repo,
       serviceId: input.serviceId,
-    });
-    return true;
-  }
+    }).pipe(
+      Effect.as(undefined),
+      // `serviceCreate` with a branch creates the service's trigger itself,
+      // but Railway lists it only after a while and rejects a second one.
+      // Update Railway's trigger once it lists; if none does, the rejection
+      // was about something else.
+      Effect.catchTag("RailwayValidationError", (error) =>
+        awaitDeploymentTrigger(input.projectId, input.environmentId, input.serviceId).pipe(
+          Effect.catchTag("Railway.DeploymentTriggerPending", () => Effect.fail(error)),
+        ),
+      ),
+    ));
+  if (current === undefined) return true;
   const branchChanged = current.branch !== input.branch;
   const repoChanged = current.repository !== input.repo;
   if (!branchChanged && !repoChanged) return false;
@@ -528,7 +571,8 @@ const syncAutoUpdates = Effect.fn(function* (input: {
   });
 });
 
-const waitForInstance = (environmentId: string, serviceId: string) =>
+/** Polls every 2 seconds, `times` more times, for the service's instance in the environment. */
+const awaitInstance = (environmentId: string, serviceId: string, times: number) =>
   getInstance(environmentId, serviceId).pipe(
     Effect.flatMap((instance) => {
       if (instance === undefined) {
@@ -538,11 +582,15 @@ const waitForInstance = (environmentId: string, serviceId: string) =>
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.ServicePending",
-      // serviceCreate fans the instance out to each environment
-      // asynchronously; wait a bounded interval for it to appear.
-      times: 10,
+      times,
       schedule: Schedule.spaced("2 seconds"),
     }),
+  );
+
+// serviceCreate fans the instance out to each environment asynchronously;
+// wait a bounded interval for it to appear.
+const waitForInstance = (environmentId: string, serviceId: string) =>
+  awaitInstance(environmentId, serviceId, 10).pipe(
     Effect.catchTag("Railway.ServicePending", () => getInstance(environmentId, serviceId)),
   );
 
@@ -727,13 +775,13 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -812,14 +860,6 @@ const serviceInstanceDeploy = Query.fn((environmentId: string, serviceId: string
   Railway.serviceInstanceDeployV2({ environmentId, serviceId }),
 );
 
-// Railway keeps one service per project with an instance per environment.
-// Scoping by `environmentId` removes only that instance; Railway drops the
-// service once no instances remain. Omitting it deletes every environment.
-const environmentPatchCommit = Query.fn(
-  (input: { environmentId: string; commitMessage: string; patch: unknown }) =>
-    Railway.environmentPatchCommit(input),
-);
-
 // Railway does not fan an existing service out to other environments, so a
 // Service attaching to one in a new environment adds its instance through
 // the environment config, as Railway's own IaC does.
@@ -839,9 +879,14 @@ const ensureInstance = (input: {
         patch: { services: { [input.serviceId]: { source: input.source } } },
       }),
     );
-    return yield* waitForInstance(input.environmentId, input.serviceId);
+    // A new environment materializes every added instance at once, which can
+    // take minutes; without the instance, later calls fail far from the cause.
+    return yield* awaitInstance(input.environmentId, input.serviceId, 40);
   });
 
+// Railway keeps one service per project with an instance per environment.
+// Scoping by `environmentId` removes only that instance; Railway drops the
+// service once no instances remain. Omitting it deletes every environment.
 const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
   Railway.serviceDelete({ id, environmentId }),
 );
@@ -858,9 +903,12 @@ const toAttrs = (input: {
   region: string | undefined;
   replicas?: number | undefined;
   limits?: ServiceLimits | undefined;
+  builder?: string | undefined;
+  configFile?: string | undefined;
   ipv6Egress: boolean | undefined;
   imageUpdates?: ObservedImageUpdates | undefined;
   waitForChecks?: boolean | undefined;
+  registryCredentialsHash?: string | undefined;
 }): Service["Attributes"] => ({
   serviceId: input.service.id,
   name: input.service.name,
@@ -873,9 +921,11 @@ const toAttrs = (input: {
   replicas: input.replicas ?? input.instance?.numReplicas ?? undefined,
   limits: input.limits,
   buildCommand: input.instance?.buildCommand ?? undefined,
+  builder: input.builder,
   startCommand: input.instance?.startCommand ?? undefined,
   cronSchedule: input.instance?.cronSchedule ?? undefined,
   rootDirectory: input.instance?.rootDirectory ?? undefined,
+  configFile: input.configFile,
   region: input.region,
   ipv6Egress: input.ipv6Egress,
   imageUpdates: input.imageUpdates,
@@ -887,8 +937,34 @@ const toAttrs = (input: {
   rpcToken: input.rpcToken,
   domainId: input.domain?.id,
   deploymentId: input.instance?.latestDeployment?.id,
-  deploymentStatus: input.instance?.latestDeployment?.status,
   code: { hash: input.codeHash },
+  ...(input.registryCredentialsHash === undefined
+    ? {}
+    : { registryCredentialsHash: input.registryCredentialsHash }),
+});
+
+/**
+ * The registry credentials a reconcile writes, and their fingerprint. Railway
+ * never returns stored credentials, so the fingerprint recorded in the
+ * attributes stands in for the observed value: the credentials are written
+ * when none were recorded (create, adoption) or when they changed, and left
+ * alone otherwise, so an unchanged service is neither rewritten nor
+ * redeployed.
+ */
+const registryCredentialsWrite = Effect.fn(function* (
+  credentials: ServiceProps["registryCredentials"],
+  recordedHash: string | undefined,
+) {
+  if (credentials === undefined) return { hash: undefined, write: undefined };
+  const password = plainEnvValue(credentials.password) ?? "";
+  const hash = yield* sha256Object({ username: credentials.username, password });
+  return {
+    hash,
+    write:
+      hash === recordedHash
+        ? undefined
+        : { username: credentials.username, password: Redacted.make(password) },
+  };
 });
 
 export const ServiceProvider = () =>
@@ -944,6 +1020,11 @@ export const ServiceProvider = () =>
               return { action: "update" as const };
             }
           }
+          // A config file linked out of band (or since adoption) overrides
+          // the declared settings until it is unlinked.
+          if (news.configFile === null && output.configFile !== undefined) {
+            return { action: "update" as const };
+          }
           return undefined;
         }),
 
@@ -998,6 +1079,16 @@ export const ServiceProvider = () =>
                   serviceId: found.id,
                 })
               : undefined;
+          const builder = yield* readServiceBuilder({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
+          const configFile = yield* readServiceConfigFile({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
           const ipv6Egress =
             resolvedEnvId.length > 0
               ? yield* readServiceIpv6Egress({
@@ -1028,9 +1119,15 @@ export const ServiceProvider = () =>
             region: placement?.region,
             replicas: placement?.replicas,
             limits,
+            builder,
+            configFile,
             ipv6Egress,
             imageUpdates,
             waitForChecks,
+            // The fingerprint describes the service it was written to, not a
+            // same-named one found in its place.
+            registryCredentialsHash:
+              found.id === output?.serviceId ? output.registryCredentialsHash : undefined,
           });
           if (output !== undefined) {
             // Keep the recorded ownership id even if the live list lags.
@@ -1096,9 +1193,11 @@ export const ServiceProvider = () =>
             replicas: undefined,
             limits: undefined,
             buildCommand: undefined,
+            builder: undefined,
             startCommand: undefined,
             cronSchedule: undefined,
             rootDirectory: undefined,
+            configFile: undefined,
             region: undefined,
             ipv6Egress: undefined,
             imageUpdates: undefined,
@@ -1110,7 +1209,6 @@ export const ServiceProvider = () =>
             rpcToken: plainEnvValue(news.rpcToken) ?? "",
             domainId: undefined,
             deploymentId: undefined,
-            deploymentStatus: undefined,
             code: { hash: "" },
           } satisfies Service["Attributes"];
         }),
@@ -1156,6 +1254,13 @@ export const ServiceProvider = () =>
                 "Railway.Service `waitForChecks` applies only to a `repo` service (Wait for CI gates GitHub deploys).",
             });
           }
+          // A Dockerfile path puts Railway in DOCKERFILE mode, so another
+          // builder could never apply: fail before any cloud write.
+          yield* validateServiceBuilder({
+            builder: props.builder,
+            dockerfilePath: props.dockerfilePath,
+            context: source.mode === "context",
+          });
           const hostedMain = source.mode === "main" ? source.main : undefined;
           const localContext: RailwayLocalContextSource | undefined =
             source.mode === "context" ? source : undefined;
@@ -1168,7 +1273,9 @@ export const ServiceProvider = () =>
             ...(hostedMain !== undefined ? hosted.alchemyEnv : {}),
             ...(port !== undefined ? { PORT: String(port) } : {}),
             ...toEnvRecord(props.env),
-            [RPC_TOKEN_ENV]: rpcToken,
+            // Only a hosted program has a token. Setting an empty one would
+            // add a variable, and a redeploy, to a service that ignores it.
+            ...(rpcToken.length > 0 ? { [RPC_TOKEN_ENV]: rpcToken } : {}),
           };
 
           let sourceImage: string | undefined;
@@ -1222,21 +1329,47 @@ export const ServiceProvider = () =>
               ? { repo: sourceRepo }
               : { image: sourceImage ?? "hashicorp/http-echo" };
           const existed = current !== undefined;
+          // The recorded fingerprint only describes the service it was written
+          // to: a recreated or newly adopted service gets the credentials again.
+          const registry = yield* registryCredentialsWrite(
+            props.registryCredentials,
+            current !== undefined && current.id === output?.serviceId
+              ? output.registryCredentialsHash
+              : undefined,
+          );
+          let registryWrite = registry.write;
+          let createRejected: unknown;
           if (current === undefined) {
             const created = yield* serviceCreate({
               projectId,
               environmentId,
               name,
               source: initialSource,
+              ...(registry.write !== undefined ? { registryCredentials: registry.write } : {}),
               ...(sourceRepo !== undefined && props.branch !== undefined
                 ? { branch: props.branch }
                 : {}),
-            }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
+            }).pipe(
+              // A concurrent create of the same name; findByName picks it up.
+              Effect.catchTag("RailwayValidationError", (error) =>
+                Effect.sync(() => {
+                  createRejected = error;
+                  return undefined;
+                }),
+              ),
+            );
             current = created ?? (yield* findByName(projectId, name));
+            // serviceCreate already stored them; writing them again would
+            // redeploy the new service.
+            if (created !== undefined) registryWrite = undefined;
           }
 
           if (current === undefined || isGoneService(current)) {
-            return yield* new ServiceNotCreated({ resourceName: name, projectId });
+            return yield* new ServiceNotCreated({
+              resourceName: name,
+              projectId,
+              cause: createRejected,
+            });
           }
 
           if (current.name !== name) {
@@ -1257,6 +1390,18 @@ export const ServiceProvider = () =>
             : yield* waitForInstance(environmentId, current.id);
 
           const publicDomain = props.publicDomain !== false;
+          // Adopting a service takes its generated domain with it, the way
+          // adopting a Worker takes its workers.dev URL: reuse it instead of
+          // minting a second hostname. Prefer the one `subdomain` names.
+          let domainId = output?.domainId;
+          if (publicDomain && domainId === undefined && olds === undefined && existed) {
+            const live = yield* listServiceDomains(projectId, environmentId, current.id);
+            const named =
+              props.subdomain === undefined
+                ? undefined
+                : live.find((row) => row.domain.startsWith(`${props.subdomain}.`));
+            domainId = (named ?? live[0])?.id;
+          }
           let domain: ServiceDomainRecord | undefined;
           if (publicDomain) {
             // Railway's generated-domain API refuses a service that already
@@ -1269,7 +1414,7 @@ export const ServiceProvider = () =>
               projectId,
               environmentId,
               serviceId: current.id,
-              domainId: output?.domainId ?? null,
+              domainId: domainId ?? null,
             });
           } else {
             // Only the recorded generated domain belongs to this resource.
@@ -1294,9 +1439,12 @@ export const ServiceProvider = () =>
             ],
           });
           let needsDeploy = false;
+          // An uploaded program (a local context or a hosted `main`) is what
+          // runs: disconnect any image or repo source the service had, or
+          // Railway keeps deploying that instead of the upload.
+          const uploadSource = localContext !== undefined || hostedMain !== undefined;
           let localSourceChanged =
-            localContext !== undefined &&
-            (instance?.source?.repo != null || instance?.source?.image != null);
+            uploadSource && (instance?.source?.repo != null || instance?.source?.image != null);
 
           if (localSourceChanged) {
             yield* serviceDisconnect(current.id);
@@ -1315,7 +1463,7 @@ export const ServiceProvider = () =>
             instance,
             sourceImage,
             sourceRepo,
-            registryCredentials: undefined,
+            registryCredentials: registryWrite,
             props: {
               ...props,
               dockerfilePath,
@@ -1336,11 +1484,14 @@ export const ServiceProvider = () =>
             },
           });
           if (instanceDelta !== undefined) {
-            yield* serviceInstanceUpdate({
+            yield* withEnvironmentConfigLock(
               environmentId,
-              serviceId: current.id,
-              input: instanceDelta,
-            });
+              serviceInstanceUpdate({
+                environmentId,
+                serviceId: current.id,
+                input: instanceDelta,
+              }),
+            );
             needsDeploy = true;
             instance = (yield* getInstance(environmentId, current.id)) ?? instance;
           }
@@ -1366,6 +1517,24 @@ export const ServiceProvider = () =>
             serviceId,
             limits: props.limits,
           });
+          const builderResult = yield* syncServiceBuilder({
+            environmentId,
+            projectId,
+            serviceId,
+            builder: props.builder,
+            dockerfilePath,
+          });
+          // Only a source Railway builds from code picks up a new builder;
+          // an image service would redeploy the same image.
+          if (builderResult.changed && source.mode !== "image") needsDeploy = true;
+          const configFileResult = yield* syncServiceConfigFile({
+            environmentId,
+            projectId,
+            serviceId,
+            configFile: props.configFile,
+          });
+          const configFile = configFileResult.configFile;
+          if (configFileResult.changed) needsDeploy = true;
           const placeIpv6Egress = () =>
             syncServiceIpv6Egress({
               environmentId,
@@ -1393,7 +1562,7 @@ export const ServiceProvider = () =>
             });
           }
 
-          if (localContext !== undefined) {
+          if (uploadSource) {
             const triggersChanged = yield* clearDeploymentTriggers({
               projectId,
               environmentId,
@@ -1447,7 +1616,6 @@ export const ServiceProvider = () =>
             mounts: bound.mounts,
           });
 
-          const uploadSource = hostedMain !== undefined || localContext !== undefined;
           const latestOk = deployReady(instance?.latestDeployment?.status);
           const shouldUpload =
             uploadSource && (codeHash !== output?.code.hash || !latestOk || localSourceChanged);
@@ -1529,9 +1697,12 @@ export const ServiceProvider = () =>
             region: placement.region,
             replicas: placement.replicas,
             limits,
+            builder: builderResult.builder,
+            configFile,
             ipv6Egress,
             imageUpdates,
             waitForChecks,
+            registryCredentialsHash: registry.hash,
           });
         }),
 
@@ -1554,6 +1725,9 @@ export const ServiceProvider = () =>
               : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
           );
         }),
+
+        logs: ({ output, options }) => serviceLogs(output, options),
+        tail: ({ output }) => serviceTail(output),
       });
     }),
   );

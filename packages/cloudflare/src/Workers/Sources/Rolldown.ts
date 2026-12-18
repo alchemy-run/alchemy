@@ -12,6 +12,7 @@ import { isDurableObjectExport } from "../DurableObject.ts";
 import type { SourceContext, SourceProvider } from "../Source.ts";
 import type { SqlMigrationSnapshot } from "../SqlMigrationsRuntime.ts";
 import type { WorkerProps } from "../Worker.ts";
+import { isEntrypointExport } from "../WorkerEntrypoint.ts";
 import type { WorkerExport } from "../WorkerRuntimeContext.ts";
 import type { ModuleRule } from "./Prebuilt.ts";
 import { bundleSource } from "./shared.ts";
@@ -203,12 +204,15 @@ export const makeEffectVirtualEntry = (
 ) => {
   const doClasses: string[] = [];
   const wfClasses: string[] = [];
+  const entrypoints: string[] = [];
   const migrations: Record<string, SqlMigrationSnapshot> = {};
   for (const [className, entry] of Object.entries(exports)) {
     if (isDurableObjectExport(entry)) {
       doClasses.push(className);
     } else if (isWorkflowExport(entry)) {
       wfClasses.push(className);
+    } else if (isEntrypointExport(entry)) {
+      entrypoints.push(className);
     } else if (entry.kind === "sqlMigrations") {
       migrations[className] = entry.snapshot;
     }
@@ -216,11 +220,12 @@ export const makeEffectVirtualEntry = (
   const hasMigrations = Object.keys(migrations).length > 0;
   const hasDoClasses = doClasses.length > 0;
   const hasWfClasses = wfClasses.length > 0;
+  const hasEntrypoints = entrypoints.length > 0;
   return (importPath: string) => `
 import * as Effect from "effect/Effect";
 
 import { env, DurableObject, WorkerEntrypoint${hasWfClasses ? ", WorkflowEntrypoint" : ""} } from "cloudflare:workers";
-import { makeDurableObjectBridge, makeWorkerBridge${hasWfClasses ? ", makeWorkflowBridge" : ""}${hasMigrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/cloudflare/Bridge";
+import { makeDurableObjectBridge, ${hasEntrypoints ? "makeEntrypointBridge, " : ""}makeWorkerBridge${hasWfClasses ? ", makeWorkflowBridge" : ""}${hasMigrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/cloudflare/Bridge";
 import { makeEntrypointLayer } from "alchemy/Runtime";
 
 import entrypoint from ${JSON.stringify(importPath)};
@@ -235,7 +240,7 @@ const meta = {
 
 export default makeWorkerBridge(WorkerEntrypoint, meta);
 
-// export class proxy stubs for Durable Objects and Workflows
+// export class proxy stubs for Durable Objects, Workflows and named entrypoints
 ${[
   ...(hasDoClasses
     ? [
@@ -250,6 +255,14 @@ ${[
         "const WorkflowBridgeFn = makeWorkflowBridge(WorkflowEntrypoint, meta);",
         ...wfClasses.map((id, i) =>
           exportClass(id, `WorkflowBridgeFn(${JSON.stringify(id)})`, `WorkflowClass${i}`),
+        ),
+      ]
+    : []),
+  ...(hasEntrypoints
+    ? [
+        "const EntrypointBridge = makeEntrypointBridge(WorkerEntrypoint, meta);",
+        ...entrypoints.map((id, i) =>
+          exportClass(id, `EntrypointBridge(${JSON.stringify(id)})`, `EntrypointClass${i}`),
         ),
       ]
     : []),

@@ -3,6 +3,7 @@ import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
 import { rpcMethodOf } from "alchemy/Rpc";
 import { CurrentRuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -86,11 +87,7 @@ export const RpcCaller = Effect.gen(function* () {
     return Effect.gen(function* () {
       if (runtime === undefined) return undefined;
       const value = yield* runtime.get<string | Redacted.Redacted<string>>(env);
-      return value === undefined
-        ? undefined
-        : Redacted.isRedacted(value)
-          ? Redacted.value(value)
-          : value;
+      return reveal(value);
     });
   });
 });

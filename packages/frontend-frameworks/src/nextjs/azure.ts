@@ -128,6 +128,7 @@ const runNextBuild = (root: string, cli: string, env: Record<string, string>) =>
         stdout: "pipe",
         stderr: "pipe",
         env,
+        extendEnv: true,
       }).pipe(Effect.mapError(fail("Failed to spawn the next build CLI (is `node` on PATH?)")));
       const forward = (
         stream: Stream.Stream<Uint8Array, PlatformError>,
@@ -338,7 +339,6 @@ export const buildAzure = Effect.fn(function* (options: {
   const cli = yield* resolveNextCli(root);
 
   const env = yield* Effect.sync(() => ({
-    ...(process.env as Record<string, string>),
     ...options.env,
     NODE_ENV: "production",
     NEXT_TELEMETRY_DISABLED: "1",

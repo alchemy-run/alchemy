@@ -586,7 +586,7 @@ const transientRegistry = Effect.fn(function* (name: string, regionId: string | 
     credentials: Effect.succeed({
       server: access.registryUrl,
       username: access.username,
-      password: Redacted.isRedacted(access.secret) ? access.secret : Redacted.make(access.secret),
+      password: access.secret,
     }),
   } satisfies ImageRegistryTarget;
 });

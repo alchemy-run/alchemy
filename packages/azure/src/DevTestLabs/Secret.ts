@@ -198,7 +198,7 @@ export const SecretProvider = () =>
           userName: user,
           name,
           location: observed?.location ?? (yield* labLocation(subscriptionId, resourceGroup, lab)),
-          properties: { value },
+          properties: { value: news.value },
         });
         observed = yield* wait;
       }

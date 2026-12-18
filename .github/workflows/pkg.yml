@@ -92,7 +92,7 @@ jobs:
           ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
           --rebuild-all-path 'scripts/package-build.ts'
           --group 'alchemy=./packages/alchemy'
-          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,anthropic,axiom,doppler,infisical,1password,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,stripe,polar,cloudflare,gcp,azure,aws,domain,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
+          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,anthropic,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,stripe,polar,cloudflare,gcp,azure,aws,domain,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
 
       - name: Vouch for the manifest
         if: steps.pack.outputs.package-count != '0'
@@ -115,3 +115,12 @@ jobs:
       - name: Verify a model as a consumer of @alchemy.run/domain
         if: steps.pack.outputs.package-count != '0'
         run: node scripts/test-domain-consumer.ts
+
+      # Installs the published alchemy tarball in a new project outside the
+      # workspace and type-checks every public entry point with
+      # skipLibCheck: false, so a declaration that names an optional peer or
+      # dev dependency fails here instead of in a user's project. It does
+      # nothing when alchemy was not packed.
+      - name: Type-check alchemy's declarations as a consumer
+        if: steps.pack.outputs.package-count != '0'
+        run: node scripts/test-types-consumer.ts

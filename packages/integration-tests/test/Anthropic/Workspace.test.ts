@@ -81,7 +81,9 @@ test.provider(
       expect(updated.tags).toEqual({ team: "platform" });
       const observed = yield* settledWorkspace(
         workspace.workspaceId,
-        (current) => current.tags.team === "platform",
+        (current) =>
+          current.tags.team === "platform" &&
+          current.data_residency.allowed_inference_geos !== "unrestricted",
       );
       expect(observed.tags.tier).toBeUndefined();
       expect(observed.tags["alchemy::id"]).toBe("Standing");

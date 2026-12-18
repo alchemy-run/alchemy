@@ -205,6 +205,9 @@ Worker that only binds it. For external clients across a trust
 boundary, where payloads need schema validation before they touch your
 code, reach for [Effect RPC](/cloudflare/apis/effect-rpc) instead.
 
+A Worker can also export named classes beside its default export, each
+bound on its own. See [Worker entrypoints](/cloudflare/compute/entrypoints).
+
 :::note
 [Runtime](/infrastructure-as-effects/runtime#three-ways-to-declare-a-runtime)
 covers the three declaration forms, and
@@ -566,17 +569,16 @@ deploy together in one deploy, from nothing (see
 
 ### This Worker's default export
 
-`Cloudflare.WorkerEntrypoint()` with no arguments binds the Worker to itself:
+`Cloudflare.Workers.Self` binds the Worker to itself:
 
 ```typescript
 const api = yield* Cloudflare.Worker("Api", {
   main: "./src/target.ts",
-  env: { SELF: Cloudflare.WorkerEntrypoint() },
+  env: { SELF: Cloudflare.Workers.Self },
 });
 ```
 
 `env.SELF.fetch(request)` re-enters the Worker's own `export default`.
-`Cloudflare.Workers.Self` is the same binding.
 
 ### This Worker's named entrypoint
 
@@ -699,7 +701,7 @@ already produced, such as OpenNext, byte for byte:
 
 Every prop, including `limits`, `placement`, `logpush`, `crons`, and
 `tags`, is documented on the
-[Worker reference](/providers/cloudflare/workers/worker).
+[Worker reference](/providers/cloudflare/workers#worker).
 
 ## Prewarm the Worker
 
@@ -826,6 +828,6 @@ object.
 
 ## Where next
 
-Workers have more to them than one chapter covers. [Code updates](/cloudflare/compute/code-updates) explains what a deploy does to running Workers, and [Gradual deployments](/cloudflare/compute/gradual-deployments) rolls versions out a share at a time. [Python Workers](/cloudflare/compute/python-workers), [Workers Cache](/cloudflare/compute/cache), [Rate limiting](/cloudflare/compute/rate-limiting), [Browser rendering](/cloudflare/compute/browser-rendering), [Worker Loader](/cloudflare/compute/worker-loader) and [Workers for Platforms](/cloudflare/compute/workers-for-platforms) each add one capability.
+Workers have more to them than one chapter covers. [Worker entrypoints](/cloudflare/compute/entrypoints) exports named classes beside the default export. [Code updates](/cloudflare/compute/code-updates) explains what a deploy does to running Workers, and [Gradual deployments](/cloudflare/compute/gradual-deployments) rolls versions out a share at a time. [Python Workers](/cloudflare/compute/python-workers), [Workers Cache](/cloudflare/compute/cache), [Rate limiting](/cloudflare/compute/rate-limiting), [Browser rendering](/cloudflare/compute/browser-rendering), [Worker Loader](/cloudflare/compute/worker-loader) and [Workers for Platforms](/cloudflare/compute/workers-for-platforms) each add one capability.
 
-Every Worker prop is in the [Worker reference](/providers/cloudflare/workers/worker).
+Every Worker prop is in the [Worker reference](/providers/cloudflare/workers#worker).

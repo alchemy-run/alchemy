@@ -67,6 +67,7 @@ function providersSidebarEntry() {
       { label: "Command", link: "/command" },
       { label: "ACME", link: "/acme" },
       { label: "Domain", link: "/domain" },
+      { label: "Ontology", link: "/ontology" },
     ],
   };
 }
@@ -461,6 +462,7 @@ export default defineConfig({
                 { label: "Doppler", link: "/environments/doppler" },
                 { label: "Infisical", link: "/environments/infisical" },
                 { label: "1Password", link: "/environments/1password" },
+                { label: "Proton Pass", link: "/environments/proton-pass" },
                 {
                   label: "Local development",
                   link: "/environments/local-development",
@@ -602,6 +604,7 @@ export default defineConfig({
               label: "Workers",
               items: [
                 { label: "Workers", link: "/cloudflare/compute/workers" },
+                { label: "Entrypoints", link: "/cloudflare/compute/entrypoints" },
                 { label: "Code updates", link: "/cloudflare/compute/code-updates" },
                 {
                   label: "Gradual deployments",
@@ -611,12 +614,17 @@ export default defineConfig({
                 { label: "Python Workers", link: "/cloudflare/compute/python-workers" },
                 { label: "Workers Cache", link: "/cloudflare/compute/cache" },
                 { label: "TCP connections", link: "/cloudflare/compute/tcp" },
+                { label: "UDP packets", link: "/cloudflare/compute/udp" },
                 { label: "Rate limiting", link: "/cloudflare/compute/rate-limiting" },
                 { label: "Browser rendering", link: "/cloudflare/compute/browser-rendering" },
                 { label: "Worker Loader", link: "/cloudflare/compute/worker-loader" },
                 {
                   label: "Workers for Platforms",
                   link: "/cloudflare/compute/workers-for-platforms",
+                },
+                {
+                  label: "A Worker per tenant",
+                  link: "/cloudflare/compute/workers-for-platforms-multi-tenant",
                 },
               ],
             },
@@ -2234,6 +2242,79 @@ export default defineConfig({
           ],
         },
         {
+          label: "Ontology",
+          items: [
+            { label: "Overview", link: "/ontology" },
+            { label: "What is an ontology?", link: "/ontology/what-is-an-ontology" },
+            {
+              label: "Concepts",
+              items: [
+                { label: "Class", link: "/ontology/class" },
+                { label: "Property", link: "/ontology/property" },
+                { label: "Datatype", link: "/ontology/datatype" },
+                { label: "Ontology", link: "/ontology/graph" },
+                { label: "Facts", link: "/ontology/facts" },
+                { label: "Store", link: "/ontology/store" },
+                { label: "In-memory store", link: "/ontology/in-memory" },
+                { label: "Reading and access rules", link: "/ontology/reading" },
+              ],
+            },
+            {
+              label: "Relational databases",
+              items: [
+                { label: "Overview", link: "/ontology/relational-database" },
+                { label: "Neon", link: "/ontology/neon" },
+                { label: "PlanetScale", link: "/ontology/planetscale" },
+                { label: "Aurora DSQL", link: "/ontology/aurora-dsql" },
+                { label: "Cloud Spanner", link: "/ontology/cloud-spanner" },
+                { label: "SQLite", link: "/ontology/sqlite" },
+              ],
+            },
+            {
+              label: "Data lakes",
+              items: [
+                { label: "Overview", link: "/ontology/data-lake" },
+                { label: "AWS", link: "/ontology/data-lake-aws" },
+                { label: "Cloudflare", link: "/ontology/data-lake-cloudflare" },
+              ],
+            },
+            {
+              label: "Data warehouses",
+              items: [
+                { label: "Overview", link: "/ontology/data-warehouse" },
+                { label: "BigQuery", link: "/ontology/bigquery" },
+                { label: "Amazon Redshift", link: "/ontology/redshift" },
+                { label: "ClickHouse", link: "/ontology/clickhouse" },
+                { label: "Snowflake", link: "/ontology/snowflake" },
+              ],
+            },
+            {
+              label: "Graph databases",
+              items: [
+                { label: "Overview", link: "/ontology/graph-database" },
+                { label: "Amazon Neptune", link: "/ontology/neptune" },
+                { label: "Neo4j", link: "/ontology/neo4j" },
+                { label: "Memgraph", link: "/ontology/memgraph" },
+              ],
+            },
+            {
+              label: "Data catalogs",
+              items: [
+                { label: "Overview", link: "/ontology/data-catalog" },
+                { label: "AWS Glue", link: "/ontology/glue" },
+                { label: "Amazon DataZone", link: "/ontology/datazone" },
+                { label: "Google Dataplex", link: "/ontology/dataplex" },
+                { label: "DataHub", link: "/ontology/datahub" },
+                { label: "Unity Catalog", link: "/ontology/unity-catalog" },
+              ],
+            },
+            {
+              label: "Clients",
+              items: [{ label: "Exporting OWL", link: "/ontology/owl" }],
+            },
+          ],
+        },
+        {
           label: "Azure",
           items: [
             { label: "Overview", link: "/azure" },
@@ -2463,6 +2544,7 @@ export default defineConfig({
               items: [
                 { label: "Cloning & pushing", link: "/git/clone-and-push" },
                 { label: "Repositories", link: "/git/repositories" },
+                { label: "Garbage collection", link: "/git/garbage-collection" },
                 { label: "Pull requests", link: "/git/pull-requests" },
                 {
                   label: "GitHub API compatibility",
@@ -2856,6 +2938,7 @@ export default defineConfig({
                 { label: "Tool", link: "/ai/tools" },
                 { label: "Delegation", link: "/ai/delegation" },
                 { label: "Coding tools", link: "/ai/coding-tools" },
+                { label: "Thread state", link: "/ai/thread-state" },
                 { label: "MCP server", link: "/ai/mcp-servers" },
                 { label: "Code mode", link: "/ai/code-mode" },
                 { label: "Harness", link: "/ai/harnesses" },

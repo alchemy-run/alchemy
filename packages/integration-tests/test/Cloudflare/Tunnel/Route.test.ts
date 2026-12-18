@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as networkSdk from "@distilled.cloud/cloudflare/network";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -48,7 +48,7 @@ test.provider(
       expect(route.tunnelId).toEqual(tunnel.tunnelId);
       expect(route.accountId).toEqual(accountId);
 
-      const actual = yield* zeroTrust.getNetworkRoute({
+      const actual = yield* networkSdk.getRouteCidr({
         accountId,
         routeId: route.routeId,
       });
@@ -104,7 +104,7 @@ test.provider(
       expect(updated.route.routeId).toEqual(initial.route.routeId);
       expect(updated.route.comment).toEqual("v2");
 
-      const actual = yield* zeroTrust.getNetworkRoute({
+      const actual = yield* networkSdk.getRouteCidr({
         accountId,
         routeId: updated.route.routeId,
       });
@@ -139,8 +139,8 @@ test.provider(
       // than failing or creating a duplicate. Route networks are unique
       // account-wide, so on Conflict (a prior failed run leaked the route)
       // reuse the existing one — that's an equally valid pre-existing route.
-      const pre = yield* zeroTrust
-        .createNetworkRoute({
+      const pre = yield* networkSdk
+        .createRoute({
           accountId,
           tunnelId: tunnel.tunnelId,
           network: NETWORK_ADOPT,
@@ -148,7 +148,7 @@ test.provider(
         })
         .pipe(
           Effect.catch(() =>
-            zeroTrust.listNetworkRoutes
+            networkSdk.listRouteCidr
               .items({
                 accountId,
                 isDeleted: false,

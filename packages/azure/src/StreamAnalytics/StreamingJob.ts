@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -37,7 +38,7 @@ export interface StreamingJobStorageAccount {
    * props.
    * @default not set
    */
-  accountKey?: string;
+  accountKey?: Redacted.Redacted<string>;
   /**
    * How the job authenticates to the account.
    * @default "ConnectionString"
@@ -290,7 +291,13 @@ export const StreamingJobProvider = () =>
         dataLocale: news.dataLocale,
         compatibilityLevel: news.compatibilityLevel,
         contentStoragePolicy: news.contentStoragePolicy,
-        jobStorageAccount: news.jobStorageAccount,
+        jobStorageAccount:
+          news.jobStorageAccount === undefined
+            ? undefined
+            : {
+                ...news.jobStorageAccount,
+                accountKey: news.jobStorageAccount.accountKey,
+              },
         cluster: news.clusterId === undefined ? undefined : { id: news.clusterId },
       };
       const identity = news.identity === undefined ? undefined : { type: news.identity };

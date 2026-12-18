@@ -4,7 +4,7 @@ import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -288,14 +288,8 @@ export type Job = Resource<
     reconciling: boolean;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
-    /** Number of executions created for this job. */
-    executionCount: number | undefined;
     /** Terminal condition state (`CONDITION_SUCCEEDED`, …). */
     terminalConditionState: string | undefined;
-    /** Latest created execution name, if any. */
-    latestCreatedExecutionName: string | undefined;
     /** Image of the first container. */
     image: string | undefined;
     /** Retries per task. */
@@ -603,10 +597,7 @@ const toAttrs = (
     generation: job.generation,
     reconciling: job.reconciling === true,
     createTime: job.createTime,
-    updateTime: job.updateTime,
-    executionCount: job.executionCount,
     terminalConditionState: job.terminalCondition?.state,
-    latestCreatedExecutionName: job.latestCreatedExecution?.name,
     image: container?.image,
     maxRetries: task?.maxRetries,
     timeout: task?.timeout,
@@ -874,7 +865,8 @@ const makeJobProvider = () =>
   Job.Provider.of({
     stables: ["name", "jobId", "project", "location", "uid", "createTime"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
+    diff: Effect.fn(function* ({ news: desired, olds, output }) {
+      const news = stripExportEffects(desired);
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
 

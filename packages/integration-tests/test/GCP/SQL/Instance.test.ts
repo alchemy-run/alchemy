@@ -87,13 +87,13 @@ test.provider.skipIf(!runLifecycle)(
       expect(created.tier).toEqual("db-f1-micro");
       expect(created.labels).toMatchObject({ env: "test" });
       expect(created.deletionProtectionEnabled).toEqual(false);
-      expect(created.state).toEqual("RUNNABLE");
 
       const fetched = yield* sqladmin.getInstances({
         project: created.project,
         instance: created.instanceName,
       });
       expect(fetched.name).toEqual(created.instanceName);
+      expect(fetched.state).toEqual("RUNNABLE");
       expect(fetched.settings?.userLabels?.env).toEqual("test");
       expect(fetched.settings?.tier).toEqual("db-f1-micro");
 

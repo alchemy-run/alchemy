@@ -45,9 +45,7 @@ const assertProviderGone = (pool: string, provider: string) =>
 const readApiKey = (credentialProviderArn: string) =>
   credentialbroker
     .getApiKey({ credentialProviderArn })
-    .pipe(
-      Effect.map(({ apiKey }) => (Redacted.isRedacted(apiKey) ? Redacted.value(apiKey) : apiKey)),
-    );
+    .pipe(Effect.map(({ apiKey }) => Redacted.value(apiKey)));
 
 // The provider's read and delete paths depend on this tag.
 test.provider(

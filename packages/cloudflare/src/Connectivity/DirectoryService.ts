@@ -1,4 +1,4 @@
-import * as connectivity from "@distilled.cloud/cloudflare/connectivity";
+import * as workersVpc from "@distilled.cloud/cloudflare/unstable/workers_vpc";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { observedServiceHost } from "../internal/ServiceHost.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Connectivity.DirectoryService" as const;
@@ -340,8 +341,8 @@ export const DirectoryServiceProvider = () =>
       // the typed `VpcServiceNameAlreadyExists` (Cloudflare code 5101):
       // converge by re-scanning for the service that won the race.
       if (!observed) {
-        const created = yield* connectivity
-          .createDirectoryService({
+        const created = yield* workersVpc
+          .createService({
             accountId: acct,
             name,
             ...toRequestBody(news),
@@ -365,7 +366,7 @@ export const DirectoryServiceProvider = () =>
       if (!isDirty(current, name, news)) {
         return current;
       }
-      const updated = yield* connectivity.updateDirectoryService({
+      const updated = yield* workersVpc.updateService({
         accountId: acct,
         serviceId: current.serviceId,
         name,
@@ -376,8 +377,8 @@ export const DirectoryServiceProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       // Idempotent — an already-gone service surfaces as the typed
       // `VpcServiceNotFound` (Cloudflare code 5104).
-      yield* connectivity
-        .deleteDirectoryService({
+      yield* workersVpc
+        .deleteService({
           accountId: output.accountId,
           serviceId: output.serviceId,
         })
@@ -388,7 +389,7 @@ export const DirectoryServiceProvider = () =>
     // the same Attributes shape `read` returns.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* connectivity.listDirectoryServices.pages({ accountId }).pipe(
+      return yield* workersVpc.listServices.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -399,7 +400,7 @@ export const DirectoryServiceProvider = () =>
     }),
   });
 
-type ObservedService = connectivity.GetDirectoryServiceResponse;
+type ObservedService = workersVpc.GetServiceResponse;
 
 const createServiceName = (id: string, name: string | undefined) =>
   Effect.gen(function* () {
@@ -412,15 +413,15 @@ const createServiceName = (id: string, name: string | undefined) =>
  * Cloudflare error code 5104) to `undefined`.
  */
 const getService = (accountId: string, serviceId: string) =>
-  connectivity
-    .getDirectoryService({ accountId, serviceId })
+  workersVpc
+    .getService({ accountId, serviceId })
     .pipe(Effect.catchTag("VpcServiceNotFound", () => Effect.undefined));
 
 /**
  * Find a directory service by its (account-unique) name.
  */
 const findByName = (accountId: string, name: string) =>
-  connectivity.listDirectoryServices.items({ accountId }).pipe(
+  workersVpc.listServices.items({ accountId }).pipe(
     Stream.filter((s) => s.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -524,7 +525,8 @@ const sameHost = (
   return canon(flat(observed)) === canon(flat(desired));
 };
 
-const toHostAttributes = (host: ObservedService["host"]): DirectoryService.HostAttributes => {
+const toHostAttributes = (observed: ObservedService["host"]): DirectoryService.HostAttributes => {
+  const host = observedServiceHost(observed);
   if ("hostname" in host) {
     return {
       hostname: host.hostname,

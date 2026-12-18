@@ -47,7 +47,7 @@ const getTopics = (zoneId: string) =>
 // Normalize the list to a known baseline so each run starts from the same
 // cloud state regardless of what a previous run left behind.
 const setBaseline = (zoneId: string, topics: { label: string; topic: string }[]) =>
-  aiSecurity.putCustomTopic({ zoneId, topics }).pipe(
+  aiSecurity.updateCustomTopic({ zoneId, topics }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
