@@ -86,7 +86,5 @@ export const SolidStart = (id: string, props: SolidStartProps = {}) =>
     name: "SolidStart",
     framework: SOLIDSTART_FRAMEWORK_SPECIFIER,
     target: SOLIDSTART_NODE_TARGET_SPECIFIER,
-    // SolidStart 2's dev SSR fails under Bun (srvx/node writes `[object Object]`).
-    runtime: "node",
     options: { nitro: props.nitro },
   });

@@ -151,6 +151,11 @@ export interface FrameworkSiteProps {
   /**
    * Parent Fly App. Accepts a `Fly.App` or an Effect that produces one.
    * When omitted, a `Fly.App` is created under this site's namespace.
+   *
+   * When omitted, the site also allocates the App's shared IPv4 and a
+   * dedicated IPv6. A provided App keeps its own addresses: allocate them
+   * with `Fly.IpAssignment` beside the App, so removing the site never
+   * releases an address other Services on that App answer on.
    */
   app?: Ref<App>;
   /**

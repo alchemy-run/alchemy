@@ -80,6 +80,11 @@ export interface StaticSiteProps {
   /**
    * Parent Fly App. When omitted, a `Fly.App` is created. The Service
    * stays in the caller namespace; only `Build` / `Dev` are pushed.
+   *
+   * When omitted, the site also allocates the App's shared IPv4 and a
+   * dedicated IPv6. A provided App keeps its own addresses: allocate them
+   * with `Fly.IpAssignment` beside the App, so removing the site never
+   * releases an address other Services on that App answer on.
    */
   app?: Ref<App>;
   /**

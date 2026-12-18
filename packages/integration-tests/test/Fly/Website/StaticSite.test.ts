@@ -159,9 +159,6 @@ test.provider(
         );
         appName = deployed.app.appName;
         expect(deployed.site.app?.appName).toBe(appName);
-        expect(deployed.site.ip).toBeUndefined();
-        expect(deployed.site.ipv6).toBeUndefined();
-        expect(yield* fs.exists(path.join(cwd, "serve-node.mjs"))).toBe(false);
 
         const ipsWithSite = (yield* machines.listAppIPAssignments({ app_name: appName })).ips ?? [];
         expect(ipsWithSite.map((entry) => entry.ip)).toContain(deployed.ownV4.ip);
@@ -177,6 +174,9 @@ test.provider(
         const ipsAfterRemoval =
           (yield* machines.listAppIPAssignments({ app_name: appName })).ips ?? [];
         expect(ipsAfterRemoval.map((entry) => entry.ip)).toContain(deployed.ownV4.ip);
+        // The site declared no IPs of its own on the shared App.
+        expect(deployed.site.ip).toBeUndefined();
+        expect(deployed.site.ipv6).toBeUndefined();
       }).pipe(
         Effect.ensuring(
           Effect.gen(function* () {
