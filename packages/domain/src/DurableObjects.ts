@@ -3090,6 +3090,8 @@ const viewObject = Effect.fn(function* (
       sources: () => planOf(target)?.sources ?? [],
       history: (ref, rows) => kit.history(target, ref.source, ref.id, rows),
       apply: (deliveries) => runtime.provide(Effect.orDie(apply(key, deliveries))),
+      // As a live call's deliveries are: folded and written once, its watchers told once.
+      applyRun: (deliveries) => runtime.provide(Effect.orDie(apply(key, deliveries))),
       gap: (delivery) =>
         runtime.provide(
           Effect.map(

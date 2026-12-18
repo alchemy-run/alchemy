@@ -920,8 +920,11 @@ export const makeScanner = (
 
   /** Start where the source's live routing stopped: the keys have every row before it. */
   const start = Effect.fn(function* (target: string, state: ScanState) {
-    const cursor = yield* cursorOf(net, state.ref, target);
-    const floors = yield* Effect.orDie(floorsAt(net, state.ref, target));
+    // Asked at once: the source answers both as of the first time either asks.
+    const [cursor, floors] = yield* Effect.all(
+      [cursorOf(net, state.ref, target), Effect.orDie(floorsAt(net, state.ref, target))],
+      { concurrency: 2 },
+    );
     return yield* storage.exclusive(
       Effect.gen(function* () {
         const current = (yield* getState(target)) ?? state;
@@ -1282,8 +1285,17 @@ export const makeConsumer = (
   /** Record a feed's buffered count and whether it starves the merge. */
   const starves = (feed: Feed | undefined) =>
     feed !== undefined && !feed.live && feed.buffered === 0;
-  const putFeed = Effect.fn(function* (target: string, stream: string, feed: Feed) {
-    const before = yield* storage.get<Feed>(feedKey(target, stream));
+  const putFeed = Effect.fn(function* (
+    target: string,
+    stream: string,
+    feed: Feed,
+    /** The feed as stored, when the caller just read it (`null`: it has none). */
+    stored?: Feed | null,
+  ) {
+    const before =
+      stored === undefined
+        ? yield* storage.get<Feed>(feedKey(target, stream))
+        : (stored ?? undefined);
     yield* storage.put({ [feedKey(target, stream)]: feed });
     // The indexes change only when the feed's state does: one write per row otherwise.
     if (before === undefined || before.live !== feed.live) {
@@ -1313,9 +1325,16 @@ export const makeConsumer = (
   ) {
     // Each feed is written once per call, however many of its deliveries arrive.
     const feeds = new Map<string, Feed>();
+    /** Each feed as it was stored when first read here. */
+    const stored = new Map<string, Feed | null>();
     for (const delivery of deliveries) {
+      if (!feeds.has(delivery.source) && !stored.has(delivery.source))
+        stored.set(
+          delivery.source,
+          (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? null,
+        );
       const feed = feeds.get(delivery.source) ??
-        (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? {
+        stored.get(delivery.source) ?? {
           ref: null,
           cursor: 0,
           // Arriving live from a source it never heard of: one with no history for this key.
@@ -1381,7 +1400,7 @@ export const makeConsumer = (
       }
       feeds.set(delivery.source, counted);
     }
-    for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed);
+    for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed, stored.get(stream));
   });
 
   /**
@@ -1522,6 +1541,8 @@ export const makeConsumer = (
           limit: limits.apply,
         });
         const feeds = new Map<string, Feed>();
+        /** Each feed as it was stored when first read here. */
+        const stored = new Map<string, Feed | null>();
         /** Rows applied here, and where a moved one's place was recorded: one delete. */
         const applied: Array<string> = [];
         let starved = false;
@@ -1546,9 +1567,12 @@ export const makeConsumer = (
           }
           if ((delivery.target.generation ?? 0) === generation)
             taken.set(delivery.source, Math.max(before ?? 0, delivery.seq));
-          const feed =
-            feeds.get(delivery.source) ??
-            (yield* storage.get<Feed>(feedKey(target, delivery.source)))!;
+          if (!stored.has(delivery.source))
+            stored.set(
+              delivery.source,
+              (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? null,
+            );
+          const feed = feeds.get(delivery.source) ?? stored.get(delivery.source)!;
           // A held delivery wasn't counted (see `buffer`).
           const held = feed.held !== 0 && (yield* storage.get(heldKey(row))) !== undefined;
           if (held) yield* storage.delete([heldKey(row)]);
@@ -1569,7 +1593,8 @@ export const makeConsumer = (
         if (applied.length > 0) {
           yield* applyAll(run);
           yield* storage.delete(applied);
-          for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed);
+          for (const [stream, feed] of feeds)
+            yield* putFeed(target, stream, feed, stored.get(stream));
         }
         if (gapped) return "gap" as const;
         if (starved) return "starved" as const;
