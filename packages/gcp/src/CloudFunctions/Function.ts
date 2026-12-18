@@ -1040,6 +1040,8 @@ export const FunctionProvider = () =>
           serviceAccount: output.serviceAccountEmail,
         },
         grants: secretEnv.grants,
+        // Cloud Functions deploys through Cloud Run, so both agents act as it.
+        actAs: ["serverless-robot-prod", "gcf-admin-robot"],
       });
       const serviceAccount = identity.serviceAccount;
       const serviceConfig = {
