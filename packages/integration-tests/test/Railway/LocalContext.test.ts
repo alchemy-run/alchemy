@@ -93,12 +93,15 @@ layer(BunServices.layer)("Railway local context", (test) => {
             "    --mount=type=cache,target=/tight\\",
             "    --mount=type=secret,id=token \\",
             "    cargo build --release",
+            'run --mount="type=cache,target=/root/.cache/pip" pip install -r requirements.txt',
+            "RUN printf '%s\\n' '--mount=type=cache,target=/data' > /tmp/flag",
           ].join("\n"),
         );
         const hash = yield* hashRailwayLocalContext({ context: root });
 
         const prepared = yield* prepareRailwayLocalContext({ context: root });
         expect(prepared.codeHash).toBe(hash);
+        yield* prepared.archive("other");
         const tar = yield* prepared
           .archive("svc")
           .pipe(Effect.map((tarball) => gunzipSync(tarball).toString("latin1")));
@@ -109,6 +112,10 @@ layer(BunServices.layer)("Railway local context", (test) => {
         expect(tar).toContain("--mount=type=cache,id=s/svc-kept,target=/kept");
         expect(tar).toContain("--mount=type=secret,id=token ");
         expect(tar).toContain("--mount=type=cache,target=/tight,id=s/svc-/tight\\\n");
+        expect(tar).toContain(
+          'run --mount="type=cache,target=/root/.cache/pip,id=s/svc-/root/.cache/pip" pip',
+        );
+        expect(tar).toContain("'--mount=type=cache,target=/data' > /tmp/flag");
       }).pipe(Effect.scoped),
     { tags: ["unit", "provider:railway", "local"] },
   );

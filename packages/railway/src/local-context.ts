@@ -318,11 +318,10 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
   const hash = yield* codeHash({ context: snapshot, dockerfilePath });
   // The service id only exists once the service does, and the hash must not
   // depend on it, so the Dockerfile is rewritten only in the uploaded copy.
+  const dockerfile = path.join(snapshot, dockerfilePath);
+  const original = yield* fs.readFileString(dockerfile);
   const archive = Effect.fn(function* (serviceId: string) {
-    const dockerfile = path.join(snapshot, dockerfilePath);
-    const original = yield* fs.readFileString(dockerfile);
-    const prefixed = prefixCacheMounts(original, serviceId);
-    if (prefixed !== original) yield* fs.writeFileString(dockerfile, prefixed);
+    yield* fs.writeFileString(dockerfile, prefixCacheMounts(original, serviceId));
     return yield* tarGzipDirectory(snapshot, { preserveMode: true });
   });
   return { codeHash: hash, dockerfilePath, archive };
@@ -334,10 +333,20 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
  * that builds anywhere else builds on Railway too. A mount without an `id`
  * is keyed by its target, as BuildKit keys it.
  */
+const flagValue = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s\\"']+)`;
+// A RUN instruction and its leading flags, which may span line continuations.
+// The command after them is never touched: it may mention `--mount=` as data.
+const runFlags = new RegExp(
+  String.raw`^([ \t]*RUN)((?:(?:[ \t]|\\\r?\n)+--[\w-]+(?:=${flagValue})?)+)`,
+  "gim",
+);
+const mountFlag = new RegExp(String.raw`--mount=(${flagValue})`, "g");
+
 const prefixCacheMounts = (dockerfile: string, serviceId: string) => {
   const prefix = `s/${serviceId}-`;
-  return dockerfile.replace(/--mount=([^\s\\]+)/g, (flag, spec: string) => {
-    const fields = spec.split(",");
+  const prefixMount = (flag: string, raw: string) => {
+    const quote = raw[0] === '"' || raw[0] === "'" ? raw[0] : "";
+    const fields = (quote ? raw.slice(1, -1) : raw).split(",");
     const value = (...keys: string[]) => {
       const field = fields.find((field) => keys.some((key) => field.startsWith(`${key}=`)));
       return field?.slice(field.indexOf("=") + 1);
@@ -352,6 +361,11 @@ const prefixCacheMounts = (dockerfile: string, serviceId: string) => {
       if (target === undefined) return flag;
       fields.push(`id=${prefix}${target}`);
     }
-    return `--mount=${fields.join(",")}`;
-  });
+    return `--mount=${quote}${fields.join(",")}${quote}`;
+  };
+  return dockerfile.replace(
+    runFlags,
+    (_run, instruction: string, flags: string) =>
+      `${instruction}${flags.replace(mountFlag, prefixMount)}`,
+  );
 };
