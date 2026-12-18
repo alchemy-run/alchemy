@@ -629,8 +629,10 @@ export const make = (
       ordering
         ? host.arithmetic("-", Value.num(0), ordering, site)
         : wrongArguments(site, "Ordering.reverse"),
-    "effect/Ordering:match": dual("Ordering.match", 2, ([ordering, cases], site) =>
-      Effect.gen(function* () {
+    "effect/Ordering:match": dual(
+      "Ordering.match",
+      2,
+      Effect.fn(function* ([ordering, cases], site) {
         const less = yield* host.decide(
           yield* host.arithmetic("<", ordering!, Value.num(0), site),
           site,
