@@ -68,7 +68,7 @@ export interface AssetDeploymentProps {
   /**
    * Remove old files under the prefix that are not part of the current deploy,
    * and every key under it on destroy. Keys S3 refuses to delete fail the
-   * deploy or destroy with `AWS.Website.AssetObjectsNotDeleted`.
+   * deploy or destroy with `AssetObjectsNotDeleted`.
    * @default false
    */
   purge?: boolean;
@@ -197,7 +197,7 @@ export const AssetDeployment = Resource<AssetDeployment>("AWS.Website.AssetDeplo
  * `AWS.Website.AssetDeployment` sent while it pruned stale assets or emptied
  * its prefix.
  */
-export class AssetObjectsNotDeleted extends Data.TaggedError("AWS.Website.AssetObjectsNotDeleted")<{
+export class AssetObjectsNotDeleted extends Data.TaggedError("AssetObjectsNotDeleted")<{
   bucketName: string;
   refused: s3.Error[];
 }> {
