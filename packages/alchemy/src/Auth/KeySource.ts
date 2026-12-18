@@ -373,7 +373,9 @@ const commandSource: KeySourceImpl = {
     Effect.gen(function* () {
       const template = options.command;
       if (typeof template !== "string" || template === "") {
-        return yield* fail('The command key source needs a "command" in ~/.alchemy/config.json.');
+        return yield* fail(
+          `The command key source needs a "command" in ${configPath(yield* rootDir)}.`,
+        );
       }
       // Profile names are letters, digits, `.`, `_` and `-`: safe in a shell.
       const command = template.replaceAll("{profile}", yield* profileOf(options));
