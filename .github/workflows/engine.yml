@@ -25,7 +25,7 @@ jobs:
         working-directory: crates/formal-effect/lean
         run: |
           set -euo pipefail
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/13e8ade06344711b0a99be2374483872ac70d036/elan-init.sh \
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
             | sh -s -- -y --default-toolchain none
           "$HOME/.elan/bin/lean" Method.lean
 
