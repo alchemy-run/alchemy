@@ -62,3 +62,13 @@ test.effect.skipIf(!url)(
     }),
   { timeout: 25000 },
 );
+
+test.effect.skipIf(!url)(
+  "a PostgreSQL Effect Cluster alarm finishes an interrupted Nanocode turn exactly once",
+  () =>
+    Effect.promise(async () => {
+      const script = fileURLToPath(new URL("./fixtures/ClusterFailover.ts", import.meta.url));
+      await promisify(execFile)("node", [script], { timeout: 60000 });
+    }),
+  { timeout: 75000 },
+);

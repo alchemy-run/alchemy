@@ -12,7 +12,11 @@ export class Storage extends Context.Service<
   {
     readonly module: () => Parameters<typeof AgentRuntime.instantiate>[0];
     readonly sql: Contracts.SqlHost | Effect.Effect<Contracts.SqlHost>;
-    readonly harness?: () => Promise<{ sql: Contracts.SqlHost; gates: Contracts.GateShardHost }>;
+    readonly harness?: () => Promise<{
+      sql: Contracts.SqlHost;
+      gates: Contracts.GateShardHost;
+      prefix: string;
+    }>;
     readonly gates?: Contracts.GateShardHost;
     readonly callbacks?: Layer.Layer<Callbacks>;
     readonly waitUntil?: (work: Promise<void>) => void;

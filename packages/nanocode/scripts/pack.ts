@@ -96,6 +96,7 @@ await writeFile(
   ),
 );
 
+manifest.imports["#entity-storage"].default = "./lib/internal/entityPostgres.js";
 delete manifest.publishConfig.directory;
 delete manifest.publishConfig.linkDirectory;
 manifest.files.push("NOTICE");

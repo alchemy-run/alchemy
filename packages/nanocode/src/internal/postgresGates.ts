@@ -1,4 +1,5 @@
 import type { Contracts } from "nanocode-ts";
+import { StorageError } from "../Errors.ts";
 
 function binary(value: Contracts.SqlValue | undefined) {
   if (!(value instanceof ArrayBuffer)) throw new Error("Missing Nanocode gate data");
@@ -33,7 +34,9 @@ function unpack(data: Uint8Array) {
   return parts;
 }
 
-export async function postgresStorage(sql: Contracts.SqlHost) {
+export async function postgresStorage(sql: Contracts.SqlHost, entity = "") {
+  if (entity && !/^[0-9a-f]{64}$/.test(entity)) throw new Error("Invalid entity hash");
+  const prefix = entity ? entity + ":" : "";
   await sql.transaction(
     "log",
     "initialize",
@@ -52,12 +55,12 @@ export async function postgresStorage(sql: Contracts.SqlHost) {
   );
   return {
     sql: { ...sql, dialect: "postgres" as const },
-    gates: postgresGates(sql),
-    harness: () => postgresHarness(sql),
+    gates: postgresGates(sql, prefix),
+    harness: () => postgresHarness(sql, prefix),
   };
 }
 
-function postgresGates(sql: Contracts.SqlHost): Contracts.GateShardHost {
+function postgresGates(sql: Contracts.SqlHost, prefix: string): Contracts.GateShardHost {
   const query = async (statement: Contracts.Statement, access: Contracts.SqlAccess = "read") =>
     (await sql.transaction("log", "gates", [statement], access))[0]!;
   const shard: Contracts.GateShard = {
@@ -66,7 +69,7 @@ function postgresGates(sql: Contracts.SqlHost): Contracts.GateShardHost {
         [
           `INSERT INTO alchemy_nc_head VALUES ($1,1,0,0)
         ON CONFLICT (id) DO UPDATE SET epoch=alchemy_nc_head.epoch+1 RETURNING epoch,tail,root`,
-          id,
+          prefix + id,
         ],
         "write",
       );
@@ -76,7 +79,7 @@ function postgresGates(sql: Contracts.SqlHost): Contracts.GateShardHost {
       const [row] = await query([
         `SELECT epoch,tail,root,substring(body FROM octet_length(body)-7)
         FROM alchemy_nc_head h LEFT JOIN alchemy_nc_gate g ON g.id=h.id AND g.seq=h.tail WHERE h.id=$1`,
-        id,
+        prefix + id,
       ]);
       if (!row) return null;
       const check =
@@ -87,7 +90,7 @@ function postgresGates(sql: Contracts.SqlHost): Contracts.GateShardHost {
       const rows = await query([
         `SELECT epoch,tail,root,body FROM alchemy_nc_head h
         LEFT JOIN alchemy_nc_gate g ON g.id=h.id AND g.seq BETWEEN h.root AND h.tail WHERE h.id=$1 ORDER BY g.seq`,
-        id,
+        prefix + id,
       ]);
       if (!rows.length) return { head: { epoch: 0, last: 0, root: 0 }, gates: [] };
       return {
@@ -107,7 +110,7 @@ function postgresGates(sql: Contracts.SqlHost): Contracts.GateShardHost {
       ), stored AS (
         INSERT INTO alchemy_nc_gate SELECT id,tail,$6::bytea,$7::bytea FROM advanced
       ) SELECT epoch,tail,root FROM advanced`,
-          session.id,
+          prefix + session.id,
           epoch,
           seq,
           String(compaction),
@@ -128,7 +131,7 @@ function postgresGates(sql: Contracts.SqlHost): Contracts.GateShardHost {
         if (parts.has(seq)) continue;
         const [row] = await query([
           "SELECT chunks FROM alchemy_nc_gate WHERE id=$1 AND seq=$2",
-          session.id,
+          prefix + session.id,
           seq,
         ]);
         parts.set(seq, unpack(binary(row?.[0])));
@@ -163,17 +166,47 @@ function postgresGates(sql: Contracts.SqlHost): Contracts.GateShardHost {
 
 // A harness owns its metadata and all session logs together. Lock the owner
 // row through commit so a takeover cannot race an old checkpoint or deletion.
-async function postgresHarness(sql: Contracts.SqlHost) {
+async function postgresHarness(sql: Contracts.SqlHost, prefix: string) {
+  // The earlier layout used one schema per entity and one table per session.
+  // Opening it as an empty harness could replay external work.
+  const [legacy] = await sql.transaction(
+    "store",
+    "layout",
+    [
+      [
+        "SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname=COALESCE($1, current_schema()) AND tablename='alchemy_nc_writer'",
+        prefix ? "alchemy_nc_" + prefix.slice(0, 48) : null,
+      ],
+    ],
+    "read",
+  );
+  if (legacy?.length)
+    throw new StorageError({
+      cause: new Error(
+        "Legacy Nanocode harness found. Migrate the stored sessions before opening this harness.",
+      ),
+    });
   const owner = crypto.randomUUID();
   await sql.transaction(
     "store",
     "claim",
     [
       [
-        "CREATE TABLE IF NOT EXISTS alchemy_nc_writer (slot INTEGER PRIMARY KEY, owner TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS alchemy_nc_owners (entity TEXT PRIMARY KEY, owner TEXT NOT NULL)",
+      ],
+      ["CREATE TABLE IF NOT EXISTS alchemy_nanocode (key TEXT PRIMARY KEY, value TEXT NOT NULL)"],
+      [
+        "CREATE TABLE IF NOT EXISTS alchemy_nc_history (session TEXT NOT NULL, seq BIGINT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(session,seq))",
       ],
       [
-        "INSERT INTO alchemy_nc_writer VALUES (1,$1) ON CONFLICT(slot) DO UPDATE SET owner=excluded.owner",
+        "CREATE TABLE IF NOT EXISTS alchemy_nc_calls (session TEXT NOT NULL, id TEXT NOT NULL, turn TEXT, name TEXT, context TEXT, receipt TEXT, PRIMARY KEY(session,id))",
+      ],
+      [
+        "CREATE TABLE IF NOT EXISTS alchemy_nc_inbox (session TEXT NOT NULL, rowid BIGSERIAL, id TEXT NOT NULL, prompt TEXT, model TEXT, PRIMARY KEY(session,id))",
+      ],
+      [
+        "INSERT INTO alchemy_nc_owners VALUES ($1,$2) ON CONFLICT(entity) DO UPDATE SET owner=excluded.owner",
+        prefix,
         owner,
       ],
     ],
@@ -181,7 +214,7 @@ async function postgresHarness(sql: Contracts.SqlHost) {
   );
   const check: Contracts.Statement = [
     `DO $$ BEGIN
-    PERFORM 1 FROM alchemy_nc_writer WHERE slot=1 AND owner='${owner}' FOR UPDATE;
+    PERFORM 1 FROM alchemy_nc_owners WHERE entity='${prefix}' AND owner='${owner}' FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Stale Nanocode harness writer'; END IF;
   END $$`,
   ];
@@ -195,5 +228,5 @@ async function postgresHarness(sql: Contracts.SqlHost) {
       return results.slice(1);
     },
   };
-  return { sql: owned, gates: postgresGates(owned) };
+  return { sql: owned, gates: postgresGates(owned, prefix), prefix };
 }

@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { AuthorizationError, ModelUnavailable, harnessError } from "./Errors.ts";
 
 type Tool = AnyTool | AnyToolTag | ToolGroup | AnyMcpServer;
 export type Listed = Tool | CodeModeGroup<ReadonlyArray<Tool>>;
@@ -132,7 +133,23 @@ export const Harness = <
       return yield* Effect.die(new Error("Give each Nanocode harness a distinct name"));
     names.add(prefix);
     registered.set(registry, names);
-    const lock = yield* Semaphore.make(1);
+    const locks = new Map<string, { lock: Semaphore.Semaphore; users: number }>();
+    const exclusive =
+      (name: string) =>
+      <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const entry = locks.get(name) ?? { lock: Semaphore.makeUnsafe(1), users: 0 };
+            entry.users++;
+            locks.set(name, entry);
+            return entry;
+          }),
+          ({ lock }) => lock.withPermits(1)(effect),
+          (entry) =>
+            Effect.sync(() => {
+              if (--entry.users === 0) locks.delete(name);
+            }),
+        );
     type Options = Defaults<M[number], T[number]>;
     const configKey = (name: string) => "config:" + prefix + name;
     const getUnlocked = (
@@ -142,12 +159,11 @@ export const Harness = <
       Effect.gen(function* () {
         const engine = yield* registry.open;
         const stored = yield* engine.values.get(configKey(name));
-        if (
-          (requested?.model && !options.models.includes(requested.model)) ||
-          requested?.tools?.some((tool) => !tools.includes(tool))
-        )
+        if (requested?.model && !options.models.includes(requested.model))
+          return yield* harnessError(new ModelUnavailable({ model: requested.model.modelName }));
+        if (requested?.tools?.some((tool) => !tools.includes(tool)))
           return yield* new HarnessError({
-            message: "Model or tool is not listed on this harness",
+            message: "Tool is not listed on this harness",
           });
         const selected: Selection = stored
           ? JSON.parse(stored)
@@ -157,8 +173,8 @@ export const Harness = <
               instructions: requested?.instructions ?? "",
             };
         const model = options.models.find((m) => m.modelName === selected.model);
+        if (!model) return yield* harnessError(new ModelUnavailable({ model: selected.model }));
         if (
-          !model ||
           selected.tools.some((key) => !byName.has(key)) ||
           (requested?.model && requested.model !== model) ||
           (requested?.instructions !== undefined &&
@@ -174,21 +190,27 @@ export const Harness = <
           requested?.as &&
           (yield* RequestContext.capture.pipe(Effect.provideContext(requested.as)));
         if (given && identity && !Equal.equals(given, identity))
-          return yield* new HarnessError({ message: "Nanocode session identity changed" });
+          return yield* harnessError(
+            new AuthorizationError({ message: "Nanocode session identity changed" }),
+          );
         if (
           Context.get(context, model).needsAs ||
           selected.tools.some((key) => needsIdentity.has(key))
         ) {
           if (!Object.keys(identity ?? given ?? {}).length)
-            return yield* new HarnessError({
-              message: "Open this Nanocode session with an acting identity (as)",
-            });
+            return yield* harnessError(
+              new AuthorizationError({
+                message: "Open this Nanocode session with an acting identity (as)",
+              }),
+            );
         }
         if (!stored) {
           if (given) yield* engine.values.put("as:" + prefix + name, JSON.stringify(given));
           yield* engine.values.put(configKey(name), JSON.stringify(selected));
         } else if (given && !identity) {
-          return yield* new HarnessError({ message: "Nanocode session identity changed" });
+          return yield* harnessError(
+            new AuthorizationError({ message: "Nanocode session identity changed" }),
+          );
         }
         return engine.session(prefix + name, {
           model,
@@ -197,7 +219,7 @@ export const Harness = <
         });
       });
     const sessionFrom = (name: string, requested?: Options) =>
-      getUnlocked(name, requested).pipe(lock.withPermits(1));
+      getUnlocked(name, requested).pipe(exclusive(name));
     yield* registry.add({
       models: options.models,
       tools: [...byName.values()],
@@ -246,7 +268,7 @@ export const Harness = <
             }).delete;
             yield* engine.values.delete("as:" + prefix + name);
             yield* engine.values.delete(configKey(name));
-          }).pipe(lock.withPermits(1)),
+          }).pipe(exclusive(name)),
         };
       },
     };

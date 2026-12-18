@@ -3,7 +3,7 @@ import type { SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
 import { threadStateKey } from "@alchemy.run/ai/ThreadState";
 import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
-import { failure } from "../Runtime.ts";
+import { storageError as failure } from "../Errors.ts";
 
 // GateLog 1.0 uses these identifiers in both SQL and sqlite_master lookups.
 // Reject new DDL before it can create shared state in a multi-session database.
@@ -30,11 +30,12 @@ function scopedStatement(
   ];
 }
 
-export function store(sql: Contracts.SqlHost) {
+export function store(sql: Contracts.SqlHost, entity = "") {
   const postgres = sql.dialect === "postgres";
   const run = async (...statements: Contracts.Statement[]) => {
     if (!sql.sole_writer)
       throw new Error("Nanocode.HarnessLive requires exclusive database ownership");
+    if (postgres) return sql.transaction("store", "alchemy", statements);
     return sql.transaction("store", "alchemy", [
       ["CREATE TABLE IF NOT EXISTS alchemy_nanocode (key TEXT PRIMARY KEY, value TEXT NOT NULL)"],
       ...statements,
@@ -46,7 +47,9 @@ export function store(sql: Contracts.SqlHost) {
     get: (key) =>
       Effect.tryPromise({
         try: async () => {
-          const [, rows] = await run(["SELECT value FROM alchemy_nanocode WHERE key = ?", key]);
+          const rows = (
+            await run(["SELECT value FROM alchemy_nanocode WHERE key = ?", entity + key])
+          ).at(-1);
           const value = rows?.[0]?.[0];
           return typeof value === "string" ? value : undefined;
         },
@@ -55,16 +58,88 @@ export function store(sql: Contracts.SqlHost) {
     put: (key, value) =>
       write([
         "INSERT INTO alchemy_nanocode VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        key,
+        entity + key,
         value,
       ]),
-    delete: (key) => write(["DELETE FROM alchemy_nanocode WHERE key = ?", key]),
+    delete: (key) => write(["DELETE FROM alchemy_nanocode WHERE key = ?", entity + key]),
   };
   // Nanocode 1.0 has no delete-session operation.
   const tables = (id: string) => {
     const hex = id.replaceAll("-", "");
     if (!/^[a-f0-9]{32}$/.test(hex)) throw new Error("Invalid Nanocode session id");
     const prefix = "nc_" + hex + "_";
+    const session = entity + id;
+    function rows(suffix: string, schema: string) {
+      const table = postgres ? "alchemy_nc_" + suffix : prefix + suffix;
+      const init: Contracts.Statement[] = postgres
+        ? []
+        : [["CREATE TABLE IF NOT EXISTS " + table + " (" + schema + ")"]];
+      const where = (
+        query: string,
+        condition = "",
+        ...args: Contracts.SqlValue[]
+      ): Contracts.Statement => {
+        const clauses = [...(postgres ? ["session=?"] : []), ...(condition ? [condition] : [])];
+        return [
+          query + table + (clauses.length ? " WHERE " + clauses.join(" AND ") : ""),
+          ...(postgres ? [session] : []),
+          ...args,
+        ];
+      };
+      return {
+        init,
+        select: (
+          columns: string,
+          condition = "",
+          tail = "",
+          ...args: Contracts.SqlValue[]
+        ): Contracts.Statement => {
+          const statement = where("SELECT " + columns + " FROM ", condition, ...args);
+          statement[0] += tail;
+          return statement;
+        },
+        remove: (condition = "", ...args: Contracts.SqlValue[]) =>
+          where("DELETE FROM ", condition, ...args),
+        update: (column: string, value: string | null, id: string): Contracts.Statement => [
+          "UPDATE " +
+            table +
+            " SET " +
+            column +
+            "=? WHERE id=?" +
+            (postgres ? " AND session=?" : ""),
+          value,
+          id,
+          ...(postgres ? [session] : []),
+        ],
+        insert: (
+          columns: string,
+          conflict: string,
+          ...args: Contracts.SqlValue[]
+        ): Contracts.Statement => {
+          const params = postgres ? [session, ...args] : args;
+          return [
+            "INSERT INTO " +
+              table +
+              " (" +
+              (postgres ? "session," : "") +
+              columns +
+              ") VALUES (" +
+              params.map(() => "?").join(",") +
+              ")" +
+              conflict,
+            ...params,
+          ];
+        },
+        execute: async (operation: string, statement: Contracts.Statement) =>
+          (await sql.transaction("store", operation, [...init, statement])).at(-1)!,
+      };
+    }
+    const historyRows = rows("history", "seq INTEGER PRIMARY KEY, item TEXT NOT NULL");
+    const messages = rows("inbox", "id TEXT UNIQUE, prompt TEXT, model TEXT");
+    const receipts = rows(
+      "calls",
+      "id TEXT PRIMARY KEY, turn TEXT, name TEXT, context TEXT, receipt TEXT",
+    );
     const host: Contracts.SqlHost = {
       ...sql,
       transaction: (kind, op, statements, access, reach) =>
@@ -78,17 +153,18 @@ export function store(sql: Contracts.SqlHost) {
     };
     return {
       host: postgres ? sql : host,
-      history: history(prefix),
-      inbox: inbox(prefix + "inbox"),
-      calls: calls(prefix + "calls"),
+      history: history(),
+      inbox: inbox(),
+      calls: calls(),
       remove: async (key: string) => {
         const drops: Contracts.Statement[] = [];
         if (postgres) {
-          for (const suffix of ["history", "calls", "inbox"])
-            drops.push(["DROP TABLE IF EXISTS " + prefix + suffix]);
           drops.push(
-            ["DELETE FROM alchemy_nc_gate WHERE id=?", id],
-            ["DELETE FROM alchemy_nc_head WHERE id=?", id],
+            historyRows.remove(),
+            messages.remove(),
+            receipts.remove(),
+            ["DELETE FROM alchemy_nc_gate WHERE id=?", session],
+            ["DELETE FROM alchemy_nc_head WHERE id=?", session],
           );
         } else {
           const [, names] = await run([
@@ -104,159 +180,128 @@ export function store(sql: Contracts.SqlHost) {
         const name = key.slice("session:".length);
         await run(...drops, [
           "DELETE FROM alchemy_nanocode WHERE key IN (?,?,?)",
-          key,
-          "as:" + name,
-          threadStateKey(name),
+          entity + key,
+          entity + "as:" + name,
+          entity + threadStateKey(name),
         ]);
       },
     };
-  };
-  function history(prefix: string) {
-    const table = prefix + "history";
-    return {
-      // A turn and its checkpoint commit together. GateLog offsets can change after reopening.
-      commit: async (
-        entries: SessionEntry[],
-        key: string,
-        checkpoint: string,
-        turn?: string,
-        recover = false,
-      ) => {
-        const statements: Contracts.Statement[] = [
-          [
-            "CREATE TABLE IF NOT EXISTS " +
-              table +
-              " (seq " +
-              (postgres ? "BIGINT" : "INTEGER") +
-              " PRIMARY KEY, item TEXT NOT NULL)",
-          ],
-          ...(entries[0]?.seq === 1 || turn === undefined
-            ? [["DELETE FROM " + table] satisfies Contracts.Statement]
-            : []),
-          ...entries.map(({ seq, item }): Contracts.Statement => [
-            "INSERT INTO " + table + " VALUES (?,?)",
-            seq,
-            JSON.stringify(item),
-          ]),
-          ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, key],
-        ];
-        if (turn !== undefined)
-          statements.push(["DELETE FROM " + prefix + "inbox WHERE id=?", turn]);
-        if (recover && turn !== undefined)
-          statements.push([
-            "DELETE FROM " + prefix + "calls WHERE turn=? AND receipt IS NULL",
-            turn,
-          ]);
-        await sql.transaction("store", "checkpoint", statements);
-      },
-      page: async (
-        after: number | undefined,
-        limit: number,
-        desc: boolean,
-      ): Promise<SessionEntry[]> => {
-        const [rows] = await sql.transaction(
-          "store",
-          "history",
-          [
+    function history() {
+      return {
+        // A turn and its checkpoint commit together. GateLog offsets can change after reopening.
+        commit: async (
+          entries: SessionEntry[],
+          key: string,
+          checkpoint: string,
+          turn?: string,
+          recover = false,
+        ) => {
+          const statements: Contracts.Statement[] = [
+            ...historyRows.init,
+            ...(entries[0]?.seq === 1 || turn === undefined ? [historyRows.remove()] : []),
+            ...entries.map(({ seq, item }) =>
+              historyRows.insert("seq,item", "", seq, JSON.stringify(item)),
+            ),
+            ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, entity + key],
+          ];
+          if (turn !== undefined) statements.push(messages.remove("id=?", turn));
+          if (recover && turn !== undefined)
+            statements.push(receipts.remove("turn=? AND receipt IS NULL", turn));
+          await sql.transaction("store", "checkpoint", statements);
+        },
+        page: async (
+          after: number | undefined,
+          limit: number,
+          desc: boolean,
+        ): Promise<SessionEntry[]> => {
+          const [rows] = await sql.transaction(
+            "store",
+            "history",
             [
-              "SELECT seq,item FROM " +
-                table +
-                (desc ? " WHERE seq < ? ORDER BY seq DESC" : " WHERE seq > ? ORDER BY seq ASC") +
-                " LIMIT ?",
-              after ?? (desc ? Number.MAX_SAFE_INTEGER : 0),
-              limit,
+              historyRows.select(
+                "seq,item",
+                desc ? "seq < ?" : "seq > ?",
+                desc ? " ORDER BY seq DESC LIMIT ?" : " ORDER BY seq ASC LIMIT ?",
+                after ?? (desc ? Number.MAX_SAFE_INTEGER : 0),
+                limit,
+              ),
             ],
-          ],
-          "read",
-        );
-        return rows!.map(([seq, item]) => ({
-          seq: Number(seq),
-          item: JSON.parse(item as string) as SessionItem,
-        }));
-      },
-    };
-  }
-  function calls(table: string) {
-    const execute = async (statement: Contracts.Statement) => {
-      const [, rows] = await sql.transaction("store", "calls", [
-        [
-          "CREATE TABLE IF NOT EXISTS " +
-            table +
-            " (id TEXT PRIMARY KEY, turn TEXT, name TEXT, context TEXT, receipt TEXT)",
-        ],
-        statement,
-      ]);
-      return rows!;
-    };
-    return {
-      begin: async (turn: string, name: string, context: Contracts.ToolCallContext) => {
-        const inserted = await execute([
-          "INSERT INTO " + table + " VALUES (?,?,?,?,NULL) ON CONFLICT(id) DO NOTHING RETURNING id",
-          context.call_id,
-          turn,
-          name,
-          JSON.stringify(context),
-        ]);
-        if (inserted.length) return true;
-        const matching = await execute([
-          "SELECT context FROM " + table + " WHERE id=? AND turn=? AND name=?",
-          context.call_id,
-          turn,
-          name,
-        ]);
-        if (!matching.length) throw new Error("Nanocode reused a tool call ID");
-        if (matching[0]![0] === null) throw new Error("Tool already failed");
-        return false;
-      },
-      // Keep the ID reserved until the turn commits, but never reconcile a returned error.
-      failed: (id: string) => execute(["UPDATE " + table + " SET context=NULL WHERE id=?", id]),
-      receipt: (id: string, result: string) =>
-        execute(["UPDATE " + table + " SET receipt=? WHERE id=?", result, id]),
-      list: async () =>
-        (
-          await execute([
-            "SELECT name, context, receipt FROM " + table + " WHERE context IS NOT NULL",
-          ])
-        ).map(([name, context, receipt]) => ({
-          name: name as string,
-          context: JSON.parse(context as string) as Contracts.ToolCallContext,
-          receipt: typeof receipt === "string" ? receipt : undefined,
-        })),
-    };
-  }
-  function inbox(table: string) {
-    const execute = async (statement: Contracts.Statement) => {
-      const [, rows] = await sql.transaction("store", "inbox", [
-        [
-          "CREATE TABLE IF NOT EXISTS " +
-            table +
-            " (" +
-            (postgres ? "rowid BIGSERIAL PRIMARY KEY, " : "") +
-            "id TEXT UNIQUE, prompt TEXT, model TEXT)",
-        ],
-        statement,
-      ]);
-      return rows!;
-    };
-    return {
-      pending: async () => (await execute(["SELECT 1 FROM " + table + " LIMIT 1"])).length > 0,
-      add: (request: string, text: string, model?: string) =>
-        execute([
-          "INSERT INTO " + table + " (id,prompt,model) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING",
-          request,
-          text,
-          model ?? null,
-        ]),
-      clear: (request: string) => execute(["DELETE FROM " + table + " WHERE id=?", request]),
-      list: async () =>
-        (await execute(["SELECT id,prompt,model FROM " + table + " ORDER BY rowid"])).map(
-          ([id, text, model]) => ({
-            id: id as string,
-            text: text as string,
-            model: typeof model === "string" ? model : undefined,
-          }),
-        ),
-    };
-  }
+            "read",
+          );
+          return rows!.map(([seq, item]) => ({
+            seq: Number(seq),
+            item: JSON.parse(item as string) as SessionItem,
+          }));
+        },
+      };
+    }
+    function calls() {
+      const execute = (statement: Contracts.Statement) => receipts.execute("calls", statement);
+      return {
+        begin: async (turn: string, name: string, context: Contracts.ToolCallContext) => {
+          const inserted = await execute(
+            receipts.insert(
+              "id,turn,name,context",
+              " ON CONFLICT DO NOTHING RETURNING id",
+              context.call_id,
+              turn,
+              name,
+              JSON.stringify(context),
+            ),
+          );
+          if (inserted.length) return true;
+          const matching = await execute(
+            receipts.select(
+              "context",
+              "id=? AND turn=? AND name=?",
+              "",
+              context.call_id,
+              turn,
+              name,
+            ),
+          );
+          if (!matching.length) throw new Error("Nanocode reused a tool call ID");
+          if (matching[0]![0] === null) throw new Error("Tool already failed");
+          return false;
+        },
+        // Keep the ID reserved until the turn commits, but never reconcile a returned error.
+        failed: (id: string) => execute(receipts.update("context", null, id)),
+        receipt: (id: string, result: string) => execute(receipts.update("receipt", result, id)),
+        list: async () =>
+          (await execute(receipts.select("name, context, receipt", "context IS NOT NULL"))).map(
+            ([name, context, receipt]) => ({
+              name: name as string,
+              context: JSON.parse(context as string) as Contracts.ToolCallContext,
+              receipt: typeof receipt === "string" ? receipt : undefined,
+            }),
+          ),
+      };
+    }
+    function inbox() {
+      const execute = (statement: Contracts.Statement) => messages.execute("inbox", statement);
+      return {
+        pending: async () => (await execute(messages.select("1", "", " LIMIT 1"))).length > 0,
+        add: (request: string, text: string, model?: string) =>
+          execute(
+            messages.insert(
+              "id,prompt,model",
+              " ON CONFLICT DO NOTHING",
+              request,
+              text,
+              model ?? null,
+            ),
+          ),
+        clear: (request: string) => execute(messages.remove("id=?", request)),
+        list: async () =>
+          (await execute(messages.select("id,prompt,model", "", " ORDER BY rowid"))).map(
+            ([id, text, model]) => ({
+              id: id as string,
+              text: text as string,
+              model: typeof model === "string" ? model : undefined,
+            }),
+          ),
+      };
+    }
+  };
   return { values, tables };
 }

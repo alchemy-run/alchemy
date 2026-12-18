@@ -23,7 +23,6 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
-import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -34,6 +33,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { type AgentRuntime, Contracts } from "nanocode-ts";
+import { ModelUnavailable, RecoveryError } from "./Errors.ts";
 import { progress, publishedProgress, transcript } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
@@ -58,8 +58,6 @@ interface Identity {
   paused?: boolean;
   cwd?: string;
 }
-
-class ModelRejected extends Data.TaggedError("ModelRejected")<{ message: string }> {}
 
 const accepted = Effect.succeed({ text: "" });
 const idle: SessionState = { status: "idle", queued: [] };
@@ -126,10 +124,11 @@ function makeEngine(
 ) {
   return Effect.gen(function* () {
     const base = yield* Storage;
-    const storage = base.harness ? { ...base, ...(yield* Effect.promise(base.harness)) } : base;
+    const claimed = base.harness ? yield* Effect.promise(base.harness) : undefined;
+    const storage = claimed ? { ...base, ...claimed } : base;
     const { waitUntil } = storage;
     const sql = yield* sqlHost(storage);
-    const { tables, values } = store(sql);
+    const { tables, values } = store(sql, claimed?.prefix);
     const context = yield* Effect.context<RuntimeContext>();
     const run = Effect.runPromiseWith(context);
     const emitMetric = telemetry ? Effect.runSyncWith(context) : undefined;
@@ -251,7 +250,8 @@ function makeEngine(
       };
       const findModel = (name: string) => {
         const model = models.find((m) => m.modelName === name);
-        if (!model) throw new ModelRejected({ message: "Model is not registered: " + name });
+        if (!model)
+          throw new ModelUnavailable({ model: name, detail: "Model is not registered: " + name });
         return model;
       };
       const submit = async (
@@ -279,8 +279,9 @@ function makeEngine(
             entry.native?.provider !== native?.identity.provider ||
             entry.native?.model !== native?.identity.model)
         )
-          throw new ModelRejected({
-            message: "Choose a new session key to change the Nanocode backend or native model",
+          throw new ModelUnavailable({
+            model: name,
+            detail: "Choose a new session key to change the Nanocode backend or native model",
           });
         return { model, native };
       };
@@ -421,7 +422,10 @@ function makeEngine(
                 return result;
               } catch (error) {
                 metric({ ...event, outcome: "failed" });
-                throw error;
+                throw new RecoveryError({
+                  message: "Failed to recover Nanocode tool " + name,
+                  cause: error,
+                });
               }
             }
           : undefined;
@@ -650,7 +654,7 @@ function makeEngine(
                 try {
                   await resolveModel(model, entry);
                 } catch (error) {
-                  if (!(error instanceof ModelRejected)) throw error;
+                  if (!(error instanceof ModelUnavailable)) throw error;
                   const id = next.report.request_id;
                   await runtime.finish(name, id, "failed", {
                     error: { code: "model_rejected", message: String(error) },
@@ -762,7 +766,10 @@ function makeEngine(
         task(async () => {
           const id = sent.requestId ?? SecureRandom.uuidV4Unsafe();
           if (sent.model && !models.includes(sent.model))
-            throw new Error("Unregistered model " + sent.model.modelName);
+            throw new ModelUnavailable({
+              model: sent.model.modelName,
+              detail: "Unregistered model " + sent.model.modelName,
+            });
           const session = await open(sent.model);
           const { runtime, entry, inbox } = session;
           const existing = await runtime.turn(name, id);

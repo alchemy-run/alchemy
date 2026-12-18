@@ -27,6 +27,14 @@
   ],
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#entity-storage": {
+      "workerd": "./src/internal/entityWorker.ts",
+      "worker": "./src/internal/entityWorker.ts",
+      "bun": "./src/internal/entityPostgres.ts",
+      "default": "./src/internal/entityPostgres.ts"
+    }
+  },
   "exports": {
     ".": "./src/index.ts",
     "./Bun": "./src/Bun/index.ts",
