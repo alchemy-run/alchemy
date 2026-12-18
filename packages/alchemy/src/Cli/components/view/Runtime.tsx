@@ -55,6 +55,7 @@ interface Item {
   readonly key: number;
   readonly view: ReactNode;
   readonly placement?: LiveViewOptions["placement"];
+  readonly alternate?: boolean;
 }
 
 interface StoreState {
@@ -108,8 +109,9 @@ class TerminalStore {
     key: number,
     view: ReactNode,
     placement: LiveViewOptions["placement"] = "afterTranscript",
+    alternate = false,
   ) {
-    this.commit({ ...this.state, live: [...this.state.live, { key, view, placement }] });
+    this.commit({ ...this.state, live: [...this.state.live, { key, view, placement, alternate }] });
   }
 
   removeLive(key: number) {
@@ -637,8 +639,15 @@ export const makeRuntime = (
       const inSession = yield* InSession;
       const key = store.alloc();
       let closed = false;
-      yield* Effect.sync(() => store.addLive(key, normalizeView(initial), options.placement));
-      yield* ensureMounted();
+      const alternate = !inSession && options.alternate === true && capabilities.alternateScreen;
+      if (alternate && mounted && !mounted.alternate) {
+        mounted.sigil.setAlternateScreen(true);
+        mounted.alternate = true;
+      }
+      yield* Effect.sync(() =>
+        store.addLive(key, normalizeView(initial), options.placement, alternate),
+      );
+      yield* Effect.promise(() => mount(alternate));
       return {
         close: Effect.suspend(() => {
           if (closed) return Effect.void;
@@ -648,7 +657,19 @@ export const makeRuntime = (
           if (options.persistOnClose)
             store.completeLive(key, inSession ? "transcript" : "staticItems");
           else store.removeLive(key);
-          return Effect.promise(waitForRender).pipe(Effect.andThen(releaseIfIdle()));
+          return Effect.promise(async () => {
+            await waitForRender();
+            if (
+              alternate &&
+              mounted?.alternate &&
+              !store.idle &&
+              !sessionMounted &&
+              !store.snapshot().live.some((item) => item.alternate)
+            ) {
+              mounted.sigil.setAlternateScreen(false);
+              mounted.alternate = false;
+            }
+          }).pipe(Effect.andThen(releaseIfIdle()));
         }),
       };
     });

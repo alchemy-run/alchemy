@@ -32,8 +32,7 @@ export const sigilCli = () =>
       return Layer.merge(
         Layer.succeed(
           ResourceLogViewer,
-          (fqn, level, line, write) =>
-            preferences.history?.append(fqn, level, line, write) ?? false,
+          (fqn, level, line) => preferences.history?.append(fqn, level, line) ?? false,
         ),
         Layer.succeed(
           Cli,
@@ -179,6 +178,7 @@ const startApplySession = Effect.fn(function* <P extends Plan>(
   const live = yield* cli
     .live(view, {
       persistOnClose: !options?.dev,
+      alternate: options?.dev === true,
     })
     .pipe(Scope.provide(scope));
   const close = live.close.pipe(Effect.ensuring(Scope.close(scope, Exit.void)));
