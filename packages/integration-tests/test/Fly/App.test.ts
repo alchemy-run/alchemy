@@ -182,6 +182,15 @@ describe.concurrent("App", () => {
         const redeployed = yield* stack.deploy(app);
         expect(redeployed.appId).toEqual(created.appId);
 
+        // Switching between "personal" and the slug it resolves to keeps the App.
+        const bySlug = Fly.App("NetworkSite", { orgSlug: created.orgSlug, network });
+        const toSlug = yield* stack.plan(bySlug);
+        expect(toSlug.resources.NetworkSite?.action).not.toEqual("replace");
+        const pinned = yield* stack.deploy(bySlug);
+        expect(pinned.appId).toEqual(created.appId);
+        const toPersonal = yield* stack.plan(app);
+        expect(toPersonal.resources.NetworkSite?.action).not.toEqual("replace");
+
         yield* stack.destroy();
 
         const gone = yield* waitUntilGone(created.appName);

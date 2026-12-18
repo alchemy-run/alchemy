@@ -437,6 +437,19 @@ describe.concurrent("Service", () => {
         expect(yield* addressKinds(owned.appName)).toEqual(["flycast", "shared_v4", "v6"]);
         expect(yield* getText(owned.url!)).toEqual(ECHO_BODY);
 
+        // A network change replaces the Service even while another prop
+        // waits on a resource this deploy creates.
+        const moving = yield* stack.plan(
+          Effect.gen(function* () {
+            const peer = yield* Fly.App("EchoPeerSite");
+            return yield* Echo({
+              network: testName("echo-moved"),
+              env: { PEER_URL: peer.url },
+            });
+          }),
+        );
+        expect(moving.resources.Echo?.action).toEqual("replace");
+
         // Moving into a shared App replaces the Service and deletes its App.
         const moved = yield* stack.deploy(
           Effect.gen(function* () {
@@ -556,6 +569,26 @@ describe.concurrent("Service", () => {
         expect(yield* appGone(app.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "an invalid blue/green deploy of a Service built from a Docker context fails at plan time",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const failed = yield* stack
+          .plan(
+            Fly.Service("ContextBlueGreen", {
+              context: new URL("./fixtures/app", import.meta.url).pathname,
+              deploy: { strategy: "bluegreen" },
+              services: [{ protocol: "tcp", internalPort: 80, ports: [{ port: 80 }] }],
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(failed).toMatchObject({ _tag: "Fly.InvalidDeployment" });
+        yield* stack.destroy();
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 60_000 },
   );
 
   test.provider(

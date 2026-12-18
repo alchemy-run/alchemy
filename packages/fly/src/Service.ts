@@ -24,7 +24,6 @@ import { yieldDeclared } from "alchemy/Util/effect";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { App, deleteApp, ensureApp } from "./App.ts";
@@ -616,8 +615,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *     const users = yield* Fly.bindService(Users);
  *     return {
  *       fetch: Effect.gen(function* () {
- *         const list = yield* users.list();
- *         return yield* HttpServerResponse.json(list);
+ *         return yield* HttpServerResponse.json(yield* users.list());
  *       }).pipe(Effect.orDie),
  *     };
  *   }),
@@ -672,8 +670,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *     const users = yield* Fly.bindService(Users);
  *     return {
  *       fetch: Effect.gen(function* () {
- *         const list = yield* users.list();
- *         return yield* HttpServerResponse.json(list);
+ *         return yield* HttpServerResponse.json(yield* users.list());
  *       }).pipe(Effect.orDie),
  *     };
  *   }),
@@ -1340,8 +1337,8 @@ const desiredEnv = (
 ): Record<string, string> => ({
   ...toEnv(bindingEnv),
   ...alchemyEnv,
-  ...toEnv(props.env),
   PORT: String(port),
+  ...toEnv(props.env),
 });
 
 const toFlyStatics = (
@@ -1809,34 +1806,14 @@ const ensureServiceApp = Effect.fn(function* (
         : output?.ownsApp === true
           ? output.appName
           : yield* createFlyAppName(id);
-    const existed =
-      output?.ownsApp === true
-        ? true
-        : yield* machines.getApp({ app_name: desired }).pipe(
-            Effect.as(true),
-            Effect.catchTag("NotFound", () => Effect.succeed(false)),
-          );
     const app = yield* ensureApp({
       name: desired,
       network: props.network,
       previousName: output?.ownsApp === true ? output.appName : undefined,
     });
     const appName = app.name ?? desired;
-    yield* syncOwnedAppAddresses(appName, isPublic, props.network).pipe(
-      Effect.onExit((exit) =>
-        Exit.isFailure(exit) && !existed
-          ? Effect.uninterruptible(
-              deleteApp(appName).pipe(
-                Effect.tapError((error) =>
-                  Effect.logWarning(`Failed to roll back Fly App ${appName}: ${String(error)}`),
-                ),
-                Effect.ignore,
-              ),
-            )
-          : Effect.void,
-      ),
-    );
-    return { appName, ownsApp, isPublic, network: props.network, createdApp: !existed };
+    yield* syncOwnedAppAddresses(appName, isPublic, props.network);
+    return { appName, ownsApp, isPublic, network: props.network };
   }
   const appName = appNameOf(props.app) ?? output?.appName;
   if (appName === undefined) {
@@ -1846,7 +1823,7 @@ const ensureServiceApp = Effect.fn(function* (
   }
   const network = networkOf(props);
   yield* ensureFlycastAddress(appName, network);
-  return { appName, ownsApp, isPublic, network, createdApp: false };
+  return { appName, ownsApp, isPublic, network };
 });
 
 export const ServiceProvider = () =>
@@ -2101,24 +2078,11 @@ export const ServiceProvider = () =>
           const bound = collectBindingState(bindings ?? []);
           // Before creating anything: every bound Service must be reachable.
           yield* validateTargets(id, networkOf(props), bound.targets);
-          const { appName, ownsApp, isPublic, network, createdApp } = yield* ensureServiceApp(
+          const { appName, ownsApp, isPublic, network } = yield* ensureServiceApp(
             id,
             props,
             output,
           );
-          let replicasStarted = false;
-          if (createdApp) {
-            yield* Effect.addFinalizer((exit) =>
-              Exit.isFailure(exit) && !replicasStarted
-                ? deleteApp(appName).pipe(
-                    Effect.tapError((error) =>
-                      Effect.logWarning(`Failed to roll back Fly App ${appName}: ${String(error)}`),
-                    ),
-                    Effect.ignore,
-                  )
-                : Effect.void,
-            );
-          }
           const name = yield* resolveMachineName(
             id,
             ownsApp ? undefined : props.name,
@@ -2212,7 +2176,6 @@ export const ServiceProvider = () =>
                   session,
                 });
 
-          replicasStarted = true;
           const set = yield* reconcileReplicas({
             id,
             type: "Fly.Service",
@@ -2269,7 +2232,7 @@ export const ServiceProvider = () =>
             secretsVersion: boundSecrets.version,
             orgSlug: yield* resolveOrgSlug(),
           });
-        }, Effect.scoped),
+        }),
 
         observe: Effect.fn(function* ({ id, fqn, instanceId, news, previous }) {
           const props = news;
