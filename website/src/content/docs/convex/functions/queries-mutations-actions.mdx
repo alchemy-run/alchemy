@@ -87,6 +87,8 @@ export const AddMessageLive = Layer.effect(
 );
 ```
 
+Alchemy also runs the constructor on the deploying machine when the stack has the Layer: for each function in a `functions` list, and for a `convex/` folder whose Layer you pass as `functions`. There `Config` reads the value where the deploy runs, and Alchemy sets it on the deployment under the same name. So give `MESSAGE_PREFIX` to the deploy, or a default, and leave it out of `env`. To use a value from `env`, read it in the handler.
+
 ## Serve it
 
 Each export in `convex/` registers one function, so `messages:list` is the `list` export of `convex/messages.ts`:

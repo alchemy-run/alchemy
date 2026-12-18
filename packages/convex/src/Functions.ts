@@ -774,7 +774,15 @@ const constructed = (id: string, layers: LayerUses) =>
         Effect.scoped,
         Effect.provideService(RuntimeContext, runtime),
         Effect.provideService(ConfigProvider.ConfigProvider, capturing),
-        Effect.orDie,
+        Effect.catch((error) => {
+          const paths = uses.map(({ fn }) => `"${fn.path}"`).join(", ");
+          return Effect.die(
+            new InvalidConvexProject({
+              path: "functions",
+              message: `The constructor of the Layer${paths && ` for ${paths}`} reads \`Config\` that the deploy cannot supply. ${error.message}. Alchemy runs the constructor at deploy and copies each value it reads to the deployment. Set the variable where the deploy runs, or give it a default. To use a value from \`env\`, read it in the handler.`,
+            }),
+          );
+        }),
       );
       // A resource that the Layer binds resolves against the stack.
       if (bound.length) bindings.set(layer, ["ALCHEMY_STACK_NAME", "ALCHEMY_STAGE", ...bound]);

@@ -31,7 +31,7 @@ import { digest } from "./fixtures/effect-modules/src/digest.ts";
 import { Counter, hitFunctions } from "./fixtures/effect-modules/src/hits.ts";
 import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
 import { whoami as identityQuery } from "./fixtures/effect-modules/src/identity.ts";
-import { missing, anotherList, selected } from "./fixtures/effect-modules/src/invalid.ts";
+import { missing, anotherList, selected, unset } from "./fixtures/effect-modules/src/invalid.ts";
 import { countMarks } from "./fixtures/effect-modules/src/marks.ts";
 import { messageFunctions } from "./fixtures/effect-modules/src/messages.live.ts";
 import { Messages } from "./fixtures/effect-modules/src/messages.ts";
@@ -548,6 +548,19 @@ test.provider(
       expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(
         'The Layer for "messages:add" does not implement that function.',
       );
+      const noValue = yield* stack
+        .deploy(
+          Convex.Functions("Functions-invalid", {
+            backend: NOWHERE,
+            functions: [unset],
+            env: { ALCHEMY_TEST_UNSET_PREFIX: "> " },
+          }),
+        )
+        .pipe(Effect.exit);
+      const told = Exit.isFailure(noValue) ? Cause.pretty(noValue.cause) : "";
+      expect(told).toContain('The constructor of the Layer for "messages:add" reads `Config`');
+      expect(told).toContain("ALCHEMY_TEST_UNSET_PREFIX");
+      expect(told).toContain("To use a value from `env`, read it in the handler.");
       const routes = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid", {

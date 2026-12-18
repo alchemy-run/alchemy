@@ -1,5 +1,6 @@
 // Functions used to exercise registration and build-time diagnostics.
 import * as Convex from "@alchemy.run/convex/Server";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -25,6 +26,19 @@ export class OtherAdd extends Convex.Mutation<OtherAdd>()("messages:add", {
 const otherLive = Layer.succeed(OtherAdd, () => Effect.void);
 // @ts-expect-error a Layer for a different declaration with the same path
 export const missing = Convex.serve(AddMessage, otherLive, here);
+
+// The constructor reads a variable that no deploy of the tests has.
+export const unset = Convex.serve(
+  AddMessage,
+  Layer.effect(
+    AddMessage,
+    Effect.gen(function* () {
+      const prefix = yield* Config.String("ALCHEMY_TEST_UNSET_PREFIX");
+      return () => Effect.die(prefix);
+    }),
+  ),
+  here,
+);
 
 export class CountMessages extends Convex.Query<CountMessages>()("stats:count", {
   args: Schema.Struct({}),
