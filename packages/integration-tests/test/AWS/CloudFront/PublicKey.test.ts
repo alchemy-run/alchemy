@@ -7,7 +7,6 @@ import * as Provider from "alchemy/Provider";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -50,13 +49,12 @@ describe(
             TEST_PUBLIC_KEY.trim(),
           );
 
-          // Update with the SAME key wrapped in Redacted — the provider's
-          // `reveal` must unwrap it so diff sees no key change (update in
-          // place, not replacement) and the wire value round-trips unredacted.
+          // Update the comment with the SAME key: diff sees no key change, so
+          // the key updates in place instead of being replaced.
           const updated = yield* stack.deploy(
             Effect.gen(function* () {
               return yield* PublicKey("SignedUrlKey", {
-                encodedKey: Redacted.make(TEST_PUBLIC_KEY),
+                encodedKey: TEST_PUBLIC_KEY,
                 comment: "updated",
               });
             }),
@@ -75,7 +73,6 @@ describe(
             }),
           );
           expect(after.PublicKey?.PublicKeyConfig?.Comment).toEqual("updated");
-          // The Redacted-wrapped key reached the wire as the plain PEM.
           expect(after.PublicKey?.PublicKeyConfig?.EncodedKey?.trim()).toEqual(
             TEST_PUBLIC_KEY.trim(),
           );

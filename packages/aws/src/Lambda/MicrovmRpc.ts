@@ -1,5 +1,5 @@
+import type * as microvms from "@distilled.cloud/aws/lambda-microvms";
 import { makeFetchRpcStub } from "alchemy/Rpc";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -18,14 +18,13 @@ export interface MicrovmConnection {
   /**
    * The auth token from `CreateAuthToken` — a map of header name → value that
    * authorizes requests to the MicroVM endpoint (the AWS proxy validates them).
-   * Values may be {@link Redacted.Redacted}.
    */
-  authToken: Record<string, string | Redacted.Redacted<string> | undefined>;
+  authToken: Record<string, microvms.AuthTokenValue | undefined>;
 }
 
 /**
  * Flatten a MicroVM `authToken` (from {@link CreateAuthToken}) into a plain
- * header map, unwrapping any {@link Redacted.Redacted} values. Send these as
+ * header map, unwrapping the {@link Redacted.Redacted} values. Send these as
  * request headers when calling the MicroVM endpoint.
  */
 export const microvmAuthHeaders = (
@@ -34,7 +33,7 @@ export const microvmAuthHeaders = (
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(authToken)) {
     if (value === undefined) continue;
-    headers[key] = reveal(value);
+    headers[key] = Redacted.value(value);
   }
   return headers;
 };

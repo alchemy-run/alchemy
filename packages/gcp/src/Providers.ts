@@ -1330,8 +1330,13 @@ import {
   OrganizationStoredInfoTypeProvider,
 } from "./DLP/OrganizationStoredInfoType.ts";
 import { StoredInfoType, StoredInfoTypeProvider } from "./DLP/StoredInfoType.ts";
+import { AdapterLive as DnsAdapterLive } from "./DNS/Adapter.ts";
 import { ManagedZone, ManagedZoneProvider } from "./DNS/ManagedZone.ts";
 import { Policy as DnsPolicy, PolicyProvider as DnsPolicyProvider } from "./DNS/Policy.ts";
+import {
+  RecordList as DnsRecordList,
+  RecordListProvider as DnsRecordListProvider,
+} from "./DNS/RecordList.ts";
 import { ResourceRecordSet, ResourceRecordSetProvider } from "./DNS/ResourceRecordSet.ts";
 import { ResponsePolicy, ResponsePolicyProvider } from "./DNS/ResponsePolicy.ts";
 import { ResponsePolicyRule, ResponsePolicyRuleProvider } from "./DNS/ResponsePolicyRule.ts";
@@ -1351,7 +1356,6 @@ import {
   SchemasSchemaVersion,
   SchemasSchemaVersionProvider,
 } from "./DocumentAI/SchemasSchemaVersion.ts";
-import { fromCredentials } from "./Environment.ts";
 import {
   Contact as EssentialcontactsContact,
   ContactProvider as EssentialcontactsContactProvider,
@@ -1571,6 +1575,10 @@ import {
   Template as IntegrationsTemplate,
   TemplateProvider as IntegrationsTemplateProvider,
 } from "./Integrations/Template.ts";
+import {
+  providedCredentialsOr,
+  providedEnvironmentOrFromCredentials,
+} from "./internal/ProvidedCredentials.ts";
 import { Tenant as JobsTenant, TenantProvider as JobsTenantProvider } from "./Jobs/Tenant.ts";
 import { TenantsCompany, TenantsCompanyProvider } from "./Jobs/TenantsCompany.ts";
 import { TenantsJob, TenantsJobProvider } from "./Jobs/TenantsJob.ts";
@@ -1980,6 +1988,7 @@ import {
   BucketsDatasetsLinkProvider,
 } from "./Observability/BucketsDatasetsLink.ts";
 import { TraceScope, TraceScopeProvider } from "./Observability/TraceScope.ts";
+import { withTransientOperationRetry } from "./Operation.ts";
 import {
   AutonomousDatabase,
   AutonomousDatabaseProvider,
@@ -2587,37 +2596,18 @@ export class Providers extends Provider.ProviderCollection<Providers>()("GCP") {
 export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
 
 /**
- * Build a layer that registers all GCP resource providers, the GCP
- * `AuthProvider`, the resolved `Credentials`, and an `HttpClient`. Include
- * this from your stack alongside other cloud `providers()` layers.
- *
- * Resource providers are inserted into {@link Provider.collection} as they
- * land.
- *
- * @example
- * ```typescript
- * import * as Alchemy from "alchemy";
- * import * as GCP from "@alchemy.run/gcp";
- * import * as Effect from "effect/Effect";
- *
- * export default Alchemy.Stack(
- *   "MyStack",
- *   {
- *     providers: GCP.providers(),
- *     state: Alchemy.localState(),
- *   },
- *   Effect.gen(function* () {
- *     return {};
- *   }),
- * );
- * ```
+ * Auth + env + HTTP client for resource providers, HTTP bindings, and GKE.
+ * GCP `Credentials` provided from outside win over the profile, whose store
+ * is then never built.
  */
-/** Auth + env + HTTP client for resource providers, HTTP bindings, and GKE. */
-const gcpLive = fromCredentials().pipe(
+const gcpLive = providedEnvironmentOrFromCredentials().pipe(
   Layer.provideMerge(Layer.succeed(GcpRetry, DeployRetry.policy)),
-  Layer.provideMerge(Credentials.fromAuthProvider()),
+  Layer.provideMerge(
+    providedCredentialsOr(
+      Credentials.fromAuthProvider().pipe(Layer.provideMerge(ProfileStoreLive)),
+    ),
+  ),
   Layer.provideMerge(GcpAuth),
-  Layer.provideMerge(ProfileStoreLive),
   Layer.provideMerge(CredentialsStoreLive),
   Layer.provideMerge(FetchHttpClient.layer),
 );
@@ -2828,6 +2818,7 @@ const makeProviders = () =>
           ManagedZone,
           DnsPolicy,
           ResourceRecordSet,
+          DnsRecordList,
           ResponsePolicy,
           ResponsePolicyRule,
           Address,
@@ -3604,10 +3595,20 @@ const makeProviders = () =>
           ConsumerQuotaOverride,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
+      // An operation Google ends with a transient code (INTERNAL, UNAVAILABLE,
+      // …) re-runs the whole reconcile/delete, a bounded number of times.
+      const providers: Record<string, any> = Object.fromEntries(
+        Object.entries(merged).map(([type, provider]) => [
+          type,
+          Provider.isProviderService(provider)
+            ? withTransientOperationRetry(type, provider)
+            : provider,
+        ]),
+      );
       return {
         kind: "ProviderCollection" as const,
-        get: (service: string) => merged[service],
-        providers: merged,
+        get: (service: string) => providers[service],
+        providers,
       };
     }),
   ).pipe(
@@ -3695,6 +3696,7 @@ const makeProviders = () =>
         Layer.mergeAll(
           ManagedZoneProvider(),
           ResourceRecordSetProvider(),
+          DnsRecordListProvider(),
           DnsPolicyProvider(),
           ResponsePolicyProvider(),
           ResponsePolicyRuleProvider(),
@@ -4932,6 +4934,8 @@ const makeProviders = () =>
     // The `gcp-gke` Kubernetes cluster adapter is provideMerged (not just
     // provided) so the cluster-agnostic `Kubernetes.*` workload providers
     // can resolve it from the ambient stack context.
+    // `domain.dns: GCP.DNS.Adapter()` on any platform's custom domain.
+    Layer.provideMerge(DnsAdapterLive),
     Layer.provideMerge(
       GkeKubernetesAdapter().pipe(Layer.provide(gcpLive), Layer.provide(DockerLive)),
     ),
@@ -4946,8 +4950,49 @@ const makeProviders = () =>
 let cachedProviders: ReturnType<typeof makeProviders> | undefined;
 
 /**
- * The GCP provider layer. Memoized: constructing it instantiates ~1,000
- * provider layers (several MB), and a Layer is an immutable description,
- * so every caller — each test file, each stack — shares one instance.
+ * Build a layer that registers all GCP resource providers, the GCP
+ * `AuthProvider`, the resolved `Credentials`, and an `HttpClient`. Include
+ * this from your stack alongside other cloud `providers()` layers.
+ *
+ * By default credentials resolve from the configured Alchemy profile, or
+ * from `GOOGLE_ACCESS_TOKEN` / `GOOGLE_APPLICATION_CREDENTIALS` in CI.
+ * Provide your own GCP `Credentials` to deploy with another source, e.g.
+ * keyless Workload Identity through the metadata server on GKE, GCE or
+ * Cloud Run. The profile is then never read, nothing is written under the
+ * Alchemy home, and the project (and region, unless `GCP.region` overrides
+ * it) come from those credentials. Minted tokens are refreshed shortly
+ * before they expire, so long deploys keep running.
+ *
+ * ```typescript
+ * providers: GCP.providers().pipe(
+ *   Layer.provide(GCP.fromMetadataServer()),
+ *   Layer.provideMerge(GCP.region("europe-west1")),
+ * ),
+ * ```
+ *
+ * `GCP.fromChain()` tries `GOOGLE_ACCESS_TOKEN`, then
+ * `GOOGLE_APPLICATION_CREDENTIALS`, then the metadata server.
+ *
+ * Memoized: constructing it instantiates ~1,000 provider layers (several
+ * MB), and a Layer is an immutable description, so every caller — each test
+ * file, each stack — shares one instance.
+ *
+ * @example
+ * ```typescript
+ * import * as Alchemy from "alchemy";
+ * import * as GCP from "@alchemy.run/gcp";
+ * import * as Effect from "effect/Effect";
+ *
+ * export default Alchemy.Stack(
+ *   "MyStack",
+ *   {
+ *     providers: GCP.providers(),
+ *     state: Alchemy.localState(),
+ *   },
+ *   Effect.gen(function* () {
+ *     return {};
+ *   }),
+ * );
+ * ```
  */
 export const providers = () => (cachedProviders ??= makeProviders());

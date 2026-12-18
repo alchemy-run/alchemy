@@ -49,13 +49,22 @@ export interface SvelteKitProps extends FrameworkSiteProps {
  * @resource
  * @product Website
  */
-export const SvelteKit = (id: string, props: SvelteKitProps = {}) =>
-  frameworkSite(id, props, {
+export const SvelteKit = (id: string, props: SvelteKitProps = {}) => {
+  const adapter =
+    props.assets?.notFoundHandling !== undefined
+      ? { notFoundHandling: props.assets.notFoundHandling }
+      : undefined;
+  return frameworkSite(id, props, {
     name: "SvelteKit",
     framework: SVELTEKIT_FRAMEWORK_SPECIFIER,
     target: SVELTEKIT_NODE_TARGET_SPECIFIER,
     options:
-      props.kit === undefined && props.sourcemap === undefined
+      props.kit === undefined && props.sourcemap === undefined && adapter === undefined
         ? undefined
-        : { kit: props.kit, sourcemap: props.sourcemap },
+        : {
+            ...(props.kit !== undefined ? { kit: props.kit } : undefined),
+            ...(props.sourcemap !== undefined ? { sourcemap: props.sourcemap } : undefined),
+            ...(adapter !== undefined ? { adapter } : undefined),
+          },
   });
+};

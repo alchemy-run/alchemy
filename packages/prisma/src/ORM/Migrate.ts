@@ -18,11 +18,10 @@ import {
 
 export type MigrateProps = {
   /**
-   * Postgres connection string of the database to migrate. Accepts the
-   * redacted connection outputs produced by database resources (e.g.
-   * `branch.origin.connectionString`, `database.directConnectionString`).
+   * Postgres connection string of the database to migrate, e.g.
+   * `database.directConnectionString`. Wrap a plain one with `Redacted.make`.
    */
-  url: Redacted.Redacted<string> | string;
+  url: Redacted.Redacted<string>;
   /**
    * The {@link Contract} this database tracks. Passing the contract's output
    * both orders the deploy (plan migrations before applying them) and drives
@@ -90,7 +89,7 @@ export type Migrate = Resource<
  * const branch = yield* Neon.Branch("main", { project });
  *
  * yield* Prisma.Migrate("migrate", {
- *   url: branch.origin.connectionString,
+ *   url: branch.connectionUri,
  *   contract,
  * });
  * ```
@@ -109,7 +108,7 @@ export type Migrate = Resource<
  * **Example:** Pinning an environment to a contract ref
  * ```typescript
  * yield* Prisma.Migrate("migrate", {
- *   url: branch.origin.connectionString,
+ *   url: branch.connectionUri,
  *   contract,
  *   to: "production",
  * });
@@ -154,7 +153,16 @@ export const MigrateProvider = () =>
           // at the on-disk graph head; otherwise the first pending package's
           // `from` IS the marker ("empty" = database was never initialized).
           const show = yield* runPrismaCli<MigrateShowResult>(
-            ["db", "migrate", "--show", "--db", reveal(olds.url), "--config", resolveConfig(olds)],
+            [
+              "db",
+              "migrate",
+              "--show",
+              "--db",
+              // State written before `url` became `Redacted` holds a plain string.
+              reveal(olds.url),
+              "--config",
+              resolveConfig(olds),
+            ],
             { cwd: configDir(olds) },
           ).pipe(
             // An unreachable database is not evidence the resource is gone —
@@ -183,7 +191,7 @@ export const MigrateProvider = () =>
               "db",
               "migrate",
               "--db",
-              reveal(news.url),
+              Redacted.value(news.url),
               "--config",
               resolveConfig(news),
               ...(news.to ? ["--to", news.to] : []),

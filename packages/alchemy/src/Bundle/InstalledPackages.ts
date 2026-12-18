@@ -1464,7 +1464,8 @@ const asRecord = (value: unknown): JsonRecord | undefined =>
 const stringValue = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
-const resolveCatalogVersion = (cwd: string, packageName: string, version: string) =>
+/** @internal Resolve a pnpm or Bun catalog reference before interpreting the dependency spec. */
+export const resolveCatalogVersion = (cwd: string, packageName: string, version: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspacePath = yield* findUp(cwd, ["pnpm-workspace.yaml"]);

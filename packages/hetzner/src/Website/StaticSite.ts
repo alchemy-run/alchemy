@@ -6,6 +6,7 @@ import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
 import { loadFrontendCore } from "alchemy/Website/FrontendCore";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
@@ -214,6 +215,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       main: servePath,
       extraFiles: [{ source: outdir, destination: path.basename(outdir) }],
       port,
+      healthPath: WEBSITE_HEALTH_PATH,
       env: { ...unwrapEnv(props.env), PORT: String(port) },
       // Generated static-file server is a complete bun/node program.
       isExternal: true,
