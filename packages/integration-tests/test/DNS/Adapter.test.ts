@@ -1,23 +1,25 @@
 import { resolve4, Resolver } from "node:dns/promises";
 /**
- * The DNS adapter contract (`alchemy/DNS`) against its three built-in hosts.
+ * The DNS adapter contract (`alchemy/DNS`) against its four built-in hosts.
  *
  * Every test deploys a real stack whose program resolves an adapter with
  * `DNS.resolve(config)` and calls its functions (`alias`, `aliasSet`,
  * `records`), then verifies the published records out-of-band through the
  * host's distilled SDK and — for the Route 53 sub-zone (delegated from the
- * Cloudflare test zone) and the Hetzner zone — by querying the zone's
- * authoritative nameservers directly.
+ * Cloudflare test zone), the Hetzner zone, and the Cloud DNS zone — by
+ * querying the zone's authoritative nameservers directly.
  */
 import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
+import * as GCP from "@alchemy.run/gcp";
 import * as Hetzner from "@alchemy.run/hetzner";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as route53 from "@distilled.cloud/aws/route-53";
 import * as cfdns from "@distilled.cloud/cloudflare/dns";
+import * as gcpdns from "@distilled.cloud/gcp/dns_v1";
 import * as HetznerErrors from "@distilled.cloud/hetzner";
 import * as zoneRrsets from "@distilled.cloud/hetzner/zone_rrsets";
 import * as hetznerZones from "@distilled.cloud/hetzner/zones";
@@ -32,7 +34,12 @@ import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
 
 const { test } = Test.make({
-  providers: Layer.mergeAll(Cloudflare.providers(), AWS.providers(), Hetzner.providers()),
+  providers: Layer.mergeAll(
+    Cloudflare.providers(),
+    AWS.providers(),
+    Hetzner.providers(),
+    GCP.providers(),
+  ),
 });
 
 // A stack WITHOUT the Hetzner (or AWS) host registered.
@@ -692,6 +699,119 @@ describe("Hetzner.DNS adapter", () => {
         yield* stack.destroy();
       }),
     { tags: ["provider:dns", "provider:hetzner:dns", "live"] },
+  );
+});
+
+// ---------------------------------------------------------------------------
+// GCP Cloud DNS — a public managed zone under a name nobody delegates to;
+// Cloud DNS's authoritative nameservers answer for every zone they host, so
+// the records are verified against them directly.
+// ---------------------------------------------------------------------------
+
+const GZ_ZONE = `${testName("dns-adapter-gcp")}.alchemy-gcp-test`;
+const GZ = {
+  cname: `cname.${GZ_ZONE}`,
+  addresses: `addr.${GZ_ZONE}`,
+  setA: `set-a.${GZ_ZONE}`,
+  setB: `set-b.${GZ_ZONE}`,
+  txt: `txt.${GZ_ZONE}`,
+  recordCname: `rec-cname.${GZ_ZONE}`,
+};
+
+const gcpProgram = (version: 1 | 2) =>
+  Effect.gen(function* () {
+    const zone = yield* GCP.DNS.ManagedZone("Zone", { dnsName: `${GZ_ZONE}.`, forceDestroy: true });
+    const dns = yield* DNS.resolve(GCP.DNS.Adapter({ zone }));
+    const target = version === 1 ? TARGET_1 : TARGET_2;
+
+    yield* dns.alias("Cname", { name: GZ.cname, target: { hostname: target } });
+    yield* dns.alias("Addresses", {
+      name: GZ.addresses,
+      target:
+        version === 1 ? { ipv4: ["192.0.2.40"], ipv6: ["2001:db8::40"] } : { ipv4: ["192.0.2.41"] },
+    });
+    const set = yield* dns.aliasSet("Set", {
+      names: version === 1 ? [GZ.setA] : [],
+      target: { hostname: target },
+    });
+    yield* set.bind`BoundSite`({ names: [GZ.setB] });
+    yield* dns.records("Records", {
+      records:
+        version === 1
+          ? [
+              { name: GZ.txt, type: "TXT", value: TXT_1 },
+              { name: GZ.recordCname, type: "CNAME", value: TARGET_1 },
+            ]
+          : [{ name: GZ.txt, type: "TXT", value: TXT_2 }],
+    });
+    return zone;
+  });
+
+/** Live values of the record set `(name, type)`, normalized and sorted. */
+const gcpValues = (project: string, managedZone: string, name: string, type: RecordType) =>
+  gcpdns.getResourceRecordSets({ project, managedZone, name: `${name}.`, type }).pipe(
+    Effect.map((record) => sorted(record.rrdatas ?? [])),
+    Effect.catchTag("NotFound", () => Effect.succeed([] as string[])),
+  );
+
+const waitUntilGcpZoneGone = (project: string, managedZone: string) =>
+  gcpdns.getManagedZones({ project, managedZone }).pipe(
+    Effect.as("found" as const),
+    Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
+    Effect.repeat({
+      schedule: Schedule.spaced("1 second"),
+      until: (status) => status === "gone",
+      times: 10,
+    }),
+  );
+
+describe("GCP.DNS adapter", () => {
+  test.provider(
+    "alias, aliasSet (+ bound names) and records converge in a Cloud DNS zone",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const zone = yield* stack.deploy(gcpProgram(1));
+        const values = (name: string, type: RecordType) =>
+          gcpValues(zone.project, zone.zoneName, name, type);
+
+        expect(yield* values(GZ.cname, "CNAME")).toEqual([TARGET_1]);
+        expect(yield* values(GZ.addresses, "A")).toEqual(["192.0.2.40"]);
+        expect(yield* values(GZ.addresses, "AAAA")).toEqual(["2001:db8::40"]);
+        for (const name of [GZ.setA, GZ.setB, GZ.recordCname]) {
+          expect(yield* values(name, "CNAME")).toEqual([TARGET_1]);
+        }
+        expect(yield* values(GZ.txt, "TXT")).toEqual([TXT_1]);
+
+        const servers = yield* nameServerAddresses(zone.nameServers);
+        yield* waitForAuthoritative(servers, GZ.cname, "CNAME", [TARGET_1]);
+        yield* waitForAuthoritative(servers, GZ.addresses, "A", ["192.0.2.40"]);
+        yield* waitForAuthoritative(servers, GZ.setB, "CNAME", [TARGET_1]);
+        yield* waitForAuthoritative(servers, GZ.txt, "TXT", [TXT_1]);
+
+        yield* stack.deploy(gcpProgram(2));
+
+        expect(yield* values(GZ.cname, "CNAME")).toEqual([TARGET_2]);
+        expect(yield* values(GZ.addresses, "A")).toEqual(["192.0.2.41"]);
+        expect(yield* values(GZ.addresses, "AAAA")).toEqual([]);
+        expect(yield* values(GZ.setA, "CNAME")).toEqual([]);
+        expect(yield* values(GZ.setB, "CNAME")).toEqual([TARGET_2]);
+        expect(yield* values(GZ.txt, "TXT")).toEqual([TXT_2]);
+        expect(yield* values(GZ.recordCname, "CNAME")).toEqual([]);
+        yield* waitForAuthoritative(servers, GZ.cname, "CNAME", [TARGET_2]);
+        yield* waitForAuthoritative(servers, GZ.addresses, "A", ["192.0.2.41"]);
+        yield* waitForAuthoritative(servers, GZ.setA, "CNAME", []);
+        yield* waitForAuthoritative(servers, GZ.txt, "TXT", [TXT_2]);
+
+        yield* stack.destroy();
+
+        expect(yield* waitUntilGcpZoneGone(zone.project, zone.zoneName)).toBe("gone");
+      }),
+    {
+      tags: ["provider:dns", "provider:gcp:dns", "live"],
+      timeout: 300_000,
+    },
   );
 });
 

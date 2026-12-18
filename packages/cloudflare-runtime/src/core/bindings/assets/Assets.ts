@@ -370,6 +370,7 @@ export const buildAssetConfigs = Effect.fn("buildAssetConfigs")(function* (
     headers = (yield* constructHeaders({
       headers: parseHeaders(worker.assets.headers),
       headersFile: worker.assets.headers,
+      mode: "workers-static-assets",
     })).headers;
   }
   let redirects: AssetConfig["redirects"] | undefined;
