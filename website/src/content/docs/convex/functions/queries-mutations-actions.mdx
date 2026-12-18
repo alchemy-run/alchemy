@@ -143,6 +143,8 @@ yield* Convex.run(AddMessage, { channel, body: `${messages.length} messages` });
 
 Each `run` is its own transaction, so a later one can fail after an earlier one committed.
 
+`Convex.run` follows Convex's own rule for who may call what. A query can call a query, and a mutation can also call a mutation. There the call is a part of the caller's transaction. For code that two handlers share, an Effect that both yield is cheaper than a call.
+
 ## Bind another cloud from an action
 
 An action's constructor takes Alchemy bindings, as a Worker's does:

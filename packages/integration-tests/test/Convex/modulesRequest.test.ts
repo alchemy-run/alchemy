@@ -331,6 +331,14 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   }),
   // @ts-expect-error this Layer does not provide CountMessages
   Convex.serve(CountMessages, MessagesLive, { main: import.meta.url }),
+  Layer.succeed(
+    CountMessages,
+    // @ts-expect-error a query cannot call a mutation
+    Effect.fn(function* () {
+      yield* Convex.run(AddMessage, { channel: "general", body: "" }).pipe(Effect.orDie);
+      return 0;
+    }),
+  ),
 ];
 
 type ListedMessages = FunctionReturnType<

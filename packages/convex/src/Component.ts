@@ -3,15 +3,11 @@ import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { CronJob } from "./CronJob.ts";
 import {
-  Runner,
-  answerOf,
   type Args,
-  encodeArgs,
   type Failure,
   type FunctionDeclaration,
-  type FunctionKind,
-  MutationRunner,
-  QueryRunner,
+  runAt,
+  type RunnerOf,
   type Success,
 } from "./Function.ts";
 import type { ServedHttp } from "./Http.ts";
@@ -77,13 +73,6 @@ export interface AnyLocalComponent extends LocalComponentProps<ReadonlyArray<Ser
   readonly name: string;
 }
 
-/** The service that runs a function of `Kind` by its reference. */
-type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
-  ? QueryRunner
-  : Kind extends "mutation"
-    ? MutationRunner
-    : Runner;
-
 /** The app can call only the public functions served by this component. */
 export type ComponentFunctions<Fns extends ReadonlyArray<ServedFunction>> = Extract<
   DeclarationsOf<Fns>,
@@ -143,22 +132,7 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
         ),
       );
     }
-    const encoded = yield* encodeArgs(fn, args);
-    const reference = referenceIn(name, fn.path);
-    switch (fn.kind) {
-      case "query": {
-        const runQuery = yield* QueryRunner;
-        return yield* answerOf(fn, () => runQuery(reference, encoded));
-      }
-      case "mutation": {
-        const runMutation = yield* MutationRunner;
-        return yield* answerOf(fn, () => runMutation(reference, encoded));
-      }
-      case "action": {
-        const runner = yield* Runner;
-        return yield* answerOf(fn, () => runner.runAction(reference, encoded));
-      }
-    }
+    return yield* runAt(fn, referenceIn(name, fn.path), args);
   });
   return {
     name,

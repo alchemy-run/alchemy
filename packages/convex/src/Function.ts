@@ -233,8 +233,50 @@ export const answerOf = <F extends FunctionDeclaration>(
   );
 
 /**
- * Call a query, mutation or action from an action, typed by its declaration.
- * Each call is its own transaction.
+ * The service that runs a function of `Kind`. A query has the one for a
+ * query, a mutation also the one for a mutation, and an action all three.
+ */
+export type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
+  ? QueryRunner
+  : Kind extends "mutation"
+    ? MutationRunner
+    : Runner;
+
+/**
+ * Call `fn` at `reference` with the runner of its kind.
+ * @internal
+ */
+export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
+  fn: F,
+  reference: FunctionReference<any, any>,
+  args: Args<F>,
+) {
+  const encoded = yield* encodeArgs(fn, args);
+  switch (fn.kind) {
+    case "query": {
+      const runQuery = yield* QueryRunner;
+      return yield* answerOf(fn, () => runQuery(reference, encoded));
+    }
+    case "mutation": {
+      const runMutation = yield* MutationRunner;
+      return yield* answerOf(fn, () => runMutation(reference, encoded));
+    }
+    case "action": {
+      const runner = yield* Runner;
+      return yield* answerOf(fn, () => runner.runAction(reference, encoded));
+    }
+  }
+});
+
+/**
+ * Call a function of the app, typed by its declaration. A query can call a
+ * query, a mutation also a mutation, and an action all three, as in Convex.
+ * A call from a query or a mutation is a part of its transaction. From an
+ * action, each call is its own transaction.
+ *
+ * Inside a query or a mutation, shared code is cheaper as an Effect that
+ * both handlers yield. Call a function there when you need its own
+ * transaction step, such as a mutation whose failure you catch.
  *
  * **Example:** Read, then write, from an action
  * ```typescript
@@ -242,21 +284,12 @@ export const answerOf = <F extends FunctionDeclaration>(
  * yield* Convex.run(AddMessage, { channel: "general", body: "summary" });
  * ```
  */
-export const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, args: Args<F>) {
-  const runner = yield* Runner;
-  const encoded = yield* encodeArgs(fn, args);
-  const reference = referenceTo(fn);
-  return yield* answerOf(fn, () =>
-    fn.kind === "query"
-      ? runner.runQuery(reference as FunctionReference<"query">, encoded)
-      : fn.kind === "mutation"
-        ? runner.runMutation(reference as FunctionReference<"mutation">, encoded)
-        : runner.runAction(reference as FunctionReference<"action">, encoded),
-  );
-}) as <F extends FunctionDeclaration>(
+export const run = (<F extends FunctionDeclaration>(fn: F, args: Args<F>) =>
+  // The kind of the declaration picks the runner. The types of the generic call cannot follow that.
+  runAt(fn, referenceTo(fn), args)) as <F extends FunctionDeclaration>(
   fn: F,
   args: Args<F>,
-) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, Runner>;
+) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
 
 /**
  * Call a query by its reference, such as a function of a component. The

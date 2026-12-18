@@ -4,7 +4,7 @@ import * as Convex from "@alchemy.run/convex/Server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Messages } from "./messages.ts";
+import { ListMessages } from "./messages.ts";
 
 export class CountMessages extends Convex.Query<CountMessages>()("stats/channels:count", {
   args: Schema.Struct({ channel: Schema.String }),
@@ -13,10 +13,9 @@ export class CountMessages extends Convex.Query<CountMessages>()("stats/channels
 
 const StatsLive = Layer.succeed(
   CountMessages,
+  // A query calls a query of the app, in its own transaction.
   Effect.fn(function* ({ channel }) {
-    const messages = yield* Messages.query((q) =>
-      q.withIndex("by_channel", (r) => r.eq("channel", channel)),
-    ).collect;
+    const messages = yield* Convex.run(ListMessages, { channel }).pipe(Effect.orDie);
     return messages.length;
   }),
 );
