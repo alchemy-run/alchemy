@@ -1,14 +1,18 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Fly from "@alchemy.run/fly";
 import { resolveOrgSlug } from "@alchemy.run/fly/Environment";
+import { ACTION_ALL, attenuate } from "@alchemy.run/fly/Macaroon";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import { scratchStack } from "@alchemy.run/test/Core";
+import { Credentials } from "@distilled.cloud/fly-io";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Provider from "alchemy/Provider";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
@@ -437,6 +441,19 @@ describe.concurrent("Service", () => {
         expect(yield* addressKinds(owned.appName)).toEqual(["flycast", "shared_v4", "v6"]);
         expect(yield* getText(owned.url!)).toEqual(ECHO_BODY);
 
+        // A network change replaces the Service even while another prop
+        // waits on a resource this deploy creates.
+        const moving = yield* stack.plan(
+          Effect.gen(function* () {
+            const peer = yield* Fly.App("EchoPeerSite");
+            return yield* Echo({
+              network: testName("echo-moved"),
+              env: { PEER_URL: peer.url },
+            });
+          }),
+        );
+        expect(moving.resources.Echo?.action).toEqual("replace");
+
         // Moving into a shared App replaces the Service and deletes its App.
         const moved = yield* stack.deploy(
           Effect.gen(function* () {
@@ -475,6 +492,61 @@ describe.concurrent("Service", () => {
 
         yield* stack.destroy();
         expect(yield* appGone(name)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
+  );
+
+  test.provider(
+    "a token restricted to its App deploys a Service into it",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const site = Effect.gen(function* () {
+          const app = yield* Fly.App("RestrictedSite");
+          yield* Fly.IpAssignment("RestrictedShared", { app, type: "shared_v4" });
+          return app;
+        });
+        const app = yield* stack.deploy(site);
+
+        // The org token, narrowed offline to this App as `fly tokens attenuate` would.
+        const { apiKey, apiBaseUrl } = yield* yield* Credentials;
+        const { internal_numeric_id } = yield* machines.getApp({ app_name: app.appName });
+        const restricted = Option.getOrThrow(
+          yield* attenuate(apiKey, [
+            { type: "Apps", apps: new Map([[internal_numeric_id!, ACTION_ALL]]) },
+          ]),
+        );
+        const restrictedCredentials = Effect.succeed({ apiKey: restricted, apiBaseUrl });
+
+        // Fly refuses such a token an App deploy token, so the image push can't need one.
+        const minted = yield* machines
+          .createAppDeployToken({ app_name: app.appName })
+          .pipe(Effect.provideService(Credentials, restrictedCredentials), Effect.flip);
+        expect(minted._tag).toEqual("Unauthorized");
+
+        // Fly won't let a token restricted to Apps manage the org's remote
+        // builders, so the image builds locally.
+        const deployer = scratchStack(
+          {
+            providers: Layer.succeed(Credentials, restrictedCredentials).pipe(
+              Layer.provideMerge(Fly.providers()),
+            ),
+            stage: stack.stage,
+          },
+          "a token restricted to its App deploys a Service into it",
+          "test/Fly/Service.test.ts",
+        );
+        expect(deployer.name).toEqual(stack.name);
+        const echo = yield* deployer.deploy(
+          Effect.gen(function* () {
+            return yield* Echo({ app: yield* site, build: { remote: false } }, "RestrictedEcho");
+          }),
+        );
+        expect(echo.appName).toEqual(app.appName);
+        expect(yield* getText(echo.url!)).toEqual(ECHO_BODY);
+
+        yield* stack.destroy();
+        expect(yield* appGone(app.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 300_000 },
   );
@@ -834,6 +906,89 @@ describe.concurrent("Service", () => {
         expect(yield* appGone(deployed.pong.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 600_000 },
+  );
+
+  test.provider(
+    "a cyclic Service refuses to adopt a colliding foreign App and preserves its public IP",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const orgSlug = yield* resolveOrgSlug();
+        const foreignName = testName("fly-svc-foreign");
+        const peerName = testName("fly-svc-peer");
+
+        yield* machines.createApp({
+          name: foreignName,
+          org_slug: orgSlug,
+        });
+
+        yield* Effect.gen(function* () {
+          yield* machines.createAppIPAssignment({
+            app_name: foreignName,
+            type: "shared_v4",
+          });
+          expect(yield* addressKinds(foreignName)).toContain("shared_v4");
+
+          const foreignPingLive = Ping.make(
+            {
+              main: new URL("./fixtures/rpc-ping.ts", import.meta.url).href,
+              name: foreignName,
+              public: false,
+              region: "iad",
+              guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+            },
+            Effect.gen(function* () {
+              yield* Fly.bindService(Pong);
+              return { name: () => Effect.succeed("ping") };
+            }),
+          );
+          const foreignPongLive = Pong.make(
+            {
+              main: new URL("./fixtures/rpc-pong.ts", import.meta.url).href,
+              name: peerName,
+              region: "iad",
+              guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+            },
+            Effect.gen(function* () {
+              yield* Fly.bindService(Ping);
+              return { name: () => Effect.succeed("pong") };
+            }),
+          );
+
+          const failed = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const ping = yield* Ping;
+                const pong = yield* Pong;
+                return { ping, pong };
+              }).pipe(Effect.provide(Layer.mergeAll(foreignPingLive, foreignPongLive))),
+            )
+            .pipe(Effect.flip);
+          expect(failed._tag).toBe("OwnedBySomeoneElse");
+
+          // Precreate must never have stripped the foreign App's public IP.
+          expect(yield* addressKinds(foreignName)).toContain("shared_v4");
+
+          yield* stack.destroy();
+          expect(yield* appGone(peerName)).toBe(true);
+        }).pipe(
+          Effect.ensuring(
+            Effect.all(
+              [
+                stack.destroy().pipe(Effect.ignore),
+                machines.deleteApp({ app_name: foreignName, force: true }).pipe(
+                  Effect.catchTag("NotFound", () => Effect.void),
+                  Effect.ignore,
+                ),
+              ],
+              { discard: true },
+            ),
+          ),
+        );
+        expect(yield* appGone(foreignName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 180_000 },
   );
 
   test.provider(

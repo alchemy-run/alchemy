@@ -1,8 +1,12 @@
+import { Query } from "@distilled.cloud/core/query";
+import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
 import type { App as FlyApp } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Retry from "@distilled.cloud/fly-io/Retry";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import * as Data from "effect/Data";
@@ -482,36 +486,89 @@ const validateServicePorts = (
   return conflict === undefined ? Effect.void : Effect.fail(conflict);
 };
 
+/** Fly reports the organization's default network as `default`. */
+const normalizeNetwork = (network: string | undefined | null) =>
+  network === undefined || network === null || network === "" || network === "default"
+    ? undefined
+    : network;
+
+const resolveOrganizationSlugs = (slug: string) =>
+  Query.fn(() =>
+    FlyGraphQL.organization({ slug }).pipe(
+      Query.map((org) => ({ slug: org.slug, rawSlug: org.rawSlug })),
+    ),
+  )().pipe(
+    Effect.map((org) => org ?? undefined),
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
+    Effect.provide(GraphQLLive),
+  );
+
 export const AppProvider = () =>
   Provider.succeed(App, {
     stables: ["appId", "appName", "orgSlug", "network", "internalNumericId"],
 
     diff: Effect.fn(function* ({ id, news, olds, output, newBindings }) {
+      const fields =
+        news !== undefined && !Output.isExpr(news) && !Effect.isEffect(news)
+          ? (news as {
+              name?: Input<string>;
+              orgSlug?: Input<string>;
+              network?: Input<string>;
+            })
+          : undefined;
       // At plan time, including for an App created in the same deploy.
       if (isResolved(newBindings)) {
-        yield* validateServicePorts(
-          output?.appName ?? (isResolved(news) ? news?.name : undefined) ?? id,
-          newBindings,
-        );
+        const resolvedName =
+          fields?.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+        yield* validateServicePorts(output?.appName ?? resolvedName ?? id, newBindings);
       }
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
+      if (fields === undefined || output === undefined) return undefined;
+      const resolvedName =
+        fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+      const nameResolved = fields.name === undefined || resolvedName !== undefined;
       const desiredName =
-        news.name !== undefined
-          ? sanitizeFlyAppName(news.name, FLY_APP_NAME_MAX_LENGTH)
+        resolvedName !== undefined
+          ? sanitizeFlyAppName(resolvedName, FLY_APP_NAME_MAX_LENGTH)
           : output.appName;
-      const nameChanged = desiredName !== output.appName;
-      // Fly reports the org by its real slug, so `orgSlug: "personal"` never
-      // matches the observed one. Compare it against the previous props instead.
-      const orgChanged =
-        news.orgSlug !== undefined &&
-        news.orgSlug !== (olds !== undefined ? olds.orgSlug : output.orgSlug);
-      const networkChanged = news.network !== undefined && news.network !== output.network;
+      const nameChanged = !nameResolved || desiredName !== output.appName;
+      const nextOrgSlug =
+        fields.orgSlug !== undefined && isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
+      const orgResolved = fields.orgSlug === undefined || nextOrgSlug !== undefined;
+      // Fly reports the org by its real slug, so `orgSlug: "personal"` differs
+      // from `output.orgSlug`, while pinning `orgSlug: output.orgSlug` after
+      // omitting it differs from `olds.orgSlug`.
+      const rawOrgChanged =
+        !orgResolved ||
+        (nextOrgSlug !== undefined &&
+          nextOrgSlug !== output.orgSlug &&
+          !(nextOrgSlug === "personal" && olds?.orgSlug === "personal"));
+      let orgChanged = rawOrgChanged;
+      if (
+        orgResolved &&
+        rawOrgChanged &&
+        nextOrgSlug === "personal" &&
+        output.orgSlug !== undefined
+      ) {
+        const resolved = yield* resolveOrganizationSlugs(nextOrgSlug);
+        if (
+          resolved !== undefined &&
+          (output.orgSlug === resolved.rawSlug || output.orgSlug === resolved.slug)
+        ) {
+          orgChanged = false;
+        }
+      }
+      const resolvedNetwork =
+        fields.network !== undefined && isResolved(fields.network) ? fields.network : undefined;
+      const networkResolved = fields.network === undefined || resolvedNetwork !== undefined;
+      const networkChanged =
+        !networkResolved || normalizeNetwork(resolvedNetwork) !== normalizeNetwork(output.network);
       if (nameChanged || orgChanged || networkChanged) {
         return {
           action: "replace" as const,
-          // Same physical name cannot exist twice — delete the old App first.
-          deleteFirst: !nameChanged,
+          // Same physical name cannot exist twice — delete the old App first
+          // unless `name` is unpinned or known to differ from `output.appName`.
+          deleteFirst:
+            fields.name !== undefined && (!nameResolved || desiredName === output.appName),
         };
       }
       return undefined;
@@ -522,14 +579,21 @@ export const AppProvider = () =>
       return found === undefined ? undefined : toAttrs(found, name);
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const name = yield* resolveAppName(id, olds?.name, output?.appName);
       const found =
-        (output?.appName !== undefined ? yield* getByName(output.appName) : undefined) ??
-        (yield* getByName(name));
+        output?.appName !== undefined ? yield* getByName(output.appName) : yield* getByName(name);
       if (found === undefined) return undefined;
       const attrs = toAttrs(found, name);
       if (output !== undefined) return attrs;
+      if (
+        previous !== undefined &&
+        previous.appId.length > 0 &&
+        attrs.appId === previous.appId &&
+        attrs.appName === previous.appName
+      ) {
+        return attrs;
+      }
       return (yield* isOwnedApp(found)) ? attrs : Unowned(attrs);
     }),
 

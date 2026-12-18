@@ -197,17 +197,13 @@ export const toImageRef = (ref: FlyImageRef | undefined): MachineImageRef | unde
 };
 
 export const toGuestAttrs = (
-  guest:
-    | { cpu_kind?: string; cpus?: number; memory_mb?: number; gpu_kind?: string; gpus?: number }
-    | undefined,
+  guest: { cpu_kind?: string; cpus?: number; memory_mb?: number } | undefined,
 ): MachineGuest | undefined => {
   if (guest === undefined) return undefined;
   return {
     cpuKind: guest.cpu_kind,
     cpus: guest.cpus,
     memoryMb: guest.memory_mb,
-    gpuKind: guest.gpu_kind,
-    gpus: guest.gpus,
   };
 };
 
