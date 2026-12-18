@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
  * adapter selected via `unstable_adapter`. The finishing pass writes a
  * Node HTTP program that serves `clientDirectory` first (extensionless
  * HTML: `/about` → `about/index.html`), then falls through to
- * `INTERNAL_runFetch` on `PORT` (default 3000), and answers `GET /health`.
+ * `INTERNAL_runFetch` on `PORT` (default 3000), and answers `GET /__alchemy/health`.
  *
  * - **`adapter`** — the project's `waku/adapters/node`.
  * - **`vitePlugins`** — none (plain Node; no workerd plugin).

@@ -644,7 +644,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
 
     // The region is part of the credential (the profile's `region`).
     // Google SDKs define no default-region environment variable; override
-    // per stack with the `GCP.Region(...)` layer.
+    // per stack with the `GCP.region(...)` layer.
     const resolveCredentials = (
       profileName: string,
       config: GcpAuthConfig,
