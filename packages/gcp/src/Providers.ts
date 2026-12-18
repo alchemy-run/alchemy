@@ -1510,6 +1510,7 @@ import {
   ProjectAuditConfig as IamProjectAuditConfig,
   ProjectAuditConfigProvider as IamProjectAuditConfigProvider,
 } from "./IAM/ProjectAuditConfig.ts";
+import { Role as IamRole, RoleProvider as IamRoleProvider } from "./IAM/Role.ts";
 import {
   ServiceAccount as IamServiceAccount,
   ServiceAccountProvider as IamServiceAccountProvider,
@@ -1518,6 +1519,10 @@ import {
   ServiceAccountKey as IamServiceAccountKey,
   ServiceAccountKeyProvider as IamServiceAccountKeyProvider,
 } from "./IAM/ServiceAccountKey.ts";
+import {
+  ServiceAccountPublicKey as IamServiceAccountPublicKey,
+  ServiceAccountPublicKeyProvider as IamServiceAccountPublicKeyProvider,
+} from "./IAM/ServiceAccountPublicKey.ts";
 import { WorkloadIdentityPool, WorkloadIdentityPoolProvider } from "./IAM/WorkloadIdentityPool.ts";
 import {
   WorkloadIdentityProvider,
@@ -3581,6 +3586,7 @@ const makeProviders = () =>
           HostServiceAccount,
           IamMember,
           IamProjectAuditConfig,
+          IamRole,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       Object.assign(
@@ -3591,6 +3597,7 @@ const makeProviders = () =>
           JobTemplate,
           IamServiceAccount,
           IamServiceAccountKey,
+          IamServiceAccountPublicKey,
           WorkloadIdentityPool,
           WorkloadIdentityProvider,
           ProjectService,
@@ -4708,8 +4715,10 @@ const makeProviders = () =>
                 HostServiceAccountProvider(),
                 IamMemberProvider(),
                 IamProjectAuditConfigProvider(),
+                IamRoleProvider(),
                 IamServiceAccountProvider(),
                 IamServiceAccountKeyProvider(),
+                IamServiceAccountPublicKeyProvider(),
                 WorkloadIdentityPoolProvider(),
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),

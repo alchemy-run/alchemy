@@ -334,8 +334,8 @@ export interface StoredReceipt {
   readonly count: number;
   readonly reply: Json;
   /**
-   * The SHA-256 of the encoded command with its keys sorted, when the
-   * caller named the command id. A receipt stored without one answers every
+   * The command hash, optionally followed by a dot and a hash of keyed
+   * digests for plain sealed fields. A receipt stored without one answers every
    * resend, as receipts stored before fingerprints do.
    */
   readonly fingerprint?: string;
@@ -363,7 +363,7 @@ export const storedResult = (
 /**
  * An accepted command's receipt as a row: `v` its version, `n` how many
  * events it committed, `r` its reply when not `null`, and `f` its
- * fingerprint in base64url (43 characters, not 64 in hex).
+ * fingerprint in base64url (43 characters per hash, separated by a dot).
  */
 export interface ReceiptRow {
   readonly v: number;
@@ -402,25 +402,70 @@ export const resultRow = (result: StoredResult): StoredResultRow => {
     ...(reply === null ? {} : { r: reply }),
     ...(fingerprint === undefined
       ? {}
-      : { f: HEX_FINGERPRINT.test(fingerprint) ? hexToBase64Url(fingerprint) : fingerprint }),
+      : {
+          f: fingerprint
+            .split(".")
+            .map((part) => (HEX_FINGERPRINT.test(part) ? hexToBase64Url(part) : part))
+            .join("."),
+        }),
   };
 };
 
 /** A row as the result it stores, whichever form it was written in. */
 export const resultOfRow = (row: StoredResultRow): StoredResult =>
-  "_tag" in row ? row : storedResult(row.v, row.n, row.r ?? null, row.f && base64UrlToHex(row.f));
+  "_tag" in row
+    ? row
+    : storedResult(
+        row.v,
+        row.n,
+        row.r ?? null,
+        row.f && row.f.split(".").map(base64UrlToHex).join("."),
+      );
 
 /**
  * Whether a send reuses the id of a stored result with another command:
- * both have a fingerprint, and they differ. A rejection is decided again on
- * a resend, so it never counts.
+ * both have a fingerprint and differ on a hash they share. A rejection
+ * is decided again on a resend, so it never counts.
  */
-export const reusedBy = (result: StoredResult, meta: Aggregate.SendMeta): boolean =>
-  result._tag === "Accepted" &&
-  "stored" in result &&
-  result.stored.fingerprint !== undefined &&
-  meta.fingerprint !== undefined &&
-  result.stored.fingerprint !== meta.fingerprint;
+export const reusedBy = (
+  result: StoredResult,
+  meta: Pick<Aggregate.SendMeta, "fingerprint">,
+): boolean => {
+  if (result._tag !== "Accepted" || !("stored" in result)) return false;
+  const previous = result.stored.fingerprint;
+  if (previous === undefined || meta.fingerprint === undefined) return false;
+  // Old receipts and sends carrying only ciphertext have no keyed half.
+  const [command, text] = previous.split(".");
+  const [nextCommand, nextText] = meta.fingerprint.split(".");
+  return (
+    command !== nextCommand || (text !== undefined && nextText !== undefined && text !== nextText)
+  );
+};
+
+/** The command id to look up, and the fingerprint of the command the caller holds. */
+export interface ReceiptLookup {
+  readonly commandId: string;
+  readonly fingerprint: string;
+}
+
+/** What a receipt lookup answers when the instance accepted something under the id. */
+export type ReceiptResult = Extract<SendResult, { readonly _tag: "Accepted" | "Reused" }>;
+
+/**
+ * What a lookup answers for a stored result, `resend` giving the receipt
+ * as `send` would: a rejection was never accepted, so it answers `undefined`.
+ */
+export const receiptResult = <E>(
+  stored: StoredResult | undefined,
+  lookup: ReceiptLookup,
+  resend: (stored: StoredResult) => Effect.Effect<SendResult, E>,
+): Effect.Effect<ReceiptResult | undefined, E> => {
+  if (stored === undefined || stored._tag === "Rejected") return Effect.succeed(undefined);
+  if (reusedBy(stored, lookup)) {
+    return Effect.succeed({ _tag: "Reused", commandId: lookup.commandId });
+  }
+  return Effect.map(resend(stored), (sent) => (sent._tag === "Accepted" ? sent : undefined));
+};
 
 /**
  * A stored result as `send` answers it: its events are the rows of `events`
@@ -787,8 +832,14 @@ export type DecisionResult =
  */
 export interface DecisionKit {
   readonly name: string;
-  /** The instances a command involves, each once, ordered by stream. */
-  readonly reads: (command: Json) => Effect.Effect<ReadonlyArray<DecisionRead>>;
+  /**
+   * The instances a command involves, each once, ordered by stream. `context`
+   * is what the command was sent with: the decision's `keyOf` may read it.
+   */
+  readonly reads: (
+    command: Json,
+    context: Readonly<Record<string, Json>>,
+  ) => Effect.Effect<ReadonlyArray<DecisionRead>>;
   /** Decide purely against the states read: a rejection, or what to write to each instance. */
   readonly decide: (input: DecideInput) => Effect.Effect<DecideResult>;
 }
@@ -851,6 +902,12 @@ export interface AggregateStore {
   >;
   /** Read the stored state of an instance. */
   readonly state: (id: string) => Effect.Effect<{ readonly state: Json; readonly version: number }>;
+  /**
+   * Answer a command id the way a resend would, without deciding anything:
+   * the receipt accepted under it, `Reused` when its fingerprint differs, or
+   * `undefined` when nothing was accepted under it (see {@link receiptResult}).
+   */
+  readonly receipt: (id: string, lookup: ReceiptLookup) => Effect.Effect<ReceiptResult | undefined>;
   /** Read the committed events of an instance (tests and diagnostics; optional). */
   readonly events?: (id: string) => Effect.Effect<ReadonlyArray<StoredEvent>>;
   /** The stored state and version of an instance, then every new one. */
@@ -1644,7 +1701,12 @@ export interface StreamStore {
    * generation, or a rebuilt writer's replay of a root an earlier generation
    * handled is dropped.
    */
-  readonly append: (key: string, writes: ReadonlyArray<StreamWrite>) => Effect.Effect<void>;
+  readonly append: (
+    key: string,
+    writes: ReadonlyArray<StreamWrite>,
+    /** Then record, as {@link StreamStore.advance} does, that the writer handled these. */
+    handled?: StreamHandled,
+  ) => Effect.Effect<void>;
   /** Record that the writer handled source events without appending. */
   readonly advance: (key: string, handled: StreamHandled) => Effect.Effect<void>;
   /**

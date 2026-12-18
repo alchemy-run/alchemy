@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -45,7 +46,7 @@ export type AppsDebugTokenProps = {
    * — never returned by get/list. Immutable — changing it replaces the
    * debug token. Each app may have at most 20 debug tokens.
    */
-  token?: string;
+  token?: Redacted.Redacted<string>;
 };
 
 export type AppsDebugToken = Resource<
@@ -68,7 +69,7 @@ export type AppsDebugToken = Resource<
      * Secret token from create input / Alchemy state. Never populated by
      * the App Check API after create.
      */
-    token: string | undefined;
+    token: Redacted.Redacted<string> | undefined;
     /** Server-assigned checksum for optimistic concurrency. */
     etag: string | undefined;
     /** RFC3339 last-update timestamp. */
@@ -103,7 +104,7 @@ export type AppsDebugToken = Resource<
  * const debug = yield* GCP.FirebaseAppCheck.AppsDebugToken("Local", {
  *   app: "1:123:web:abc",
  *   displayName: "android emulator",
- *   token: "123e4567-e89b-12d3-a456-426614174000",
+ *   token: Redacted.make("123e4567-e89b-12d3-a456-426614174000"),
  * });
  * ```
  *
@@ -132,7 +133,7 @@ const getByName = getDebugToken;
 const toAttrs = (
   token: firebaseappcheck.GoogleFirebaseAppcheckV1DebugToken,
   project: string,
-  secret: string | undefined,
+  secret: Redacted.Redacted<string> | undefined,
 ): AppsDebugToken["Attributes"] => {
   const name = token.name ?? "";
   const parsed = parseDebugTokenName(name);
@@ -159,13 +160,15 @@ export const AppsDebugTokenProvider = () =>
       const env = yield* GcpEnvironment.current;
       const previousApp = expandApp(env.project, olds?.app ?? output?.app ?? "");
       const nextApp = expandApp(env.project, news.app);
+      const previousToken = output?.token ?? olds?.token;
       return replaceOnIdentity({
         previous: previousApp.length > 0 ? previousApp : undefined,
         next: nextApp,
         extra:
           news.token !== undefined &&
-          (output?.token ?? olds?.token) !== undefined &&
-          !sameTextInsensitive(news.token, output?.token ?? olds?.token),
+          previousToken !== undefined &&
+          // Debug tokens compare case-insensitively, as plain text.
+          !sameTextInsensitive(Redacted.value(news.token), Redacted.value(previousToken)),
         deleteFirst: true,
       });
     }),

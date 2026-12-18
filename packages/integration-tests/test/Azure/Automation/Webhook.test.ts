@@ -2,6 +2,7 @@ import * as Azure from "@alchemy.run/azure";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as automation from "@distilled.cloud/azure/automation";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
@@ -17,9 +18,6 @@ import {
 } from "./util.ts";
 
 const { test } = Test.make({ limit: sharedAccountLimit, providers: Azure.providers() });
-
-const reveal = (uri: Redacted.Redacted<string> | undefined) =>
-  uri === undefined ? undefined : Redacted.value(uri);
 
 const program = (props: { name?: string; isEnabled: boolean; who: string }) =>
   Effect.gen(function* () {

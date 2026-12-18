@@ -28,9 +28,8 @@ export interface GenerateDataKeyRequest extends Omit<kms.GenerateDataKeyRequest,
  * const generateDataKey = yield* AWS.KMS.GenerateDataKey(key);
  *
  * const response = yield* generateDataKey({ KeySpec: "AES_256" });
- * const dataKey = Redacted.isRedacted(response.Plaintext)
- *   ? Redacted.value(response.Plaintext)
- *   : response.Plaintext; // 32-byte Uint8Array — use, then discard
+ * const dataKey =
+ *   response.Plaintext === undefined ? undefined : Redacted.value(response.Plaintext); // 32-byte Uint8Array — use, then discard
  * const stored = response.CiphertextBlob; // persist next to the data
  * ```
  *

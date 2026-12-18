@@ -12,6 +12,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -145,8 +146,10 @@ export interface DistributionOrigin {
   };
   /**
    * Custom headers CloudFront adds to every request it sends to the origin.
+   * CloudFront marks header values sensitive (they often carry a shared
+   * secret the origin checks), so each value is `Redacted`.
    */
-  customHeaders?: Record<string, string>;
+  customHeaders?: Record<string, Redacted.Redacted<string>>;
   /**
    * Origin Shield configuration.
    */
@@ -400,10 +403,10 @@ export interface DistributionProps {
    */
   customErrorResponses?: Input<cloudfront.CustomErrorResponse[]>;
   /**
-   * Human-readable distribution comment.
+   * Human-readable distribution comment (CloudFront marks it sensitive).
    * @default ""
    */
-  comment?: string;
+  comment?: Redacted.Redacted<string>;
   /**
    * Whether the distribution should serve traffic.
    * @default true
@@ -547,7 +550,7 @@ export interface Distribution extends Resource<
     /**
      * Current comment.
      */
-    comment: string;
+    comment: Redacted.Redacted<string>;
     /**
      * Whether the distribution is enabled.
      */
@@ -1811,7 +1814,7 @@ const toConfig = (
         Items: props.customErrorResponses as cloudfront.CustomErrorResponse[],
       }
     : undefined,
-  Comment: props.comment ?? "",
+  Comment: props.comment ?? Redacted.make(""),
   Logging: props.logging
     ? {
         Enabled: props.logging.enabled ?? true,
@@ -1924,10 +1927,7 @@ const toAttrs = (
   hostedZoneId: cloudFrontHostedZoneId(partitionOfArn(distribution.ARN)),
   status: distribution.Status,
   aliases: distribution.DistributionConfig.Aliases?.Items ?? [],
-  comment:
-    typeof distribution.DistributionConfig.Comment === "string"
-      ? distribution.DistributionConfig.Comment
-      : "",
+  comment: distribution.DistributionConfig.Comment,
   enabled: distribution.DistributionConfig.Enabled,
   etag,
   inProgressInvalidationBatches: distribution.InProgressInvalidationBatches,

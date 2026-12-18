@@ -8,6 +8,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -293,7 +294,7 @@ export type InstanceProps = {
    * Initial root password. Create-only. Required to connect to
    * PostgreSQL.
    */
-  rootPassword?: string;
+  rootPassword?: Redacted.Redacted<string>;
 };
 
 export type Instance = Resource<
@@ -308,14 +309,10 @@ export type Instance = Resource<
     region: string;
     /** Database engine and version. */
     databaseVersion: string | undefined;
-    /** Installed version including minor, if reported. */
-    databaseInstalledVersion: string | undefined;
     /** Machine type. */
     tier: string | undefined;
     /** Edition (`ENTERPRISE`, …). */
     edition: string | undefined;
-    /** Serving state (`RUNNABLE`, `PENDING_CREATE`, …). */
-    state: string | undefined;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** Connection name `project:region:instance`. */
@@ -762,10 +759,8 @@ const toAttrs = (instance: sqladmin.DatabaseInstance, project: string, defaultRe
     project: instance.project ?? project,
     region: normalizeRegion(instance.region, defaultRegion),
     databaseVersion: instance.databaseVersion,
-    databaseInstalledVersion: instance.databaseInstalledVersion,
     tier: settings?.tier,
     edition: settings?.edition,
-    state: instance.state,
     labels: userLabels(settings?.userLabels),
     connectionName: instance.connectionName,
     gceZone: instance.gceZone ?? settings?.locationPreference?.zone,

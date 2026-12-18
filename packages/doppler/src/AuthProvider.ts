@@ -9,8 +9,9 @@ import * as Retry from "@distilled.cloud/doppler/Retry";
 import { AuthError, AuthProviderLayer, type ConfigureField } from "alchemy/Auth/AuthProvider";
 import { getEnv, getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env";
 import { detectOidcToken, SUPPORTED_OIDC_PLATFORMS } from "alchemy/Auth/OidcToken";
-import { storedValueText, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
+import { validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -62,7 +63,7 @@ const client = {
  * Doppler answers `409 Conflict` while approval is still pending; any other
  * failure (rejected, expired) ends the flow.
  */
-const awaitApproval = (authorization: { polling_code: string | Redacted.Redacted<string> }) =>
+const awaitApproval = (authorization: { polling_code: Redacted.Redacted<string> }) =>
   authorizeCliAuth({ code: authorization.polling_code }).pipe(
     Retry.none,
     Effect.retry({
@@ -93,9 +94,7 @@ export const login = Effect.gen(function* () {
 
   const config: DopplerAuthConfig = {
     method: "login",
-    token: Redacted.isRedacted(credentials.token)
-      ? Redacted.value(credentials.token)
-      : credentials.token,
+    token: reveal(credentials.token),
   };
   return config;
 }).pipe(
@@ -169,12 +168,12 @@ export const mintTokenFromOidc = (config: {
 }) =>
   authOidc({
     identity: config.identityId,
-    token: Redacted.value(config.jwt),
+    token: config.jwt,
   }).pipe(
     Retry.none,
     Effect.timeout(API_TIMEOUT),
     Effect.map((response): DopplerResolvedCredentials => ({
-      token: Redacted.isRedacted(response.token) ? response.token : Redacted.make(response.token),
+      token: response.token,
     })),
     Effect.mapError((cause) =>
       AuthError.make({
@@ -223,7 +222,7 @@ export const DopplerAuth = AuthProviderLayer<DopplerAuthConfig, DopplerResolvedC
         ? validateFieldValues(PROVIDER_NAME, tokenFields, input.values).pipe(
             Effect.map((values): DopplerAuthConfig => ({
               method: "api-token",
-              token: storedValueText(values.token)!,
+              token: reveal(values.token)!,
             })),
           )
         : Effect.fail(

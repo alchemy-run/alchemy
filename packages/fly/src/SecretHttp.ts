@@ -144,6 +144,3 @@ export const makeKmsAuth = (
     return eff.pipe(Effect.provideContext(ambient)) as Effect.Effect<A, E, RuntimeContext>;
   },
 });
-
-export const unwrapSecretValue = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;

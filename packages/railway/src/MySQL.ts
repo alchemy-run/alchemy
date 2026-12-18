@@ -17,6 +17,7 @@ import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -30,6 +31,7 @@ import {
   sharedWithOtherEnvironments,
   waitUntilDeleted,
 } from "./GraphQL.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
@@ -140,7 +142,10 @@ const variableUpsert = Query.fn(
     serviceId: string;
     name: string;
     value: string;
-  }) => Railway.variableUpsert({ input: { ...input, skipDeploys: true } }),
+  }) =>
+    Railway.variableUpsert({
+      input: { ...input, value: Redacted.make(input.value), skipDeploys: true },
+    }),
 );
 
 /**
@@ -261,12 +266,12 @@ export type MySQL = Resource<
      * Private MySQL URI (`{name}.railway.internal:3306`). Prefer
      * {@link ConnectMySQL} from a {@link Service}.
      */
-    connectionUri: string;
+    connectionUri: Redacted.Redacted<string>;
     /**
      * Public TCP-proxy URI. Empty when `public` is false. Use this from
      * the laptop / deploy-time migrations.
      */
-    publicConnectionUri: string;
+    publicConnectionUri: Redacted.Redacted<string>;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
   },
@@ -375,6 +380,29 @@ const MySQLResource = Resource<MySQL>("Railway.MySQL");
  * });
  * ```
  *
+ * ### Connection URIs are Redacted
+ * `connectionUri` and `publicConnectionUri` are `Redacted<string>`, so
+ * state encryption seals them and logs print `<redacted>`. Bound into a
+ * host's `env`, they arrive as the plain URI. Anywhere else, unwrap them
+ * with `Redacted.value`.
+ *
+ * **Example:** Bind the URI into env
+ * ```typescript
+ * const ping = yield* Railway.Function("Ping", {
+ *   project: site,
+ *   main: "./src/ping.ts",
+ *   env: { MYSQL_URL: db.connectionUri }, // a plain string in process.env
+ * });
+ * ```
+ *
+ * **Example:** Read the plain URI at deploy time
+ * ```typescript
+ * import * as Output from "alchemy/Output";
+ * import * as Redacted from "effect/Redacted";
+ *
+ * const url = db.publicConnectionUri.pipe(Output.map(Redacted.value));
+ * ```
+ *
  * ### Image
  * Default is official MySQL 9. Pass `image` to pin another tag.
  *
@@ -475,9 +503,6 @@ const environmentIdOf = (value: unknown): string | undefined => {
     ? rec.environmentId
     : undefined;
 };
-
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 const generatePassword = Effect.sync(() => {
   const bytes = randomBytes(16);
@@ -611,7 +636,7 @@ const toAttrs = (input: {
     tcpProxyPort: proxyPort,
     user: input.user,
     database: input.database,
-    connectionUri:
+    connectionUri: Redacted.make(
       input.password.length > 0
         ? privateConnectionUri({
             user: input.user,
@@ -620,11 +645,12 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
-    publicConnectionUri:
+    ),
+    publicConnectionUri: Redacted.make(
       input.password.length > 0 &&
-      domain !== undefined &&
-      domain.length > 0 &&
-      proxyPort !== undefined
+        domain !== undefined &&
+        domain.length > 0 &&
+        proxyPort !== undefined
         ? publicConnectionUri({
             user: input.user,
             password: input.password,
@@ -633,6 +659,7 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
+    ),
     deploymentId: input.instance?.latestDeployment?.id,
   };
 };
@@ -710,7 +737,7 @@ const deleteProxy = (id: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -938,6 +965,14 @@ export const MySQLProvider = () =>
       if (projectChanged || environmentChanged || regionChanged) {
         return { action: "replace" as const };
       }
+      // State written before the URIs were Redacted holds them as plain
+      // strings, password included. Re-observe so they are stored Redacted.
+      if (
+        !Redacted.isRedacted(output.connectionUri) ||
+        !Redacted.isRedacted(output.publicConnectionUri)
+      ) {
+        return { action: "update" as const };
+      }
       return undefined;
     }),
 
@@ -1058,7 +1093,7 @@ export const MySQLProvider = () =>
         DEFAULT_MYSQL_DATABASE;
       const password =
         passwordFromVars(existingVars) ??
-        (props.password !== undefined ? unwrapSecret(props.password) : undefined) ??
+        (props.password !== undefined ? reveal(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 
@@ -1066,7 +1101,13 @@ export const MySQLProvider = () =>
 
       if (current === undefined) {
         const created = yield* serviceCreate({
-          input: { projectId, environmentId, name, source: { image: sourceImage }, variables },
+          input: {
+            projectId,
+            environmentId,
+            name,
+            source: { image: sourceImage },
+            variables: Redacted.make(variables),
+          },
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }
@@ -1329,4 +1370,7 @@ export const MySQLProvider = () =>
         yield* waitUntilDeleted("Volume", output.volumeId, check);
       }
     }),
+
+    logs: ({ output, options }) => serviceLogs(output, options),
+    tail: ({ output }) => serviceTail(output),
   });

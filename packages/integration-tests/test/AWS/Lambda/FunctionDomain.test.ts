@@ -282,7 +282,7 @@ describe.skipIf(!!process.env.FAST || emulator)(
                 });
               }
               const out = {
-                zoneId: zone.id.as<string>(),
+                zoneId: zone.hostedZoneId.as<string>(),
                 nameServers: zone.nameServers.as<string[]>(),
               };
               if (!withFunction) return { ...out, domainUrl: undefined };

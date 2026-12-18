@@ -1,12 +1,13 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { serveProbes } from "../../bindingHost.ts";
 
 /** PSC-enabled cluster (no VPC network slot needed). */
 export const Db = GCP.AlloyDB.Cluster("Db", {
   location: "us-central1",
   pscConfig: { pscEnabled: true },
-  initialUser: { user: "postgres", password: "AlchemyTest1" },
+  initialUser: { user: "postgres", password: Redacted.make("AlchemyTest1") },
   automatedBackupPolicy: { enabled: false },
   continuousBackupConfig: { enabled: false },
 });
@@ -32,7 +33,7 @@ export const AppUser = Effect.gen(function* () {
   const instance = yield* Primary;
   return yield* GCP.AlloyDB.ClustersUser("AppUser", {
     cluster: instance.clusterName,
-    password: "AlchemyUser1",
+    password: Redacted.make("AlchemyUser1"),
     databaseRoles: ["alloydbsuperuser"],
   });
 });
