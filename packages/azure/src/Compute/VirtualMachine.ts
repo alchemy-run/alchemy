@@ -39,6 +39,7 @@ import {
 import { managedIdentityHostBundle } from "../AzureBindings.ts";
 import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import { BlobContainer } from "../Storage/BlobContainer.ts";
@@ -1321,7 +1322,8 @@ export const VirtualMachineProvider = () =>
 
         diff: Effect.fn(function* ({ news: desired, olds, output }) {
           const news = stripExportEffects(desired);
-          if (!isResolved(news) || output === undefined) return undefined;
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as VirtualMachineProps;
           if (
             (props.resourceGroup !== undefined &&
