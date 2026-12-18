@@ -162,3 +162,11 @@ It says the method is sound. It does not read the engine: that the engine asks t
 - An instance keeps the events it recorded wherever the code can read them, and `reads.rs` says "everywhere" where it cannot tell: such a model never runs out of new states.
 - A rule that reads a view that folds another view, or a view or projection that sends one event to several keys, is reported as `checked`: it held in every model reached, in as many commands as it was asked to search.
 - Code outside the TypeScript and the parts of Effect it has a model for stops the run that reaches it and is reported as unread, never guessed at.
+
+## What was measured and left
+
+Each of these was a way to make the engine prove more or run faster. What measuring said of each is here, so that none is built on a guess.
+
+- **One solver kept running, asked question by question.** The engine writes every question of a pass into one script and starts the solver once for it. Verifying the bank example with nothing remembered starts it 16 times, for 3,481 questions, and the solver's time for all of them is under 0.8 s of a 3.3 s check. Keeping one running would save the 16 starts, about a hundredth of a second each.
+- **States packed into fewer bytes, and a search compiled per model or run on a graphics card.** A check's time is the search's where the model is large, and the search already runs on every core. Models that do not finish stop on how many states there are, which grows with each command added, and a constant taken off each state does not change which models finish. What does is proving the rule, which needs no search at all.
+- **A solver for rules no step keeps by itself** (property-directed reachability, as z3's Spacer does it). The rules left `checked` in the corpus are of two kinds. Most read something a proof does not follow yet: a text's length, a place in a list a state holds, a sum over every instance. A solver of another kind does not read those either. The rest need a helper rule nobody wrote, and what is tried for those is in `model.rs`: candidates made from the rule and from the values a failed proof names, each kept only where a step keeps it with the rest. Writing the model's steps out as the clauses such a solver takes is the larger part of that work, and is not done.
