@@ -257,7 +257,7 @@ const proxyModelTest = <A>(
             ),
           ).toBe(true);
           expect(
-            yield* Workers.getScriptSetting({
+            yield* Workers.getLegacyScriptSettings({
               accountId: deployed.worker.accountId,
               scriptName: deployed.worker.workerName,
             }).pipe(

@@ -4,9 +4,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -58,7 +58,7 @@ const braintrustAuth = makeStoredAuthProvider<BraintrustResolvedCredentials>({
   toResolved: (values, source) => ({
     type: "apiKey",
     apiKey: storedSecret(values.apiKey) ?? Redacted.make(""),
-    apiBaseUrl: storedValueText(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
+    apiBaseUrl: reveal(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
     source: { type: source },
   }),
   readEnvironment,
