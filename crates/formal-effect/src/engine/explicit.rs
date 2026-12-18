@@ -69,7 +69,8 @@ type Took = Vec<Option<(Sym, Arc<str>)>>;
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
 pub(super) struct State {
     /// By aggregate and id, in order: the same model is the same value however it was reached.
-    instances: Vec<Instance>,
+    /// Each is held by every model it is the same in: a step copies the one it changes.
+    instances: Vec<Arc<Instance>>,
     tasks: Vec<Task>,
     /// The saga runs that have started, each once.
     started: Vec<(Sym, Arc<str>)>,
@@ -659,13 +660,13 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
         Err(at) => {
             state.instances.insert(
                 at,
-                Instance {
+                Arc::new(Instance {
                     aggregate,
                     id: id.clone(),
                     state: defined.initial.clone(),
                     events: Arc::new(Vec::new()),
                     version: 0,
-                },
+                }),
             );
             at
         }
@@ -686,7 +687,7 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
     if let Some(ty) = &defined.state {
         next = crate::model::kept(ty, &next, names);
     }
-    let instance = &mut state.instances[at];
+    let instance = Arc::make_mut(&mut state.instances[at]);
     instance.state = next;
     if model.versioned {
         instance.version += events.len() as u32;
@@ -1005,8 +1006,9 @@ fn rewrite_now(
                     )?;
                 }
             }
-            state.instances[at].state = held;
-            state.instances[at].events = Arc::new(events);
+            let instance = Arc::make_mut(&mut state.instances[at]);
+            instance.state = held;
+            instance.events = Arc::new(events);
         }
     }
     if model.replayed.contains(&aggregate) {
@@ -2327,8 +2329,9 @@ impl Search<'_> {
                                     _ => {}
                                 }
                             }
-                            next.instances[at].state = held;
-                            next.instances[at].events = Arc::new(events);
+                            let instance = Arc::make_mut(&mut next.instances[at]);
+                            instance.state = held;
+                            instance.events = Arc::new(events);
                         }
                         Err(stop) => {
                             note(stop, &mut out.unread);
