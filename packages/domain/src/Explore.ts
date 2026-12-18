@@ -216,11 +216,8 @@ export function report(
     : reportAggregate(target, options);
 }
 
-const reportModel = (
-  model: Model.Any,
-  options: ModelOptions,
-): Effect.Effect<ModelReport, ExploreError, Requirements> =>
-  Effect.gen(function* () {
+const reportModel = Effect.fn(
+  function* (model: Model.Any, options: ModelOptions) {
     const path = yield* Path.Path;
     const source = options.source;
     const file =
@@ -282,18 +279,18 @@ const reportModel = (
       opaque: loader.opaques(),
     };
     return made;
-  }).pipe(
-    Effect.scoped,
-    Effect.catchTag(["LoadError", "SolverError"], (error) =>
-      Effect.fail(new ExploreError({ message: error.message })),
+  },
+  Effect.scoped,
+  (effect): Effect.Effect<ModelReport, ExploreError, Requirements> =>
+    effect.pipe(
+      Effect.catchTag(["LoadError", "SolverError"], (error) =>
+        Effect.fail(new ExploreError({ message: error.message })),
+      ),
     ),
-  );
+);
 
-const reportAggregate = (
-  aggregate: Aggregate.Any,
-  options: Options,
-): Effect.Effect<Report, ExploreError, Requirements> =>
-  Effect.gen(function* () {
+const reportAggregate = Effect.fn(
+  function* (aggregate: Aggregate.Any, options: Options) {
     const { loader, definition } = yield* Paths.load(aggregate, options.source, options);
     const solver = yield* Smt.solver;
     const interpreter = Interpreter.make(loader, new Value.Run([]));
@@ -304,12 +301,15 @@ const reportAggregate = (
     });
     const made: Report = { aggregate: aggregate.aggregateName, depth, ...found };
     return made;
-  }).pipe(
-    Effect.scoped,
-    Effect.catchTag(["LoadError", "SolverError"], (error) =>
-      Effect.fail(new ExploreError({ message: error.message })),
+  },
+  Effect.scoped,
+  (effect): Effect.Effect<Report, ExploreError, Requirements> =>
+    effect.pipe(
+      Effect.catchTag(["LoadError", "SolverError"], (error) =>
+        Effect.fail(new ExploreError({ message: error.message })),
+      ),
     ),
-  );
+);
 
 /**
  * Explore an aggregate, and fail with the report when a sequence of commands

@@ -193,7 +193,7 @@ export type JobProps = PlatformProps & {
    */
   executionAnnotations?: Record<string, string>;
   /**
-   * Containers that run as each task. Required unless `main` is set.
+   * Containers that run as each task. Required unless `main` or `image` is set.
    */
   containers?: JobContainer[];
   /**
@@ -214,6 +214,17 @@ export type JobProps = PlatformProps & {
    * @default "node" (`node:26-slim`)
    */
   runtime?: ContainerRuntime;
+  /**
+   * Container image. Beside `main`, the base the bundled program is built
+   * on, in place of the {@link runtime}'s own (`node:26-slim`, `oven/bun:1`):
+   * use it for system packages or native modules the bundle can't carry
+   * (ffmpeg, sharp); it needs the runtime's binary (`node` or `bun`) on its
+   * `PATH`. Without `main`, the image the first container runs as is —
+   * shorthand for `containers: [{ image }]`. Set this, `containers`, or
+   * `main`.
+   * @default the runtime's base image with `main`
+   */
+  image?: string;
   /**
    * Additional environment variables for the Effect-native container.
    * A `Redacted` value (here, or bound by a capability) is kept out of the
@@ -599,7 +610,7 @@ const toAttrs = (
     createTime: job.createTime,
     terminalConditionState: job.terminalCondition?.state,
     image: container?.image,
-    maxRetries: task?.maxRetries,
+    maxRetries: task?.maxRetries ?? 0,
     timeout: task?.timeout,
     taskCount: job.template?.taskCount,
     parallelism: job.template?.parallelism,
@@ -702,6 +713,25 @@ const comparableVolumeMounts = (
       subPath: mount.subPath ?? "",
     }))
     .sort((left, right) => left.mountPath.localeCompare(right.mountPath));
+
+const comparableVpcAccess = (vpc: cloudrun.GoogleCloudRunV2VpcAccess | undefined) =>
+  vpc === undefined
+    ? undefined
+    : {
+        ...(vpc.egress !== undefined ? { egress: vpc.egress } : {}),
+        ...(vpc.connector !== undefined ? { connector: vpc.connector } : {}),
+        ...(vpc.networkInterfaces !== undefined
+          ? {
+              networkInterfaces: vpc.networkInterfaces.map((iface) => ({
+                ...(iface.network !== undefined ? { network: iface.network } : {}),
+                ...(iface.subnetwork !== undefined ? { subnetwork: iface.subnetwork } : {}),
+                ...(iface.tags !== undefined && iface.tags.length > 0
+                  ? { tags: [...iface.tags].sort() }
+                  : {}),
+              })),
+            }
+          : {}),
+      };
 
 const comparableContainers = (containers: JobContainer[] | undefined) =>
   (containers ?? []).map((container) => ({
@@ -888,6 +918,7 @@ const makeJobProvider = () =>
           source: {
             main: news.main,
             runtime: news.runtime,
+            image: news.image,
             handler: news.handler,
             build: news.build,
           },
@@ -968,7 +999,11 @@ const makeJobProvider = () =>
       const desiredAnnotations = userAnnotations(news.annotations);
       const hostBindings = bindings as ResourceBinding<GcpHostBinding>[];
       const bindingEnv = collectHostBindings(hostBindings).env;
-      let containers = news.containers;
+      // Without `main`, `image` is shorthand for the first container's image.
+      let containers: JobContainer[] | undefined =
+        news.image !== undefined && news.main === undefined
+          ? [{ ...news.containers?.[0], image: news.image }, ...(news.containers?.slice(1) ?? [])]
+          : news.containers;
       let codeHash: string | undefined;
       if (news.main !== undefined) {
         const images = yield* makeCloudRunImageSource("job");
@@ -977,6 +1012,7 @@ const makeJobProvider = () =>
           source: {
             main: news.main,
             runtime: news.runtime,
+            image: news.image,
             handler: news.handler ?? "default",
             build: news.build,
           },
@@ -1120,9 +1156,10 @@ const makeJobProvider = () =>
       const timeoutChanged =
         news.timeout !== undefined &&
         normalizeDuration(news.timeout) !== normalizeDuration(current.template?.template?.timeout);
+      // Cloud Run v2 omits `maxRetries` from proto3 JSON when it is 0.
       const maxRetriesChanged =
         news.maxRetries !== undefined &&
-        (current.template?.template?.maxRetries ?? 3) !== news.maxRetries;
+        (current.template?.template?.maxRetries ?? 0) !== news.maxRetries;
       const taskCountChanged =
         news.taskCount !== undefined && (current.template?.taskCount ?? 1) !== news.taskCount;
       const parallelismChanged =
@@ -1139,7 +1176,8 @@ const makeJobProvider = () =>
       const vpcChanged =
         staleNetwork ||
         (effectiveNews.vpcAccess !== undefined &&
-          stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess));
+          stable(comparableVpcAccess(effectiveNews.vpcAccess)) !==
+            stable(comparableVpcAccess(current.template?.template?.vpcAccess)));
       const volumesChanged =
         effectiveNews.volumes !== undefined &&
         stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);

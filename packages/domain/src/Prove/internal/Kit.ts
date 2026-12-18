@@ -313,14 +313,13 @@ export const make = (host: Host) => {
    * input decides. Each value the input allows, up to `MAX_PICKED`, is a path
    * of its own, since the library takes a number and not a formula.
    */
-  const picked = (n: V | undefined): Eval<number | undefined> =>
-    Effect.gen(function* () {
-      if (n?._tag === "Num") return Number.isInteger(n.value) && n.value >= 0 ? n.value : undefined;
-      if (n?._tag !== "Term" || n.big === true || n.term.sort !== "Int") return undefined;
-      for (let count = 0; count <= MAX_PICKED; count++)
-        if (yield* host.branch(`(= ${n.term.text} ${count})`)) return count;
-      return undefined;
-    });
+  const picked: (n: V | undefined) => Eval<number | undefined> = Effect.fn(function* (n) {
+    if (n?._tag === "Num") return Number.isInteger(n.value) && n.value >= 0 ? n.value : undefined;
+    if (n?._tag !== "Term" || n.big === true || n.term.sort !== "Int") return undefined;
+    for (let count = 0; count <= MAX_PICKED; count++)
+      if (yield* host.branch(`(= ${n.term.text} ${count})`)) return count;
+    return undefined;
+  });
 
   /** What the effect a function gives, gives. A function that gives anything else is not one the library runs. */
   const ran = (fn: V, args: ReadonlyArray<V>, site: Site): Eval<V> =>
@@ -484,16 +483,21 @@ export const make = (host: Host) => {
     lessThan(by, a, b, site).pipe(Effect.flatMap((less) => host.decide(less, site)));
 
   /** The items in the order an order gives them. Items it says nothing between keep their places. */
-  const sorted = (items: ReadonlyArray<V>, by: V | undefined, site: Site): Eval<ReadonlyArray<V>> =>
-    Effect.gen(function* () {
-      const out: Array<V> = [];
-      for (const item of items) {
-        let at = out.length;
-        while (at > 0 && (yield* before(by, item, out[at - 1]!, site))) at--;
-        out.splice(at, 0, item);
-      }
-      return out;
-    });
+  const sorted: (
+    items: ReadonlyArray<V>,
+
+    by: V | undefined,
+
+    site: Site,
+  ) => Eval<ReadonlyArray<V>> = Effect.fn(function* (items, by, site) {
+    const out: Array<V> = [];
+    for (const item of items) {
+      let at = out.length;
+      while (at > 0 && (yield* before(by, item, out[at - 1]!, site))) at--;
+      out.splice(at, 0, item);
+    }
+    return out;
+  });
 
   return {
     host,

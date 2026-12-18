@@ -48,16 +48,14 @@ export const make = (
   const combiner = (name: string, combine: Combine): V => Value.obj({ combine: fn(name, combine) });
 
   /** One after another from the first value, as `Reducer.make` folds when it is given no fold. */
-  const folded =
-    (name: string, combine: Combine, initial: V): Model =>
-    ([collection], site) =>
-      Effect.gen(function* () {
-        const items = collection ? yield* kit.iterate(collection, site) : undefined;
-        if (!items) return yield* wrongArguments(site, name);
-        let out = initial;
-        for (const item of items) out = yield* combine(out, item, site);
-        return out;
-      });
+  const folded = (name: string, combine: Combine, initial: V): Model =>
+    Effect.fn(function* ([collection], site) {
+      const items = collection ? yield* kit.iterate(collection, site) : undefined;
+      if (!items) return yield* wrongArguments(site, name);
+      let out = initial;
+      for (const item of items) out = yield* combine(out, item, site);
+      return out;
+    });
 
   const reducer = (name: string, combine: Combine, initial: V, all?: Model): V =>
     Value.obj({
@@ -89,54 +87,48 @@ export const make = (
   const valueIn = (v: V, site: Site): Eval<V> => host.member(v, "value", site);
 
   /** Both, or the one there is: `Option.makeReducer` and `UndefinedOr.makeReducer`. */
-  const either =
-    (
-      missing: (v: V, site: Site) => Eval<boolean>,
-      open: (v: V, site: Site) => Eval<V>,
-      close: (v: V) => V,
-      combine: Combine,
-    ): Combine =>
-    (a, b, site) =>
-      Effect.gen(function* () {
-        if (yield* missing(a, site)) return b;
-        if (yield* missing(b, site)) return a;
-        return close(yield* combine(yield* open(a, site), yield* open(b, site), site));
-      });
+  const either = (
+    missing: (v: V, site: Site) => Eval<boolean>,
+    open: (v: V, site: Site) => Eval<V>,
+    close: (v: V) => V,
+    combine: Combine,
+  ): Combine =>
+    Effect.fn(function* (a, b, site) {
+      if (yield* missing(a, site)) return b;
+      if (yield* missing(b, site)) return a;
+      return close(yield* combine(yield* open(a, site), yield* open(b, site), site));
+    });
 
   /** Both, or nothing when one is missing: the fail-fast ones. */
-  const both =
-    (
-      missing: (v: V, site: Site) => Eval<boolean>,
-      open: (v: V, site: Site) => Eval<V>,
-      close: (v: V) => V,
-      nothing: V,
-      combine: Combine,
-    ): Combine =>
-    (a, b, site) =>
-      Effect.gen(function* () {
-        if ((yield* missing(a, site)) || (yield* missing(b, site))) return nothing;
-        return close(yield* combine(yield* open(a, site), yield* open(b, site), site));
-      });
+  const both = (
+    missing: (v: V, site: Site) => Eval<boolean>,
+    open: (v: V, site: Site) => Eval<V>,
+    close: (v: V) => V,
+    nothing: V,
+    combine: Combine,
+  ): Combine =>
+    Effect.fn(function* (a, b, site) {
+      if ((yield* missing(a, site)) || (yield* missing(b, site))) return nothing;
+      return close(yield* combine(yield* open(a, site), yield* open(b, site), site));
+    });
 
   /** A fold that stops at the first value that is missing. */
-  const failFast =
-    (
-      name: string,
-      missing: (v: V, site: Site) => Eval<boolean>,
-      combine: Combine,
-      initial: V,
-    ): Model =>
-    ([collection], site) =>
-      Effect.gen(function* () {
-        const items = collection ? yield* kit.iterate(collection, site) : undefined;
-        if (!items) return yield* wrongArguments(site, name);
-        let out = initial;
-        for (const item of items) {
-          out = yield* combine(out, item, site);
-          if (yield* missing(out, site)) return out;
-        }
-        return out;
-      });
+  const failFast = (
+    name: string,
+    missing: (v: V, site: Site) => Eval<boolean>,
+    combine: Combine,
+    initial: V,
+  ): Model =>
+    Effect.fn(function* ([collection], site) {
+      const items = collection ? yield* kit.iterate(collection, site) : undefined;
+      if (!items) return yield* wrongArguments(site, name);
+      let out = initial;
+      for (const item of items) {
+        out = yield* combine(out, item, site);
+        if (yield* missing(out, site)) return out;
+      }
+      return out;
+    });
 
   const same = (v: V): V => v;
   const plain = (v: V): Eval<V> => Effect.succeed(v);
@@ -155,40 +147,36 @@ export const make = (
   };
 
   /** A struct of what each key's combiner gives of the two, less the keys `omitKeyWhen` drops. */
-  const struct =
-    (name: string, combiners: V | undefined, omit: V | undefined): Combine =>
-    (a, b, site) =>
-      Effect.gen(function* () {
-        const parts = yield* partsOf(name, combiners, site);
-        const out: Record<string, V> = {};
-        for (const [key, part] of parts) {
-          const merged = yield* applied(name, part)(
+  const struct = (name: string, combiners: V | undefined, omit: V | undefined): Combine =>
+    Effect.fn(function* (a, b, site) {
+      const parts = yield* partsOf(name, combiners, site);
+      const out: Record<string, V> = {};
+      for (const [key, part] of parts) {
+        const merged = yield* applied(name, part)(
+          yield* host.member(a, key, site),
+          yield* host.member(b, key, site),
+          site,
+        );
+        if (omit && (yield* host.decide(yield* host.call(omit, [merged], site), site))) continue;
+        out[key] = merged;
+      }
+      return Value.obj(out);
+    });
+
+  const tuple = (name: string, combiners: V | undefined): Combine =>
+    Effect.fn(function* (a, b, site) {
+      const parts = yield* partsOf(name, combiners, site);
+      const out: Array<V> = [];
+      for (const [key, part] of parts)
+        out.push(
+          yield* applied(name, part)(
             yield* host.member(a, key, site),
             yield* host.member(b, key, site),
             site,
-          );
-          if (omit && (yield* host.decide(yield* host.call(omit, [merged], site), site))) continue;
-          out[key] = merged;
-        }
-        return Value.obj(out);
-      });
-
-  const tuple =
-    (name: string, combiners: V | undefined): Combine =>
-    (a, b, site) =>
-      Effect.gen(function* () {
-        const parts = yield* partsOf(name, combiners, site);
-        const out: Array<V> = [];
-        for (const [key, part] of parts)
-          out.push(
-            yield* applied(name, part)(
-              yield* host.member(a, key, site),
-              yield* host.member(b, key, site),
-              site,
-            ),
-          );
-        return arr(out);
-      });
+          ),
+        );
+      return arr(out);
+    });
 
   const omitOf = (options: V | undefined): V | undefined => {
     const omit = options?._tag === "Obj" ? options.fields.omitKeyWhen : undefined;
@@ -348,34 +336,31 @@ export const make = (
       ),
     "effect/Tuple:makeCombiner": ([combiners]) =>
       Effect.succeed(combiner("Tuple.makeCombiner", tuple("Tuple.makeCombiner", combiners))),
-    "effect/Tuple:makeReducer": ([reducers], site) =>
-      Effect.gen(function* () {
-        const parts = yield* partsOf("Tuple.makeReducer", reducers, site);
-        const initial: Array<V> = [];
-        for (const [, part] of parts)
-          initial.push(yield* initialOf("Tuple.makeReducer", part, site));
-        return reducer("Tuple.makeReducer", tuple("Tuple.makeReducer", reducers), arr(initial));
-      }),
+    "effect/Tuple:makeReducer": Effect.fn(function* ([reducers], site) {
+      const parts = yield* partsOf("Tuple.makeReducer", reducers, site);
+      const initial: Array<V> = [];
+      for (const [, part] of parts) initial.push(yield* initialOf("Tuple.makeReducer", part, site));
+      return reducer("Tuple.makeReducer", tuple("Tuple.makeReducer", reducers), arr(initial));
+    }),
     "effect/Struct:makeCombiner": ([combiners, options]) =>
       Effect.succeed(
         combiner("Struct.makeCombiner", struct("Struct.makeCombiner", combiners, omitOf(options))),
       ),
-    "effect/Struct:makeReducer": ([reducers, options], site) =>
-      Effect.gen(function* () {
-        const omit = omitOf(options);
-        const parts = yield* partsOf("Struct.makeReducer", reducers, site);
-        const initial: Record<string, V> = {};
-        for (const [key, part] of parts) {
-          const first = yield* initialOf("Struct.makeReducer", part, site);
-          if (omit && (yield* host.decide(yield* host.call(omit, [first], site), site))) continue;
-          initial[key] = first;
-        }
-        return reducer(
-          "Struct.makeReducer",
-          struct("Struct.makeReducer", reducers, omit),
-          Value.obj(initial),
-        );
-      }),
+    "effect/Struct:makeReducer": Effect.fn(function* ([reducers, options], site) {
+      const omit = omitOf(options);
+      const parts = yield* partsOf("Struct.makeReducer", reducers, site);
+      const initial: Record<string, V> = {};
+      for (const [key, part] of parts) {
+        const first = yield* initialOf("Struct.makeReducer", part, site);
+        if (omit && (yield* host.decide(yield* host.call(omit, [first], site), site))) continue;
+        initial[key] = first;
+      }
+      return reducer(
+        "Struct.makeReducer",
+        struct("Struct.makeReducer", reducers, omit),
+        Value.obj(initial),
+      );
+    }),
   };
 
   const big = (value: bigint): V => ({ _tag: "Big", value });
@@ -486,19 +471,21 @@ export const make = (
       ? Effect.succeed(Math.max(0, n.value))
       : Effect.fail(Value.notTranslated(site, `calls ${name} without a count the prover can see`));
 
-  const kept = (
+  const kept: (
     name: string,
+
     items: ReadonlyArray<V>,
+
     test: (item: V, index: number) => Eval<V>,
+
     site: Site,
-  ): Eval<ReadonlyArray<V>> =>
-    Effect.gen(function* () {
-      void name;
-      const out: Array<V> = [];
-      for (const [index, item] of items.entries())
-        if (yield* host.decide(yield* test(item, index), site)) out.push(item);
-      return out;
-    });
+  ) => Eval<ReadonlyArray<V>> = Effect.fn(function* (name, items, test, site) {
+    void name;
+    const out: Array<V> = [];
+    for (const [index, item] of items.entries())
+      if (yield* host.decide(yield* test(item, index), site)) out.push(item);
+    return out;
+  });
 
   const lists: Models = {
     "effect/MutableList:make": () =>

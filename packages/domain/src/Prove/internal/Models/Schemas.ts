@@ -69,44 +69,49 @@ export const make = (kit: Kit) => {
       : Effect.fail(Value.notTranslated(site, `calls ${name} on a value the prover cannot see`));
 
   /** What decoding gives of a value that fits: the value, less the fields the schema does not name. */
-  const kept = (value: V, ast: SchemaAST.AST, site: Site): Eval<V> =>
-    Effect.gen(function* () {
-      const run = host.current.run;
-      switch (ast._tag) {
-        case "Objects": {
-          if (value._tag !== "Obj" || value.brand) return value;
-          const fields: Record<string, V> = {};
-          for (const property of ast.propertySignatures) {
-            const key = String(property.name);
-            const field = value.fields[key];
-            if (field === undefined) continue;
-            // A library function is given every field chosen: none is left for later.
-            fields[key] = yield* kept(field, property.type, site);
-          }
-          return Value.obj(fields);
+  const kept: (
+    value: V,
+
+    ast: SchemaAST.AST,
+
+    site: Site,
+  ) => Eval<V> = Effect.fn(function* (value, ast, site) {
+    const run = host.current.run;
+    switch (ast._tag) {
+      case "Objects": {
+        if (value._tag !== "Obj" || value.brand) return value;
+        const fields: Record<string, V> = {};
+        for (const property of ast.propertySignatures) {
+          const key = String(property.name);
+          const field = value.fields[key];
+          if (field === undefined) continue;
+          // A library function is given every field chosen: none is left for later.
+          fields[key] = yield* kept(field, property.type, site);
         }
-        case "Arrays": {
-          // The prover reads only an array of one kind of item, and a value that fits it is one.
-          const member = ast.rest[0]!;
-          const list = (value._tag === "List" ? Symbolic.force(value, run) : value) as V & {
-            readonly _tag: "Arr";
-          };
-          const items: Array<V> = [];
-          for (const item of list.items) items.push(yield* kept(item, member, site));
-          return arr(items);
-        }
-        case "Union": {
-          // The first member the value fits is the one that decodes it.
-          for (const member of ast.types)
-            if (yield* host.decide(Compare.fromTruth(Symbolic.fits(value, member, run)), site))
-              return yield* kept(value, member, site);
-          return value;
-        }
-        // An `Option` is a schema that changes the value it reads: `read` turns it down before this.
-        default:
-          return value;
+        return Value.obj(fields);
       }
-    });
+      case "Arrays": {
+        // The prover reads only an array of one kind of item, and a value that fits it is one.
+        const member = ast.rest[0]!;
+        const list = (value._tag === "List" ? Symbolic.force(value, run) : value) as V & {
+          readonly _tag: "Arr";
+        };
+        const items: Array<V> = [];
+        for (const item of list.items) items.push(yield* kept(item, member, site));
+        return arr(items);
+      }
+      case "Union": {
+        // The first member the value fits is the one that decodes it.
+        for (const member of ast.types)
+          if (yield* host.decide(Compare.fromTruth(Symbolic.fits(value, member, run)), site))
+            return yield* kept(value, member, site);
+        return value;
+      }
+      // An `Option` is a schema that changes the value it reads: `read` turns it down before this.
+      default:
+        return value;
+    }
+  });
 
   const schemaError = (): V =>
     Value.obj({
