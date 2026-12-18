@@ -191,7 +191,7 @@ export type ConnectionProps = {
    * BigQuery connection location (`us-central1`, `US`, `EU`,
    * `aws-us-east-1`, …). Immutable — changing it replaces the connection.
    * Regional ids are lowercased; multi-regions `US` / `EU` stay uppercase.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
