@@ -8,10 +8,12 @@ import type {
   Machine as FlyMachine,
 } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { LookupMethod, Resource } from "alchemy/Resource";
@@ -841,8 +843,7 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  *
  * ### Guest size
  * `guest` is CPU kind, CPU count, and memory. Default is shared-cpu,
- * 1 CPU, 256 MB. Set `gpuKind` and `gpus` for a GPU. Guest updates in
- * place.
+ * 1 CPU, 256 MB. Guest updates in place.
  *
  * **Example:** Bigger guest
  * ```typescript
@@ -1175,16 +1176,11 @@ const resolveMachineName = (id: string, name: string | undefined, existing?: str
     return yield* createFlyResourceName(id);
   });
 
-const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => {
-  const fly: FlyMachineGuest = {
-    cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
-    cpus: guest?.cpus ?? DEFAULT_CPUS,
-    memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
-  };
-  if (guest?.gpuKind !== undefined) fly.gpu_kind = guest.gpuKind;
-  if (guest?.gpus !== undefined) fly.gpus = guest.gpus;
-  return fly;
-};
+const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => ({
+  cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
+  cpus: guest?.cpus ?? DEFAULT_CPUS,
+  memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
+});
 
 /**
  * Prefix of the App secrets a Service writes. Scoped to its FQN so they
@@ -1395,9 +1391,7 @@ const sameImage = (machine: FlyMachine, image: string) => {
 const sameGuest = (observed: FlyMachineGuest | undefined, desired: FlyMachineGuest) =>
   (observed?.cpu_kind ?? DEFAULT_CPU_KIND) === desired.cpu_kind &&
   (observed?.cpus ?? DEFAULT_CPUS) === desired.cpus &&
-  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb &&
-  observed?.gpu_kind === desired.gpu_kind &&
-  observed?.gpus === desired.gpus;
+  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb;
 
 const sameEnv = (
   observed: Record<string, string | undefined> | undefined,
@@ -1845,7 +1839,7 @@ export const ServiceProvider = () =>
         nuke: { dependsOn: ["Fly.App"] },
 
         diff: Effect.fn(function* ({ news, output }) {
-          if (news === undefined) return;
+          if (news === undefined || Output.isExpr(news) || Effect.isEffect(news)) return;
           const shape = news as Partial<Pick<ServiceProps, "app" | "public" | "network">>;
           const ownsApp = shape.app === undefined;
           yield* validateOwnership(shape);
@@ -1893,35 +1887,55 @@ export const ServiceProvider = () =>
           if (ownsApp !== (output.ownsApp === true)) {
             return { action: "replace" as const, deleteFirst: false };
           }
-          if (ownsApp && isResolved(news)) {
+          if (ownsApp) {
+            const fields = news as { name?: Input<string>; network?: Input<string> };
+            const resolvedName =
+              fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+            const nameResolved = fields.name === undefined || resolvedName !== undefined;
             const desiredAppName =
-              news.name !== undefined
-                ? sanitizeFlyAppName(news.name, FLY_APP_NAME_MAX_LENGTH)
+              resolvedName !== undefined
+                ? sanitizeFlyAppName(resolvedName, FLY_APP_NAME_MAX_LENGTH)
                 : output.appName;
-            const nameChanged = desiredAppName !== output.appName;
+            const nameChanged = !nameResolved || desiredAppName !== output.appName;
+            const resolvedNetwork =
+              fields.network !== undefined && isResolved(fields.network)
+                ? fields.network
+                : undefined;
+            const networkResolved = fields.network === undefined || resolvedNetwork !== undefined;
             // Fly cannot move an App to another network.
             const networkChanged =
-              normalizeNetwork(news.network) !== normalizeNetwork(output.network);
+              !networkResolved ||
+              normalizeNetwork(resolvedNetwork) !== normalizeNetwork(output.network);
             if (nameChanged || networkChanged) {
               return {
                 action: "replace" as const,
-                // A pinned App name cannot exist twice.
-                deleteFirst: !nameChanged && news.name !== undefined,
+                // A pinned App name cannot exist twice; delete first unless we
+                // know the new name differs from the current App name.
+                deleteFirst:
+                  fields.name !== undefined && (!nameResolved || desiredAppName === output.appName),
               };
             }
           }
-          if (!ownsApp && isResolved(news)) {
-            const desiredAppName = appNameOf(news.app);
-            const appChanged = desiredAppName !== undefined && desiredAppName !== output.appName;
+          if (!ownsApp) {
+            const fields = news as { app?: Input<App>; name?: Input<string> };
+            const resolvedApp =
+              fields.app !== undefined && isResolved(fields.app) ? fields.app : undefined;
+            const appResolved = fields.app === undefined || resolvedApp !== undefined;
+            const desiredAppName = resolvedApp !== undefined ? appNameOf(resolvedApp) : undefined;
+            const appChanged =
+              !appResolved || (desiredAppName !== undefined && desiredAppName !== output.appName);
+            const resolvedName =
+              fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+            const nameResolved = fields.name === undefined || resolvedName !== undefined;
             const desiredName =
-              news.name !== undefined
-                ? sanitizeFlyAppName(news.name)
+              resolvedName !== undefined
+                ? sanitizeFlyAppName(resolvedName)
                 : (output.baseName ?? output.name);
-            const nameChanged = desiredName !== (output.baseName ?? output.name);
+            const nameChanged = !nameResolved || desiredName !== (output.baseName ?? output.name);
             if (appChanged || nameChanged) {
               return {
                 action: "replace" as const,
-                deleteFirst: nameChanged === false && appChanged === false,
+                deleteFirst: false,
               };
             }
           }
@@ -1979,7 +1993,7 @@ export const ServiceProvider = () =>
           return { ...attrs, ownsApp: false };
         }),
 
-        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output }) {
+        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output, previous }) {
           const ownsApp = output?.ownsApp ?? (olds !== undefined && olds.app === undefined);
           const appName = ownsApp
             ? (output?.appName ??
@@ -2006,20 +2020,23 @@ export const ServiceProvider = () =>
             // starting its Machines (an image build in between can take
             // minutes) leaves the App with nothing in it. Report it, so the
             // engine's recovery of the interrupted create deletes it instead
-            // of leaking it. The App's name is derived from this resource's
-            // instance, so an App with that name is this resource's.
+            // of leaking it, while branding unowned explicit Apps as `Unowned`
+            // so foreign Apps are never adopted or stripped of IPs.
             if (!ownsApp || appName === undefined) return undefined;
             const app = yield* machines
               .getApp({ app_name: appName })
               .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-            if (app === undefined || !matchesAlchemyPhysicalName(app.name)) return undefined;
-            return toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
+            if (app === undefined) return undefined;
+            const attrs = toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
               ownsApp,
               isPublic: false,
-              network: output?.network ?? olds?.network,
+              network: output?.network ?? normalizeNetwork(app.network) ?? olds?.network,
               bindingPort: olds?.bindingPort ?? DEFAULT_BINDING_PORT,
-              orgSlug: output?.orgSlug ?? (yield* resolveOrgSlug()),
+              orgSlug: output?.orgSlug ?? app.organization?.slug ?? (yield* resolveOrgSlug()),
             });
+            if (output !== undefined) return attrs;
+            if (previous?.ownsApp === true && previous.appName === appName) return attrs;
+            return matchesAlchemyPhysicalName(app.name) ? attrs : Unowned(attrs);
           }
           return toAttrs(found, output?.code.hash ?? "", {
             ownsApp,
@@ -2209,6 +2226,45 @@ export const ServiceProvider = () =>
           });
         }),
 
+        observe: Effect.fn(function* ({ id, fqn, instanceId, news, previous }) {
+          const props = news;
+          if (props.app !== undefined) {
+            // Precreate is inert for a shared-App Service; defer ownership
+            // verification until `app` and `name` resolve before reconcile.
+            const app = props.app as Input<App>;
+            return isResolved(app) && isResolved(props.name) ? undefined : Unresolved;
+          }
+          if (!isResolved(props.name)) return Unresolved;
+          const appName =
+            props.name !== undefined
+              ? sanitizeFlyAppName(props.name, FLY_APP_NAME_MAX_LENGTH)
+              : yield* createFlyAppName(id);
+          const app = yield* machines
+            .getApp({ app_name: appName })
+            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+          if (app === undefined) return undefined;
+          const observed: Partial<Service["Attributes"]> = {
+            appName: app.name ?? appName,
+            ownsApp: true,
+            network: normalizeNetwork(app.network),
+            orgSlug: app.organization?.slug,
+          };
+          if (previous?.ownsApp === true && previous.appName === observed.appName) {
+            return observed;
+          }
+          if (matchesAlchemyPhysicalName(app.name)) return observed;
+          const found = yield* observeReplicaSet({
+            appName: observed.appName!,
+            id,
+            type: "Fly.Service",
+            fqn,
+            resourceInstanceId: instanceId,
+            machineIds: [],
+            baseName: yield* resolveMachineName(id, undefined),
+          });
+          return found !== undefined ? observed : Unowned(observed);
+        }),
+
         // Create the App and its addresses before any Machine, so two
         // Services that bind each other can both resolve the other's App
         // and private address.
@@ -2221,6 +2277,10 @@ export const ServiceProvider = () =>
             props.app !== undefined ||
             !isResolved(props.name) ||
             !isResolved(props.network) ||
+            !isResolved(props.public) ||
+            !isResolved(props.port) ||
+            !isResolved(props.count) ||
+            !isResolved(props.region) ||
             !isResolved(props.services) ||
             !isResolved(props.bindingPort);
           // No stub: a failed create then recovers through `read`, which

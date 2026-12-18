@@ -41,6 +41,7 @@ import type { AnyBindingEffect } from "./Binding.ts";
 import type { BrowserBinding } from "./BrowserBinding.ts";
 import cloudflare_workers from "./cloudflare_workers.ts";
 import type { DurableObjectLike } from "./DurableObject.ts";
+import type { FederatedCredentialBinding } from "./FederatedCredential.ts";
 import { declareServiceBinding } from "./internal/ServiceBinding.ts";
 import type { RateLimitBinding } from "./RateLimitBinding.ts";
 import { makeRpcStub } from "./Rpc.ts";
@@ -262,6 +263,7 @@ export type WorkerBindingResource =
   | SendEmail
   | ArtifactsNamespace
   | RateLimitBinding
+  | FederatedCredentialBinding
   | SecretKeyBinding
   | BrowserBinding
   | FlagshipApp

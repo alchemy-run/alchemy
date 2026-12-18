@@ -64,7 +64,7 @@ describe("assets", () => {
     });
 
     it.for(["", "\ufeff"])(
-      "reads UTF-8 patterns with an optional BOM (%j)",
+      "reads CRLF-separated UTF-8 patterns with an optional BOM (%j)",
       async (bom, { expect }) => {
         await writeFile(
           join(tmpDir, ".assetsignore"),

@@ -58,6 +58,9 @@ import { loadSecretEnv } from "./SecretEnv.ts";
  */
 const env = (name: string) => readEnvString(name);
 
+/** ECS and Kubernetes give a stopping container 30 seconds by default. */
+const SHUTDOWN_BUDGET_MS = 30_000;
+
 /**
  * The runner's client to the cluster's database: `CLUSTER_DATABASE_URL`,
  * holding at most the pool's `databaseConnections`.
@@ -388,5 +391,6 @@ export const bootstrap = (
   return runProcess(
     "Effect Cluster runner",
     Effect.andThen(Effect.sync(loadSecretEnv), program) as Effect.Effect<never, unknown, never>,
+    { managedHttpShutdownTimeoutMs: SHUTDOWN_BUDGET_MS },
   );
 };

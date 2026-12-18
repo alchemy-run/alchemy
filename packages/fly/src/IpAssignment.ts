@@ -1,7 +1,9 @@
 import type { IPAssignment as FlyIPAssignment } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Retry from "@distilled.cloud/fly-io/Retry";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
@@ -273,6 +275,23 @@ const IpAssignmentResource = Resource<IpAssignment>("Fly.IpAssignment");
  * });
  * ```
  *
+ * ### Taking over an existing address
+ * Fly addresses carry no ownership tags, so an address already on the App
+ * that matches `type`, `region`, `serviceName` and `network` is refused with
+ * `OwnedBySomeoneElse`. Pipe through `adopt(true)` (or deploy with `--adopt`)
+ * to manage it. Egress addresses (`egress_v4`, `egress_v6`) are never
+ * matched, adopted or released.
+ *
+ * **Example:** Adopt an existing Flycast address
+ * ```typescript
+ * import { adopt } from "alchemy/AdoptPolicy";
+ *
+ * export const Flycast = Fly.IpAssignment("Flycast", {
+ *   app: Site,
+ *   type: "private_v6",
+ * }).pipe(adopt(true));
+ * ```
+ *
  * @resource
  * @product App
  */
@@ -293,6 +312,7 @@ export class IpAssignmentAppMissing extends Data.TaggedError("Fly.IpAssignmentAp
 
 const appNameOf = (value: unknown): string | undefined => {
   if (value === null || typeof value !== "object") return undefined;
+  if (Output.isExpr(value) || Effect.isEffect(value)) return undefined;
   const rec = value as { appName?: unknown; name?: unknown };
   if (typeof rec.appName === "string" && rec.appName.length > 0) {
     return rec.appName;
@@ -302,6 +322,30 @@ const appNameOf = (value: unknown): string | undefined => {
   }
   return undefined;
 };
+
+const isEgress = (assignment: FlyIPAssignment): boolean =>
+  assignment.egress === true ||
+  assignment.type === "egress_v4" ||
+  assignment.type === "egress_v6" ||
+  assignment.type === "egress_pair";
+
+const normalizeOptional = (value: string | null | undefined): string | undefined =>
+  value !== undefined && value !== null && value.length > 0 ? value : undefined;
+
+const isDefaultRegion = (region: string | null | undefined): boolean => {
+  const normalized = normalizeOptional(region);
+  return normalized === undefined || normalized === "global";
+};
+
+const sameRegion = (desired: string | undefined, observed: string | null | undefined): boolean =>
+  isDefaultRegion(desired)
+    ? isDefaultRegion(observed)
+    : normalizeOptional(desired) === normalizeOptional(observed);
+
+const sameServiceName = (
+  desired: string | undefined,
+  observed: string | null | undefined,
+): boolean => normalizeOptional(desired) === normalizeOptional(observed);
 
 const asType = (value: string | undefined): IpAssignmentType | undefined =>
   value === "v4" || value === "v6" || value === "shared_v4" || value === "private_v6"
@@ -338,11 +382,11 @@ const toAttrs = (
     appName,
     ip: assignment.ip ?? "",
     type,
-    region: assignment.region,
-    serviceName: assignment.service_name,
+    region: normalizeOptional(assignment.region),
+    serviceName: normalizeOptional(assignment.service_name),
     shared: type === "shared_v4" || assignment.shared === true,
     network: networkOf(assignment),
-    createdAt: assignment.created_at,
+    createdAt: normalizeOptional(assignment.created_at),
   };
 };
 
@@ -350,12 +394,15 @@ const matchesDesired = (
   assignment: FlyIPAssignment,
   news: Pick<IpAssignmentProps, "type" | "region" | "serviceName" | "network">,
 ): boolean => {
+  if (isEgress(assignment)) return false;
   if (inferType(assignment, news.type) !== news.type) return false;
-  if (news.type === "private_v6" && networkOf(assignment) !== news.network) return false;
-  if (news.region !== undefined && assignment.region !== news.region) {
+  if (news.type === "private_v6" && networkOf(assignment) !== normalizeOptional(news.network)) {
     return false;
   }
-  if (news.serviceName !== undefined && assignment.service_name !== news.serviceName) {
+  if (!sameRegion(news.region, assignment.region)) {
+    return false;
+  }
+  if (!sameServiceName(news.serviceName, assignment.service_name)) {
     return false;
   }
   return true;
@@ -367,26 +414,39 @@ const listAssignments = (appName: string) =>
     Effect.catchTag(["NotFound", "Forbidden"], () => Effect.succeed([] as FlyIPAssignment[])),
   );
 
-const findByIp = (appName: string, ip: string) =>
+const listIngressAssignments = (appName: string) =>
+  listAssignments(appName).pipe(Effect.map((ips) => ips.filter((item) => !isEgress(item))));
+
+const findAnyByIp = (appName: string, ip: string) =>
   listAssignments(appName).pipe(Effect.map((ips) => ips.find((item) => item.ip === ip)));
+
+const findByIp = (appName: string, ip: string) =>
+  listIngressAssignments(appName).pipe(Effect.map((ips) => ips.find((item) => item.ip === ip)));
 
 const findMatching = (
   appName: string,
   news: Pick<IpAssignmentProps, "type" | "region" | "serviceName" | "network">,
+  excludeIps?: ReadonlySet<string>,
 ) =>
-  listAssignments(appName).pipe(
-    Effect.map((ips) => ips.find((item) => matchesDesired(item, news))),
+  listIngressAssignments(appName).pipe(
+    Effect.map((ips) =>
+      ips.find(
+        (item) =>
+          (excludeIps === undefined || item.ip === undefined || !excludeIps.has(item.ip)) &&
+          matchesDesired(item, news),
+      ),
+    ),
   );
 
 const waitUntilGone = (appName: string, ip: string) =>
-  findByIp(appName, ip).pipe(
+  findAnyByIp(appName, ip).pipe(
     Effect.map((found) => found === undefined),
     Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (gone) => gone, times: 8 }),
   );
 
 /** Whether the App has any address reachable from the internet. */
 export const hasPublicAddress = (appName: string) =>
-  listAssignments(appName).pipe(
+  listIngressAssignments(appName).pipe(
     Effect.map((ips) => ips.some((item) => inferType(item) !== "private_v6")),
   );
 
@@ -402,12 +462,13 @@ export const syncOwnedAppAddresses = Effect.fn(function* (
   isPublic: boolean,
   network?: string,
 ) {
-  const observed = yield* listAssignments(appName);
+  const desiredNetwork = normalizeOptional(network);
+  const observed = yield* listIngressAssignments(appName);
   const isDesiredFlycast = (item: FlyIPAssignment) =>
-    inferType(item) === "private_v6" && networkOf(item) === network;
+    inferType(item) === "private_v6" && networkOf(item) === desiredNetwork;
   if (!observed.some(isDesiredFlycast)) {
     yield* machines
-      .createAppIPAssignment({ app_name: appName, type: "private_v6", network })
+      .createAppIPAssignment({ app_name: appName, type: "private_v6", network: desiredNetwork })
       .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
   }
   if (isPublic) {
@@ -436,11 +497,14 @@ export const syncOwnedAppAddresses = Effect.fn(function* (
  * with the App.
  */
 export const ensureFlycastAddress = Effect.fn(function* (appName: string, network?: string) {
-  const observed = yield* listAssignments(appName);
-  if (observed.some((item) => inferType(item) === "private_v6" && networkOf(item) === network))
+  const desiredNetwork = normalizeOptional(network);
+  const observed = yield* listIngressAssignments(appName);
+  if (
+    observed.some((item) => inferType(item) === "private_v6" && networkOf(item) === desiredNetwork)
+  )
     return;
   yield* machines
-    .createAppIPAssignment({ app_name: appName, type: "private_v6", network })
+    .createAppIPAssignment({ app_name: appName, type: "private_v6", network: desiredNetwork })
     .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
 });
 
@@ -450,15 +514,32 @@ export const IpAssignmentProvider = () =>
     nuke: { dependsOn: ["Fly.App"] },
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
+      if (
+        news === undefined ||
+        output === undefined ||
+        Output.isExpr(news) ||
+        Effect.isEffect(news) ||
+        !("type" in news)
+      ) {
+        return undefined;
+      }
+      if (
+        !isResolved(news.app) ||
+        !isResolved(news.type) ||
+        !isResolved(news.region) ||
+        !isResolved(news.serviceName) ||
+        !isResolved(news.network)
+      ) {
+        return { action: "replace" as const };
+      }
       const appName = appNameOf(news.app);
       const appChanged = appName !== undefined && appName !== output.appName;
       const typeChanged = news.type !== output.type;
-      const regionChanged = news.region !== undefined && news.region !== output.region;
-      const serviceChanged =
-        news.serviceName !== undefined && news.serviceName !== output.serviceName;
-      const networkChanged = news.network !== (olds !== undefined ? olds.network : output.network);
+      const regionChanged = !sameRegion(news.region, output.region);
+      const serviceChanged = !sameServiceName(news.serviceName, output.serviceName);
+      const networkChanged =
+        normalizeOptional(news.network) !==
+        normalizeOptional(olds !== undefined ? olds.network : output.network);
       if (appChanged || typeChanged || regionChanged || serviceChanged || networkChanged) {
         return { action: "replace" as const };
       }
@@ -470,7 +551,7 @@ export const IpAssignmentProvider = () =>
       return found?.ip === undefined ? undefined : toAttrs(appName, found);
     }),
 
-    read: Effect.fn(function* ({ olds, output }) {
+    read: Effect.fn(function* ({ olds, output, previous }) {
       const appName = output?.appName ?? appNameOf(olds?.app);
       if (appName === undefined) return undefined;
       const found =
@@ -480,7 +561,11 @@ export const IpAssignmentProvider = () =>
             ? yield* findMatching(appName, olds)
             : undefined;
       if (found === undefined || found.ip === undefined) return undefined;
-      return toAttrs(appName, found, output?.type ?? olds?.type);
+      const attrs = toAttrs(appName, found, output?.type ?? olds?.type);
+      if (output !== undefined) return attrs;
+      const isPrevious =
+        previous !== undefined && previous.appName === attrs.appName && previous.ip === attrs.ip;
+      return isPrevious ? attrs : Unowned(attrs);
     }),
 
     list: Effect.fn(function* () {
@@ -488,7 +573,7 @@ export const IpAssignmentProvider = () =>
       const rows = yield* Effect.forEach(
         apps,
         (app) =>
-          listAssignments(app.appName).pipe(
+          listIngressAssignments(app.appName).pipe(
             Effect.map((ips) =>
               ips
                 .filter((item) => item.ip !== undefined && item.ip.length > 0)
@@ -500,26 +585,31 @@ export const IpAssignmentProvider = () =>
       return rows.flat();
     }),
 
-    reconcile: Effect.fn(function* ({ news, output }) {
+    reconcile: Effect.fn(function* ({ id, news, output }) {
       const props = news ?? ({} as IpAssignmentProps);
       const appName = appNameOf(props.app) ?? output?.appName;
       if (appName === undefined) {
         return yield* new IpAssignmentAppMissing({ type: props.type });
       }
 
-      // Observe by cached ip, then by desired type/region/service.
+      // Observe by cached ip.
       let current =
         output?.ip !== undefined && output.ip.length > 0
           ? yield* findByIp(appName, output.ip)
           : undefined;
-      if (current === undefined) {
-        current = yield* findMatching(appName, props);
-      }
 
       if (current === undefined) {
+        const existingAssignments = yield* listIngressAssignments(appName);
+        const existingIps = new Set(
+          existingAssignments
+            .map((item) => item.ip)
+            .filter((ip): ip is string => ip !== undefined && ip.length > 0),
+        );
         // Fly can allocate the address and still answer 500, so blindly retrying the create
         // allocates a second one. Retry by hand instead, looking the address up after each 500:
-        // none matched before the first attempt, so one that matches now is ours.
+        // only a matching address that was absent before the first attempt is ours.
+        let sawInternalError = false;
+        const findCreated = () => findMatching(appName, props, existingIps);
         current = yield* machines
           .createAppIPAssignment({
             app_name: appName,
@@ -531,14 +621,33 @@ export const IpAssignmentProvider = () =>
           })
           .pipe(
             Retry.none,
-            Effect.catchTag("Conflict", () => findMatching(appName, props)),
-            Effect.catchTag("InternalServerError", (error) =>
-              findMatching(appName, props).pipe(
+            Effect.catchTag("Conflict", (error) =>
+              Effect.gen(function* () {
+                if (sawInternalError) {
+                  const created = yield* findCreated();
+                  if (created !== undefined) return created;
+                }
+                const existing = yield* findMatching(appName, props);
+                if (existing !== undefined) {
+                  // Refuse silent takeover on a create conflict; re-run with `--adopt` or `adopt(true)`.
+                  return yield* new OwnedBySomeoneElse({
+                    message: `An existing ${props.type} IP assignment (${existing.ip}) on app '${appName}' is not owned by this resource. Re-run with \`--adopt\` (or \`adopt(true)\`) to take it over.`,
+                    resourceType: "Fly.IpAssignment",
+                    logicalId: id,
+                    physicalName: existing.ip,
+                  });
+                }
+                return yield* error;
+              }),
+            ),
+            Effect.catchTag("InternalServerError", (error) => {
+              sawInternalError = true;
+              return findCreated().pipe(
                 Effect.flatMap((found) =>
                   found === undefined ? Effect.fail(error) : Effect.succeed(found),
                 ),
-              ),
-            ),
+              );
+            }),
             Effect.retry({
               while: (error) => error._tag === "InternalServerError",
               schedule: Schedule.exponential("500 millis"),
@@ -547,7 +656,7 @@ export const IpAssignmentProvider = () =>
             Effect.flatMap((created) =>
               created !== undefined && created.ip !== undefined
                 ? Effect.succeed(created)
-                : findMatching(appName, props),
+                : findCreated(),
             ),
           );
       }
@@ -563,6 +672,8 @@ export const IpAssignmentProvider = () =>
       const appName = output.appName;
       const ip = output.ip;
       if (appName.length === 0 || ip.length === 0) return;
+      const observed = yield* findAnyByIp(appName, ip);
+      if (observed !== undefined && isEgress(observed)) return;
       yield* machines
         .deleteAppIPAssignment({ app_name: appName, ip })
         .pipe(Effect.catchTag("NotFound", () => Effect.void));
