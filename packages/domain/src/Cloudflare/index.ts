@@ -89,22 +89,23 @@ const placed = placeObjects;
  * inside one, otherwise the Worker event's. A Workflow step, or code outside
  * any handler, has neither.
  */
-const handToInvocation = (effect: Effect.Effect<void>): Effect.Effect<boolean> =>
-  Effect.gen(function* () {
-    const runtime = yield* Effect.serviceOption(RuntimeContext);
-    if (Option.isNone(runtime)) return false;
-    const state = yield* Effect.serviceOption(DurableObjectState);
-    // The reference's default is no event: its methods would die.
-    const execution = yield* WorkerExecutionContext;
-    if (Option.isNone(state) && execution === deferredExecutionContext) return false;
-    yield* (
-      Option.isSome(state)
-        ? // Outside the alarm pass, so a callback's alarm isn't held open by it.
-          state.value.waitUntil(outsideAlarmPass(effect))
-        : execution.waitUntil(effect)
-    ).pipe(Effect.provideService(RuntimeContext, runtime.value));
-    return true;
-  });
+const handToInvocation = Effect.fn(function* (
+  effect: Effect.Effect<void>,
+): Effect.fn.Return<boolean> {
+  const runtime = yield* Effect.serviceOption(RuntimeContext);
+  if (Option.isNone(runtime)) return false;
+  const state = yield* Effect.serviceOption(DurableObjectState);
+  // The reference's default is no event: its methods would die.
+  const execution = yield* WorkerExecutionContext;
+  if (Option.isNone(state) && execution === deferredExecutionContext) return false;
+  yield* (
+    Option.isSome(state)
+      ? // Outside the alarm pass, so a callback's alarm isn't held open by it.
+        state.value.waitUntil(outsideAlarmPass(effect))
+      : execution.waitUntil(effect)
+  ).pipe(Effect.provideService(RuntimeContext, runtime.value));
+  return true;
+});
 /**
  * Forward a WebSocket upgrade (the current request) to the instance that owns
  * `key`, carrying the subscription. The Worker sets the header, overwriting
@@ -248,8 +249,9 @@ const listedRuns = (
   saga: string,
   impl: CloudflareImpl,
 ): CloudflareImpl =>
-  Effect.map(impl, (make) =>
-    Effect.gen(function* () {
+  Effect.map(
+    impl,
+    Effect.fn(function* (make) {
       const instance = yield* make;
       const start = instance.start as
         | ((executionId: string, ...rest: ReadonlyArray<unknown>) => Effect.Effect<unknown>)
@@ -427,102 +429,99 @@ const cloudflareHost = (
         background: handToInvocation,
         // A deploy's backfill: a Workflow starts each new consumer's run, then
         // waits until every one is complete. Reconciliation starts it and waits.
-        backfill: ({ modelName }, plansOf) =>
-          Effect.gen(function* () {
-            const backfill = yield* Workflow(
-              named(modelName, "DomainBackfill"),
-              // Its steps' outputs name keys, in the errors a run reports.
-              { jurisdiction: workflowJurisdictionOf(placement.jurisdiction) },
-              Effect.succeed(
-                (params: {
-                  readonly targets: ReadonlyArray<string>;
-                  readonly plans?: Readonly<Record<string, Backfill.Plan>>;
-                }) =>
-                  Effect.gen(function* () {
-                    const plans = { ...plansOf(params.targets), ...params.plans };
-                    const targets = params.targets.filter((target) => plans[target] !== undefined);
-                    // This isolate doesn't build the model: reach each run's root by its binding.
-                    const workerEnv = yield* WorkerEnvironment;
-                    const root = (target: string) =>
-                      Effect.suspend(() => {
-                        const namespace = classIn(
-                          workerEnv,
-                          modelName,
-                          runClass(
-                            consumerClass(
-                              Backfill.consumerOf(target).kind,
-                              Backfill.consumerOf(target).name,
-                              generationOfTarget(target),
-                            ),
-                          ),
-                        );
-                        return namespace === undefined
-                          ? Effect.die(
-                              new Error(`backfill: ${target} isn't in the code this runs yet`),
-                            )
-                          : Effect.succeed(namespace.getByName(RUN_ROOT));
-                      });
-                    for (const target of targets) {
-                      const begun = yield* task(
-                        `begin-${target}`,
-                        reachable(
-                          Effect.flatMap(root(target), (stub) =>
-                            unwrapDefects<Backfill.Begin>(stub.bfRunBegin(target, plans[target]!)),
-                          ),
+        backfill: Effect.fn(function* ({ modelName }, plansOf) {
+          const backfill = yield* Workflow(
+            named(modelName, "DomainBackfill"),
+            // Its steps' outputs name keys, in the errors a run reports.
+            { jurisdiction: workflowJurisdictionOf(placement.jurisdiction) },
+            Effect.succeed(
+              Effect.fn(function* (params: {
+                readonly targets: ReadonlyArray<string>;
+                readonly plans?: Readonly<Record<string, Backfill.Plan>>;
+              }) {
+                const plans = { ...plansOf(params.targets), ...params.plans };
+                const targets = params.targets.filter((target) => plans[target] !== undefined);
+                // This isolate doesn't build the model: reach each run's root by its binding.
+                const workerEnv = yield* WorkerEnvironment;
+                const root = (target: string) =>
+                  Effect.suspend(() => {
+                    const namespace = classIn(
+                      workerEnv,
+                      modelName,
+                      runClass(
+                        consumerClass(
+                          Backfill.consumerOf(target).kind,
+                          Backfill.consumerOf(target).name,
+                          generationOfTarget(target),
                         ),
-                        { retries: REACH_RETRIES },
-                      );
-                      // Started reading other sources: waiting on it would report a history
-                      // that misses the new ones. The deploy fails, saying to bump the version.
-                      if (begun.status === "changed")
-                        return yield* Effect.die(
-                          new Backfill.PlanChanged({
-                            message: Backfill.planChanged(target, begun.started, plans[target]!),
-                          }),
-                        );
-                    }
-                    // Each check's output is the runs' progress: the deploy reads the latest one
-                    // from the instance's steps, and reports it while it waits.
-                    for (let check = 0; ; check++) {
-                      const progress = yield* task(
-                        `check-${check}`,
-                        reachable(
-                          Effect.forEach(targets, (target) =>
-                            Effect.flatMap(root(target), (stub) =>
-                              unwrapDefects<Backfill.Progress>(stub.bfRunProgress(target)),
-                            ),
-                          ),
+                      ),
+                    );
+                    return namespace === undefined
+                      ? Effect.die(new Error(`backfill: ${target} isn't in the code this runs yet`))
+                      : Effect.succeed(namespace.getByName(RUN_ROOT));
+                  });
+                for (const target of targets) {
+                  const begun = yield* task(
+                    `begin-${target}`,
+                    reachable(
+                      Effect.flatMap(root(target), (stub) =>
+                        unwrapDefects<Backfill.Begin>(stub.bfRunBegin(target, plans[target]!)),
+                      ),
+                    ),
+                    { retries: REACH_RETRIES },
+                  );
+                  // Started reading other sources: waiting on it would report a history
+                  // that misses the new ones. The deploy fails, saying to bump the version.
+                  if (begun.status === "changed")
+                    return yield* Effect.die(
+                      new Backfill.PlanChanged({
+                        message: Backfill.planChanged(target, begun.started, plans[target]!),
+                      }),
+                    );
+                }
+                // Each check's output is the runs' progress: the deploy reads the latest one
+                // from the instance's steps, and reports it while it waits.
+                let previous: ReadonlyArray<Backfill.Progress> = [];
+                for (let check = 0; ; check++) {
+                  const progress = yield* task(
+                    `check-${check}`,
+                    reachable(
+                      Backfill.pollProgress(targets, previous, (target) =>
+                        Effect.flatMap(root(target), (stub) =>
+                          unwrapDefects<Backfill.Progress>(stub.bfRunProgress(target)),
                         ),
-                        { retries: REACH_RETRIES },
-                      );
-                      if (progress.every((run) => run.phase === "complete"))
-                        return { complete: true, progress };
-                      yield* sleep(
-                        `wait-${check}`,
-                        // Soon at first, then less often: each check is a step (an instance has 10,000).
-                        `${Math.min(5_000, Math.round(500 * 1.25 ** check))} millis`,
-                      );
-                    }
-                  }),
-              ) as unknown as Effect.Effect<WorkflowImpl<any, any, unknown>>,
-            );
-            return (targets: ReadonlyArray<string>) =>
-              Effect.gen(function* () {
-                const worker = yield* CloudflareWorker;
-                yield* BackfillRun(named(modelName, "DomainBackfillRun"), {
-                  scriptName: worker.workerName as unknown as string,
-                  workflowName: backfill.workflowName as string,
-                  targets: [...targets],
-                  plans: plansOf(targets) as Record<
-                    string,
-                    { sources?: string[]; singleSource: boolean }
-                  >,
-                  ...(backfillTimeoutSeconds === undefined
-                    ? {}
-                    : { timeoutSeconds: backfillTimeoutSeconds }),
-                }) as unknown as Effect.Effect<unknown>;
-              });
-          }),
+                      ),
+                    ),
+                    { retries: REACH_RETRIES },
+                  );
+                  if (progress.every((run) => run.phase === "complete"))
+                    return { complete: true, progress };
+                  previous = progress;
+                  yield* sleep(
+                    `wait-${check}`,
+                    // Soon at first, then less often: each check is a step (an instance has 10,000).
+                    `${Math.min(5_000, Math.round(500 * 1.25 ** check))} millis`,
+                  );
+                }
+              }),
+            ) as unknown as Effect.Effect<WorkflowImpl<any, any, unknown>>,
+          );
+          return Effect.fn(function* (targets: ReadonlyArray<string>) {
+            const worker = yield* CloudflareWorker;
+            yield* BackfillRun(named(modelName, "DomainBackfillRun"), {
+              scriptName: worker.workerName as unknown as string,
+              workflowName: backfill.workflowName as string,
+              targets: [...targets],
+              plans: plansOf(targets) as Record<
+                string,
+                { sources?: string[]; singleSource: boolean }
+              >,
+              ...(backfillTimeoutSeconds === undefined
+                ? {}
+                : { timeoutSeconds: backfillTimeoutSeconds }),
+            }) as unknown as Effect.Effect<unknown>;
+          });
+        }),
       };
       return makePlatform(host, { retention: retention ?? {} });
     }),

@@ -14,11 +14,20 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import { Activity } from "effect/workflow";
-import { latencyAggregates, latencyViews } from "./latency-model.ts";
+import {
+  latencyAggregates,
+  latencyProjections,
+  latencyStreams,
+  latencyViews,
+  LagMeterLive,
+  LoggedWriterLive,
+} from "./latency-model.ts";
 
 export class Incremented extends Domain.Event("Incremented", { by: Schema.Int }) {}
 export class TooBig extends Domain.Rejection("TooBig", { max: Schema.Int }) {}
@@ -42,6 +51,39 @@ export class Give extends Domain.Command("Give", {
   reply: { total: Schema.Int },
 }) {}
 
+/** Whose counter a caller's own commands are for. */
+export class Owner extends Domain.RequestContext<Owner>()("Conformance/Owner", Schema.String) {}
+export class Unsigned extends Domain.Rejection("Unsigned") {}
+
+/** Says who is calling, from the `x-owner` header. */
+export class OwnerSession extends RpcMiddleware.Service<OwnerSession, { provides: Owner }>()(
+  "Conformance/OwnerSession",
+  { error: Unsigned },
+) {}
+
+export const OwnerSessionLive = Layer.succeed(OwnerSession, (effect, { headers }) => {
+  const owner = headers["x-owner"];
+  return owner === undefined
+    ? Effect.fail(new Unsigned())
+    : Effect.provideService(effect, Owner, owner);
+});
+
+/** Add to the caller's own counter: its input names no counter. */
+export class IncrementOwn extends Domain.Command("IncrementOwn", {
+  middleware: [OwnerSession],
+  input: { by: Schema.Int },
+  events: [Incremented],
+}) {}
+
+/** Move part of the caller's own counter's total to another. */
+export class GiveOwn extends Domain.Command("GiveOwn", {
+  middleware: [OwnerSession],
+  input: { to: Schema.String, by: Schema.Int },
+  events: [Taken, Received],
+  rejects: [Short],
+  reply: { total: Schema.Int },
+}) {}
+
 /** A command whose handler dies, with internals in the defect a client must never see. */
 export class Explode extends Domain.Command("Explode", {
   input: { id: Schema.String },
@@ -55,10 +97,15 @@ export class Counter extends Domain.Aggregate("Counter", {
   id: Schema.String,
   state: Schema.Struct({ total: Schema.Int }),
   initial: { total: 0 },
-  commands: [Increment, Explode],
-  keyOf: (command) => command.id,
+  commands: [Increment, Explode, IncrementOwn],
+  // `IncrementOwn` is for its caller's counter. The others have no caller, and name theirs.
+  keyOf: Effect.fn(function* (command) {
+    if (!Predicate.isTagged(command, "IncrementOwn")) return command.id;
+    return Option.getOrThrow(yield* Effect.serviceOption(Owner));
+  }),
   events: [Taken, Received],
   decide: {
+    IncrementOwn: (_, command) => [new Incremented({ by: command.by })],
     Increment: (_, command) =>
       command.by > 10 ? new TooBig({ max: 10 }) : [new Incremented({ by: command.by })],
     Explode: () => Effect.die(new Error(SECRET)),
@@ -76,6 +123,19 @@ export class Counter extends Domain.Aggregate("Counter", {
 export class Giving extends Domain.Decision(Give, {
   reads: { from: Counter, to: Counter },
   keyOf: (command) => ({ from: command.from, to: command.to }),
+  decide: ({ from, to }, command) =>
+    command.by > from.state.total
+      ? new Short({ total: from.state.total })
+      : [from.record(new Taken({ by: command.by })), to.record(new Received({ by: command.by }))],
+  reply: ({ from }) => ({ total: from.total }),
+}) {}
+
+/** {@link Giving} out of the caller's own counter: `keyOf` reads whose it is. */
+export class GivingOwn extends Domain.Decision(GiveOwn, {
+  reads: { from: Counter, to: Counter },
+  keyOf: Effect.fn(function* (command) {
+    return { from: yield* Owner, to: command.to };
+  }),
   decide: ({ from, to }, command) =>
     command.by > from.state.total
       ? new Short({ total: from.state.total })
@@ -567,10 +627,10 @@ const PassOnLive = PassOn.toLayer(
 
 export class Conformance extends Domain.Model("Conformance", {
   aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
-  decisions: [Giving],
+  decisions: [Giving, GivingOwn],
   views: [CounterTotal, CounterTimes, HiddenTotal, TicketedTotal, MemoText, ...latencyViews],
-  projections: [TotalWriter, TallyWriter, BacklogWriter],
-  streams: [Recorded, Tallies, Drained],
+  projections: [TotalWriter, TallyWriter, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
@@ -583,7 +643,7 @@ export class Conformance extends Domain.Model("Conformance", {
  */
 export class ConformanceV1 extends Domain.Model("Conformance", {
   aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
-  decisions: [Giving],
+  decisions: [Giving, GivingOwn],
   views: [
     CounterTotal,
     CounterTimes,
@@ -593,25 +653,36 @@ export class ConformanceV1 extends Domain.Model("Conformance", {
     CounterReplay,
     ...latencyViews,
   ],
-  projections: [TotalWriter, TallyWriterV1, BacklogWriter],
-  streams: [Recorded, Tallies, Drained],
+  projections: [TotalWriter, TallyWriterV1, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
   compactions: [MemoForward],
 }) {}
 
-/** The model's Api: its counter and views, served at the front's `/api` (with {@link TicketLive}). */
+/**
+ * The model's Api: its counter and views, served at the front's `/api` (with
+ * {@link TicketLive} and {@link OwnerSessionLive}).
+ */
 export class ConformanceApi extends Domain.Api("ConformanceApi", {
   model: Conformance,
-  commands: ["Increment", "Explode", "Give"],
+  commands: ["Increment", "Explode", "Give", "IncrementOwn", "GiveOwn"],
   views: ["CounterTotal", "HiddenTotal", "TicketedTotal"],
 }) {}
 
 /** What the latency benchmark sends and reads: see `latency-model.ts`. */
 export class LatencyApi extends Domain.Api("LatencyApi", {
   model: Conformance,
-  commands: ["Increment", "TickBare", "TickOne", "TickFour", "TickChain", "TickShared"],
+  commands: [
+    "Increment",
+    "TickBare",
+    "TickOne",
+    "TickFour",
+    "TickChain",
+    "TickShared",
+    "TickLagged",
+  ],
   views: ["CounterTotal", "OneView", "ChainSecond", "SharedByGroup"],
 }) {}
 
@@ -625,6 +696,8 @@ const handlers = Layer.mergeAll(
   TotalWriterLive,
   BacklogWriterLive,
   MemoForwardLive,
+  LoggedWriterLive,
+  LagMeterLive,
 );
 
 /**

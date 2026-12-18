@@ -161,6 +161,7 @@ import * as MWAAServerless from "./MWAAServerless/index.ts";
 import * as Neptune from "./Neptune/index.ts";
 import * as NeptuneGraph from "./NeptuneGraph/index.ts";
 import * as NetworkFirewall from "./NetworkFirewall/index.ts";
+import * as NetworkManager from "./NetworkManager/index.ts";
 import * as Notifications from "./Notifications/index.ts";
 import * as NotificationsContacts from "./NotificationsContacts/index.ts";
 import * as OAM from "./OAM/index.ts";
@@ -493,6 +494,8 @@ export const providers = () =>
         DataZone.Domain,
         DataZone.Environment,
         DataZone.EnvironmentBlueprintConfiguration,
+        DataZone.Glossary,
+        DataZone.GlossaryTerm,
         DataZone.Project,
         CustomerProfiles.Domain,
         CustomerProfiles.IntentDefinition,
@@ -547,8 +550,11 @@ export const providers = () =>
         EC2.SecurityGroupRule,
         EC2.Snapshot,
         EC2.Subnet,
+        EC2.TransitGatewaySseConnectAttachmentAccepter,
         EC2.DedicatedHost,
         EC2.SecondaryNetwork,
+        EC2.SecondaryNetworkAcl,
+        EC2.SecondaryNetworkAclAssociation,
         EC2.SecondarySubnet,
         EC2.VirtualEdgeGateway,
         EC2.VirtualEdgeAdvertisement,
@@ -658,6 +664,7 @@ export const providers = () =>
         IAM.InstanceProfile,
         IAM.LoginProfile,
         IAM.OpenIDConnectProvider,
+        IAM.OutboundWebIdentityFederation,
         IAM.Policy,
         IAM.Role,
         IAM.SAMLProvider,
@@ -816,6 +823,9 @@ export const providers = () =>
         NetworkFirewall.FirewallPolicy,
         NetworkFirewall.LoggingConfiguration,
         NetworkFirewall.RuleGroup,
+        NetworkManager.SseConnect,
+        NetworkManager.SseConnectAttachment,
+        NetworkManager.SseConnectTransitGatewayAttachment,
         Notifications.ChannelAssociation,
         Notifications.EventRule,
         Notifications.NotificationConfiguration,
@@ -1261,6 +1271,8 @@ export const providers = () =>
           flociDual(DataZone.EnvironmentBlueprintConfiguration, () =>
             DataZone.EnvironmentBlueprintConfigurationProvider(),
           ),
+          flociDual(DataZone.Glossary, () => DataZone.GlossaryProvider()),
+          flociDual(DataZone.GlossaryTerm, () => DataZone.GlossaryTermProvider()),
           flociDual(DataZone.Project, () => DataZone.ProjectProvider()),
           flociDual(CustomerProfiles.Domain, () => CustomerProfiles.DomainProvider()),
           flociDual(CustomerProfiles.IntentDefinition, () =>
@@ -1334,8 +1346,15 @@ export const providers = () =>
             flociDual(EC2.SecurityGroupRule, () => EC2.SecurityGroupRuleProvider()),
             flociDual(EC2.Snapshot, () => EC2.SnapshotProvider()),
             flociDual(EC2.Subnet, () => EC2.SubnetProvider()),
+            flociDual(EC2.TransitGatewaySseConnectAttachmentAccepter, () =>
+              EC2.TransitGatewaySseConnectAttachmentAccepterProvider(),
+            ),
             flociDual(EC2.DedicatedHost, () => EC2.DedicatedHostProvider()),
             flociDual(EC2.SecondaryNetwork, () => EC2.SecondaryNetworkProvider()),
+            flociDual(EC2.SecondaryNetworkAcl, () => EC2.SecondaryNetworkAclProvider()),
+            flociDual(EC2.SecondaryNetworkAclAssociation, () =>
+              EC2.SecondaryNetworkAclAssociationProvider(),
+            ),
             flociDual(EC2.SecondarySubnet, () => EC2.SecondarySubnetProvider()),
             flociDual(EC2.VirtualEdgeGateway, () => EC2.VirtualEdgeGatewayProvider()),
             flociDual(EC2.VirtualEdgeAdvertisement, () => EC2.VirtualEdgeAdvertisementProvider()),
@@ -1438,6 +1457,7 @@ export const providers = () =>
           flociDual(IAM.InstanceProfile, () => IAM.InstanceProfileProvider()),
           flociDual(IAM.LoginProfile, () => IAM.LoginProfileProvider()),
           flociDual(IAM.OpenIDConnectProvider, () => IAM.OpenIDConnectProviderProvider()),
+          IAM.OutboundWebIdentityFederationProvider(),
           flociDual(IAM.Policy, () => IAM.PolicyProvider()),
           flociDual(IAM.Role, () => IAM.RoleProvider()),
           flociDual(IAM.SAMLProvider, () => IAM.SAMLProviderProvider()),
@@ -1521,8 +1541,14 @@ export const providers = () =>
           flociDual(Lambda.RuntimeAlias, () => Lambda.RuntimeAliasProvider()),
           flociDual(Lambda.RuntimeVersion, () => Lambda.RuntimeVersionProvider()),
           // Requires the alchemy floci fork ≥ 2.4.0-alchemy.1, which serves
-          // the Web Function API (web functions, revisions, endpoints).
-          flociDual(Lambda.WebFunction, () => Lambda.WebFunctionProvider()),
+          // the Web Function API (web functions, revisions, endpoints). Dual:
+          // floci-emulated (RPC-sidecar-hosted, hot-reloading) in dev — see
+          // FlociWebFunctionProvider.
+          ProviderLayer.dual(Lambda.WebFunction, {
+            live: () => Lambda.WebFunctionProvider(),
+            local: () => Lambda.FlociWebFunctionProvider(),
+            dataPlane: flociServices,
+          }),
           flociDual(Lambda.WebFunctionEndpoint, () => Lambda.WebFunctionEndpointProvider()),
           flociDual(Lambda.WebFunctionPermission, () => Lambda.WebFunctionPermissionProvider()),
           flociDual(Logs.Destination, () => Logs.DestinationProvider()),
@@ -2083,6 +2109,13 @@ export const providers = () =>
           flociDual(NetworkFirewall.Firewall, () => NetworkFirewall.FirewallProvider()),
           flociDual(NetworkFirewall.LoggingConfiguration, () =>
             NetworkFirewall.LoggingConfigurationProvider(),
+          ),
+          flociDual(NetworkManager.SseConnect, () => NetworkManager.SseConnectProvider()),
+          flociDual(NetworkManager.SseConnectAttachment, () =>
+            NetworkManager.SseConnectAttachmentProvider(),
+          ),
+          flociDual(NetworkManager.SseConnectTransitGatewayAttachment, () =>
+            NetworkManager.SseConnectTransitGatewayAttachmentProvider(),
           ),
           flociDual(CloudTrail.EventDataStore, () => CloudTrail.EventDataStoreProvider()),
           flociDual(CloudTrail.Trail, () => CloudTrail.TrailProvider()),

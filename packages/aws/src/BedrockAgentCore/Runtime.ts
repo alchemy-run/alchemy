@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -14,7 +16,6 @@ import {
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 /**
@@ -35,7 +36,7 @@ export interface RuntimeProps {
   /**
    * A description of the agent runtime.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The deployable artifact: `{ containerConfiguration: { containerUri } }`
    * for an ECR image, or `{ codeConfiguration: ... }` for a managed-runtime
@@ -336,8 +337,8 @@ export const RuntimeProvider = () =>
           // 3. SYNC — converge mutable settings from OBSERVED state. Each
           // update publishes a new immutable runtime version.
           const drifted =
-            (unredact(runtime.description) ?? undefined) !==
-              (props.description ?? unredact(runtime.description)) ||
+            (props.description !== undefined &&
+              !sameValue(runtime.description, props.description)) ||
             runtime.roleArn !== props.roleArn ||
             JSON.stringify(runtime.agentRuntimeArtifact ?? null) !==
               JSON.stringify(props.agentRuntimeArtifact) ||

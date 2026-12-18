@@ -168,6 +168,7 @@
     "./Neptune": "./src/Neptune/index.ts",
     "./NeptuneGraph": "./src/NeptuneGraph/index.ts",
     "./NetworkFirewall": "./src/NetworkFirewall/index.ts",
+    "./NetworkManager": "./src/NetworkManager/index.ts",
     "./Notifications": "./src/Notifications/index.ts",
     "./NotificationsContacts": "./src/NotificationsContacts/index.ts",
     "./OAM": "./src/OAM/index.ts",
@@ -953,6 +954,11 @@
         "bun": "./src/NetworkFirewall/index.ts",
         "default": "./lib/NetworkFirewall/index.js"
       },
+      "./NetworkManager": {
+        "types": "./lib/NetworkManager/index.d.ts",
+        "bun": "./src/NetworkManager/index.ts",
+        "default": "./lib/NetworkManager/index.js"
+      },
       "./Notifications": {
         "types": "./lib/Notifications/index.d.ts",
         "bun": "./src/Notifications/index.ts",
@@ -1349,6 +1355,7 @@
     "@alchemy.run/kubernetes": "workspace:*",
     "@alchemy.run/sql": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",
+    "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/s3": "workspace:*",
     "@types/aws-lambda": "catalog:",
     "rolldown": "catalog:"

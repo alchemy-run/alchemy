@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -74,7 +75,7 @@ export const InvokeAgentHttp = Layer.effect(
         const response = yield* HttpClientRequest.post(
           `${endpoint.replace(/\/$/, "")}/api/v1/chat/completions`,
         ).pipe(
-          HttpClientRequest.bearerToken(typeof key === "string" ? key : Redacted.value(key)),
+          HttpClientRequest.bearerToken(reveal(key)),
           HttpClientRequest.bodyJsonUnsafe({
             messages: request.messages,
             temperature: request.temperature,

@@ -1,17 +1,4 @@
-import type {
-  CreateTunnelCloudflaredError,
-  CreateTunnelCloudflaredRequest,
-  CreateTunnelCloudflaredResponse,
-  DeleteTunnelCloudflaredError,
-  DeleteTunnelCloudflaredResponse,
-  PatchTunnelCloudflaredError,
-  PatchTunnelCloudflaredRequest,
-  PatchTunnelCloudflaredResponse,
-  PutTunnelCloudflaredConfigurationError,
-  PutTunnelCloudflaredConfigurationRequest,
-  PutTunnelCloudflaredConfigurationResponse,
-} from "@distilled.cloud/cloudflare/zero-trust";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as tunnels from "@distilled.cloud/cloudflare/tunnels";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -79,13 +66,13 @@ export interface WriteTunnel extends Binding.Service<
 export const WriteTunnel = Binding.Service<WriteTunnel>("Cloudflare.Tunnel.WriteTunnel");
 
 /** Create-tunnel request, minus the account id (supplied by the binding). */
-export type CreateTunnelRequest = Omit<CreateTunnelCloudflaredRequest, "accountId">;
+export type CreateTunnelRequest = Omit<tunnels.CreateTunnelRequest, "accountId">;
 
 /** Update-tunnel request, minus the account id and tunnel id (positional). */
-export type UpdateTunnelRequest = Omit<PatchTunnelCloudflaredRequest, "accountId" | "tunnelId">;
+export type UpdateTunnelRequest = Omit<tunnels.EditTunnelRequest, "accountId" | "tunnelId">;
 
 /** Tunnel configuration body, minus the account id and tunnel id (positional). */
-export type ConfigurationBody = NonNullable<PutTunnelCloudflaredConfigurationRequest["config"]>;
+export type ConfigurationBody = tunnels.TunnelConfigInput;
 
 /**
  * Mutating tunnel operations. Backed by the `Cloudflare Tunnel Write`
@@ -95,25 +82,21 @@ export interface WriteTunnelClient {
   /** Create a new tunnel. */
   create(
     request: CreateTunnelRequest,
-  ): Effect.Effect<CreateTunnelCloudflaredResponse, CreateTunnelCloudflaredError, RuntimeContext>;
+  ): Effect.Effect<tunnels.CreateTunnelResponse, tunnels.CreateTunnelError, RuntimeContext>;
   /** Update a tunnel's mutable fields (name, secret). */
   update(
     tunnelId: string,
     request: UpdateTunnelRequest,
-  ): Effect.Effect<PatchTunnelCloudflaredResponse, PatchTunnelCloudflaredError, RuntimeContext>;
+  ): Effect.Effect<tunnels.EditTunnelResponse, tunnels.EditTunnelError, RuntimeContext>;
   /** Delete a tunnel by id. */
   delete(
     tunnelId: string,
-  ): Effect.Effect<DeleteTunnelCloudflaredResponse, DeleteTunnelCloudflaredError, RuntimeContext>;
+  ): Effect.Effect<tunnels.DeleteTunnelResponse, tunnels.DeleteTunnelError, RuntimeContext>;
   /** Replace the remotely-managed configuration (ingress rules) for a tunnel. */
   putConfiguration(
     tunnelId: string,
     config: ConfigurationBody,
-  ): Effect.Effect<
-    PutTunnelCloudflaredConfigurationResponse,
-    PutTunnelCloudflaredConfigurationError,
-    RuntimeContext
-  >;
+  ): Effect.Effect<tunnels.UpdateConfigResponse, tunnels.UpdateConfigError, RuntimeContext>;
 }
 
 /** Build the write client over an injectable {@link TunnelAuth}. */
@@ -122,22 +105,20 @@ export const writeClient = (auth: TunnelAuth): WriteTunnelClient => {
   return {
     create: Effect.fn("Cloudflare.Tunnel.create")(function* (request) {
       const accountId = yield* auth.accountId;
-      return yield* authorize(zeroTrust.createTunnelCloudflared({ accountId, ...request }));
+      return yield* authorize(tunnels.createTunnel({ accountId, ...request }));
     }),
     update: Effect.fn("Cloudflare.Tunnel.update")(function* (tunnelId, request) {
       const accountId = yield* auth.accountId;
-      return yield* authorize(
-        zeroTrust.patchTunnelCloudflared({ accountId, tunnelId, ...request }),
-      );
+      return yield* authorize(tunnels.editTunnel({ accountId, tunnelId, ...request }));
     }),
     delete: Effect.fn("Cloudflare.Tunnel.delete")(function* (tunnelId) {
       const accountId = yield* auth.accountId;
-      return yield* authorize(zeroTrust.deleteTunnelCloudflared({ accountId, tunnelId }));
+      return yield* authorize(tunnels.deleteTunnel({ accountId, tunnelId }));
     }),
     putConfiguration: Effect.fn("Cloudflare.Tunnel.putConfiguration")(function* (tunnelId, config) {
       const accountId = yield* auth.accountId;
       return yield* authorize(
-        zeroTrust.putTunnelCloudflaredConfiguration({
+        tunnels.updateConfig({
           accountId,
           tunnelId,
           config,

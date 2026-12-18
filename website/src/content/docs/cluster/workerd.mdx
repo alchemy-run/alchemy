@@ -1,0 +1,97 @@
+---
+title: workerd
+description: Run an Effect Cluster's entities, workflows, singletons and crons on the Durable Objects of a workerd cluster you host yourself, with no database.
+---
+
+Host your cluster on [workerd](/workerd), the open-source runtime of Cloudflare Workers, on machines you run. One Worker on a workerd pool runs every class you give it, on Durable Objects. There is no database: workerd keeps each object in the pool's bucket.
+
+```typescript title="src/Cluster.ts"
+import * as ClusterWorkerd from "@alchemy.run/effect-cluster/Workerd";
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdDocker.VersityBucket("State");
+
+export const Nodes = WorkerdDocker.SwarmPool("Nodes", { replicas: 2 }).pipe(
+  Layer.provide(Bucket),
+);
+
+export const Default = ClusterWorkerd.DurableObjectPool("Default").pipe(Layer.provide(Nodes));
+```
+
+`Nodes` is a workerd pool: the machines. `Default` is the Effect Cluster pool your classes take, and it runs on those machines. Any workerd pool works here, on [Docker](/workerd/docker), [Kubernetes](/workerd/kubernetes), [AWS](/workerd/aws) or another host.
+
+Install `@alchemy.run/workerd` and the package of the host its nodes run on, and add their providers next to the cluster's:
+
+```typescript title="alchemy.run.ts"
+import * as Docker from "@alchemy.run/docker";
+import * as Cluster from "@alchemy.run/effect-cluster";
+import * as Workerd from "@alchemy.run/workerd";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/Api.ts";
+import RoomLive from "./src/RoomLive.ts";
+
+export default Alchemy.Stack(
+  "Rooms",
+  {
+    providers: Layer.mergeAll(Docker.providers(), Workerd.providers(), Cluster.providers()),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }).pipe(Effect.provide(RoomLive)),
+);
+```
+
+Your entities, workflows, singletons and crons don't change. Their implementations take `Default` like they take any pool.
+
+## Each instance is a Durable Object
+
+It works as it does on [Cloudflare](/cluster/cloudflare#each-instance-is-a-durable-object). Every entity type shares one Durable Object class, and each instance is the object named by its type and id, so there are no shards and no runners to place it on. Each workflow execution is an object of its own, running Alchemy's Durable Object workflow engine, and each singleton and cron is an object its alarm keeps awake.
+
+The cluster of nodes runs each object on one node at a time and sends every call there. [Leaders and durability](/workerd/leaders-and-durability) covers what happens when that node stops.
+
+## Persisted messages live in the object
+
+A persisted message is written to the object's own SQLite before it runs, and its reply after. workerd replicates that SQLite to the pool's bucket, so the message is kept when the node running the object is replaced. A message with `DeliverAt` waits there until its time, and the object's alarm wakes it to run.
+
+## A deploy replaces the nodes
+
+A deploy builds a new node image and replaces the nodes with it, one at a time. An instance on a node that stops is started again on another, from its object's storage, so its in-memory state starts over. An instance you hold with `Entity.keepAlive(true)` is started again by its object's alarm.
+
+## Call it from a Worker
+
+A Worker on the same workerd pool that yields one of your classes gets a service binding to the cluster's Worker, and its calls go through that:
+
+```typescript title="src/Api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Nodes } from "./Cluster.ts";
+import { Room } from "./Room.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const rooms = yield* Room;
+    return {
+      fetch: Effect.gen(function* () {
+        const lobby = yield* rooms.getByName("lobby");
+        return yield* HttpServerResponse.json({ members: yield* lobby.Join({ name: "sam" }) });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Nodes)),
+) {}
+```
+
+Every other caller, like a Worker on another pool, a Lambda function or a container, uses the address the pool publishes the cluster's Worker at, with the token Alchemy binds into it.
+
+## What doesn't run on workerd
+
+An [existing Effect Cluster program](/cluster/existing-programs) needs Node: give it a pool on another host. Shard groups don't apply, because there are no shards.
+
+Every option, with its default, is in the reference: [DurableObjectPool](/providers/cluster/workerd#durableobjectpool).

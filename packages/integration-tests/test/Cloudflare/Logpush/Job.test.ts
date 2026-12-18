@@ -9,6 +9,7 @@ import * as Output from "alchemy/Output";
 import type * as Plan from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import { isActionState, State } from "alchemy/State/State";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -95,6 +96,46 @@ const program = (creds: R2Creds, opts: JobOpts) =>
     });
     return { bucket, job };
   });
+
+// The R2 destination's S3 credentials come from an API token minted in the
+// same deploy. R2 answers the destination check's test write with 401 for a
+// few seconds after the token is created, so the job's create has to wait for
+// the token to propagate.
+const programWithMintedToken = Effect.gen(function* () {
+  const { accountId } = yield* yield* CloudflareEnvironment;
+  const bucket = yield* Cloudflare.R2.Bucket("LogpushBucket", {
+    forceDestroy: true,
+  });
+  const token = yield* Cloudflare.ApiToken.AccountApiToken("LogpushToken", {
+    policies: [
+      bucket.bucketName.pipe(
+        Output.map((bucketName) => ({
+          effect: "allow" as const,
+          permissionGroups: ["Workers R2 Storage Bucket Item Write" as const],
+          resources: {
+            [`com.cloudflare.edge.r2.bucket.${accountId}_default_${bucketName}`]: "*",
+          },
+        })),
+      ),
+    ],
+  });
+  const job = yield* Cloudflare.Logpush.Job("Job", {
+    dataset: "workers_trace_events",
+    enabled: false,
+    destinationConf: Output.all(bucket.bucketName, token.tokenId, token.value).pipe(
+      Output.mapEffect(([bucketName, tokenId, value]) =>
+        sha256(Redacted.value(value)).pipe(
+          Effect.map((secretAccessKey) =>
+            Redacted.make(
+              `r2://${bucketName}/alchemy/{DATE}?account-id=${accountId}&access-key-id=${tokenId}&secret-access-key=${secretAccessKey}`,
+            ),
+          ),
+        ),
+      ),
+    ),
+  });
+  return { bucket, token, job };
+});
 
 // `Forbidden` is in `getJobForAccount`'s typed error union (the same edge
 // 403 blip described above), so the retry predicate is fully inferred.
@@ -229,6 +270,39 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:logpush", "provider:cloudflare:r2", "live"],
+    timeout: 180_000,
+  },
+);
+
+test.provider(
+  "create a job whose R2 token is minted in the same deploy",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      const deployed = yield* retryAuthBlip(stack.deploy(programWithMintedToken));
+      expect(Redacted.value(deployed.job.destinationConf)).toContain(
+        `access-key-id=${deployed.token.tokenId}`,
+      );
+
+      const live = yield* getJob(accountId, deployed.job.jobId);
+      expect(live.id).toEqual(deployed.job.jobId);
+      expect(live.dataset).toEqual("workers_trace_events");
+
+      yield* stack.destroy();
+
+      yield* waitForDelete(accountId, deployed.job.jobId);
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:logpush",
+      "provider:cloudflare:r2",
+      "provider:cloudflare:apitoken",
+      "live",
+    ],
     timeout: 180_000,
   },
 );

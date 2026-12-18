@@ -334,7 +334,7 @@ export const SiteProvider = () =>
     // needed.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* rum.listSiteInfos.pages({ accountId }).pipe(
+      return yield* rum.listSiteInfo.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -345,10 +345,7 @@ export const SiteProvider = () =>
     }),
   });
 
-type ObservedSite =
-  | rum.GetSiteInfoResponse
-  | rum.UpdateSiteInfoResponse
-  | rum.ListSiteInfosResponse["result"][number];
+type ObservedSite = rum.GetSiteInfoResponse | rum.UpdateSiteInfoResponse | rum.RumSite;
 
 /**
  * Read a site by tag, mapping "gone" (`SiteNotFound`, Cloudflare error code
@@ -366,7 +363,7 @@ const getSite = (accountId: string, siteTag: string) =>
  * pick the oldest for determinism.
  */
 const findSite = (accountId: string, host: string | undefined, zoneTag: string | undefined) =>
-  rum.listSiteInfos.items({ accountId }).pipe(
+  rum.listSiteInfo.items({ accountId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)

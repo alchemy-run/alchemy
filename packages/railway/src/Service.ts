@@ -1,4 +1,4 @@
-import type { Builder, RestartPolicyType } from "@distilled.cloud/railway";
+import type { RestartPolicyType } from "@distilled.cloud/railway";
 import type { HttpEffect } from "alchemy/Http";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import type { Resource } from "alchemy/Resource";
@@ -16,6 +16,8 @@ import type { Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
 import { serveRailwayRpc } from "./rpc-server.ts";
 import { mintRpcToken } from "./rpc-token.ts";
+import type { ServiceBuilder } from "./ServiceBuilder.ts";
+import type { ImageUpdates, ObservedImageUpdates } from "./ServiceImageUpdates.ts";
 import type { ServiceLimits } from "./ServiceLimits.ts";
 
 /**
@@ -24,7 +26,13 @@ import type { ServiceLimits } from "./ServiceLimits.ts";
  */
 type Ref<T> = T | Effect.Effect<T, never, Providers>;
 
-export type { ExtraFile, RailwayBuildOptions, ServiceLimits };
+export type { ExtraFile, RailwayBuildOptions, ServiceBuilder, ServiceLimits };
+export type {
+  ImageUpdates,
+  ImageUpdateTagMode,
+  ImageUpdateType,
+  ImageUpdateWindow,
+} from "./ServiceImageUpdates.ts";
 
 /**
  * Environment identity a Service is deployed into. Accepts a
@@ -99,7 +107,10 @@ export interface ServiceProps extends PlatformProps {
   port?: number;
   /**
    * Whether to create and manage a generated `*.up.railway.app` domain.
-   * Existing unowned generated or custom domains are not removed.
+   * Adopting a service takes its existing generated domain with it, the
+   * way adopting a Worker takes its `workers.dev` URL, so no second
+   * hostname is minted. Other unowned generated or custom domains are not
+   * removed.
    * @default true
    */
   publicDomain?: boolean;
@@ -119,7 +130,8 @@ export interface ServiceProps extends PlatformProps {
   env?: Record<string, any>;
   /**
    * Private-mesh RPC token. Minted by a child `Alchemy.Random`
-   * (`{logicalId}RpcToken`) and persisted in state. Set automatically.
+   * (`{logicalId}RpcToken`) and persisted in state. Set automatically for
+   * a `main` program; other Services serve no RPC and get none.
    */
   rpcToken?: Redacted.Redacted<string>;
   /**
@@ -159,6 +171,23 @@ export interface ServiceProps extends PlatformProps {
    * synced onto the deployment trigger.
    */
   branch?: string;
+  /**
+   * "Wait for CI": hold each deployment of a GitHub-sourced service in
+   * `WAITING` until every GitHub Actions check suite on the commit has
+   * finished, and skip it if one fails (`source.checkSuites` in the
+   * environment config). Omit to leave the current Railway setting
+   * unchanged. Needs a GitHub workflow that runs on `push`.
+   *
+   * A new service's first deployment starts when the service is created,
+   * before this is written, so it does not wait for CI.
+   *
+   * Only applies to a {@link repo} service. Setting it on an `image`,
+   * `main` or `context` service fails with `ServiceSourceInvalid` before
+   * any change is made.
+   *
+   * @see https://docs.railway.com/deployments/github-autodeploys#wait-for-ci
+   */
+  waitForChecks?: boolean;
   /**
    * Monorepo subdirectory Railway builds from (`rootDirectory`).
    */
@@ -231,24 +260,84 @@ export interface ServiceProps extends PlatformProps {
    */
   sleepApplication?: boolean;
   /**
-   * Auto-deploy on new commits / image tags
-   * (`serviceInstanceAutoDeployUpdate`).
+   * Whether the service may make outbound IPv6 connections. Written to
+   * `deploy.ipv6EgressEnabled` through `environmentPatchCommit`. Omit it
+   * and the current Railway setting is left alone.
+   */
+  ipv6Egress?: boolean;
+  /**
+   * Auto-deploy toggle (`serviceInstanceAutoDeployUpdate`): redeploy on
+   * new commits or image pushes. This is not the image update policy; to
+   * choose which image versions Railway takes and when, use
+   * {@link imageUpdates}.
    */
   autoUpdates?: boolean;
   /**
+   * Image update policy (`source.autoUpdates`): which new versions of
+   * {@link image} Railway takes, how it compares tags, and the weekly UTC
+   * windows in which it may apply them. This is not the auto-deploy toggle;
+   * that is {@link autoUpdates}.
+   *
+   * Only for a service that runs a public image (`image` without `main`,
+   * `context` or `repo`); any other source fails with
+   * `Railway.ServiceSourceInvalid`. Railway supports it only for Docker
+   * Hub and GHCR images.
+   *
+   * Omit to leave the current policy alone. Fields you set are converged;
+   * fields you leave out keep Railway's value. To clear a schedule (apply
+   * updates at any time) pass `schedule: []`. Changing the policy does not
+   * redeploy the service.
+   */
+  imageUpdates?: ImageUpdates;
+  /**
    * Dockerfile path relative to {@link rootDirectory}, or to {@link context}
-   * for a local context.
+   * for a local context. Setting it builds with the Dockerfile, so it implies
+   * `builder: "DOCKERFILE"` and cannot be combined with another
+   * {@link builder} (`Railway.ServiceBuilderConflict`).
    * @default "Dockerfile"
    */
   dockerfilePath?: string;
   /**
-   * Builder (`RAILPACK`, `NIXPACKS`, `HEROKU`, `PAKETO`).
+   * Builder Railway uses to build the service (`DOCKERFILE`, `RAILPACK`,
+   * `NIXPACKS`, `HEROKU`, `PAKETO`). Written to `build.builder` through
+   * `environmentPatchCommit`. Omit to leave the current Railway setting
+   * unchanged.
+   *
+   * `DOCKERFILE` builds {@link dockerfilePath} (default `"Dockerfile"`).
+   * Any other builder fails with `Railway.ServiceBuilderConflict` when
+   * {@link dockerfilePath} or a local {@link context} is set, since both
+   * build from a Dockerfile; switching to one clears the stored Dockerfile
+   * path. Changing the builder redeploys a `repo`, `context` or `main`
+   * service; an `image` service is not rebuilt.
    */
-  builder?: Builder;
+  builder?: ServiceBuilder;
+  /**
+   * Pass `null` to unlink a config-as-code file (`railway.json` /
+   * `railway.toml`). Railway applies a linked file over dashboard and API
+   * settings, so an adopted service that still links one keeps following it
+   * instead of these props. Omit to leave the current link alone. Railway has
+   * deprecated config-as-code and no longer accepts new paths, so a file
+   * cannot be linked from here.
+   */
+  configFile?: null;
   /**
    * Git watch patterns that trigger a rebuild.
    */
   watchPatterns?: string[];
+  /**
+   * Credentials Railway pulls a private {@link image} with (GHCR, Docker Hub,
+   * GitLab, …). Railway never returns stored credentials, so Alchemy records
+   * a SHA-256 fingerprint of them (`registryCredentialsHash`) and writes them
+   * only on create, on adoption, or when the fingerprint changes. Omitting the
+   * prop leaves the service's current credentials alone.
+   *
+   * For GHCR the username is the account and the password a token with
+   * `read:packages`.
+   */
+  registryCredentials?: {
+    username: string;
+    password: Redacted.Redacted<string> | string;
+  };
 }
 
 export type Service = Resource<
@@ -277,6 +366,11 @@ export type Service = Resource<
     limits: ServiceLimits | undefined;
     /** Observed build command. */
     buildCommand: string | undefined;
+    /**
+     * Observed `build.builder` (`DOCKERFILE`, `RAILPACK`, `NIXPACKS`,
+     * `HEROKU`, `PAKETO`). `undefined` when Railway has not stored a value.
+     */
+    builder: string | undefined;
     /** Observed start command. */
     startCommand: string | undefined;
     /** Observed cron schedule. */
@@ -284,10 +378,31 @@ export type Service = Resource<
     /** Observed root directory. */
     rootDirectory: string | undefined;
     /**
+     * Observed linked config-as-code file (`configFile` / `railwayConfigFile`).
+     * `undefined` when no file is linked.
+     */
+    configFile: string | undefined;
+    /**
      * Region the service is placed in. Set when
      * `deploy.multiRegionConfig` has replicas in exactly one region.
      */
     region: string | undefined;
+    /**
+     * Observed `deploy.ipv6EgressEnabled`. `undefined` when Railway has
+     * not stored a value.
+     */
+    ipv6Egress: boolean | undefined;
+    /**
+     * Observed image update policy (`source.autoUpdates`), schedule sorted
+     * by day and hour. `{}` when Railway has none; `undefined` when the
+     * environment config could not be read.
+     */
+    imageUpdates: ObservedImageUpdates | undefined;
+    /**
+     * Observed "Wait for CI" (`source.checkSuites`). `false` when it is
+     * off; `undefined` when the environment config could not be read.
+     */
+    waitForChecks: boolean | undefined;
     /** Port published on the generated service domain. */
     port: number | undefined;
     /** Public `https://{domain}` URL (`*.up.railway.app`). */
@@ -303,19 +418,23 @@ export type Service = Resource<
     /**
      * Shared token for private schemaless RPC. Value of the child
      * `Alchemy.Random` resource. Packed onto callers by `bindService` /
-     * `bindFunction`; never send this to the public internet.
+     * `bindFunction`; never send this to the public internet. Empty for a
+     * Service without `main`.
      */
     rpcToken: string;
     /** Railway service domain id. */
     domainId: string | undefined;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
-    /** Latest deployment status (`SUCCESS`, `DEPLOYING`, …). */
-    deploymentStatus: string | undefined;
     /** Content hash of the bundled program (empty for public images). */
     code: {
       hash: string;
     };
+    /**
+     * SHA-256 fingerprint of the registry credentials last written, when
+     * `registryCredentials` is set. Never the credentials themselves.
+     */
+    registryCredentialsHash?: string;
   },
   ServiceBinding,
   Providers
@@ -425,6 +544,39 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  * );
  * ```
  *
+ * ### Adopt an existing service
+ * Adopting a service keeps the generated domain it already has, so
+ * anything pointing at that hostname keeps working. A service with no
+ * generated domain gets one.
+ *
+ * **Example:** Adopt a dashboard-created service and its domain
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   name: "api",
+ *   image: "hashicorp/http-echo",
+ *   port: 5678,
+ * }).pipe(Alchemy.adopt(true));
+ * // api.url is the service's existing https://api-production.up.railway.app
+ * ```
+ *
+ * ### Private registry image
+ * Railway pulls a private `image` with `registryCredentials` (a Pro plan
+ * feature). Railway never returns them, so Alchemy records a fingerprint and
+ * writes them only when they change; writing them redeploys the service.
+ *
+ * **Example:** Private GHCR image
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   image: "ghcr.io/acme/api:latest",
+ *   registryCredentials: {
+ *     username: "acme-bot",
+ *     password: Redacted.make(process.env.GHCR_TOKEN!),
+ *   },
+ * });
+ * ```
+ *
  * ### Private service
  * `publicDomain: false` skips the generated `*.up.railway.app` hostname.
  * `url` / `domain` stay unset. Reach it on the private mesh at
@@ -452,6 +604,28 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *   image: "hashicorp/http-echo",
  *   port: 5678,
  *   region: "us-west2",
+ * });
+ * ```
+ *
+ * ### Image update policy
+ * `imageUpdates` sets which new versions of `image` Railway takes
+ * (`source.autoUpdates`): `type` is `disabled`, `patch` or `minor`,
+ * `tagMode` is `semver` or `sha`, and `schedule` lists the weekly UTC
+ * windows (`day` 0 is Sunday, `endHour` is exclusive) in which Railway may
+ * apply an update. It is separate from `autoUpdates`, the auto-deploy
+ * toggle. Docker Hub and GHCR images only. Omit it to leave the policy as
+ * it is.
+ *
+ * **Example:** Patch updates on Saturday mornings
+ * ```typescript
+ * const db = yield* Railway.Service("Db", {
+ *   project: site,
+ *   image: "ghcr.io/railwayapp-templates/postgres-ssl:18",
+ *   imageUpdates: {
+ *     type: "patch",
+ *     tagMode: "semver",
+ *     schedule: [{ day: 6, startHour: 2, endHour: 6 }],
+ *   },
  * });
  * ```
  *
@@ -491,6 +665,31 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  * });
  * ```
  *
+ * **Example:** Build a repo from a Dockerfile
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   repo: "acme/web",
+ *   branch: "main",
+ *   builder: "DOCKERFILE",
+ *   dockerfilePath: "apps/api/Dockerfile",
+ * });
+ * ```
+ *
+ * ### Wait for CI
+ * `waitForChecks` holds each GitHub deployment until the commit's GitHub
+ * Actions checks pass. It applies to `repo` services only.
+ *
+ * **Example:** Deploy only green commits
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   repo: "acme/web",
+ *   branch: "main",
+ *   waitForChecks: true,
+ * });
+ * ```
+ *
  * ### Pre-deploy
  * Railway runs `preDeploy.command` after the image build and before
  * start — the same setting as the dashboard Pre-deploy Command.
@@ -502,6 +701,39 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *   image: "hashicorp/http-echo",
  *   preDeploy: { command: "bun --cwd apps/api migrate" },
  * });
+ * ```
+ *
+ * ### IPv6 egress
+ * `ipv6Egress` turns outbound IPv6 on or off for the service
+ * (`deploy.ipv6EgressEnabled`). Omit it to leave the current setting.
+ *
+ * **Example:** Enable IPv6 egress
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   image: "hashicorp/http-echo",
+ *   port: 5678,
+ *   ipv6Egress: true,
+ * });
+ * ```
+ *
+ * ### Unlink config-as-code
+ * A linked `railway.json` / `railway.toml` overrides the settings a stack
+ * declares. Adopt the service and pass `configFile: null` to unlink it. A
+ * file linked again later is reported by drift detection (`alchemy drift` or
+ * `deploy --detect-drift`), and the next deploy unlinks it again.
+ *
+ * **Example:** Adopt a service and unlink its config file
+ * ```typescript
+ * import { adopt } from "alchemy/AdoptPolicy";
+ *
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   name: "api", // the existing service's name
+ *   repo: "acme/web",
+ *   dockerfilePath: "apps/api/Dockerfile",
+ *   configFile: null,
+ * }).pipe(adopt(true));
  * ```
  *
  * ### Cron
@@ -600,6 +832,11 @@ export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRu
             : Effect.isEffect(props.environment)
               ? yield* props.environment as Effect.Effect<ServiceEnvironment, never, Providers>
               : props.environment;
+        // Only a hosted program (`main`) serves RPC and reads the token. An
+        // image-, repo- or context-built Service gets none: minting one leaves
+        // its props unresolved at plan time, so an existing service could not
+        // be adopted.
+        if (!props.main) return { ...props, project, environment };
         const rpcToken = yield* mintRpcToken(id);
         return { ...props, project, environment, rpcToken };
       }),

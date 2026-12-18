@@ -14,6 +14,7 @@ import type { HttpClient } from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as LogLevel from "effect/LogLevel";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -23,7 +24,7 @@ import * as AwsCredentials from "../Credentials.ts";
 import * as Endpoint from "../Endpoint.ts";
 import { AWSEnvironment, providedOrDefault } from "../Environment.ts";
 import * as AwsRegion from "../Region.ts";
-import { syncBucketEncryption, type BucketEncryption } from "../S3/Bucket.ts";
+import { objectEncryption, writeBucketEncryption, type BucketEncryption } from "../S3/Bucket.ts";
 import { customerKeyArn, kmsKeyring, resolveStateKey, StateKmsKey } from "./Key.ts";
 
 /** Maximum number of keys S3 accepts in a single DeleteObjects call. */
@@ -68,7 +69,7 @@ export interface S3StateOptions {
 /** SSE-KMS under the store's key, with a bucket key to keep KMS requests down. */
 export const stateBucketEncryption = (keyArn: string): BucketEncryption => ({
   sseAlgorithm: "aws:kms",
-  kmsMasterKeyId: keyArn,
+  kmsMasterKeyId: Redacted.make(keyArn),
   bucketKeyEnabled: true,
 });
 
@@ -152,7 +153,7 @@ export const withoutSdkDebugLogs = Effect.updateService(References.MinimumLogLev
  *       prefix: "alchemy",
  *       encryption: {
  *         sseAlgorithm: "aws:kms",
- *         kmsMasterKeyId: "alias/alchemy-state",
+ *         kmsMasterKeyId: Redacted.make("alias/alchemy-state"),
  *       },
  *     }),
  *   },
@@ -290,16 +291,19 @@ export const makeS3State = (options: S3StateOptions = {}) =>
             const configuredKey =
               options.encryption?.sseAlgorithm !== "AES256" &&
               options.encryption?.kmsMasterKeyId !== undefined
-                ? yield* customerKeyArn(options.encryption.kmsMasterKeyId)
+                ? // KMS resolves the key by its plain id or alias.
+                  yield* options.encryption.kmsMasterKeyId.pipe(Redacted.value, customerKeyArn)
                 : undefined;
             return configuredKey ?? (yield* resolveStateKey({ name: options.name, store }));
           }),
         );
-        const ensure = Effect.flatMap(keyArn, (arn) =>
-          ensureStateBucket(bucketName, region, {
-            ...options,
-            encryption: options.encryption ?? stateBucketEncryption(arn),
-          }),
+        // The bucket's default encryption, which each object is also written with.
+        const encryption = Effect.map(
+          keyArn,
+          (arn) => options.encryption ?? stateBucketEncryption(arn),
+        );
+        const ensure = Effect.flatMap(encryption, (encryption) =>
+          ensureStateBucket(bucketName, region, { ...options, encryption }),
         );
         // First use creates the bucket (except in CI); every use but a
         // read-only one converges its settings.
@@ -309,7 +313,15 @@ export const makeS3State = (options: S3StateOptions = {}) =>
             : ensure
           : Provisioning.deployMissing(store, ensure);
         return {
-          objects: s3Objects(bucketName, run),
+          objects: s3Objects(
+            bucketName,
+            run,
+            encryption.pipe(
+              Effect.map(objectEncryption),
+              Effect.provideContext(context),
+              Effect.mapError(toError),
+            ),
+          ),
           keyArn: keyArn.pipe(Effect.provideContext(context), Effect.mapError(toError)),
         };
       }).pipe(Effect.provideContext(context), Effect.mapError(toError)),
@@ -334,6 +346,11 @@ export const makeS3State = (options: S3StateOptions = {}) =>
 const s3Objects = (
   bucket: string,
   run: <A, E>(effect: Effect.Effect<A, E, S3Deps>) => Effect.Effect<A, StateStoreError>,
+  /**
+   * How each object is encrypted. Sent on every write, so it holds whether
+   * or not S3 has applied the bucket's just-changed default yet.
+   */
+  encryption: Effect.Effect<ReturnType<typeof objectEncryption>, StateStoreError>,
 ): BucketObjects => ({
   listKeys: (prefix) =>
     run(
@@ -374,39 +391,41 @@ const s3Objects = (
     ),
   write: (key, body, condition) =>
     run(
-      s3
-        .putObject({
-          Bucket: bucket,
-          Key: key,
-          Body: body,
-          ContentType: "application/json",
-          ...(condition === undefined
-            ? {}
-            : "ifAbsent" in condition
-              ? { IfNoneMatch: "*" }
-              : { IfMatch: condition.ifVersion }),
-        })
-        .pipe(
-          Effect.flatMap((result) =>
-            result.ETag === undefined
-              ? Effect.fail(
-                  new StateStoreError({
-                    message: `S3 state object '${key}' was written without an ETag`,
-                  }),
-                )
-              : Effect.succeed<string | undefined>(result.ETag),
-          ),
-          Effect.retry({
-            while: (error) => error._tag === "ConditionalRequestConflict",
-            schedule: Schedule.spaced("200 millis"),
-            times: 4,
+      encryption.pipe(
+        Effect.flatMap((encryption) =>
+          s3.putObject({
+            Bucket: bucket,
+            Key: key,
+            Body: body,
+            ContentType: "application/json",
+            ...encryption,
+            ...(condition === undefined
+              ? {}
+              : "ifAbsent" in condition
+                ? { IfNoneMatch: "*" }
+                : { IfMatch: condition.ifVersion }),
           }),
-          // A lost condition: 412, or 409 after retries.
-          Effect.catchTag(
-            ["PreconditionFailed", "ConditionalRequestConflict"],
-            () => Effect.undefined,
-          ),
         ),
+        Effect.flatMap((result) =>
+          result.ETag === undefined
+            ? Effect.fail(
+                new StateStoreError({
+                  message: `S3 state object '${key}' was written without an ETag`,
+                }),
+              )
+            : Effect.succeed<string | undefined>(result.ETag),
+        ),
+        Effect.retry({
+          while: (error) => error._tag === "ConditionalRequestConflict",
+          schedule: Schedule.spaced("200 millis"),
+          times: 4,
+        }),
+        // A lost condition: 412, or 409 after retries.
+        Effect.catchTag(
+          ["PreconditionFailed", "ConditionalRequestConflict"],
+          () => Effect.undefined,
+        ),
+      ),
     ),
   delete: (key, ifVersion) =>
     run(
@@ -513,7 +532,9 @@ const ensureStateBucket = (bucket: string, region: string, options: S3StateOptio
       });
     }
 
-    yield* syncBucketEncryption(bucket, options.encryption);
+    // Objects are written with this encryption themselves, so a store
+    // never waits on S3 to report a just-changed default.
+    yield* writeBucketEncryption(bucket, options.encryption);
 
     const desiredPublicAccess: s3.PublicAccessBlockConfiguration = {
       BlockPublicAcls: true,

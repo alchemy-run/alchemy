@@ -198,12 +198,11 @@ const milestonesOnSimHost = (stats: Stats, disk: Disk) =>
   );
 
 /** Rows `read` takes from storage. */
-const rowsReadBy = <A, E, R>(stats: Stats, read: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    const before = stats.rowsRead;
-    const result = yield* read;
-    return { result, rows: stats.rowsRead - before };
-  });
+const rowsReadBy = Effect.fn(function* <A, E, R>(stats: Stats, read: Effect.Effect<A, E, R>) {
+  const before = stats.rowsRead;
+  const result = yield* read;
+  return { result, rows: stats.rowsRead - before };
+});
 
 // ---------------------------------------------------------------- importing a ledger's history
 
@@ -280,13 +279,14 @@ const atTime =
       return yield* effect.pipe(Effect.provideService(Clock.Clock, clock));
     });
 
-const retainedOn = (disk: Disk, retention?: DurableObjects.Retention) =>
+const retainedOn = (
+  disk: Disk,
+  retention?: DurableObjects.Retention,
+  sim: ReturnType<typeof simHost> = simHost({ rowsRead: 0 }, { disk }),
+) =>
   Retained.layer(AuditBookingsLive).pipe(
     Layer.provideMerge(
-      DurableObjects.makePlatform(
-        simHost({ rowsRead: 0 }, { disk }).host,
-        retention === undefined ? {} : { retention },
-      ),
+      DurableObjects.makePlatform(sim.host, retention === undefined ? {} : { retention }),
     ),
     Layer.provideMerge(SecureRandom.layerWebCrypto),
   );
@@ -305,38 +305,75 @@ const ledgerRows = (disk: Disk) => keysIn(disk, "LedgerAggregate/main", ["receip
 const marks = (disk: Disk) => keysIn(disk, "", ["seen:"]);
 
 /** Book one line on the ledger under `commandId`, and wait for the policy to note it. */
-const bookAs = (commandId: string) =>
-  Effect.gen(function* () {
-    const receipt = yield* (yield* Ledger).send(new BookMany({ id: "main", count: 1 }), {
-      commandId,
-    });
-    const audits = yield* Audit;
-    yield* Effect.gen(function* () {
-      while (!(yield* audits.get("main")).seen.includes(receipt.version))
-        yield* Effect.sleep("20 millis");
-    }).pipe(Effect.timeout("15 seconds"));
-    return receipt;
+const bookAs = Effect.fn(function* (commandId: string) {
+  const receipt = yield* (yield* Ledger).send(new BookMany({ id: "main", count: 1 }), {
+    commandId,
   });
+  const audits = yield* Audit;
+  yield* Effect.gen(function* () {
+    while (!(yield* audits.get("main")).seen.includes(receipt.version))
+      yield* Effect.sleep("20 millis");
+  }).pipe(Effect.timeout("15 seconds"));
+  return receipt;
+});
 
 /** Arm the command `name` on the ledger, an hour out, and cancel it. */
-const cancelled = (name: string) =>
-  Effect.gen(function* () {
-    const ledgers = yield* Ledger;
-    yield* ledgers.schedule(new BookMany({ id: "main", count: 1 }), {
-      after: "1 hour",
-      commandId: name,
-    });
-    yield* ledgers.unschedule("main", name);
+const cancelled = Effect.fn(function* (name: string) {
+  const ledgers = yield* Ledger;
+  yield* ledgers.schedule(new BookMany({ id: "main", count: 1 }), {
+    after: "1 hour",
+    commandId: name,
   });
+  yield* ledgers.unschedule("main", name);
+});
 
 /** What cancelling `name` again answers. */
-const cancelledAgain = (name: string) =>
-  Effect.gen(function* () {
-    const ledgers = yield* Ledger;
-    return yield* Effect.flip(ledgers.unschedule("main", name));
-  });
+const cancelledAgain = Effect.fn(function* (name: string) {
+  const ledgers = yield* Ledger;
+  return yield* Effect.flip(ledgers.unschedule("main", name));
+});
 
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
+  it.live(
+    "a receipt stored in its earlier form answers a resend, and refuses another input",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      return Effect.gen(function* () {
+        const api = yield* LedgerApi.clientInProcess;
+        const first = yield* api.BookMany({ id: "older", count: 1 }, { commandId: "c-1" });
+        // As 2.0.0-beta.88 and earlier stored it: tagged, with a hex fingerprint.
+        let rewritten = 0;
+        for (const { data } of disk.objects.values()) {
+          const row = data.get("receipt:c-1") as
+            | { readonly v: number; readonly n: number; readonly f?: string }
+            | undefined;
+          if (row === undefined) continue;
+          expect(row.f).toHaveLength(43);
+          const hex = [...atob(row.f!.replaceAll("-", "+").replaceAll("_", "/"))]
+            .map((char) => char.charCodeAt(0).toString(16).padStart(2, "0"))
+            .join("");
+          data.set("receipt:c-1", {
+            _tag: "Accepted",
+            stored: { version: row.v, count: row.n, reply: null, fingerprint: hex },
+          });
+          rewritten += 1;
+        }
+        expect(rewritten).toBe(1);
+        expect(yield* api.BookMany({ id: "older", count: 1 }, { commandId: "c-1" })).toEqual(first);
+        const reused = yield* api
+          .BookMany({ id: "older", count: 5 }, { commandId: "c-1" })
+          .pipe(Effect.flip);
+        expect(reused).toMatchObject({ _tag: "CommandIdReused", commandId: "c-1" });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          importsOn(DurableObjects.makePlatform(simHost({ rowsRead: 0 }, { disk }).host)),
+        ),
+      );
+    },
+    { timeout: 60_000 },
+  );
+
   for (const [name, platform] of [
     ["Durable Objects", () => DurableObjects.makePlatform(simHost({ rowsRead: 0 }).host)],
     ["the in-memory platform", () => InMemory],
@@ -886,20 +923,23 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         yield* bookAs("c-1");
         yield* cancelled("later");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "scheduled:later"]);
-        expect(marks(disk)).toHaveLength(1);
+        // One delivery mark per source: the last seq it delivered.
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
 
         // A week on: nothing has outlived its window yet.
         now.millis = T0 + 7 * DAY;
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "scheduled:later"]);
-        expect(marks(disk)).toHaveLength(2);
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
         expect(yield* cancelledAgain("later")).toMatchObject({ _tag: "AlreadyCancelled" });
 
-        // A moment later: the cancelled command and the first delivery mark go.
+        // A moment later: the cancelled command goes. The mark was written
+        // again a moment ago, and its window started again then.
         now.millis = T0 + 7 * DAY + 1;
         yield* bookAs("c-3");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "receipt:c-3"]);
-        expect(marks(disk)).toHaveLength(2);
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
+        expect(keysIn(disk, "", ["aged:deliveries:", "aged-at:seen:"])).toHaveLength(2);
         expect(yield* cancelledAgain("later")).toMatchObject({ _tag: "NotScheduled" });
 
         // Thirty days on: the first receipt goes, and its command sent again is decided again.
@@ -965,30 +1005,39 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
     "rows kept from before an upgrade age from the first commit after it",
     () => {
       const disk: Disk = { objects: new Map() };
+      const sim = simHost({ rowsRead: 0 }, { disk });
       const now = { millis: T0 };
       return Effect.gen(function* () {
         yield* bookAs("c-1");
         yield* cancelled("later");
-        // As 2.0.0-beta.87 and earlier left them: no index rows.
+        // As 2.0.0-beta.87 and earlier left them: no index rows, and a mark per delivery.
         for (const saved of disk.objects.values())
-          for (const key of [...saved.data.keys()])
+          for (const [key, value] of [...saved.data]) {
             if (key.startsWith("aged")) saved.data.delete(key);
+            if (key.startsWith("seen:")) {
+              saved.data.delete(key);
+              saved.data.set(`${key}:${value}`, true);
+            }
+          }
+        expect(marks(disk)).toEqual(["seen:Ledger/main:1"]);
+        // The upgrade deploys new code: every instance starts again.
+        yield* sim.evict;
 
         now.millis = T0 + 100 * DAY;
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "scheduled:later"]);
-        expect(marks(disk)).toHaveLength(2);
+        expect(marks(disk)).toEqual(["seen:Ledger/main", "seen:Ledger/main:1"]);
 
         // A week after the upgrade: the old cancelled name and both marks from then go.
         now.millis = T0 + 107 * DAY + 1;
         yield* bookAs("c-3");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "receipt:c-3"]);
-        expect(marks(disk)).toEqual(["seen:Ledger/main:3"]);
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
 
         now.millis = T0 + 130 * DAY + 1;
         yield* bookAs("c-4");
         expect(ledgerRows(disk)).toEqual(["receipt:c-3", "receipt:c-4"]);
-      }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
+      }).pipe(Effect.scoped, Effect.provide(retainedOn(disk, undefined, sim)), atTime(now));
     },
     { timeout: 60_000 },
   );
@@ -1004,7 +1053,8 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         now.millis = T0 + 365 * DAY;
         yield* bookAs("c-2");
         expect(ledgerRows(disk)).toEqual(["receipt:c-1", "receipt:c-2", "scheduled:later"]);
-        expect(marks(disk)).toHaveLength(2);
+        expect(marks(disk)).toEqual(["seen:Ledger/main"]);
+        expect(keysIn(disk, "", ["aged:deliveries:"])).toHaveLength(1);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -1131,6 +1181,8 @@ const countingSim = (
     readonly inputGate?: boolean;
     /** Answers true for a call between objects that should fail, by its method. */
     readonly failCall?: (method: string) => boolean;
+    /** Wraps every call between objects that `failCall` let through. */
+    readonly around?: Intercept;
   } = {},
 ) => {
   const stats: Stats = { rowsRead: 0, bytesWritten: 0 };
@@ -1140,10 +1192,10 @@ const countingSim = (
     ...options,
     intercept: (call, run) => {
       if (call.cls.startsWith(COUNTS) && call.method === "receive") {
-        received.push(call.args[1] as Record<string, unknown>);
+        received.push(...(call.args[1] as ReadonlyArray<Record<string, unknown>>));
       }
       if (options.failCall?.(call.method)) return Effect.die(new Error(`${call.method} failed`));
-      return run;
+      return options.around?.(call, run) ?? run;
     },
   });
   const handled: Array<string> = [];
@@ -1188,7 +1240,7 @@ const countingSim = (
   const released = eventually(() => !rows().has("drain-lease"));
   /** Deliver to the key directly, as a counter's outbox does (at least once, so again too). */
   const receive = (delivery: unknown, cls = COUNTS) =>
-    sim.call(cls, "all", "receive", "all", delivery);
+    sim.call(cls, "all", "receive", "all", [delivery]);
   const checkpoints = (sources?: ReadonlyArray<string>, cls = COUNTS) =>
     sim.call(
       cls,
@@ -1272,8 +1324,24 @@ describe("a projection key's first input", { tags: ["unit"] }, () => {
     "is handled once the run reaches a key it could not tell at first",
     () => {
       const failing = { left: 1 };
+      // The run lists the directory only once the counter is in it. A run that lists
+      // first finds no source, is past its barrier at once, and answers the key when
+      // it asks: it then has no key to tell, and no call to fail.
+      let release = () => {};
+      const registered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       const t = countingSim({
         failCall: (method) => method === "bfConsumerReady" && failing.left-- > 0,
+        around: (call, run) =>
+          call.method === "register"
+            ? Effect.ensuring(run, Effect.sync(release))
+            : call.method === "list"
+              ? Effect.andThen(
+                  Effect.promise(() => registered),
+                  run,
+                )
+              : run,
       });
       return Effect.gen(function* () {
         const receipt = yield* (yield* Counter).send(new Count({ id: "a" }));
@@ -1338,6 +1406,59 @@ describe("a projection key fed by many sources", { tags: ["unit"] }, () => {
     { timeout: 60_000 },
   );
 
+  it.live(
+    "takes a call's deliveries at once: each source's cursor read once, each written once",
+    () => {
+      const t = countingSim();
+      return Effect.gen(function* () {
+        yield* count("a");
+        // 300 from two sources in one call, with a late and a repeated one.
+        const deliveries = [
+          ...Array.from({ length: 150 }, (_, n) => counted("a", n + 2)),
+          counted("a", 1),
+          ...Array.from({ length: 150 }, (_, n) => counted("b", n + 1)),
+          counted("b", 150),
+        ];
+        const read = t.stats.rowsRead;
+        yield* t.sim.call(COUNTS, "all", "receive", "all", deliveries);
+        // One read per source and a few for the key, not a few per delivery;
+        // and the call drains what it took without reading it back.
+        expect(t.stats.rowsRead - read).toBeLessThan(20);
+        yield* eventually(() => t.handled.length === 301);
+        expect(t.handled).toEqual([
+          "Counter/a#1",
+          ...Array.from({ length: 150 }, (_, n) => `Counter/a#${n + 2}`),
+          ...Array.from({ length: 150 }, (_, n) => `Counter/b#${n + 1}`),
+        ]);
+        expect(t.meta()).toMatchObject({ accepted: 301, processed: 301 });
+        expect(t.prefixed("intake:")).toEqual({ "Counter/a": 151, "Counter/b": 150 });
+        expect(t.prefixed("in:")).toEqual({});
+      }).pipe(Effect.scoped, Effect.provide(t.layer()));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "is sent what an outbox staged in one call, not a call per 128",
+    () => {
+      let calls = 0;
+      const t = countingSim({
+        around: (call, run) => {
+          if (call.cls === COUNTS && call.method === "receive") calls += 1;
+          return run;
+        },
+      });
+      return Effect.gen(function* () {
+        const counters = yield* Counter;
+        const events = Array.from({ length: 1_000 }, (_, n) => new Counted({ n: n + 1 }));
+        yield* counters.import(Counter.ref("a"), events, { commandId: "bulk" });
+        yield* eventually(() => t.handled.length === 1_000);
+        expect(calls).toBeLessThanOrEqual(2);
+      }).pipe(Effect.scoped, Effect.provide(t.layer()));
+    },
+    { timeout: 60_000 },
+  );
+
   it.effect("a drain that runs longer than its lease is never joined by a second one", () => {
     const t = countingSim();
     /** Let virtual time pass, a second at a time, until `done`. */
@@ -1355,8 +1476,19 @@ describe("a projection key fed by many sources", { tags: ["unit"] }, () => {
       expect(t.handled).toEqual(["Counter/k0#1"]);
       // 90 more at a second each: one drain needs longer than a lease lasts.
       t.store.millisPerBatch = 1_000;
-      for (let n = 1; n <= 90; n++) yield* t.receive(counted(`k${n}`, 1));
-      yield* until(() => t.handled.length >= 91, 240);
+      // From 90 sources at once: a call drains what it took, so the first runs
+      // the lot, and each later call finds it holding the key.
+      let sent = false;
+      const sending = yield* Effect.forkChild(
+        Effect.forEach(
+          Array.from({ length: 90 }, (_, n) => n + 1),
+          (n) => t.receive(counted(`k${n}`, 1)),
+          { concurrency: "unbounded", discard: true },
+        ).pipe(Effect.ensuring(Effect.sync(() => (sent = true)))),
+      );
+      // The calls return once their drains do, in virtual time too.
+      yield* until(() => sent && t.handled.length >= 91, 240);
+      yield* Fiber.join(sending);
       // Each input once: no drain started beside the one still running.
       expect(t.handled).toHaveLength(91);
       expect(new Set(t.handled).size).toBe(91);

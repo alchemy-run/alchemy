@@ -51,7 +51,7 @@ export default IoTMITestFunction.make(
       authenticationMaterial: Redacted.make(ZIGBEE_QR_PAYLOAD),
       authenticationMaterialType: "ZIGBEE_QR_BAR_CODE",
       credentialLockerId: locker.credentialLockerId,
-      serialNumber: "SN-ALCHEMY-BINDINGS-0001",
+      serialNumber: Redacted.make("SN-ALCHEMY-BINDINGS-0001"),
       tags: { fixture: "iot-mi-bindings" },
     });
 

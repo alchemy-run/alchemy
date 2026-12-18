@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -73,7 +74,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-role", {
-            value: AWS.IAM.Role.lookup({ roleName: name }).roleArn,
+            value: Redacted.make(AWS.IAM.Role.lookup({ roleName: name }).roleArn),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -107,7 +108,7 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-role-consumer", {
-              value: AWS.IAM.Role.lookup({ roleName: attrs.roleName }).roleArn,
+              value: Redacted.make(AWS.IAM.Role.lookup({ roleName: attrs.roleName }).roleArn),
             });
           }),
         ),

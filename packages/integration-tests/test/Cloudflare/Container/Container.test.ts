@@ -31,8 +31,8 @@ import { DEMO_PLAIN, DEMO_SECRET } from "./fixtures/remote/object.ts";
 import makeRemoteStack from "./fixtures/remote/stack.ts";
 
 /** Narrows a Containers application to the scheduler-placed shape. */
-const scheduledApplication = (app: Containers.ContainerApplicationItem) => {
-  assert("version" in app, `${app.name} is a Durable Object application`);
+const scheduledApplication = (app: Containers.ContainersApplicationResponse) => {
+  assert("instances" in app, `${app.name} is a Durable Object application`);
   return app;
 };
 
@@ -755,11 +755,11 @@ describe.sequential(
         // Delete an application out of band and wait until neither the list
         // nor a read by id still reports it.
         const deleteOutOfBand = Effect.fn(function* (applicationId: string) {
-          yield* Containers.deleteContainerApplication({
+          yield* Containers.deleteApplication({
             accountId: first.app.accountId,
             applicationId,
           });
-          const remaining = yield* Containers.listContainerApplications({
+          const remaining = yield* Containers.listApplications({
             accountId: first.app.accountId,
           }).pipe(
             Effect.repeat({
@@ -770,7 +770,7 @@ describe.sequential(
           );
           expect(remaining.some((app) => app.id === applicationId)).toBe(false);
           // Reconcile observes by id first; list deletion can propagate earlier.
-          const deleted = yield* Containers.getContainerApplication({
+          const deleted = yield* Containers.getApplication({
             accountId: first.app.accountId,
             applicationId,
           }).pipe(
@@ -810,7 +810,7 @@ describe.sequential(
             );
             expect(observed.durableObjects).toEqual({ namespaceId });
             expect(observed.maxInstances).toBe(2);
-            const applications = yield* Containers.listContainerApplications({
+            const applications = yield* Containers.listApplications({
               accountId: first.app.accountId,
             });
             expect(
@@ -832,7 +832,7 @@ describe.sequential(
               // Delete the replacement while its current identity is still persisted.
               yield* destroyStack({ stack: AttachmentStack, stage, dev: false });
               yield* Effect.gen(function* () {
-                const remaining = yield* Containers.listContainerApplications({
+                const remaining = yield* Containers.listApplications({
                   accountId: first.app.accountId,
                 }).pipe(
                   Effect.repeat({
@@ -977,7 +977,7 @@ describe.sequential(
 );
 
 const readAttachmentApplication = (accountId: string, applicationId: string) =>
-  Containers.getContainerApplication({ accountId, applicationId }).pipe(
+  Containers.getApplication({ accountId, applicationId }).pipe(
     Effect.map(scheduledApplication),
     Effect.retry({
       while: (error) => error._tag === "ContainerApplicationNotFound",

@@ -50,6 +50,23 @@ export const windows = (retention: Retention = {}) => ({
   messages: retentionMillis(retention.messages, "7 days"),
 });
 
+/**
+ * The rows a sweep deletes, by the prefix of their keys, and how old: what
+ * the host's instances are told, as they keep their rows in memory.
+ */
+export const sweptRows = (retention: Retention = {}) => {
+  const window = windows(retention);
+  return [
+    { prefix: "receipt:", afterMillis: window.receipts },
+    // A decision's receipt, on the instance that was its primary.
+    { prefix: "decided:", afterMillis: window.receipts },
+    { prefix: "seen:", afterMillis: window.deliveries },
+    { prefix: "scheduled:", afterMillis: window.cancelled },
+  ].flatMap(({ prefix, afterMillis }) =>
+    afterMillis === undefined ? [] : [{ prefix, afterMillis }],
+  );
+};
+
 /** The value of `scheduled:<name>` once that command is cancelled, as stored. */
 const CANCELLED = encode("cancelled");
 
@@ -57,62 +74,58 @@ const CANCELLED = encode("cancelled");
  * Delete the rows of the host entity `entity` that `retention` no longer
  * keeps. Safe to run on every runner at once.
  */
-export const sweep = (sql: SqlClient, entity: string, retention: Retention = {}) =>
-  Effect.gen(function* () {
-    const window = windows(retention);
-    const now = yield* Clock.currentTimeMillis;
-    const objects = `${entity}/`;
-    const table = sql(TABLE);
-    const kinds = [
-      { prefix: "receipt:", window: window.receipts, only: sql`` },
-      // A decision's receipt, on the instance that was its primary.
-      { prefix: "decided:", window: window.receipts, only: sql`` },
-      { prefix: "seen:", window: window.deliveries, only: sql`` },
-      { prefix: "scheduled:", window: window.cancelled, only: sql`AND value = ${CANCELLED}` },
-    ];
-    for (const { prefix, window: kept, only } of kinds) {
-      if (kept === undefined) continue;
-      // Rows written before the host kept times start their window now.
-      yield* sql`UPDATE ${table} SET at = ${now}
+export const sweep = Effect.fn(function* (
+  sql: SqlClient,
+  entity: string,
+  retention: Retention = {},
+) {
+  const window = windows(retention);
+  const now = yield* Clock.currentTimeMillis;
+  const objects = `${entity}/`;
+  const table = sql(TABLE);
+  for (const { prefix, afterMillis: kept } of sweptRows(retention)) {
+    const only = prefix === "scheduled:" ? sql`AND value = ${CANCELLED}` : sql``;
+    // Rows written before the host kept times start their window now.
+    yield* sql`UPDATE ${table} SET at = ${now}
         WHERE at IS NULL AND starts_with(object, ${objects}) AND starts_with(key, ${prefix}) ${only}`;
-      while (true) {
-        // The age and the value are tested on the row again, outside the
-        // subquery: a row another transaction wrote while this delete waited
-        // for it (a cancelled name armed again) is tested as it is now, and
-        // kept. The subquery alone would still name the row it read before.
-        const deleted = yield* sql`DELETE FROM ${table} WHERE (object, key) IN (
+    while (true) {
+      // The age and the value are tested on the row again, outside the
+      // subquery: a row another transaction wrote while this delete waited
+      // for it (a cancelled name armed again) is tested as it is now, and
+      // kept. The subquery alone would still name the row it read before.
+      const deleted = yield* sql`DELETE FROM ${table} WHERE (object, key) IN (
           SELECT object, key FROM ${table}
           WHERE at < ${now - kept} AND starts_with(object, ${objects}) AND starts_with(key, ${prefix}) ${only}
           LIMIT ${BATCH}
         ) AND at < ${now - kept} ${only} RETURNING key`;
-        if (deleted.length < BATCH) break;
-      }
+      if (deleted.length < BATCH) break;
     }
-    if (window.messages !== undefined) {
-      // Message ids are snowflakes: the time each was made is in its high bits.
-      const before = String(
-        Snowflake.make({
-          timestamp: now - window.messages,
-          machineId: MachineId.make(0),
-          sequence: 0,
-        }),
-      );
-      const messages = sql(`${CLUSTER_TABLE_PREFIX}_messages`);
-      const replies = sql(`${CLUSTER_TABLE_PREFIX}_replies`);
-      // One locked set of ids per transaction, and both deletes on exactly
-      // that set: a message is never deleted with its reply left behind.
-      const batch = sql.withTransaction(
-        Effect.gen(function* () {
-          const rows = yield* sql<{ id: string }>`SELECT id::text AS id FROM ${messages}
+  }
+  if (window.messages !== undefined) {
+    // Message ids are snowflakes: the time each was made is in its high bits.
+    const before = String(
+      Snowflake.make({
+        timestamp: now - window.messages,
+        machineId: MachineId.make(0),
+        sequence: 0,
+      }),
+    );
+    const messages = sql(`${CLUSTER_TABLE_PREFIX}_messages`);
+    const replies = sql(`${CLUSTER_TABLE_PREFIX}_replies`);
+    // One locked set of ids per transaction, and both deletes on exactly
+    // that set: a message is never deleted with its reply left behind.
+    const batch = sql.withTransaction(
+      Effect.gen(function* () {
+        const rows = yield* sql<{ id: string }>`SELECT id::text AS id FROM ${messages}
             WHERE id < ${before} AND processed = TRUE AND entity_type = ${entity}
             ORDER BY id LIMIT ${BATCH} FOR UPDATE SKIP LOCKED`;
-          if (rows.length === 0) return 0;
-          const ids = rows.map((row) => row.id);
-          yield* sql`DELETE FROM ${replies} WHERE ${sql.in("request_id", ids)}`;
-          yield* sql`DELETE FROM ${messages} WHERE ${sql.in("id", ids)}`;
-          return rows.length;
-        }),
-      );
-      while ((yield* batch) === BATCH) {}
-    }
-  });
+        if (rows.length === 0) return 0;
+        const ids = rows.map((row) => row.id);
+        yield* sql`DELETE FROM ${replies} WHERE ${sql.in("request_id", ids)}`;
+        yield* sql`DELETE FROM ${messages} WHERE ${sql.in("id", ids)}`;
+        return rows.length;
+      }),
+    );
+    while ((yield* batch) === BATCH) {}
+  }
+});

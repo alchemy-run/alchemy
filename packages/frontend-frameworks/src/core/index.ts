@@ -81,3 +81,5 @@ export {
   resolveInstalledPackageVersion,
   resolveProjectPackageDirectory,
 } from "./Loader.ts";
+export { chainInputSourcemaps, finishSourcemapOptions } from "./Sourcemaps.ts";
+export type { ServerSourcemap } from "./Sourcemaps.ts";

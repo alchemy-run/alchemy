@@ -27,6 +27,7 @@ import * as Binding from "alchemy/Binding";
 import type { InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import type { ResourceLike } from "alchemy/Resource";
+import { readEnvString } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -278,8 +279,9 @@ export const selfFunctionArn = Effect.fn(function* (fn: ResourceLike) {
     `${fn.LogicalId}.functionArnPrefix`,
   );
   return Effect.gen(function* () {
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads the executing Lambda's identity
-    const name = yield* Effect.sync(() => process.env.AWS_LAMBDA_FUNCTION_NAME);
+    // The executing Lambda's identity, read outside Config: a Config read here
+    // would be bound into the function's env at plan time (a reserved key).
+    const name = yield* readEnvString("AWS_LAMBDA_FUNCTION_NAME");
     return `${yield* prefix}${name}`;
   });
 });
