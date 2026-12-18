@@ -140,7 +140,7 @@ export interface WorkgroupLookup {
  * **Example:** Minimal (Cheapest) Workgroup
  * ```typescript
  * const namespace = yield* RedshiftServerless.Namespace("Analytics", {
- *   adminUsername: "admin",
+ *   adminUsername: Redacted.make("admin"),
  *   manageAdminPassword: true,
  * });
  * const workgroup = yield* RedshiftServerless.Workgroup("AnalyticsWg", {
@@ -208,7 +208,7 @@ export const WorkgroupProvider = () =>
       const toName = (id: string, props: Partial<WorkgroupProps>) =>
         props.workgroupName
           ? Effect.succeed(props.workgroupName)
-          : createPhysicalName({ id, maxLength: 64 });
+          : createPhysicalName({ id, maxLength: 63, lowercase: true });
 
       const readWorkgroup = Effect.fn(function* (name: string) {
         const response = yield* redshiftserverless

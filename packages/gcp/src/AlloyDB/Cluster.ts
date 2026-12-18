@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -130,7 +131,7 @@ export type InitialUser = {
   /** Database username. Defaults to `postgres` when omitted. */
   user?: string;
   /** Initial password. Create-only. */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type SslConfig = {
@@ -348,7 +349,7 @@ export interface ClusterLookup {
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   location: "us-central1",
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  *   automatedBackupPolicy: { enabled: false },
  *   continuousBackupConfig: { enabled: false },
  * });
@@ -362,7 +363,7 @@ export interface ClusterLookup {
  *   network: "default",
  *   displayName: "app-db",
  *   labels: { env: "prod" },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * ```
  *
@@ -774,7 +775,10 @@ const toCreateBody = (
     body.secondaryConfig = news.secondaryConfig;
   }
   if (news.initialUser !== undefined) {
-    body.initialUser = news.initialUser;
+    body.initialUser = {
+      ...news.initialUser,
+      password: news.initialUser.password === undefined ? undefined : news.initialUser.password,
+    };
   }
   if (news.automatedBackupPolicy !== undefined) {
     body.automatedBackupPolicy = news.automatedBackupPolicy;
@@ -923,16 +927,8 @@ export const ClusterProvider = () =>
         const body = toCreateBody(news, desiredLabels, clusterType, networkConfig, pscEnabled);
         const created = yield* (
           clusterType === "SECONDARY"
-            ? alloydb.createsecondaryProjectsLocationsClusters({
-                parent,
-                clusterId,
-                body,
-              })
-            : alloydb.createProjectsLocationsClusters({
-                parent,
-                clusterId,
-                body,
-              })
+            ? alloydb.createsecondaryProjectsLocationsClusters({ ...body, parent, clusterId })
+            : alloydb.createProjectsLocationsClusters({ ...body, parent, clusterId })
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
           yield* waitForOperation(created);
@@ -1013,21 +1009,18 @@ export const ClusterProvider = () =>
 
         const patched = yield* alloydb
           .patchProjectsLocationsClusters({
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: news.annotations,
+            automatedBackupPolicy: news.automatedBackupPolicy,
+            continuousBackupConfig: news.continuousBackupConfig,
+            maintenanceUpdatePolicy: news.maintenanceUpdatePolicy,
+            sslConfig: news.sslConfig,
+            dataplexConfig: news.dataplexConfig,
+            subscriptionType: news.subscriptionType,
+            databaseVersion: desiredVersion,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: news.annotations,
-              automatedBackupPolicy: news.automatedBackupPolicy,
-              continuousBackupConfig: news.continuousBackupConfig,
-              maintenanceUpdatePolicy: news.maintenanceUpdatePolicy,
-              sslConfig: news.sslConfig,
-              dataplexConfig: news.dataplexConfig,
-              subscriptionType: news.subscriptionType,
-              databaseVersion: desiredVersion,
-            },
           })
           .pipe(
             Effect.retry({

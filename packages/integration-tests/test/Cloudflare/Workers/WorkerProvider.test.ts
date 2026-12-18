@@ -1,5 +1,6 @@
 import { relativeWorkerMain } from "@alchemy.run/cloudflare/Workers/Worker";
 import {
+  checkPlannedWorkerExports,
   encodeDurableObjectTags,
   getDurableObjectTagMap,
   normalizeStateDomains,
@@ -23,6 +24,126 @@ describe(
   "WorkerProvider",
   { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
   () => {
+    describe("Worker export budget during upgrades (#2976)", () => {
+      const names = (count: number, prefix: string) =>
+        Array.from({ length: count }, (_, i) => prefix + i);
+      const binding = (className: string) => ({
+        type: "durable_object_namespace" as const,
+        name: className,
+        className,
+      });
+      const legacy = names(48, "Legacy");
+      const entrypoints = ["default", "api", "backfill"];
+      const noRead = Effect.die("unexpected settings read");
+      const plan = (
+        classes: string[],
+        previous: string[],
+        read: Effect.Effect<ReturnType<typeof binding>[]> = noRead,
+        retiring: string[] = [],
+      ) =>
+        Effect.runSync(
+          Effect.result(
+            checkPlannedWorkerExports(
+              "domain",
+              [
+                {
+                  sid: "host",
+                  data: {
+                    bindings: classes.map(binding),
+                    retiringClasses: retiring.map((className) => ({
+                      className,
+                      binding: className,
+                      group: "model",
+                    })),
+                  },
+                },
+              ],
+              entrypoints,
+              previous,
+              read,
+            ),
+          ),
+        );
+
+      test("keeps the original 48 classes once while eight models move their objects", () => {
+        const models = names(8, "Model").map((name) => name + ".Domain");
+        expect(
+          Result.isSuccess(plan(models, legacy, noRead, [...legacy, ...names(112, "Absent")])),
+        ).toBe(true);
+      });
+
+      test("fits two consolidated models beside 86 legacy and five unrelated classes", () => {
+        const old = names(86, "Legacy");
+        const other = names(5, "Other");
+        const classes = ["A.Domain", "B.Domain", ...other];
+        expect(Result.isSuccess(plan(classes, [...old, ...other], noRead, old))).toBe(true);
+      });
+
+      test("distinguishes the 129-entry rename upload from its 81 final exports", () => {
+        const result = plan(names(78, "New"), legacy, Effect.succeed(legacy.map(binding)));
+        if (!Result.isFailure(result)) throw new Error("expected overflow");
+        expect(result.failure._tag).toBe("TooManyWorkerExports");
+        expect(result.failure.count).toBe(129);
+        expect(result.failure.tombstones).toBe(48);
+        expect(result.failure.message).toContain("final layout needs 81");
+        expect(result.failure.message).toContain("defer at least 29");
+      });
+
+      test("rejects 112 Domain classes plus five other classes before reading settings", () => {
+        const result = plan([...names(112, "Model"), ...names(5, "Other")], names(86, "Legacy"));
+        if (!Result.isFailure(result)) throw new Error("expected overflow");
+        expect(result.failure.message).toContain("final layout alone needs 120 exports");
+        expect(result.failure.message).toContain("at least 20");
+        expect(result.failure.message).toContain("namespace transfers");
+      });
+
+      test("accepts exactly 100 entries after a partial upgrade despite stale state", () => {
+        const classes = names(78, "New");
+        const remaining = legacy.slice(0, 19);
+        expect(
+          Result.isSuccess(
+            plan(
+              [...classes, classes[0]],
+              legacy,
+              Effect.succeed([...remaining, classes[0]].map(binding)),
+              legacy,
+            ),
+          ),
+        ).toBe(true);
+      });
+
+      test("counts deployed retirement sources even without their own declared binding", () => {
+        const result = plan(names(50, "New"), legacy, Effect.succeed(legacy.map(binding)), legacy);
+        if (!Result.isFailure(result)) throw new Error("expected overflow");
+        expect(result.failure.count).toBe(101);
+        expect(result.failure.tombstones).toBe(48);
+      });
+
+      test("excludes cross-script references on both sides of an upgrade", () => {
+        const foreign = { ...binding("Foreign"), scriptName: "another" };
+        Effect.runSync(
+          checkPlannedWorkerExports(
+            "domain",
+            [
+              {
+                sid: "host",
+                data: {
+                  bindings: [
+                    ...names(97, "Local").map(binding),
+                    foreign,
+                    { ...binding("Moved"), scriptName: "other" },
+                  ],
+                },
+              },
+            ],
+            entrypoints,
+            ["Foreign", "Moved"],
+            Effect.succeed([foreign, binding("Moved")]),
+          ),
+        );
+      });
+    });
+
     describe("normalizeStateDomains", () => {
       // Worker state has gone through three generations: <= beta.44 stored each
       // custom domain as a `{ id, hostname, zoneId }` object; beta.45 – beta.57

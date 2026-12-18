@@ -1,6 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import { makeFetchRpcStub } from "alchemy/Rpc";
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -72,7 +73,7 @@ export const FetchServerHttp = Layer.effect(
         if (key === undefined || secret === undefined) return {};
         return {
           "Modal-Key": key,
-          "Modal-Secret": Redacted.isRedacted(secret) ? Redacted.value(secret) : secret,
+          "Modal-Secret": reveal(secret),
         };
       });
       const client = {

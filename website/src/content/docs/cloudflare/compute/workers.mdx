@@ -205,6 +205,9 @@ Worker that only binds it. For external clients across a trust
 boundary, where payloads need schema validation before they touch your
 code, reach for [Effect RPC](/cloudflare/apis/effect-rpc) instead.
 
+A Worker can also export named classes beside its default export, each
+bound on its own. See [Worker entrypoints](/cloudflare/compute/entrypoints).
+
 :::note
 [Runtime](/infrastructure-as-effects/runtime#three-ways-to-declare-a-runtime)
 covers the three declaration forms, and
@@ -533,19 +536,49 @@ export default {
 arguments and returns promises. Without the type argument `env.API` is a
 plain `Fetcher` with only `fetch` and `connect`.
 
+### Two Workers that bind each other
+
+When each of two async Workers binds the other, neither declaration can
+yield the other: each would still be declaring when the other read it,
+and the plan fails with `DeclarationCycleError`. Declare one normally,
+and reach it from the other with `Worker.ref` and its logical id:
+
+```typescript
+import type { Dispatch } from "./src/dispatcher.ts";
+import type { Verify } from "./src/auth.ts";
+
+const auth = yield* Cloudflare.Worker("Auth", {
+  main: "./src/auth.ts",
+  env: {
+    DISPATCHER: Cloudflare.WorkerEntrypoint<Dispatch>(
+      yield* Cloudflare.Worker.ref("Dispatcher"),
+      "Dispatch",
+    ),
+  },
+});
+
+const dispatcher = yield* Cloudflare.Worker("Dispatcher", {
+  main: "./src/dispatcher.ts",
+  env: { AUTH: Cloudflare.WorkerEntrypoint<Verify>(auth, "Verify") },
+});
+```
+
+A ref to a Worker this stack declares binds to the declaration, so both
+deploy together in one deploy, from nothing (see
+[References](/infrastructure-as-code/references#reference-a-resource-declared-in-this-stack)).
+
 ### This Worker's default export
 
-`Cloudflare.WorkerEntrypoint()` with no arguments binds the Worker to itself:
+`Cloudflare.Workers.Self` binds the Worker to itself:
 
 ```typescript
 const api = yield* Cloudflare.Worker("Api", {
   main: "./src/target.ts",
-  env: { SELF: Cloudflare.WorkerEntrypoint() },
+  env: { SELF: Cloudflare.Workers.Self },
 });
 ```
 
 `env.SELF.fetch(request)` re-enters the Worker's own `export default`.
-`Cloudflare.Workers.Self` is the same binding.
 
 ### This Worker's named entrypoint
 
@@ -668,12 +701,43 @@ already produced, such as OpenNext, byte for byte:
 
 Every prop, including `limits`, `placement`, `logpush`, `crons`, and
 `tags`, is documented on the
-[Worker reference](/providers/cloudflare/workers/worker).
+[Worker reference](/providers/cloudflare/workers#worker).
+
+## Prewarm the Worker
+
+A Worker's [Construction](/infrastructure-as-effects/phases#construction-vs-runtime), the outer Effect that builds its Layers and bindings, runs on the first event an isolate serves. That first request pays for it out of its CPU budget. On a quiet Worker most requests land on a fresh isolate, so most requests pay, and on the Free plan's 10 ms per request that can be most of the budget.
+
+Set `prewarm` to run Construction when the isolate starts instead. Cloudflare gives startup its own time limit and doesn't bill it to a request:
+
+```typescript
+export default Cloudflare.Worker(
+  "Api",
+  { main: import.meta.url, prewarm: true },
+  Effect.gen(function* () {
+    // runs when the isolate starts
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("ok");
+      }),
+    };
+  }),
+);
+```
+
+Durable Objects in the Worker share that Construction, so a new object's first call is cheaper too.
+
+Workers refuse I/O, timers and random values while an isolate starts. A Construction that fetches, queries a database or sleeps can't finish there, so it runs again on the first event, as without `prewarm`, and anything it did before the I/O call runs twice. Turn `prewarm` on for Workers whose Construction only declares bindings and builds Layers, and leave it off when Construction loads data.
+
+## Adopt a Worker deployed by Wrangler
+
+A Worker Wrangler deployed is adopted by declaring it under its live
+name. See [Migrating from Wrangler](/cloudflare/migrating-from-wrangler).
 
 ## Background work and scopes
 
 The Worker's constructor runs once per isolate. The first event builds
-your Layers, and every later event reuses them. Each event then runs
+your Layers (or isolate startup, with [`prewarm`](#prewarm-the-worker)),
+and every later event reuses them. Each event then runs
 with a fresh `Scope` that closes after the response via
 `ctx.waitUntil`, so a finalizer added in a handler runs after the
 response is sent without blocking it:
@@ -764,6 +828,6 @@ object.
 
 ## Where next
 
-Workers have more to them than one chapter covers. [Code updates](/cloudflare/compute/code-updates) explains what a deploy does to running Workers, and [Gradual deployments](/cloudflare/compute/gradual-deployments) rolls versions out a share at a time. [Python Workers](/cloudflare/compute/python-workers), [Workers Cache](/cloudflare/compute/cache), [Rate limiting](/cloudflare/compute/rate-limiting), [Browser rendering](/cloudflare/compute/browser-rendering), [Worker Loader](/cloudflare/compute/worker-loader) and [Workers for Platforms](/cloudflare/compute/workers-for-platforms) each add one capability.
+Workers have more to them than one chapter covers. [Worker entrypoints](/cloudflare/compute/entrypoints) exports named classes beside the default export. [Code updates](/cloudflare/compute/code-updates) explains what a deploy does to running Workers, and [Gradual deployments](/cloudflare/compute/gradual-deployments) rolls versions out a share at a time. [Python Workers](/cloudflare/compute/python-workers), [Workers Cache](/cloudflare/compute/cache), [Rate limiting](/cloudflare/compute/rate-limiting), [Browser rendering](/cloudflare/compute/browser-rendering), [Worker Loader](/cloudflare/compute/worker-loader) and [Workers for Platforms](/cloudflare/compute/workers-for-platforms) each add one capability.
 
-Every Worker prop is in the [Worker reference](/providers/cloudflare/workers/worker).
+Every Worker prop is in the [Worker reference](/providers/cloudflare/workers#worker).

@@ -62,7 +62,7 @@ export const ClusterProvider = () =>
         const resolved = yield* credentials;
         const name = cluster ?? resolved.cluster;
         const info = yield* getCluster(resolved, name);
-        if (info.admin_token === null) {
+        if (info.admin_token == null) {
           return yield* new ClusterAdminTokenUnavailable({
             message: `Rivet Cloud cluster '${name}' gave this credential no admin token.`,
           });

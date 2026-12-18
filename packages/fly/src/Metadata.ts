@@ -105,26 +105,35 @@ export const isAlchemyOwnedMetadata = (
 export const diffMachineMetadata = diffTags;
 
 /**
- * Fly App names: `createPhysicalName({ lowercase: true, maxLength: 30 })`,
- * then force a leading letter (`f` prefix if needed). Globally unique.
+ * An App name is a DNS label (`{name}.fly.dev`, `{name}.flycast`), so Fly
+ * accepts up to 63 chars.
  */
-export const createFlyAppName = Effect.fn(function* (id: string) {
-  const raw = yield* createPhysicalName({
-    id,
-    lowercase: true,
-    maxLength: 30,
-  });
-  return /^[a-z]/.test(raw) ? raw : `f${raw}`.slice(0, 30);
+export const FLY_APP_NAME_MAX_LENGTH = 63;
+
+/** Every other Fly name (Machine, Secret, Postgres, Redis, …) allows 30 chars. */
+const FLY_RESOURCE_NAME_MAX_LENGTH = 30;
+
+const createFlyName = Effect.fn(function* (id: string, maxLength: number) {
+  const raw = yield* createPhysicalName({ id, lowercase: true, maxLength });
+  return /^[a-z]/.test(raw) ? raw : `f${raw}`.slice(0, maxLength);
 });
 
 /**
- * Volume / Secret / SecretKey physical names use the same shape as App
- * names so `list()` can recognize alchemy-owned rows without labels.
+ * Fly App names: `createPhysicalName({ lowercase: true, maxLength: 63 })`,
+ * then force a leading letter (`f` prefix if needed). Globally unique.
+ */
+export const createFlyAppName = (id: string) => createFlyName(id, FLY_APP_NAME_MAX_LENGTH);
+
+/**
+ * Machine / Secret / SecretKey / Sprite / Postgres / Redis / Bucket
+ * physical names use the same shape as App names, clipped to 30 chars, so
+ * `list()` can recognize alchemy-owned rows without labels.
  *
  * Fly Volume names reject hyphens (`[a-z0-9_]`, max 30). Use
  * {@link createFlyVolumeName} for Volumes.
  */
-export const createFlyResourceName = createFlyAppName;
+export const createFlyResourceName = (id: string) =>
+  createFlyName(id, FLY_RESOURCE_NAME_MAX_LENGTH);
 
 /**
  * Fly Volume names: same physical-name shape as App, but underscore
@@ -144,17 +153,18 @@ export const createFlyVolumeName = Effect.fn(function* (id: string) {
 
 /**
  * Sanitize a user-supplied Fly App / Volume / Secret name: lowercase,
- * DNS-compatible (`[a-z0-9-]`), force a leading letter, max 30 chars.
+ * DNS-compatible (`[a-z0-9-]`), force a leading letter, max `maxLength` chars (30 by default).
  */
-export const sanitizeFlyAppName = (name: string): string => {
+export const sanitizeFlyAppName = (name: string, maxLength = 30): string => {
   const lowered = name
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "");
-  const clipped = lowered.length > 30 ? lowered.slice(0, 30).replace(/-+$/g, "") : lowered;
+  const clipped =
+    lowered.length > maxLength ? lowered.slice(0, maxLength).replace(/-+$/g, "") : lowered;
   const raw = clipped.length === 0 ? "f" : clipped;
-  return /^[a-z]/.test(raw) ? raw : `f${raw}`.slice(0, 30);
+  return /^[a-z]/.test(raw) ? raw : `f${raw}`.slice(0, maxLength);
 };
 
 /**
@@ -177,11 +187,11 @@ export const sanitizeFlyVolumeName = (name: string): string => {
  * used for alchemy-owned Fly Apps / Volumes / Secrets / SecretKeys.
  *
  * Untruncated names end with a hyphen (App) or underscore (Volume) plus
- * an 8–16 char RFC4648 base32 instance suffix. Truncated 30-char names
- * keep that suffix (the human prefix is what gets cut).
+ * an 8–16 char RFC4648 base32 instance suffix. Truncated names (30 chars,
+ * or 63 for Apps) keep that suffix (the human prefix is what gets cut).
  */
 export const matchesAlchemyPhysicalName = (name: string | undefined): boolean => {
-  if (name === undefined || name.length === 0 || name.length > 30) {
+  if (name === undefined || name.length === 0 || name.length > FLY_APP_NAME_MAX_LENGTH) {
     return false;
   }
   if (!/^[a-z][a-z0-9_-]*$/.test(name)) return false;
@@ -191,5 +201,8 @@ export const matchesAlchemyPhysicalName = (name: string | undefined): boolean =>
     return true;
   }
   const compact = name.replaceAll("-", "").replaceAll("_", "");
-  return name.length === 30 && /[a-z2-7]{16}$/.test(compact);
+  return (
+    (name.length === FLY_RESOURCE_NAME_MAX_LENGTH || name.length === FLY_APP_NAME_MAX_LENGTH) &&
+    /[a-z2-7]{16}$/.test(compact)
+  );
 };

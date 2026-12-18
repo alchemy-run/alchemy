@@ -68,7 +68,7 @@ export interface ZoneVpcAssociation extends Resource<
  * });
  *
  * const association = yield* ZoneVpcAssociation("SecondaryVpc", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   vpcId: secondary.vpcId,
  *   vpcRegion: "us-west-2",
  * });

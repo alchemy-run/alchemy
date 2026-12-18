@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import {
@@ -143,7 +143,9 @@ export const IdentityProviderProvider = () =>
         const oidcConfig = {
           issuerUrl: news.issuerUrl,
           clientId: news.clientId,
-          clientSecret: news.clientSecret,
+          clientSecret: Redacted.isRedacted(news.clientSecret)
+            ? news.clientSecret
+            : Redacted.make(news.clientSecret),
           scope: news.scope,
         };
         // Observe

@@ -39,6 +39,7 @@ import TracedApi, { TracedSite } from "./fixtures/traced.ts";
 import UnhealthyApi, { UnhealthySite } from "./fixtures/unhealthy-api.ts";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { expectGeneratedAppName, longAppName } from "./names.ts";
 
 const { test } = Test.make({
   limit: flyApi,
@@ -422,6 +423,7 @@ describe.concurrent("Service", () => {
 
         const owned = yield* stack.deploy(Echo());
         expect(owned.ownsApp).toBe(true);
+        expectGeneratedAppName(stack, "Echo", owned.appName);
         expect(owned.url).toEqual(`https://${owned.appName}.fly.dev`);
         // Public Services get a plain-HTTP binding port for bound callers.
         expect(owned.privateUrl).toEqual(`http://${owned.appName}.flycast:7780`);
@@ -454,6 +456,29 @@ describe.concurrent("Service", () => {
 
         yield* stack.destroy();
         expect(yield* appGone(moved.appName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
+  );
+
+  test.provider(
+    "a Service keeps an explicit App name longer than 30 characters",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const name = longAppName(stack.stage, "fly-long-echo");
+        const owned = yield* stack.deploy(Echo({ name }));
+        expect(owned.ownsApp).toBe(true);
+        expect(owned.appName).toEqual(name);
+        expect(owned.url).toEqual(`https://${name}.fly.dev`);
+        expect(yield* getText(owned.url!)).toEqual(ECHO_BODY);
+
+        // Redeploying the same name keeps the Service and its App.
+        const redeployed = yield* stack.deploy(Echo({ name }));
+        expect(redeployed.machineId).toEqual(owned.machineId);
+
+        yield* stack.destroy();
+        expect(yield* appGone(name)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 300_000 },
   );
@@ -1184,7 +1209,10 @@ describe.concurrent("Service", () => {
         expect(yield* readSecret(changed.url, "value-two")).toEqual("value-two");
 
         // A secret the Service did not write survives; an unbound one is deleted.
-        yield* machines.updateSecrets({ app_name: appName, values: { FOREIGN_SECRET: "keep" } });
+        yield* machines.updateSecrets({
+          app_name: appName,
+          values: { FOREIGN_SECRET: Redacted.make("keep") },
+        });
         const removed = yield* deploy({ BOUND_SECRETS_MODE: "off" });
         expect(Object.keys(removed.secrets ?? {})).toEqual(["BOUND_SECRETS_MODE"]);
         const remaining = yield* secretsOf(appName);
@@ -1206,7 +1234,7 @@ describe.concurrent("Service", () => {
         // the Machine sees the bound value.
         yield* machines.updateSecrets({
           app_name: appName,
-          values: { BOUND_SECRET: "someone-else" },
+          values: { BOUND_SECRET: Redacted.make("someone-else") },
         });
         const shadowed = yield* deploy({
           BOUND_SECRETS_MODE: "on",

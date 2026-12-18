@@ -5,6 +5,7 @@ import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { inMemoryState } from "alchemy/State";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { ensureDockerSwarm } from "./Runtime.ts";
@@ -20,6 +21,20 @@ describe(
   "Docker.Service",
   { tags: ["provider:docker", "provider:docker:service", "local"], concurrent: false },
   () => {
+    test.provider("rejects invalid replica counts through the typed error channel", (stack) =>
+      Effect.gen(function* () {
+        for (const replicas of [-1, 1.5, NaN]) {
+          const exit = yield* Effect.exit(
+            stack.deploy(Docker.Service("invalid-replicas", { image: "nginx:alpine", replicas })),
+          );
+          expect(Exit.isFailure(exit)).toBe(true);
+          if (Exit.isFailure(exit)) {
+            expect(Cause.pretty(exit.cause)).toContain("Service.replicas must be an integer >= 0");
+          }
+        }
+      }),
+    );
+
     test.provider(
       "creates a replicated service with labels",
       (stack) =>
@@ -155,6 +170,68 @@ describe(
             );
           expect(spec.TaskTemplate.Placement?.Constraints).toEqual(["node.role==manager"]);
           expect(spec.UpdateConfig?.Parallelism).toBe(0);
+
+          yield* stack.destroy();
+        }),
+      { timeout: 240_000 },
+    );
+
+    test.provider(
+      "rolls a rebuilt image with the same tag onto the service",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* ensureDockerSwarm;
+          const docker = yield* Docker.Docker;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-docker-rebuilt-" });
+          yield* fs.writeFileString(
+            path.join(dir, "Dockerfile"),
+            'FROM busybox:1.37\nARG MARK\nRUN echo "$MARK" > /mark\nCMD ["sleep", "3600"]\n',
+          );
+          const program = (mark: string) =>
+            Effect.gen(function* () {
+              // Both builds are tagged `latest`: only the image id changes.
+              const image = yield* Docker.Image("rebuilt-image", {
+                build: { context: dir, args: { MARK: mark } },
+              });
+              const service = yield* Docker.Service("rebuilt-service", {
+                name: "alchemy-test-service-rebuilt",
+                image,
+              });
+              return { image, service };
+            });
+
+          /** The image id of the service's running task. */
+          const runningImage = (serviceId: string) =>
+            docker
+              .run([
+                "ps",
+                "--filter",
+                `label=com.docker.swarm.service.id=${serviceId}`,
+                "--format",
+                "{{.ID}}",
+              ])
+              .pipe(
+                Effect.flatMap((output) =>
+                  docker.run([
+                    "inspect",
+                    "--format",
+                    "{{.Image}}",
+                    ...output.stdout.trim().split("\n"),
+                  ]),
+                ),
+                Effect.map((output) => output.stdout.trim().split("\n")),
+              );
+
+          const first = yield* stack.deploy(program("one"));
+          expect(yield* runningImage(first.service.id)).toEqual([first.image.imageId]);
+
+          const second = yield* stack.deploy(program("two"));
+          expect(second.image.imageRef).toBe(first.image.imageRef);
+          expect(second.image.imageId).not.toBe(first.image.imageId);
+          expect(second.service.id).toBe(first.service.id);
+          expect(yield* runningImage(second.service.id)).toEqual([second.image.imageId]);
 
           yield* stack.destroy();
         }),
@@ -452,10 +529,15 @@ describe(
           const first = yield* stack.deploy(service("nginx:1.27-alpine"));
           const before = yield* publishedPorts(first.id);
           expect(before).toHaveLength(1);
+          // The attributes report the port Swarm picked, so callers can reach it.
+          expect(first.ports).toEqual([
+            { external: before[0], internal: 80, protocol: "tcp", mode: "ingress" },
+          ]);
 
           const second = yield* stack.deploy(service("nginx:1.28-alpine"));
           expect(second.id).toBe(first.id);
           expect(yield* publishedPorts(second.id)).toEqual(before);
+          expect(second.ports.map((port) => port.external)).toEqual(before);
 
           yield* stack.destroy();
         }),
