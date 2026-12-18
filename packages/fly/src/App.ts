@@ -1,5 +1,5 @@
 import { Query } from "@distilled.cloud/core/query";
-import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
+import { Fly as FlyGraphQL } from "@distilled.cloud/fly-io/GraphQL";
 import type { App as FlyApp } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Retry from "@distilled.cloud/fly-io/Retry";
@@ -278,7 +278,6 @@ export const getAppByName = (appName: string) =>
           )().pipe(
             Effect.map((id) => (id ? app : undefined)),
             Effect.catchTag("FlyNotFound", () => Effect.undefined),
-            Effect.provide(GraphQLLive),
           )
         : Effect.succeed(app),
     ),
@@ -521,7 +520,6 @@ const resolveOrganizationSlugs = (slug: string) =>
   )().pipe(
     Effect.map((org) => org ?? undefined),
     Effect.catchTag("FlyNotFound", () => Effect.undefined),
-    Effect.provide(GraphQLLive),
   );
 
 export const AppProvider = () =>
