@@ -9,11 +9,15 @@ import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: Slack.providers() });
 
+/** Call Slack as the service token the suite manages apps with. */
+const asService = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Slack.withServiceToken());
+
 const tags = ["provider:slack", "provider:slack:app", "live"];
 
 /** The deployed manifest, or `undefined` once the app is gone. */
 const exported = (appId: string) =>
-  Slack.withAppConfigToken(
+  asService(
     Apps.exportManifest({ app_id: appId }).pipe(
       Effect.map((r) => r.manifest as Slack.AppManifest),
       Effect.catchTag(["AppNotFound", "InvalidAppId"], () => Effect.undefined),
@@ -104,7 +108,7 @@ test.provider(
       const first = yield* stack.deploy(
         Slack.App("Gone", { manifest: manifest("gone", ["chat:write"]) }),
       );
-      yield* Slack.withAppConfigToken(Apps.deleteManifest({ app_id: first.appId }));
+      yield* asService(Apps.deleteManifest({ app_id: first.appId }));
 
       const second = yield* stack.deploy(
         Slack.App("Gone", { manifest: manifest("back", ["chat:write"]) }),

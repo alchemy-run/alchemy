@@ -1,6 +1,6 @@
 ---
 title: Setup
-description: Connect alchemy to a Slack workspace — the app, its bot token, and an app configuration token.
+description: Install the Slack provider and give Alchemy a service token to create and install apps with.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -18,18 +18,38 @@ import * as Slack from "@alchemy.run/slack";
 providers: Layer.mergeAll(Cloudflare.providers(), Slack.providers()),
 ```
 
-## A bot token
+## A service token
 
-Slack only issues a token once a person installs an app into a workspace. Create an app at [api.slack.com/apps](https://api.slack.com/apps), add the bot scopes your stack needs under **OAuth & Permissions** (`channels:manage`, `channels:read`, `chat:write`, …), and install it. Copy the **Bot User OAuth Token** (`xoxb-…`).
+Slack has no account-wide API key. Everything is done as an app, and an app is created and installed by a person. A **service token** stands in for that person: `Slack.App` uses it to create apps, install them and read back their bot tokens.
 
-## An app configuration token
+Slack's own CLI issues one. [Install it](https://docs.slack.dev/tools/slack-cli/guides/installing-the-slack-cli-for-mac-and-linux), then run:
 
-`Slack.App` and `Slack.consumeEvents` create apps through Slack's App Manifest API, which takes an app configuration token instead of a bot token. Under **Your App Configuration Tokens** on [api.slack.com/apps](https://api.slack.com/apps), generate one for the workspace and copy its **refresh token**. Configuration tokens expire after 12 hours; Alchemy rotates the pair and saves the new one to your profile.
+```sh
+slack auth token
+```
 
-## Save them in a profile
+It prints a `/slackauthticket` command to send in the workspace the apps belong to, then the token. A service token does not expire.
 
-Run `alchemy profile edit --add Slack` and paste the bot token and the configuration refresh token. They are saved under `~/.alchemy/credentials/<profile>/`.
+Set it as `SLACK_SERVICE_TOKEN`, in your shell, a `.env` file, or your CI's secrets:
 
-In CI (`CI=true`), profiles are bypassed. Set `SLACK_BOT_TOKEN`; `SLACK_APP_CONFIG_TOKEN` (an access token, since CI can't save a rotated pair), `SLACK_USER_TOKEN` and `SLACK_API_URL` are optional.
+```sh
+SLACK_SERVICE_TOKEN=xoxp-…
+```
 
-See [Profiles](/environments/profiles) for how credentials are stored and switched.
+There is no Slack entry in `alchemy profile`. A stack that manages apps in more than one workspace passes each app its own token instead:
+
+```typescript
+const app = yield* Slack.App("Support", {
+  serviceToken: yield* Config.Redacted("ACME_SLACK_SERVICE_TOKEN"),
+  manifest,
+});
+```
+
+## An app installed by hand
+
+A stack doesn't have to create its app. Channels and bindings can act as one you installed yourself, found by its bot token (**OAuth & Permissions** → **Bot User OAuth Token**), and then no service token is needed:
+
+```typescript
+const app = Slack.App.lookup({ token: yield* Config.Redacted("SLACK_BOT_TOKEN") });
+const alerts = yield* Slack.Channel("Alerts", { app });
+```

@@ -3,12 +3,8 @@ import * as Auth from "@distilled.cloud/slack/auth";
 import { Credentials } from "@distilled.cloud/slack/Credentials";
 import * as Users from "@distilled.cloud/slack/users";
 import * as Alchemy from "alchemy";
-import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
-import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { SCOPES } from "./fixtures/scopes.ts";
@@ -44,19 +40,6 @@ export const aHuman = Effect.gen(function* () {
     ? found.value.id
     : yield* new NoHumanMember({ message: "The test workspace has no active human member." });
 });
-
-/**
- * Run distilled Slack calls with the profile's credentials, outside a
- * provider test (out-of-band verification).
- */
-export const slack = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.provide(SlackClient));
-
-const SlackClient = Layer.mergeAll(Slack.fromAuthProvider(), FetchHttpClient.layer).pipe(
-  Layer.provideMerge(Slack.SlackAuth),
-  Layer.provideMerge(ProfileStoreLive),
-  Layer.provideMerge(CredentialsStoreLive),
-);
 
 /**
  * The app a suite's resources act as, with the bot `scopes` they need.

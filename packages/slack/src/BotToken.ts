@@ -4,7 +4,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import { Credentials, tokenConfig } from "./Credentials.ts";
+import { apiBaseUrl, Credentials, tokenConfig } from "./Credentials.ts";
 import { MissingToken } from "./internal/Actor.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -83,16 +83,16 @@ export const BotTokenProvider = () =>
       return Result.isSuccess(probe) ? { ...output, ...probe.success } : undefined;
     }),
     reconcile: Effect.fn(function* ({ news }) {
-      const credentials = yield* yield* Credentials;
+      const url = yield* apiBaseUrl;
       const value = news.token;
       if (value === undefined) {
         return yield* new MissingToken({
           message:
-            "The Slack app has no bot token to bind: it is not installed. A `Slack.App` installs itself with a signed-in profile.",
+            "The Slack app has no bot token to bind: it is not installed. A `Slack.App` installs itself unless `install` is false.",
         });
       }
-      const identity = yield* identify(value, credentials.apiBaseUrl);
-      return { value, apiBaseUrl: credentials.apiBaseUrl, ...identity };
+      const identity = yield* identify(value, url);
+      return { value, apiBaseUrl: url, ...identity };
     }),
     delete: () => Effect.void,
   });

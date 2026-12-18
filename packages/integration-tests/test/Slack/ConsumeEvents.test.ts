@@ -18,6 +18,10 @@ import SlackEventsWorker from "./fixtures/events-worker.ts";
 const providers = Layer.mergeAll(Cloudflare.providers(), Slack.providers());
 const { test } = Test.make({ providers });
 
+/** Call Slack as the service token the suite manages apps with. */
+const asService = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Slack.withServiceToken());
+
 const tags = [
   "provider:cloudflare",
   "provider:cloudflare:worker",
@@ -93,7 +97,7 @@ test.provider(
       expect(secret).toBeTruthy();
 
       // Out of band: Slack has the Worker as the app's Events API URL.
-      const { manifest } = yield* Slack.withAppConfigToken(Apps.exportManifest({ app_id: appId }));
+      const { manifest } = yield* asService(Apps.exportManifest({ app_id: appId }));
       const settings = (manifest as Slack.AppManifest).settings;
       expect(settings?.event_subscriptions?.request_url).toBe(eventsUrl);
       expect(settings?.event_subscriptions?.bot_events).toEqual(["app_mention"]);
@@ -157,7 +161,7 @@ test.provider(
       expect(seen).toEqual({ type: "app_mention", text: "<@U0000000000> hello" });
 
       yield* stack.destroy();
-      const gone = yield* Slack.withAppConfigToken(
+      const gone = yield* asService(
         Apps.exportManifest({ app_id: appId }).pipe(
           Effect.as(false),
           Effect.catchTag(["AppNotFound", "InvalidAppId"], () => Effect.succeed(true)),

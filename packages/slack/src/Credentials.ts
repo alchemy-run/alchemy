@@ -1,128 +1,84 @@
-import { ConfigError } from "@distilled.cloud/core/errors";
-import { Credentials, type Config } from "@distilled.cloud/slack/Credentials";
-import { lazyCredentials } from "alchemy/Auth/Resolve";
-import * as Context from "effect/Context";
+import { Credentials, DEFAULT_API_BASE_URL } from "@distilled.cloud/slack/Credentials";
+import * as Config from "effect/Config";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import { SLACK_AUTH_PROVIDER_NAME, type SlackResolvedCredentials } from "./AuthProvider.ts";
 
-export {
-  Credentials,
-  CredentialsFromEnv,
-  DEFAULT_API_BASE_URL,
-} from "@distilled.cloud/slack/Credentials";
+export { Credentials, DEFAULT_API_BASE_URL } from "@distilled.cloud/slack/Credentials";
 
 /**
- * The Slack credentials Alchemy resolved from the profile (or CI env), with
- * every token kind. Resources that need something other than the bot token
- * — `Slack.App` uses the app configuration token — read it here.
+ * Slack has no account-wide credential for Alchemy to hold, so there is no
+ * Slack profile. Every call runs as an app: a channel or binding as the bot
+ * of its `app`, and `Slack.App` itself as a **service token**, the token of
+ * the person who owns the apps.
  */
-export class SlackAuthCredentials extends Context.Service<
-  SlackAuthCredentials,
-  Effect.Effect<SlackResolvedCredentials, ConfigError>
->()("Slack.AuthCredentials") {}
 
-/**
- * Credentials layers resolved through the Alchemy AuthProvider: the distilled
- * `Credentials` (the bot token every Slack operation defaults to) and
- * {@link SlackAuthCredentials} (all tokens). Resolution is deferred until the
- * first call and cached until the app configuration token is due to rotate.
- */
-export const fromAuthProvider = () =>
-  Layer.mergeAll(
-    Layer.effect(
-      SlackAuthCredentials,
-      lazyCredentials<SlackResolvedCredentials, ConfigError>()(
-        SLACK_AUTH_PROVIDER_NAME,
-        (creds) => creds,
-        { expiresAt: soonestExpiry },
-      ),
-    ),
-    Layer.effect(
-      Credentials,
-      lazyCredentials<SlackResolvedCredentials, ConfigError>()(
-        SLACK_AUTH_PROVIDER_NAME,
-        (creds): Config => ({ token: creds.botToken, apiBaseUrl: creds.apiBaseUrl }),
-        { expiresAt: soonestExpiry },
-        // `Credentials` has no error channel: a failed resolution dies, and
-        // the engine reports it as `CredentialsRequired`.
-      ).pipe(Effect.map(Effect.orDie)),
-    ),
-  );
+/** Name of the setting {@link App} reads its service token from. */
+export const SLACK_SERVICE_TOKEN = "SLACK_SERVICE_TOKEN";
 
-/** When the first of the profile's expiring tokens is due to rotate. */
-const soonestExpiry = (creds: SlackResolvedCredentials) => {
-  const times = [creds.appConfig?.expiresAt, creds.developer?.expiresAt].filter(
-    (time) => time !== undefined,
-  );
-  return times.length === 0 ? undefined : Math.min(...times);
-};
+/** Name of the setting that overrides the Web API base URL (a proxy or mock). */
+export const SLACK_API_URL = "SLACK_API_URL";
+
+/** `Slack.App` has no service token: none was passed and the setting is unset. */
+export class MissingServiceToken extends Data.TaggedError("Slack.MissingServiceToken")<{
+  readonly message: string;
+}> {}
 
 /** A distilled `Credentials` config for one token. */
-export const tokenConfig = (token: Redacted.Redacted<string>, apiBaseUrl: string): Config => ({
+export const tokenConfig = (token: Redacted.Redacted<string>, apiBaseUrl: string) => ({
   token,
   apiBaseUrl,
 });
 
-/** The profile can't manage apps: it neither signed in nor holds a configuration token. */
-export const missingAppConfigToken = () =>
-  `Slack.App needs a signed-in Slack profile. Run \`alchemy profile edit --add Slack\` and choose "Sign in".`;
-
-/** The profile did not sign in, so it has no developer token. */
-export const missingDeveloperToken = () =>
-  `Installing a Slack app needs a signed-in Slack profile. Run \`alchemy profile edit --add Slack\` and choose "Sign in", or set SLACK_SERVICE_TOKEN.`;
-
-/**
- * Run a Slack operation on the App Manifest API: as the developer token a
- * sign-in stored, or else as an app configuration token. Fails with the
- * distilled `ConfigError` when the profile has neither.
- */
-export const withAppConfigToken = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    const resolve = yield* SlackAuthCredentials;
-    const creds = yield* resolve;
-    const token = creds.developer?.token ?? creds.appConfig?.token;
-    if (token === undefined) {
-      return yield* new ConfigError({ message: missingAppConfigToken() });
-    }
-    return yield* effect.pipe(
-      Effect.provideService(Credentials, Effect.succeed(tokenConfig(token, creds.apiBaseUrl))),
-    );
-  });
+/** The Web API base URL: `SLACK_API_URL`, or Slack's own. */
+export const apiBaseUrl = Config.String(SLACK_API_URL).pipe(
+  Config.option,
+  Effect.map((value) => Option.getOrUndefined(value) || DEFAULT_API_BASE_URL),
+  Effect.orElseSucceed(() => DEFAULT_API_BASE_URL),
+);
 
 /**
- * Run a Slack operation as the developer token: the methods Slack's CLI
- * uses to install, uninstall and delete apps. Fails with the distilled
- * `ConfigError` when the profile did not sign in.
+ * The service token `Slack.App` manages apps with: the one passed, or the
+ * `SLACK_SERVICE_TOKEN` setting.
  */
-export const withDeveloperToken = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    const resolve = yield* SlackAuthCredentials;
-    const creds = yield* resolve;
-    if (creds.developer === undefined) {
-      return yield* new ConfigError({ message: missingDeveloperToken() });
-    }
-    return yield* effect.pipe(
-      Effect.provideService(
-        Credentials,
-        Effect.succeed(tokenConfig(creds.developer.token, creds.apiBaseUrl)),
-      ),
-    );
-  });
-
-/** Redacted value or empty. */
-export const reveal = (value: Redacted.Redacted<string> | string | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
+export const serviceToken = (token: Redacted.Redacted<string> | undefined) =>
+  token !== undefined
+    ? Effect.succeed(token)
+    : Config.Redacted(SLACK_SERVICE_TOKEN).pipe(
+        Config.option,
+        Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>()),
+        Effect.flatMap((found) =>
+          Option.isSome(found) && Redacted.value(found.value) !== ""
+            ? Effect.succeed(found.value)
+            : Effect.fail(
+                new MissingServiceToken({
+                  message: `Slack.App needs a service token to create and install apps. Run \`slack auth token\` (Slack's CLI) and set ${SLACK_SERVICE_TOKEN}, or pass \`serviceToken\`.`,
+                }),
+              ),
+        ),
+      );
 
 /**
- * The signed-in developer of the profile, or `undefined` when the profile
- * holds only pasted tokens.
+ * Run Slack calls as a service token: the App Manifest API and the methods
+ * that install, uninstall and delete apps.
  */
-export const developer = Effect.gen(function* () {
-  const resolve = yield* SlackAuthCredentials;
-  const creds = yield* resolve;
-  return creds.developer === undefined
-    ? undefined
-    : { ...creds.developer, apiBaseUrl: creds.apiBaseUrl };
-});
+export const withServiceToken =
+  (token?: Redacted.Redacted<string>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const config = tokenConfig(yield* serviceToken(token), yield* apiBaseUrl);
+      return yield* effect.pipe(Effect.provideService(Credentials, Effect.succeed(config)));
+    });
+
+/**
+ * The `Credentials` every Slack operation requires, with no token: a call
+ * that reaches Slack without acting as an app is a bug, and Slack rejects it.
+ * Resources replace it with their app's token per call.
+ */
+export const noCredentials = () =>
+  Layer.effect(
+    Credentials,
+    Effect.map(apiBaseUrl, (url) => Effect.succeed(tokenConfig(Redacted.make(""), url))),
+  );

@@ -67,10 +67,5 @@
   "peerDependencies": {
     "alchemy": "workspace:*",
     "effect": "catalog:"
-  },
-  "alchemy": {
-    "contributes": [
-      "@alchemy.run/slack/Contributions"
-    ]
   }
 }

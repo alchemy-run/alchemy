@@ -57,4 +57,4 @@ export default Alchemy.Stack(
 
 To act as an app you installed by hand, pass `Slack.App.lookup({ token })` as `app`.
 
-Run `alchemy profile edit --add Slack` and choose **Sign in** so Alchemy can create and install apps. See [Setup](https://alchemy.run/slack/setup) and the [reference](https://alchemy.run/providers/slack/).
+`Slack.App` creates and installs apps with a service token: run `slack auth token` with Slack's CLI and set `SLACK_SERVICE_TOKEN`. There is no Slack profile. See [Setup](https://alchemy.run/slack/setup) and the [reference](https://alchemy.run/providers/slack/).

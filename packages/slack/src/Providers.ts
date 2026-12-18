@@ -1,12 +1,9 @@
 import { Retry as SlackRetry } from "@distilled.cloud/slack/Retry";
-import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
-import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { App, AppProvider } from "./App.ts";
-import { SlackAuth } from "./AuthProvider.ts";
 import { Bookmark, BookmarkProvider } from "./Bookmark.ts";
 import { BotToken, BotTokenProvider } from "./BotToken.ts";
 import { Canvas, CanvasProvider, ChannelCanvas, ChannelCanvasProvider } from "./Canvas.ts";
@@ -22,9 +19,9 @@ export class Providers extends Provider.ProviderCollection<Providers>()("Slack")
 export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
 
 /**
- * Slack providers and credentials. Registers the Slack AuthProvider so
- * `alchemy profile edit --add Slack` can configure the bot token and the app
- * configuration token.
+ * Slack providers. There is no Slack profile: `Slack.App` reads its service
+ * token from the `SLACK_SERVICE_TOKEN` setting (or its `serviceToken` prop),
+ * and every other resource acts as the `app` it is given.
  */
 export const providers = () =>
   Layer.effect(
@@ -53,10 +50,7 @@ export const providers = () =>
       ),
     ),
     Layer.provideMerge(Layer.succeed(SlackRetry, DeployRetry.policy)),
-    Layer.provideMerge(Credentials.fromAuthProvider()),
+    Layer.provideMerge(Credentials.noCredentials()),
     Layer.provideMerge(FetchHttpClient.layer),
-    Layer.provideMerge(SlackAuth),
-    Layer.provideMerge(ProfileStoreLive),
-    Layer.provideMerge(CredentialsStoreLive),
     Layer.orDie,
   );

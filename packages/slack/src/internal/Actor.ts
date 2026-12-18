@@ -4,7 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { tokenConfig } from "../Credentials.ts";
+import { apiBaseUrl, tokenConfig } from "../Credentials.ts";
 
 /**
  * The app a Slack resource acts as: a {@link App} declared in the stack, or
@@ -45,13 +45,11 @@ export const actingAs =
       if (token === undefined || Redacted.value(token) === "") {
         return yield* new MissingToken({
           message:
-            "This Slack resource's app has no bot token, so there is nothing to call Slack with. Install the app (a `Slack.App` installs itself with a signed-in profile), or pass `Slack.App.lookup({ token })`.",
+            "This Slack resource's app has no bot token, so there is nothing to call Slack with. A `Slack.App` installs itself unless `install` is false; for an app installed by hand, pass `Slack.App.lookup({ token })`.",
         });
       }
-      const ambient = yield* yield* Credentials;
-      return yield* effect.pipe(
-        Effect.provideService(Credentials, Effect.succeed(tokenConfig(token, ambient.apiBaseUrl))),
-      );
+      const config = tokenConfig(token, yield* apiBaseUrl);
+      return yield* effect.pipe(Effect.provideService(Credentials, Effect.succeed(config)));
     });
 
 /** For `reconcile`: act as the app in the new props. */
