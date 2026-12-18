@@ -123,6 +123,14 @@
     "NoErrandLeftAsked": "proved",
     "models reached": 1
   },
+  "Errands.Idle": {
+    "NoErrandLeftAsked": "broken",
+    "models reached": 19
+  },
+  "Errands.Cried": {
+    "NoErrandLeftAsked": "proved",
+    "models reached": 1
+  },
   "Face.Faces": {
     "Face.StaysOnTheFace": "proved",
     "Face.LeftIsWithinFive": "proved",

@@ -242,3 +242,39 @@ interface Tills {
   >;
   readonly invariants: Record<string, (state: { balance: number; held: number }) => boolean>;
 }
+
+it.effect(
+  "what a reaction only says is nothing done, and an effect a proof does not follow is not",
+  () =>
+    Effect.gen(function* () {
+      const errands = yield* Effect.promise(() => import("./fixtures/Errands.model.ts"));
+      const rule = (
+        model: Parameters<typeof Native.check>[0],
+        api: NonNullable<Parameters<typeof Native.check>[1]["apis"]>[number],
+        depth: number,
+      ) =>
+        Native.check(model, {
+          source: fixture("Errands.model.ts"),
+          apis: [api],
+          proofs: true,
+          depth,
+        }).pipe(
+          Effect.map((report) => {
+            expect(report.unread ?? []).toEqual([]);
+            expect(report.refuted ?? []).toEqual([]);
+            return said(report).NoErrandLeftAsked;
+          }),
+        );
+      // A reaction that logs and names a span as it goes ends each errand as it did.
+      expect(yield* rule(errands.Cried, errands.CriedApi, 2)).toBe("proved");
+      // One that drops an errand only where an effect written inside it gives nothing
+      // never drops one: a search finds the errand left asked.
+      expect(yield* rule(errands.Idle, errands.IdleApi, 2)).toBe("broken");
+      // And with no search to say so, the proof does not pass the rule: it does not
+      // follow that effect, and does not take it for nothing done and go on to the drop.
+      expect(yield* rule(errands.Idle, errands.IdleApi, 0)).toBe(
+        "checked: AskErrand is not shown to keep it",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);

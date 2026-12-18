@@ -224,3 +224,81 @@ export class StalledApi extends Domain.Api("StalledApi", {
   streams: [],
   queries: [],
 }) {}
+
+/**
+ * Drops an errand unless an effect written inside the reaction gives something. It always
+ * does, so the errand is left asked. The reaction also says what it is doing, which
+ * changes nothing. A proof that does not follow the effect inside says so: it may not
+ * take it for nothing done, as it takes what is only said, and go on to the drop.
+ */
+export class Idler extends Domain.Policy("Idler", { from: Errand, on: [ErrandAsked] }) {}
+
+export const IdlerLive = Idler.toLayer(
+  Effect.gen(function* () {
+    const errands = yield* Errand;
+    return Effect.fn(function* ({ source }) {
+      yield* Effect.logInfo("asked", source.id);
+      const busy = yield* Effect.gen(function* () {
+        return [source.id];
+      });
+      if (busy) return;
+      yield* errands
+        .send(new DropErrand({ id: source.id }))
+        .pipe(Effect.catchTag("NotAsked", () => Effect.void));
+    });
+  }),
+);
+
+/** An errand is left asked for ever: the one who would drop it never does. */
+export class Idle extends Domain.Model("Idle", {
+  aggregates: [Shelf, Errand],
+  policies: [Idler],
+  invariants: {
+    NoErrandLeftAsked: (m) => m.Errand.every((each) => each.state._tag !== "Asked"),
+  },
+}) {}
+
+export class IdleApi extends Domain.Api("IdleApi", {
+  model: Idle,
+  commands: ["AskErrand"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+/** `Runner`, saying what it does as it goes: the errand ends as it did, and is proved to. */
+export class Crier extends Domain.Policy("Crier", { from: Errand, on: [ErrandAsked] }) {}
+
+export const CrierLive = Crier.toLayer(
+  Effect.gen(function* () {
+    const shelves = yield* Shelf;
+    const errands = yield* Errand;
+    return Effect.fn(function* ({ source, event }) {
+      yield* Effect.logInfo("asked", source.id);
+      const took = yield* shelves.send(new Take({ id: event.from, amount: event.amount })).pipe(
+        Effect.map(() => true),
+        Effect.catchTag("Short", () => Effect.succeed(false)),
+      );
+      yield* Effect.annotateCurrentSpan("took", took);
+      yield* errands
+        .send(took ? new FinishErrand({ id: source.id }) : new DropErrand({ id: source.id }))
+        .pipe(Effect.catchTag("NotAsked", () => Effect.void));
+    });
+  }),
+);
+
+export class Cried extends Domain.Model("Cried", {
+  aggregates: [Shelf, Errand],
+  policies: [Crier],
+  invariants: {
+    NoErrandLeftAsked: (m) => m.Errand.every((each) => each.state._tag !== "Asked"),
+  },
+}) {}
+
+export class CriedApi extends Domain.Api("CriedApi", {
+  model: Cried,
+  commands: ["Stock", "AskErrand", "FinishErrand"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
