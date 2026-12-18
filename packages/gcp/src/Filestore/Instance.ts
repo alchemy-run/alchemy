@@ -214,7 +214,7 @@ export type InstanceProps = {
    * (`us-central1`). Immutable — changing it replaces the instance.
    * `US-CENTRAL1-A` is accepted and normalized to `us-central1-a`.
    * @default "us-central1-a" (zonal tiers) or the stack's GCP region
-   * (`GCP.Region`, profile region, `us-central1`) for regional tiers
+   * (`GCP.region`, profile region, `us-central1`) for regional tiers
    */
   location?: string;
   /**

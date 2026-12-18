@@ -63,7 +63,7 @@ export type BindingProps = {
    * Location of the binding (`us-central1`, `global`, …). Multi-region
    * `us` and `eu` are not supported. Immutable — changing it replaces
    * the binding.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

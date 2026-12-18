@@ -234,20 +234,34 @@ export const configureForm = Effect.fn("Alchemist.profile.configureForm")(functi
 });
 
 /**
+ * The registered spelling of a provider name typed in any case, so
+ * `--add fly` finds `Fly`. An unknown name comes back as typed.
+ */
+const canonicalProviderName = (registered: Record<string, unknown>, name: string) =>
+  name in registered
+    ? name
+    : (Object.keys(registered).find((key) => key.toLowerCase() === name.toLowerCase()) ?? name);
+
+/**
  * Connect or reconfigure a provider in a profile. Reported through
  * the `provider.configure.started` event; interactive providers drive
  * their own prompts.
  */
 export const configure = Effect.fn("Alchemist.profile.configure")(function* (
-  input: ConfigureInput,
+  configureInput: ConfigureInput,
 ) {
+  const registered = yield* registry(configureInput);
+  const input = {
+    ...configureInput,
+    provider: canonicalProviderName(registered, configureInput.provider),
+  };
   yield* emit({
     type: "provider.configure.started",
     provider: input.provider,
   });
   const profiles = yield* ProfileStore;
   const stored = yield* profiles.ensureProfile(input.profile);
-  const provider = (yield* registry(input))[input.provider];
+  const provider = registered[input.provider];
   if (provider === undefined) {
     return yield* new AlchemistInvalidInput({
       field: "provider",
@@ -298,11 +312,13 @@ export const removeProvider = Effect.fn("Alchemist.profile.removeProvider")(func
 ) {
   const profiles = yield* ProfileStore;
   const stored = yield* profiles.ensureProfile(input.profile);
-  const config = stored.providers[input.provider];
+  const registered = yield* registry(input);
+  const name = canonicalProviderName(registered, input.provider);
+  const config = stored.providers[name];
   if (config === undefined) {
     return yield* new AlchemistNotFound({ kind: "provider", id: input.provider });
   }
-  const provider = (yield* registry(input))[input.provider];
+  const provider = registered[name];
   let logout: "completed" | "skipped-invalid-config" | "unavailable" = "unavailable";
   if (provider !== undefined) {
     const decoded = yield* provider.decodeConfig(input.profile, config).pipe(Effect.option);
@@ -311,8 +327,8 @@ export const removeProvider = Effect.fn("Alchemist.profile.removeProvider")(func
       logout = "completed";
     } else logout = "skipped-invalid-config";
   }
-  yield* profiles.deleteProviderConfig(input.profile, input.provider);
-  return { profile: input.profile, provider: input.provider, logout };
+  yield* profiles.deleteProviderConfig(input.profile, name);
+  return { profile: input.profile, provider: name, logout };
 });
 
 /**

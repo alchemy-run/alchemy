@@ -189,7 +189,7 @@ export type WorkerPoolProps = PlatformProps & {
    * Region (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the pool. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -1022,7 +1022,7 @@ const makeWorkerPoolProvider = () =>
         // WorkerPools list rejects the `-` wildcard; Services/Jobs accept it.
         return yield* listAt(env.project, "-", env.region).pipe(
           Effect.catchTag("LocationWildcardUnsupported", () =>
-            // `us-central1` was the default before `GCP.Region`; keep
+            // `us-central1` was the default before `GCP.region`; keep
             // listing it so older pools are still found.
             Effect.forEach([...new Set([env.region, "us-central1"])], (location) =>
               listAt(env.project, location, env.region),

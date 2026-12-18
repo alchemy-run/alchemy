@@ -70,7 +70,7 @@ export type WorkstationClustersWorkstationConfigsWorkstationProps = {
   workstationId?: string;
   /**
    * Region used when parent names are bare ids.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
