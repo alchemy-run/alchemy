@@ -26,6 +26,8 @@ export interface ViteModule {
   readonly resolveConfig?: (
     config: Record<string, unknown>,
     command: "build" | "serve",
+    defaultMode?: string,
+    defaultNodeEnv?: string,
   ) => Promise<ResolvedViteConfigSlice>;
 }
 
@@ -236,17 +238,30 @@ export const make: (
      */
     const resolveOutDir = (vite: ViteModule, root: string) =>
       Effect.gen(function* () {
-        if (vite.resolveConfig === undefined) {
-          return {
-            outDir: path.resolve(root, options?.vite?.outDir ?? "dist"),
-            assetsDir: undefined,
-          };
-        }
-        const resolved = yield* Effect.tryPromise({
+        const unresolved = {
+          outDir: path.resolve(root, options?.vite?.outDir ?? "dist"),
+          assetsDir: undefined,
+        };
+        if (vite.resolveConfig === undefined) return unresolved;
+        const resolving = Effect.tryPromise({
           try: async () =>
-            await vite.resolveConfig!({ ...inlineConfig(root), logLevel: "error" }, "build"),
+            // `vite.build` defaults to production; resolve the same config
+            // (a mode-dependent `publicDir` or `assetsDir` must agree).
+            await vite.resolveConfig!(
+              { ...inlineConfig(root), logLevel: "error" },
+              "build",
+              "production",
+              "production",
+            ),
           catch: (error) => fail("Failed to resolve the project's vite config", error),
         });
+        // An explicit `outDir` needs the config only for `assetsDir`, so a
+        // config that fails to resolve twice still builds, uncached.
+        const resolved =
+          options?.vite?.outDir !== undefined
+            ? yield* Effect.orElseSucceed(resolving, () => undefined)
+            : yield* resolving;
+        if (resolved === undefined) return unresolved;
         return {
           outDir:
             options?.vite?.outDir !== undefined

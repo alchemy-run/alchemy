@@ -141,8 +141,13 @@ describe("make().build", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* writeFixtureProject("VITE_PUBLIC_ASSETS_MARKER");
-        yield* fs.makeDirectory(path.join(root, "public", "assets"), { recursive: true });
-        yield* fs.writeFileString(path.join(root, "public", "assets", "logo.svg"), "<svg/>");
+        // Only the production build copies this public dir.
+        yield* fs.writeFileString(
+          path.join(root, "vite.config.mjs"),
+          `export default ({ mode }) => ({ publicDir: mode === "production" ? "public-prod" : false });\n`,
+        );
+        yield* fs.makeDirectory(path.join(root, "public-prod", "assets"), { recursive: true });
+        yield* fs.writeFileString(path.join(root, "public-prod", "assets", "logo.svg"), "<svg/>");
         const framework = yield* make({ root, target: inProcessTarget });
         return (yield* framework.build({ root })).immutableDirectory;
       }),

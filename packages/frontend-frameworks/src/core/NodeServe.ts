@@ -157,7 +157,8 @@ export const makeNodeServeEntrySource = (options: NodeServeEntryOptions): string
   const hasImmutable =
     immutableDirectory !== "" &&
     immutableDirectory !== "." &&
-    !immutableDirectory.startsWith("..") &&
+    immutableDirectory !== ".." &&
+    !immutableDirectory.startsWith("../") &&
     !NodePath.win32.isAbsolute(options.immutableDirectory ?? "");
 
   const staticBlock = hasStatic
