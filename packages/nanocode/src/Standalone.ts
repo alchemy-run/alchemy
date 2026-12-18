@@ -2,6 +2,12 @@ import { isCodeMode, type CodeModeConvention, type CodeModeGroup } from "@alchem
 import { Harness as Registry, HarnessError, type EngineSession } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerClass } from "@alchemy.run/ai/McpServer";
 import type { AnyModel } from "@alchemy.run/ai/Model";
+import { guardTools, stateIn, storedAs } from "@alchemy.run/ai/Process";
+import {
+  threadStateStoreOf,
+  type AnyThreadState,
+  type ThreadStateOf,
+} from "@alchemy.run/ai/ThreadState";
 import {
   isToolGroup,
   isTool,
@@ -9,14 +15,17 @@ import {
   type AnyTool,
   type AnyToolTag,
   type InlineTool,
+  type ChecksOf,
   type SandboxesFor,
   type ToolClass,
   type ToolGroup,
   type ToolTagClass,
 } from "@alchemy.run/ai/Tool";
+import * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -33,8 +42,8 @@ type Requirements<T> =
           ? Self
           : T extends ToolClass<any, any, any, infer R>
             ? R
-            : T extends InlineTool<any, any, infer Uses>
-              ? SandboxesFor<Uses>
+            : T extends InlineTool<any, infer Spec, infer Uses>
+              ? SandboxesFor<Uses> | ChecksOf<Spec>
               : never;
 type ModelsOf<M extends ReadonlyArray<AnyModel>> = M[number] extends infer T
   ? T extends Context.Key<infer I, any>
@@ -43,8 +52,6 @@ type ModelsOf<M extends ReadonlyArray<AnyModel>> = M[number] extends infer T
   : never;
 
 function signature(tool: unknown): string {
-  if (isTool(tool) && tool.spec.middleware?.length)
-    throw new Error("Use AI.Process for Nanocode tools with middleware");
   if (isTool(tool)) return "tool:" + tool.toolName;
   if (isToolTag(tool)) return "tag:" + tool.toolName;
   if (isMcpServer(tool)) return "mcp:" + tool.serverName;
@@ -54,6 +61,7 @@ function signature(tool: unknown): string {
 }
 
 type Defaults<M, T> = {
+  readonly as?: Context.Context<never>;
   readonly model?: M;
   readonly tools?: ReadonlyArray<T>;
   readonly instructions?: string;
@@ -63,6 +71,7 @@ export interface StandaloneSession extends Pick<
   EngineSession,
   "exists" | "steer" | "withdraw" | "interrupt" | "history" | "events" | "delete"
 > {
+  state<S extends AnyThreadState>(declared: S): ThreadStateOf<S["spec"]["initial"], HarnessError>;
   readonly status: NonNullable<EngineSession["state"]>;
   open(): ReturnType<EngineSession["open"]>;
   send(text: string, options?: { requestId?: string }): ReturnType<EngineSession["send"]>;
@@ -103,14 +112,15 @@ export const Harness = <
     if (registry.engine !== "nanocode")
       return yield* Effect.die(new Error("Provide Nanocode.HarnessLive"));
     const context = yield* Effect.context<ModelsOf<M> | Requirements<T[number]>>();
-    for (const model of options.models) {
-      if (Context.get(context, model).needsAs)
-        return yield* Effect.die(
-          new Error("Use AI.Process for models that require an acting identity"),
-        );
-    }
     const tools: ReadonlyArray<Listed> = options.tools ?? [];
-    const byName = new Map(tools.map((tool) => [signature(tool), tool]));
+    const needsIdentity = new Set<string>();
+    const byName = new Map<string, unknown>();
+    const cache = new WeakMap<object, unknown>();
+    for (const tool of tools) {
+      const key = signature(tool);
+      const guard = guardTools(registry, context, cache, () => needsIdentity.add(key));
+      byName.set(key, yield* guard(tool));
+    }
     if (
       byName.size !== tools.length ||
       new Set(options.models.map((m) => m.modelName)).size !== options.models.length
@@ -125,7 +135,7 @@ export const Harness = <
     const lock = yield* Semaphore.make(1);
     type Options = Defaults<M[number], T[number]>;
     const configKey = (name: string) => "config:" + prefix + name;
-    const sessionFrom = (
+    const getUnlocked = (
       name: string,
       requested?: Options,
     ): Effect.Effect<EngineSession, HarnessError, RuntimeContext> =>
@@ -159,16 +169,38 @@ export const Harness = <
           return yield* new HarnessError({
             message: "Nanocode session configuration changed. Choose a new session name.",
           });
-        if (!stored) yield* engine.values.put(configKey(name), JSON.stringify(selected));
+        const identity = yield* storedAs(engine.values, prefix + name);
+        const given =
+          requested?.as &&
+          (yield* RequestContext.capture.pipe(Effect.provideContext(requested.as)));
+        if (given && identity && !Equal.equals(given, identity))
+          return yield* new HarnessError({ message: "Nanocode session identity changed" });
+        if (
+          Context.get(context, model).needsAs ||
+          selected.tools.some((key) => needsIdentity.has(key))
+        ) {
+          if (!Object.keys(identity ?? given ?? {}).length)
+            return yield* new HarnessError({
+              message: "Open this Nanocode session with an acting identity (as)",
+            });
+        }
+        if (!stored) {
+          if (given) yield* engine.values.put("as:" + prefix + name, JSON.stringify(given));
+          yield* engine.values.put(configKey(name), JSON.stringify(selected));
+        } else if (given && !identity) {
+          return yield* new HarnessError({ message: "Nanocode session identity changed" });
+        }
         return engine.session(prefix + name, {
           model,
           tools: selected.tools.map((key) => byName.get(key)!),
           instructions: selected.instructions,
         });
-      }).pipe(lock.withPermits(1));
+      });
+    const sessionFrom = (name: string, requested?: Options) =>
+      getUnlocked(name, requested).pipe(lock.withPermits(1));
     yield* registry.add({
       models: options.models,
-      tools,
+      tools: [...byName.values()],
       context,
       sessions: { prefix, get: (name) => sessionFrom(name) },
     });
@@ -190,6 +222,14 @@ export const Harness = <
             Effect.flatMap(get, (s) => s.steer(...args)),
           withdraw: (id: string) => Effect.flatMap(get, (s) => s.withdraw(id)),
           interrupt: Effect.flatMap(get, (s) => s.interrupt),
+          state: (declared) =>
+            stateIn(
+              declared,
+              Effect.gen(function* () {
+                const id = yield* (yield* get).open();
+                return threadStateStoreOf((yield* registry.open).values, id);
+              }),
+            ),
           status: Effect.flatMap(get, (s) => s.state!),
           history: (...args: Parameters<EngineSession["history"]>) =>
             Effect.flatMap(get, (s) => s.history(...args)),
@@ -197,11 +237,14 @@ export const Harness = <
             Stream.unwrap(Effect.map(get, (s) => s.events(...args))),
           delete: Effect.gen(function* () {
             const engine = yield* registry.open;
+            if (defaults?.as && (yield* engine.values.get(configKey(name))))
+              yield* getUnlocked(name, defaults);
             yield* engine.session(prefix + name, {
               model: options.models[0],
               tools: [],
               instructions: "",
             }).delete;
+            yield* engine.values.delete("as:" + prefix + name);
             yield* engine.values.delete(configKey(name));
           }).pipe(lock.withPermits(1)),
         };

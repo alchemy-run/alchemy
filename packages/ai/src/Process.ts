@@ -670,6 +670,63 @@ const actingIn = (harness: Harness["Service"]) =>
     return (yield* storedAs(engine.values, call.conversationId)) ?? {};
   }).pipe(Effect.orDie);
 
+/** Wrap tools and nested groups with their session middleware. @internal */
+export const guardTools = (
+  harness: Harness["Service"],
+  context: Context.Context<never>,
+  cache: WeakMap<object, unknown>,
+  onIdentity: () => void,
+) => {
+  const guarded = (tool: unknown): Effect.Effect<unknown> =>
+    Effect.gen(function* () {
+      // A group's tools are guarded where they are listed: a program calls them too.
+      if (isCodeMode(tool) || isToolGroup(tool)) {
+        const listed = tool.tools as ReadonlyArray<unknown>;
+        const inner = yield* Effect.forEach(listed, guarded);
+        if (inner.every((each, index) => each === listed[index])) return tool;
+        const cached = cache.get(tool);
+        if (cached !== undefined) return cached;
+        const group = isCodeMode(tool) ? CodeMode(...inner) : ToolGroup(...inner);
+        cache.set(tool, group);
+        return group;
+      }
+      if (!isTool(tool)) return tool;
+      const spec: ToolSpec = tool.spec;
+      if (spec.middleware === undefined || spec.middleware.length === 0) return tool;
+      if (needsAs(spec.middleware, context)) onIdentity();
+      const cached = cache.get(tool);
+      if (cached !== undefined) return cached;
+      const impl: Effect.Effect<unknown, never, unknown> | undefined =
+        toolKind(tool) === "class" ? (tool as AnyToolClass).impl : undefined;
+      const handler: ToolHandler<ToolSpec> =
+        toolKind(tool) === "inline"
+          ? (tool as InlineTool<string, ToolSpec>).handler
+          : impl !== undefined
+            ? ((yield* Effect.provideContext(
+                impl,
+                context as Context.Context<unknown>,
+              )) as ToolHandler<ToolSpec>)
+            : (Context.getUnsafe(context, tool as never) as ToolHandler<ToolSpec>);
+      const middleware = spec.middleware;
+      const wrapped = ownTool(
+        tool.toolName,
+        { ...spec, failure: failureWith(spec.failure, middleware) },
+        (parameters: unknown) =>
+          Effect.flatMap(
+            actingIn(harness),
+            (as) =>
+              // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a middleware's failures are part of the guarded tool's `failure` schema
+              around(middleware, context, { name: tool.toolName, payload: parameters, as })(
+                handler(parameters),
+              ) as ReturnType<ToolHandler<ToolSpec>>,
+          ),
+      ) as AnyTool;
+      cache.set(tool, wrapped);
+      return wrapped;
+    });
+  return guarded;
+};
+
 /** Another process a session may follow or start. */
 interface Child {
   readonly name: string;
@@ -817,49 +874,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
      * A tool that lists middleware, as one whose every call runs through it
      * as the call's session acts.
      */
-    const guarded = (tool: unknown): Effect.Effect<unknown, never, any> =>
-      Effect.gen(function* () {
-        // A group's tools are guarded where they are listed: a program calls them too.
-        if (isCodeMode(tool) || isToolGroup(tool)) {
-          const listed = tool.tools as ReadonlyArray<unknown>;
-          const inner = yield* Effect.forEach(listed, guarded);
-          if (inner.every((each, index) => each === listed[index])) return tool;
-          const cached = state.guarded.get(tool);
-          if (cached !== undefined) return cached;
-          const group = isCodeMode(tool) ? CodeMode(...inner) : ToolGroup(...inner);
-          state.guarded.set(tool, group);
-          return group;
-        }
-        if (!isTool(tool)) return tool;
-        const spec: ToolSpec = tool.spec;
-        if (spec.middleware === undefined || spec.middleware.length === 0) return tool;
-        if (needsAs(spec.middleware, context)) encoders.push(captureAs);
-        const cached = state.guarded.get(tool);
-        if (cached !== undefined) return cached;
-        const impl = toolKind(tool) === "class" ? (tool as AnyToolClass).impl : undefined;
-        const handler: ToolHandler<ToolSpec> =
-          toolKind(tool) === "inline"
-            ? (tool as InlineTool<string, ToolSpec>).handler
-            : impl !== undefined
-              ? ((yield* impl) as ToolHandler<ToolSpec>)
-              : (Context.getUnsafe(context, tool as never) as ToolHandler<ToolSpec>);
-        const middleware = spec.middleware;
-        const wrapped = ownTool(
-          tool.toolName,
-          { ...spec, failure: failureWith(spec.failure, middleware) },
-          (parameters: unknown) =>
-            Effect.flatMap(
-              actingIn(harness),
-              (as) =>
-                // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a middleware's failures are part of the guarded tool's `failure` schema
-                around(middleware, context, { name: tool.toolName, payload: parameters, as })(
-                  handler(parameters),
-                ) as ReturnType<ToolHandler<ToolSpec>>,
-            ),
-        ) as AnyTool;
-        state.guarded.set(tool, wrapped);
-        return wrapped;
-      });
+    const guarded = guardTools(harness, context, state.guarded, () => encoders.push(captureAs));
     /** What each mentioned binding gives the sandbox of this process's sessions. */
     const grants: Array<SandboxGrantEnv> = [];
     /** What the model reads for each, once it has been read. */
@@ -1250,7 +1265,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
   });
 
 /** A declared state over a store that is found on each use, and may not be. */
-const stateIn = <S extends AnyThreadState, E>(
+export const stateIn = <S extends AnyThreadState, E>(
   declared: S,
   store: Effect.Effect<ThreadStateStore["Service"], E, RuntimeContext>,
 ): ThreadStateOf<S["spec"]["initial"], E> =>

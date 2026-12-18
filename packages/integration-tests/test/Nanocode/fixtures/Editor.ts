@@ -23,7 +23,7 @@ const steps = (value: string) => [
   { name: "Bash", params: { command: "cat notes/status.txt" } },
 ];
 
-export const scripted = (code?: string) =>
+export const scripted = (code?: string, toolName = "exec") =>
   Scripted.layer(
     Layer.effect(
       LanguageModel.LanguageModel,
@@ -41,7 +41,7 @@ export const scripted = (code?: string) =>
           const plan = steps(userText.includes("second status") ? "second" : "ready");
           const verify = userText.includes("verify isolation");
           const step = (
-            code ? [{ name: "exec", params: { code } }] : verify ? plan.slice(-1) : plan
+            code ? [{ name: toolName, params: { code } }] : verify ? plan.slice(-1) : plan
           )[results.length];
           return step
             ? Stream.make<Array<Response.StreamPartEncoded>>(
