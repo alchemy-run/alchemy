@@ -9,7 +9,7 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import { ArtifactStore, createArtifactStore } from "alchemy/Artifacts";
 import { AuthProvidersLive } from "alchemy/Auth/AuthProvider";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
-import { ProfileStoreLive } from "alchemy/Auth/Profile";
+import { ProfileStore, ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Interaction from "alchemy/Interaction";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
@@ -81,10 +81,18 @@ const context = (writes: string[]) =>
       }),
     ),
     Layer.sync(ArtifactStore, createArtifactStore),
+    // `GCP.state()` names the CLI's profile store as a requirement; any use
+    // of this one would fail the test.
+    Layer.succeed(
+      ProfileStore,
+      new Proxy({} as ProfileStore["Service"], {
+        get: (_, key) => Effect.die(`profile store used: ${String(key)}`),
+      }),
+    ),
     FetchHttpClient.layer,
-    SecureRandom.layerWebCrypto,
     Interaction.layerNonInteractive(),
   ).pipe(
+    Layer.provideMerge(SecureRandom.layerWebCrypto),
     // `Layer.merge`'s second layer wins: every service sees the read-only one.
     Layer.provideMerge(Layer.merge(NodeServices.layer, readOnlyFileSystem(writes))),
   );
@@ -95,9 +103,9 @@ const context = (writes: string[]) =>
  * `mint`. The layer points `GCE_METADATA_HOST` at it for whatever it is
  * provided to.
  */
-const metadataServer = (options: {
-  readonly mint: Effect.Effect<{ readonly token: string; readonly expiresIn: number }>;
-  readonly project: Effect.Effect<string>;
+const metadataServer = <R>(options: {
+  readonly mint: Effect.Effect<{ readonly token: string; readonly expiresIn: number }, never, R>;
+  readonly project: Effect.Effect<string, never, R>;
 }) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -139,7 +147,10 @@ const metadataServer = (options: {
         ),
       );
     }),
-  ).pipe(Layer.provide(NodeHttpServer.layerServer(createServer, { host: "127.0.0.1", port: 0 })));
+  ).pipe(
+    Layer.provide(NodeHttpServer.layerServer(createServer, { host: "127.0.0.1", port: 0 })),
+    Layer.orDie,
+  );
 
 it.live(
   "GCP providers use metadata-server credentials, refresh them, and never touch the profile",
@@ -209,7 +220,7 @@ it.live(
     const writes: string[] = [];
     return Effect.gen(function* () {
       const providers = yield* Layer.build(GCP.providers());
-      return yield* yield* Context.get(providers, GCP.GcpEnvironment);
+      return yield* Context.get(providers, GCP.GcpEnvironment);
     }).pipe(
       Effect.scoped,
       Effect.sandbox,
@@ -239,7 +250,8 @@ const profileCredentials = Effect.gen(function* () {
 }).pipe(
   Effect.provide(
     GCP.fromAuthProvider().pipe(
-      Layer.provide(Layer.mergeAll(GCP.GcpAuth, ProfileStoreLive, CredentialsStoreLive)),
+      Layer.provide(GCP.GcpAuth),
+      Layer.provide(Layer.merge(ProfileStoreLive, CredentialsStoreLive)),
     ),
   ),
   Effect.orDie,

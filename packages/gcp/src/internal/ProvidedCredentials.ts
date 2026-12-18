@@ -11,10 +11,12 @@ import { fromCredentials, GcpEnvironment } from "../Environment.ts";
  * profile store is never built.
  */
 export const providedCredentialsOr = <E, R>(fallback: Layer.Layer<Credentials, E, R>) =>
-  Layer.unwrap(
-    Effect.map(Effect.serviceOption(Credentials), (provided) =>
+  Credentials.pipe(
+    Effect.serviceOption,
+    Effect.map((provided) =>
       Option.isSome(provided) ? Layer.succeed(Credentials, provided.value) : fallback,
     ),
+    Layer.unwrap,
   );
 
 /**
@@ -22,8 +24,10 @@ export const providedCredentialsOr = <E, R>(fallback: Layer.Layer<Credentials, E
  * `Credentials` in context.
  */
 export const providedEnvironmentOrFromCredentials = () =>
-  Layer.unwrap(
-    Effect.map(Effect.serviceOption(GcpEnvironment), (provided) =>
+  GcpEnvironment.pipe(
+    Effect.serviceOption,
+    Effect.map((provided) =>
       Option.isSome(provided) ? Layer.succeed(GcpEnvironment, provided.value) : fromCredentials(),
     ),
+    Layer.unwrap,
   );

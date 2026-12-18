@@ -525,7 +525,7 @@ export const stateEnvironment = () =>
   Layer.fresh(providedEnvironmentOrFromCredentials()).pipe(
     // GCP `Credentials` provided to the store (the metadata server, a minted
     // token) win over the profile.
-    Layer.provideMerge(Layer.fresh(providedCredentialsOr(GcpCredentials.fromAuthProvider()))),
+    Layer.provideMerge(GcpCredentials.fromAuthProvider().pipe(providedCredentialsOr, Layer.fresh)),
     Layer.provideMerge(GcpAuth),
     Layer.provideMerge(CredentialsStoreLive),
   );
