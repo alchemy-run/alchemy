@@ -2,11 +2,14 @@ import * as Fly from "@alchemy.run/fly";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
+import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import TokenReader, { VAULT_SECRET_NAME, Vault, VaultSecret } from "./fixtures/token-reader.ts";
 import { flyApi } from "./limit.ts";
@@ -155,17 +158,25 @@ describe.concurrent("Secret", () => {
         const nextName =
           created.secret.name.slice(0, -1) + (created.secret.name.endsWith("z") ? "y" : "z");
 
-        const replaced = yield* stack.deploy(
-          Effect.gen(function* () {
-            const app = yield* Fly.App("Site");
-            const secret = yield* Fly.Secret("ReplaceSecret", {
-              app,
-              name: nextName,
-              value: VALUE_A,
-            });
-            return { app, secret };
-          }),
-        );
+        const renameProgram = Effect.gen(function* () {
+          const app = yield* Fly.App("Site");
+          const secret = yield* Fly.Secret("ReplaceSecret", {
+            app,
+            name: nextName,
+            value: VALUE_A,
+          });
+          return { app, secret };
+        });
+
+        // Renaming a Secret creates the new name before deleting the old one.
+        const renamePlan = yield* stack.plan(renameProgram);
+        const replaceNode = renamePlan.resources.ReplaceSecret;
+        expect(replaceNode?.action).toEqual("replace");
+        if (replaceNode?.action === "replace") {
+          expect(replaceNode.deleteFirst).toBeFalsy();
+        }
+
+        const replaced = yield* stack.deploy(renameProgram);
 
         expect(replaced.secret.name).toEqual(nextName);
         expect(replaced.secret.name).not.toEqual(created.secret.name);
@@ -304,6 +315,102 @@ describe.concurrent("Secret", () => {
         "live",
       ],
       timeout: 300_000,
+    },
+  );
+
+  test.provider(
+    "repairs out-of-band secret drift back to the declared value",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("DriftSite");
+            const secret = yield* Fly.Secret("DriftSecret", {
+              app,
+              value: VALUE_A,
+            });
+            return { app, secret };
+          }),
+        );
+
+        const tampered = yield* machines.updateSecrets({
+          app_name: deployed.secret.appName,
+          values: { [deployed.secret.name]: VALUE_B },
+        });
+        expect(tampered.version ?? tampered.Version).toBeGreaterThan(deployed.secret.version!);
+
+        const afterTamper = yield* machines.getSecret({
+          app_name: deployed.secret.appName,
+          secret_name: deployed.secret.name,
+          show_secrets: false,
+        });
+        expect(afterTamper.digest).not.toEqual(deployed.secret.digest);
+
+        const target = { name: stack.name, stage: stack.stage };
+        const detected = yield* Drift.detect(target).pipe(Effect.provide(stack.state));
+        expect(detected.resources.DriftSecret?.action).toBe("drifted");
+
+        const repaired = yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+        expect(repaired.resources.DriftSecret?.action).toBe("repaired");
+
+        const afterRepair = yield* machines.getSecret({
+          app_name: deployed.secret.appName,
+          secret_name: deployed.secret.name,
+          show_secrets: false,
+        });
+        expect(afterRepair.digest).not.toEqual(afterTamper.digest);
+
+        const clean = yield* Drift.detect(target).pipe(Effect.provide(stack.state));
+        expect(clean.resources.DriftSecret?.action).toBe("unchanged");
+
+        yield* stack.destroy();
+        expect(yield* waitAppGone(deployed.app.appName)).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:secret", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "refuses to take over an existing explicit-name secret without adopt",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const app = yield* stack.deploy(Fly.App("ForeignSecretSite"));
+        const explicitName = "FOREIGN_SECRET_CHECK";
+        yield* machines.createSecret({
+          app_name: app.appName,
+          secret_name: explicitName,
+          value: VALUE_A,
+        });
+
+        const refused = yield* Effect.result(
+          stack.deploy(
+            Effect.gen(function* () {
+              const site = yield* Fly.App("ForeignSecretSite");
+              return yield* Fly.Secret("ForeignSecret", {
+                app: site,
+                name: explicitName,
+                value: VALUE_B,
+              });
+            }),
+          ),
+        );
+        expect(Result.isFailure(refused)).toBe(true);
+        if (Result.isFailure(refused)) {
+          expect(refused.failure).toBeInstanceOf(OwnedBySomeoneElse);
+        }
+
+        yield* stack.destroy();
+        expect(yield* waitAppGone(app.appName)).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:secret", "live"],
+      timeout: 120_000,
     },
   );
 });
