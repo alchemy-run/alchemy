@@ -103,9 +103,10 @@ export const SoundboardSoundProvider = () =>
 
     diff: Effect.fn(function* ({ news, olds, output }) {
       if (!isResolved(news) || olds === undefined) return;
-      if (news.guildId !== (output?.guildId ?? olds.guildId) || news.sound !== olds.sound) {
-        return { action: "replace" } as const;
-      }
+      if (news.guildId !== (output?.guildId ?? olds.guildId)) return { action: "replace" } as const;
+      // Same scope: delete the old one first, or the new generation's lookup by
+      // name finds it (names repeat across a replacement) and adopts it.
+      if (news.sound !== olds.sound) return { action: "replace", deleteFirst: true } as const;
     }),
 
     read: Effect.fn(function* ({ id, instanceId, olds, output }) {

@@ -2,7 +2,7 @@ import * as discord from "@distilled.cloud/discord/discord";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { sameJson } from "./internal/Discord.ts";
+import { sameJson, withApplicationWrite } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Default install link settings for one way of installing the app. */
@@ -37,11 +37,15 @@ export interface ApplicationProps {
   /** Linked Roles verification URL (see `RoleConnectionMetadata`). */
   roleConnectionsVerificationUrl?: string;
   /**
-   * Public flags to set, e.g. `GATEWAY_MESSAGE_CONTENT_LIMITED` (1 << 19).
-   * Only the limited (unverified) intent flags are settable.
+   * Privileged Gateway intents to turn on (the Bot page's toggles):
+   * `presence`, `guildMembers` and `messageContent`. Unlisted ones are
+   * turned off. Apps in 100 or more servers need Discord's approval for
+   * these, which this can't grant.
    */
-  flags?: number;
+  privilegedIntents?: PrivilegedIntent[];
 }
+
+export type PrivilegedIntent = "presence" | "guildMembers" | "messageContent";
 
 export interface ApplicationAttributes {
   /** Application id (also the OAuth2 client id). */
@@ -121,7 +125,7 @@ const desired = (news: ApplicationProps): Record<string, unknown> => {
   if (news.roleConnectionsVerificationUrl !== undefined) {
     body.role_connections_verification_url = news.roleConnectionsVerificationUrl;
   }
-  if (news.flags !== undefined) body.flags = news.flags;
+  if (news.privilegedIntents !== undefined) body.flags = intentFlags(news.privilegedIntents);
   if (news.installParams !== undefined) {
     body.integration_types_config = {
       ...(news.installParams.guildInstall
@@ -135,7 +139,19 @@ const desired = (news: ApplicationProps): Record<string, unknown> => {
   return body;
 };
 
+/** The `GATEWAY_*_LIMITED` application flags, the only ones an app can set. */
+const INTENT_FLAGS: Record<PrivilegedIntent, number> = {
+  presence: 1 << 13,
+  guildMembers: 1 << 15,
+  messageContent: 1 << 19,
+};
+const INTENT_MASK = Object.values(INTENT_FLAGS).reduce((a, b) => a | b, 0);
+
+const intentFlags = (intents: PrivilegedIntent[]) =>
+  intents.reduce((bits, intent) => bits | INTENT_FLAGS[intent], 0);
+
 const observedValue = (app: App, wire: string): unknown => {
+  if (wire === "flags") return Number(app.flags ?? 0) & INTENT_MASK;
   const value = (app as unknown as Record<string, unknown>)[wire];
   if (wire !== "integration_types_config" || value === undefined) return value ?? null;
   // Normalize `{ "0": { oauth2_install_params: { scopes, permissions: "8" } } }`
@@ -190,15 +206,17 @@ export const ApplicationProvider = () =>
         patch.cover_image = news.coverImage;
       }
       if (Object.keys(patch).length === 0) return toAttributes(app, initial);
-      const updated = yield* discord.updateMyApplication(
-        patch as discord.UpdateMyApplicationRequest,
-      );
+      const updated = yield* discord
+        .updateMyApplication(patch as discord.UpdateMyApplicationRequest)
+        .pipe(withApplicationWrite);
       return toAttributes(updated, initial);
     }),
 
     delete: Effect.fn(function* ({ output }) {
       if (Object.keys(output.initial).length === 0) return;
-      yield* discord.updateMyApplication(output.initial as discord.UpdateMyApplicationRequest);
+      yield* discord
+        .updateMyApplication(output.initial as discord.UpdateMyApplicationRequest)
+        .pipe(withApplicationWrite);
     }),
 
     list: () => Effect.succeed([]),

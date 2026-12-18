@@ -2,7 +2,7 @@ import * as discord from "@distilled.cloud/discord/discord";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { retryUnverifiedEndpoint } from "./internal/Discord.ts";
+import { updateEndpoint, withApplicationWrite } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface InteractionsEndpointProps {
@@ -22,7 +22,10 @@ export interface InteractionsEndpointAttributes {
   url: string;
   /** Hex Ed25519 public key interaction requests are signed with. */
   publicKey: string;
-  /** The URL before the stack managed it; destroy restores it. */
+  /**
+   * The URL before the stack managed it. Destroy restores it, or clears the
+   * endpoint when that URL no longer passes Discord's verification.
+   */
   initialUrl: string | null;
 }
 
@@ -84,7 +87,9 @@ export const InteractionsEndpointProvider = () =>
       const app = yield* discord.getMyApplication({});
       const initialUrl = output !== undefined ? output.initialUrl : app.interactions_endpoint_url;
       if (app.interactions_endpoint_url === news.url) return toAttributes(app, initialUrl);
-      const updated = yield* retryUnverifiedEndpoint(["InteractionsEndpointUnverified"])(
+      const updated = yield* updateEndpoint(
+        news.url,
+        ["InteractionsEndpointUnverified"],
         discord.updateMyApplication({ interactions_endpoint_url: news.url }),
       );
       return toAttributes(updated, initialUrl);
@@ -94,9 +99,15 @@ export const InteractionsEndpointProvider = () =>
       const app = yield* discord.getMyApplication({});
       // Someone else moved it since; leave theirs alone.
       if (app.interactions_endpoint_url !== output.url) return;
-      yield* discord.updateMyApplication({
-        interactions_endpoint_url: output.initialUrl === output.url ? null : output.initialUrl,
-      });
+      const restore = output.initialUrl === output.url ? null : output.initialUrl;
+      yield* discord.updateMyApplication({ interactions_endpoint_url: restore }).pipe(
+        // Discord re-verifies a restored URL; one that no longer answers its
+        // PING can't be set back, so clear the endpoint instead.
+        Effect.catchTag("InteractionsEndpointUnverified", () =>
+          discord.updateMyApplication({ interactions_endpoint_url: null }),
+        ),
+        withApplicationWrite,
+      );
     }),
 
     list: () => Effect.succeed([]),

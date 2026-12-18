@@ -15,20 +15,32 @@ export interface GuildSettingsProps {
   description?: string;
   /** Icon, as a data URI. Sent when it changes from the last deploy. */
   icon?: string;
-  /** 0 none, 1 low (verified email), 2 medium (5 minutes), 3 high (10 minutes), 4 very high (phone). */
-  verificationLevel?: 0 | 1 | 2 | 3 | 4;
-  /** 0 all messages, 1 only mentions. */
-  defaultMessageNotifications?: 0 | 1;
-  /** 0 disabled, 1 members without roles, 2 all members. */
-  explicitContentFilter?: 0 | 1 | 2;
+  /**
+   * What members must have before they can talk: `none`; `low`, a verified
+   * email; `medium`, registered for 5 minutes; `high`, a member for 10
+   * minutes; `veryHigh`, a verified phone number.
+   */
+  verificationLevel?: VerificationLevel;
+  /** Which messages notify members by default: `allMessages` or `onlyMentions`. */
+  defaultMessageNotifications?: DefaultMessageNotifications;
+  /**
+   * Whose messages Discord scans for explicit media: `disabled`,
+   * `membersWithoutRoles` or `allMembers`.
+   */
+  explicitContentFilter?: ExplicitContentFilter;
   /** Voice channel idle members are moved to. */
   afkChannelId?: string;
   /** Seconds of idleness before moving to the AFK channel. */
   afkTimeout?: 60 | 300 | 900 | 1800 | 3600;
   /** Channel for join and boost messages. */
   systemChannelId?: string;
-  /** Bit flags that suppress kinds of system messages. */
-  systemChannelFlags?: number;
+  /**
+   * System messages to turn off in the system channel: `join` (welcome
+   * messages), `joinReplies` (the sticker reply button on them), `boost`,
+   * `setupTips`, `roleSubscriptionPurchase` and
+   * `roleSubscriptionPurchaseReplies`. Unlisted kinds are turned on.
+   */
+  suppressSystemMessages?: SystemMessageKind[];
   /** Rules channel (Community guilds). */
   rulesChannelId?: string;
   /** Channel for Discord's community updates (Community guilds). */
@@ -46,6 +58,17 @@ export interface GuildSettingsProps {
    */
   features?: string[];
 }
+
+export type VerificationLevel = "none" | "low" | "medium" | "high" | "veryHigh";
+export type DefaultMessageNotifications = "allMessages" | "onlyMentions";
+export type ExplicitContentFilter = "disabled" | "membersWithoutRoles" | "allMembers";
+export type SystemMessageKind =
+  | "join"
+  | "boost"
+  | "setupTips"
+  | "joinReplies"
+  | "roleSubscriptionPurchase"
+  | "roleSubscriptionPurchaseReplies";
 
 export interface GuildSettingsAttributes {
   /** Guild id. */
@@ -74,9 +97,10 @@ export interface GuildSettingsAttributes {
  * ```typescript
  * yield* Discord.GuildSettings("Settings", {
  *   guildId,
- *   verificationLevel: 2,
- *   explicitContentFilter: 2,
- *   defaultMessageNotifications: 1,
+ *   verificationLevel: "medium",
+ *   explicitContentFilter: "allMembers",
+ *   defaultMessageNotifications: "onlyMentions",
+ *   suppressSystemMessages: ["setupTips"],
  * });
  * ```
  *
@@ -87,8 +111,8 @@ export interface GuildSettingsAttributes {
  * yield* Discord.GuildSettings("Community", {
  *   guildId,
  *   features: ["COMMUNITY"],
- *   verificationLevel: 1,
- *   explicitContentFilter: 2,
+ *   verificationLevel: "low",
+ *   explicitContentFilter: "allMembers",
  *   rulesChannelId: rules.channelId,
  *   publicUpdatesChannelId: updates.channelId,
  * });
@@ -117,7 +141,7 @@ const FIELDS = {
   afkChannelId: "afk_channel_id",
   afkTimeout: "afk_timeout",
   systemChannelId: "system_channel_id",
-  systemChannelFlags: "system_channel_flags",
+  suppressSystemMessages: "system_channel_flags",
   rulesChannelId: "rules_channel_id",
   publicUpdatesChannelId: "public_updates_channel_id",
   safetyAlertsChannelId: "safety_alerts_channel_id",
@@ -132,12 +156,54 @@ type Guild = discord.GuildWithCountsResponse;
 const observedValue = (guild: Guild, wire: string) =>
   (guild as unknown as Record<string, unknown>)[wire] ?? null;
 
+const VERIFICATION_LEVELS: Record<VerificationLevel, number> = {
+  none: 0,
+  low: 1,
+  medium: 2,
+  high: 3,
+  veryHigh: 4,
+};
+const DEFAULT_MESSAGE_NOTIFICATIONS: Record<DefaultMessageNotifications, number> = {
+  allMessages: 0,
+  onlyMentions: 1,
+};
+const EXPLICIT_CONTENT_FILTERS: Record<ExplicitContentFilter, number> = {
+  disabled: 0,
+  membersWithoutRoles: 1,
+  allMembers: 2,
+};
+/** `SYSTEM_CHANNEL_FLAGS` bits. */
+const SYSTEM_MESSAGE_FLAGS: Record<SystemMessageKind, number> = {
+  join: 1 << 0,
+  boost: 1 << 1,
+  setupTips: 1 << 2,
+  joinReplies: 1 << 3,
+  roleSubscriptionPurchase: 1 << 4,
+  roleSubscriptionPurchaseReplies: 1 << 5,
+};
+
+/** Props value → wire value. */
+const toWire = (prop: keyof typeof FIELDS, value: unknown): unknown => {
+  switch (prop) {
+    case "verificationLevel":
+      return VERIFICATION_LEVELS[value as VerificationLevel];
+    case "defaultMessageNotifications":
+      return DEFAULT_MESSAGE_NOTIFICATIONS[value as DefaultMessageNotifications];
+    case "explicitContentFilter":
+      return EXPLICIT_CONTENT_FILTERS[value as ExplicitContentFilter];
+    case "suppressSystemMessages":
+      return (value as SystemMessageKind[]).reduce((bits, k) => bits | SYSTEM_MESSAGE_FLAGS[k], 0);
+    default:
+      return value;
+  }
+};
+
 /** Wire values the props set. */
 const desired = (news: GuildSettingsProps) => {
   const body: Record<string, unknown> = {};
   for (const [prop, wire] of Object.entries(FIELDS)) {
     const value = news[prop as keyof GuildSettingsProps];
-    if (value !== undefined) body[wire] = value;
+    if (value !== undefined) body[wire] = toWire(prop as keyof typeof FIELDS, value);
   }
   return body;
 };

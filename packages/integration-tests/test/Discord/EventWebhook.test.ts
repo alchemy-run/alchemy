@@ -24,7 +24,7 @@ test.provider(
           }),
         )
         .pipe(Effect.flip);
-      expect(JSON.stringify(error)).toContain("InvalidFormBody");
+      expect(JSON.stringify(error)).toContain("EventWebhooksUnverified");
       yield* stack.destroy();
     }),
   { tags: tags("event-webhook"), timeout: 120_000, exclusive: "discord:application" },

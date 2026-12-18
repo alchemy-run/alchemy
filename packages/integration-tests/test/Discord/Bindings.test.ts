@@ -32,6 +32,8 @@ const Stack = Alchemy.Stack(
     const guild = yield* Guild;
     const channel = yield* Channel;
     const hook = yield* Hook;
+    // GetWidget and GetWidgetImage read the guild's widget, which is off by default.
+    yield* Discord.Widget("Widget", { guildId: guild.guildId, enabled: true });
     const worker = yield* DiscordBindingsWorker;
     return {
       url: worker.url.as<string>(),
@@ -46,7 +48,7 @@ const Stack = Alchemy.Stack(
 const stack = beforeAll(Effect.andThen(testGuildId, deploy(Stack)), { timeout: 300_000 });
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 300_000 });
 
-export type Answer = { data?: any; error?: { _tag: string; message: string } };
+export type Answer = { data?: any; error?: { _tag: string; message: string; code?: number } };
 
 const call = (binding: string, request: unknown) =>
   Effect.gen(function* () {
@@ -113,10 +115,11 @@ describe.sequential("Discord bindings", () => {
           const answer =
             name === "LeaveGuild" ? yield* leaveForeignGuild : yield* call(name, c.request(ctx));
           if (c.expect === "ok") {
+            if (c.orFails !== undefined && answer.error?._tag === c.orFails) return;
             expect(answer.error).toBeUndefined();
             c.check?.(answer.data, ctx);
           } else {
-            expect(answer.error?._tag).toBe(c.expect);
+            expect(answer.error ?? { _tag: "ok" }).toMatchObject({ _tag: c.expect });
           }
         }),
         { tags, timeout: 60_000 },

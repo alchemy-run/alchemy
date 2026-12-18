@@ -20,6 +20,8 @@ test.provider(
         Discord.Application("App", {
           description: `alchemy ${stack.stage}`,
           tags: ["alchemy", "test"],
+          // the suites read messages and members; keep both, drop presence
+          privilegedIntents: ["guildMembers", "messageContent"],
         }),
       );
       expect(out.applicationId).toBe(before.id);
@@ -27,11 +29,17 @@ test.provider(
       const during = yield* app;
       expect(during.description).toBe(`alchemy ${stack.stage}`);
       expect(during.tags).toEqual(["alchemy", "test"]);
+      const intents = Number(during.flags ?? 0);
+      expect(intents & (1 << 15)).not.toBe(0);
+      expect(intents & (1 << 19)).not.toBe(0);
+      expect(intents & (1 << 13)).toBe(0);
 
       yield* stack.destroy();
       const after = yield* app;
       expect(after.description).toBe(before.description);
       expect(after.tags ?? []).toEqual(before.tags ?? []);
+      const mask = (1 << 13) | (1 << 15) | (1 << 19);
+      expect(Number(after.flags ?? 0) & mask).toBe(Number(before.flags ?? 0) & mask);
     }),
   { tags: tags("application"), timeout: 120_000, exclusive: "discord:application" },
 );

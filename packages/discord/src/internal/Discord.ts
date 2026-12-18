@@ -5,8 +5,12 @@
 import * as discord from "@distilled.cloud/discord/discord";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 
 /**
  * The application the deploy's bot token belongs to. Every application-level
@@ -197,19 +201,51 @@ export const emojiName = (id: string, instanceId: string, props: { name?: string
         charset: /[^A-Za-z0-9_]/g,
       });
 
+class EndpointNotServing extends Data.TaggedError("EndpointNotServing")<{}> {}
+
 /**
- * Retry an application update while Discord can't verify a just-deployed
- * endpoint yet (its PING got no valid answer): a fresh Worker URL takes a few
- * seconds to serve. `tags` are the refusals that mean "not verified"; bounded
- * at about 50 seconds.
+ * Wait, bounded at about 30 seconds, until `url` refuses an unsigned POST
+ * with 401, as every Discord endpoint must. A just-deployed Worker takes a few
+ * seconds to serve; this costs none of the application's write quota (10
+ * updates per 5 minutes), which retrying Discord's own check would spend.
+ * Returns whether the endpoint answered.
  */
-export const retryUnverifiedEndpoint =
-  (tags: ReadonlyArray<string>) =>
-  <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
+const awaitEndpoint = Effect.fn(function* (url: string) {
+  const client = yield* HttpClient.HttpClient;
+  return yield* client.post(url, { body: HttpBody.text("{}", "application/json") }).pipe(
+    Effect.mapError(() => new EndpointNotServing()),
+    Effect.flatMap((res) =>
+      res.status === 401 ? Effect.succeed(true) : Effect.fail(new EndpointNotServing()),
+    ),
+    Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 15 }),
+    Effect.catchTag("EndpointNotServing", () => Effect.succeed(false)),
+  );
+});
+
+/** Updates to the application, one at a time: they share one small quota and one object. */
+const applicationWrites = Semaphore.makeUnsafe(1);
+
+/**
+ * Set an endpoint URL on the application. Discord sends it a signed PING and
+ * refuses the update (`tags`) when it doesn't answer. An endpoint that serves
+ * gets a few more tries while Discord's edge catches up; one that never
+ * answered our probe gets one, since Discord will refuse it too.
+ */
+export const updateEndpoint = <A, E extends { readonly _tag: string }, R>(
+  url: string,
+  tags: ReadonlyArray<string>,
+  update: Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const serving = yield* awaitEndpoint(url);
+    return yield* update.pipe(
       Effect.retry({
-        while: (e) => tags.includes(e._tag),
-        schedule: Schedule.spaced("5 seconds"),
-        times: 10,
+        while: (e) => serving && tags.includes(e._tag),
+        schedule: Schedule.spaced("10 seconds"),
+        times: 3,
       }),
     );
+  }).pipe(applicationWrites.withPermits(1));
+
+/** Run an application update under the same one-at-a-time lock. */
+export const withApplicationWrite = applicationWrites.withPermits(1);

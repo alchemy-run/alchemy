@@ -56,7 +56,14 @@ test.provider(
       yield* expectGone(exists(v1.ruleId));
 
       yield* stack.destroy();
-      yield* expectGone(exists(v3.ruleId));
+      // Community guilds (the test guild is one) can't delete their
+      // mention-spam rule: destroy turns it off, and the next deploy of a
+      // mention-spam rule takes it over again.
+      const left = yield* getRule(v3.ruleId).pipe(
+        Effect.map((r) => r.enabled),
+        Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+      );
+      expect(left === undefined || left === false).toBe(true);
     }),
   { tags: tags("auto-moderation-rule"), timeout: 120_000 },
 );

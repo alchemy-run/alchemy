@@ -2,7 +2,7 @@ import * as discord from "@distilled.cloud/discord/discord";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { retryUnverifiedEndpoint } from "./internal/Discord.ts";
+import { updateEndpoint, withApplicationWrite } from "./internal/Discord.ts";
 import type { Providers } from "./Providers.ts";
 
 /**
@@ -108,8 +108,9 @@ export const EventWebhookProvider = () =>
       ) {
         return toAttributes(app);
       }
-      // Discord answers an event URL it couldn't verify with Invalid Form Body.
-      const updated = yield* retryUnverifiedEndpoint(["InvalidFormBody"])(
+      const updated = yield* updateEndpoint(
+        news.url,
+        ["EventWebhooksUnverified"],
         discord.updateMyApplication({
           event_webhooks_url: news.url,
           event_webhooks_status: status,
@@ -122,11 +123,13 @@ export const EventWebhookProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       const app = yield* discord.getMyApplication({});
       if (app.event_webhooks_url !== output.url) return;
-      yield* discord.updateMyApplication({
-        event_webhooks_status: DISABLED,
-        event_webhooks_url: null,
-        event_webhooks_types: [],
-      });
+      yield* discord
+        .updateMyApplication({
+          event_webhooks_status: DISABLED,
+          event_webhooks_url: null,
+          event_webhooks_types: [],
+        })
+        .pipe(withApplicationWrite);
     }),
 
     list: () => Effect.succeed([]),

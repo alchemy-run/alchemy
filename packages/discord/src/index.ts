@@ -100,8 +100,6 @@ export * from "./GetBan.ts";
 export * from "./GetBanHttp.ts";
 export * from "./GetBotGateway.ts";
 export * from "./GetBotGatewayHttp.ts";
-export * from "./GetBotMember.ts";
-export * from "./GetBotMemberHttp.ts";
 export * from "./GetBotUser.ts";
 export * from "./GetBotUserHttp.ts";
 export * from "./GetBotVoiceState.ts";

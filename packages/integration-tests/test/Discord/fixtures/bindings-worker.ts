@@ -86,7 +86,6 @@ export const bindAll = Effect.gen(function* () {
     AddMemberRole: yield* Discord.AddMemberRole(guild),
     RemoveMemberRole: yield* Discord.RemoveMemberRole(guild),
     GetMemberPermissions: yield* Discord.GetMemberPermissions(guild),
-    GetBotMember: yield* Discord.GetBotMember(guild),
     EditBotMember: yield* Discord.EditBotMember(guild),
     LeaveGuild: yield* Discord.LeaveGuild(guild),
     PreviewPrune: yield* Discord.PreviewPrune(guild),
@@ -250,7 +249,6 @@ const BindingsHttp = Layer.mergeAll(
     Discord.AddMemberRoleHttp,
     Discord.RemoveMemberRoleHttp,
     Discord.GetMemberPermissionsHttp,
-    Discord.GetBotMemberHttp,
     Discord.EditBotMemberHttp,
     Discord.LeaveGuildHttp,
     Discord.PreviewPruneHttp,
@@ -385,6 +383,8 @@ export default class DiscordBindingsWorker extends Cloudflare.Worker<DiscordBind
               error: {
                 _tag: error._tag,
                 message: String((error as { message?: unknown }).message ?? ""),
+                // Discord's JSON error code, for patching untyped errors.
+                code: (error as { body?: { code?: unknown } }).body?.code,
               },
             }),
           ),

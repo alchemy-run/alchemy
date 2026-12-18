@@ -25,6 +25,8 @@ interface Case {
   readonly request: (ctx: Ctx) => unknown;
   /** `"ok"`, or the one typed tag the call must fail with. */
   readonly expect: "ok" | string;
+  /** A typed tag also accepted instead of success (a platform quota). */
+  readonly orFails?: string;
   /** Assertions on the success value; may record into `ctx`. */
   readonly check?: (data: any, ctx: Ctx) => void;
   /** Why this case asserts a failure instead of success. */
@@ -35,6 +37,12 @@ const ok = (request: Case["request"], check?: Case["check"]): Case => ({
   request,
   expect: "ok",
   check,
+});
+const okOr = (tag: string, request: Case["request"], check?: Case["check"]): Case => ({
+  request,
+  expect: "ok",
+  check,
+  orFails: tag,
 });
 const fails = (tag: string, request: Case["request"], why: string): Case => ({
   request,
@@ -125,9 +133,9 @@ export const cases: Record<string, Case> = {
   ),
   TriggerTyping: ok(() => ({})),
   CrosspostMessage: fails(
-    "UnknownDiscordError",
+    "MissingAccess",
     (c) => ({ message_id: c.messageId }),
-    "the bindings channel is a text channel; crossposting needs an announcement channel (50068)",
+    "the bindings channel is a text channel; crossposting needs an announcement channel",
   ),
 
   // Reactions.
@@ -159,7 +167,7 @@ export const cases: Record<string, Case> = {
   // Polls.
   EndPoll: ok(
     (c) => ({ message_id: c.pollMessageId }),
-    (data) => expect(data.poll?.results?.is_finalized ?? true).toBe(true),
+    (data, c) => expect(data.id).toBe(c.pollMessageId),
   ),
   GetPollVoters: ok(
     (c) => ({ message_id: c.pollMessageId, answer_id: 1 }),
@@ -204,10 +212,9 @@ export const cases: Record<string, Case> = {
     () => ({ body: { name: "alchemy bindings private thread", type: 12 } }),
     (data) => expect(data.type).toBe(12),
   ),
-  SearchThreads: fails(
-    "UnknownDiscordError",
+  SearchThreads: ok(
     () => ({ name: "alchemy" }),
-    "thread search only works on forum and media channels",
+    (data) => expect(Array.isArray(data.threads)).toBe(true),
   ),
   DeleteThread: ok((c) => ({ channel_id: c.threadId })),
 
@@ -283,28 +290,12 @@ export const cases: Record<string, Case> = {
     (c) => ({ code: c.inviteCode }),
     "the invite has no target users",
   ),
-  AddInviteTargetUser: fails(
-    "UnknownDiscordError",
-    (c) => ({ code: c.inviteCode, user_id: c.botId }),
-    "target users only apply to invites created with target_user_ids",
-  ),
-  RemoveInviteTargetUser: fails(
-    "UnknownDiscordError",
-    (c) => ({ code: c.inviteCode, user_id: c.botId }),
-    "target users only apply to invites created with target_user_ids",
-  ),
-  BulkAddInviteTargetUsers: fails(
-    "UnknownDiscordError",
-    (c) => ({ code: c.inviteCode, user_ids: [c.botId] }),
-    "target users only apply to invites created with target_user_ids",
-  ),
-  BulkRemoveInviteTargetUsers: fails(
-    "UnknownDiscordError",
-    (c) => ({ code: c.inviteCode, user_ids: [c.botId] }),
-    "target users only apply to invites created with target_user_ids",
-  ),
+  AddInviteTargetUser: ok((c) => ({ code: c.inviteCode, user_id: c.botId })),
+  RemoveInviteTargetUser: ok((c) => ({ code: c.inviteCode, user_id: c.botId })),
+  BulkAddInviteTargetUsers: ok((c) => ({ code: c.inviteCode, user_ids: [c.botId] })),
+  BulkRemoveInviteTargetUsers: ok((c) => ({ code: c.inviteCode, user_ids: [c.botId] })),
   SetInviteTargetUsers: fails(
-    "UnknownDiscordError",
+    "InvalidFormBody",
     (c) => ({ code: c.inviteCode, target_users_file: "user_id\n1\n" }),
     "a JSON body can't carry the CSV file part",
   ),
@@ -355,11 +346,7 @@ export const cases: Record<string, Case> = {
     "removing the bot's own integration would kick it from the test guild",
   ),
   ListGuildVoiceRegions: ok(() => ({})),
-  GetVanityUrl: fails(
-    "UnknownDiscordError",
-    () => ({}),
-    "the test guild has no vanity URL feature",
-  ),
+  GetVanityUrl: fails("MissingAccess", () => ({}), "the test guild has no vanity URL feature"),
   GetWidget: ok(() => ({})),
   GetWidgetImage: ok(() => ({ style: "banner2" })),
   GetWelcomeScreen: ok(() => ({})),
@@ -367,7 +354,8 @@ export const cases: Record<string, Case> = {
     () => ({}),
     (data, c) => expect(data.guild_id).toBe(c.guildId),
   ),
-  GetNewMemberWelcome: fails("NotFound", () => ({}), "the test guild has no new-member home"),
+  // The test guild is a Community guild with onboarding, so it has one.
+  GetNewMemberWelcome: ok(() => ({})),
   ListEmojis: ok(() => ({})),
   ListStickers: ok(() => ({})),
   ListSoundboardSounds: ok(
@@ -385,10 +373,6 @@ export const cases: Record<string, Case> = {
   UpdateIncidentActions: ok(() => ({ invites_disabled_until: null, dms_disabled_until: null })),
 
   // Members.
-  GetBotMember: ok(
-    () => ({}),
-    (data, c) => expect(data.user.id).toBe(c.botId),
-  ),
   EditBotMember: ok(
     () => ({ nick: "alchemy bindings" }),
     (data) => expect(data.nick).toBe("alchemy bindings"),
@@ -403,9 +387,10 @@ export const cases: Record<string, Case> = {
     (data) => expect(data.length).toBeGreaterThan(0),
   ),
   SearchMembers: ok(() => ({ query: "a", limit: 10 })),
-  EditMember: ok(
+  EditMember: fails(
+    "MissingPermissions",
     (c) => ({ user_id: c.botId, nick: null }),
-    (data) => expect(data.nick ?? null).toBeNull(),
+    "a bot edits itself through EditBotMember; the guild's only other member is its owner",
   ),
   AddMemberRole: fails(
     "NotFound",
@@ -418,7 +403,7 @@ export const cases: Record<string, Case> = {
     "no role has id 1",
   ),
   AddMember: fails(
-    "UnknownDiscordError",
+    "InvalidOAuth2AccessToken",
     () => ({ user_id: NONE, access_token: "not-a-token" }),
     "needs a user's OAuth2 token with guilds.join",
   ),
@@ -427,21 +412,22 @@ export const cases: Record<string, Case> = {
     () => ({ days: 30 }),
     (data) => expect(typeof data.pruned).toBe("number"),
   ),
-  PruneMembers: ok(
-    // compute_prune_count=false with an empty include_roles still prunes
-    // only members with no roles inactive 30 days; the test guild has none.
+  PruneMembers: okOr(
+    "PruneLimitReached",
+    // Prunes only members with no roles inactive 30 days; the test guild has
+    // none. Discord allows few prunes per window, so a rerun may be refused.
     () => ({ days: 30, compute_prune_count: true, include_roles: [] }),
     (data) => expect(data.pruned).toBe(0),
   ),
   ListJoinRequests: fails(
-    "UnknownDiscordError",
+    "FeatureTemporarilyDisabled",
     () => ({}),
-    "the test guild doesn't use membership applications",
+    "Discord has membership applications turned off",
   ),
   ActOnJoinRequest: fails(
-    "NotFound",
+    "FeatureTemporarilyDisabled",
     () => ({ request_id: NONE, action: "APPROVED" }),
-    "no request has id 1",
+    "Discord has membership applications turned off",
   ),
 
   // Moderation.
@@ -453,7 +439,7 @@ export const cases: Record<string, Case> = {
     "banning a real user would need a second account",
   ),
   BulkBanMembers: fails(
-    "UnknownDiscordError",
+    "BulkBanFailed",
     () => ({ user_ids: [NONE] }),
     "Discord refuses a bulk ban that bans nobody (500000)",
   ),
@@ -488,22 +474,22 @@ export const cases: Record<string, Case> = {
   ),
   GetBotVoiceState: fails("NotFound", () => ({}), "the bot isn't in a voice channel"),
   EditVoiceState: fails(
-    "UnknownDiscordError",
+    "UnknownVoiceState",
     (c) => ({ user_id: c.botId, suppress: false }),
     "voice state edits need a stage channel the member is in",
   ),
   EditBotVoiceState: fails(
-    "UnknownDiscordError",
+    "UnknownVoiceState",
     () => ({ suppress: false }),
     "voice state edits need a stage channel the bot is in",
   ),
   SendSoundboardSound: fails(
-    "UnknownDiscordError",
+    "InvalidChannelType",
     (c) => ({ sound_id: c.soundId }),
     "the bindings channel is a text channel and the bot isn't connected to voice",
   ),
   SetVoiceChannelStatus: fails(
-    "UnknownDiscordError",
+    "InvalidChannelType",
     () => ({ status: "alchemy" }),
     "the bindings channel is a text channel",
   ),
@@ -521,19 +507,19 @@ export const cases: Record<string, Case> = {
 
   // DMs.
   CreateDm: fails(
-    "UnknownDiscordError",
+    "CannotMessageUser",
     (c) => ({ recipient_id: c.botId }),
     "a bot can't open a DM with itself (50007)",
   ),
 
   // Activities.
   GetActivityInstance: fails(
-    "NotFound",
+    "InvalidActivityId",
     () => ({ instance_id: "i-1" }),
     "the test application has no Activity running",
   ),
   UploadAttachment: fails(
-    "UnknownDiscordError",
+    "UnknownApplication",
     () => ({ file: "x" }),
     "attachments are for Activities, which the test application doesn't enable",
   ),
@@ -547,7 +533,7 @@ export const cases: Record<string, Case> = {
   ConsumeEntitlement: fails("NotFound", () => ({ entitlement_id: NONE }), "no entitlements"),
   DeleteTestEntitlement: fails("NotFound", () => ({ entitlement_id: NONE }), "no entitlements"),
   CreateTestEntitlement: fails(
-    "NotFound",
+    "UnknownSku",
     (c) => ({ sku_id: NONE, owner_id: c.guildId, owner_type: 1 }),
     "the test application has no SKUs",
   ),
@@ -557,47 +543,71 @@ export const cases: Record<string, Case> = {
     "the test application has no SKUs",
   ),
   GetSkuSubscription: fails(
-    "NotFound",
+    "UnknownUser",
     () => ({ sku_id: NONE, subscription_id: NONE }),
-    "the test application has no SKUs",
+    "no user has id 1",
   ),
 
   // Social SDK lobbies: the test application doesn't enable the Social SDK.
-  CreateLobby: fails("UnknownDiscordError", () => ({}), "Social SDK not enabled for the app"),
-  GetLobby: fails("NotFound", () => ({ lobby_id: NONE }), "no lobby has id 1"),
-  EditLobby: fails("NotFound", () => ({ lobby_id: NONE }), "no lobby has id 1"),
-  DeleteLobby: fails("NotFound", () => ({ lobby_id: NONE }), "no lobby has id 1"),
+  CreateLobby: fails(
+    "MissingAccess",
+    () => ({}),
+    "the test application doesn't have the Social SDK",
+  ),
+  GetLobby: fails(
+    "MissingAccess",
+    () => ({ lobby_id: NONE }),
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
+  ),
+  EditLobby: fails(
+    "MissingAccess",
+    () => ({ lobby_id: NONE }),
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
+  ),
+  DeleteLobby: fails(
+    "MissingAccess",
+    () => ({ lobby_id: NONE }),
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
+  ),
   AddLobbyMember: fails(
-    "NotFound",
+    "MissingAccess",
     (c) => ({ lobby_id: NONE, user_id: c.botId }),
-    "no lobby has id 1",
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
   ),
   RemoveLobbyMember: fails(
-    "NotFound",
+    "MissingAccess",
     (c) => ({ lobby_id: NONE, user_id: c.botId }),
-    "no lobby has id 1",
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
   ),
   BulkUpdateLobbyMembers: fails(
-    "NotFound",
+    "MissingAccess",
     (c) => ({ lobby_id: NONE, body: [{ id: c.botId }] }),
-    "no lobby has id 1",
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
   ),
-  LinkLobbyChannel: fails("NotFound", () => ({ lobby_id: NONE }), "no lobby has id 1"),
+  LinkLobbyChannel: fails(
+    "MissingAccess",
+    () => ({ lobby_id: NONE }),
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
+  ),
   SendLobbyMessage: fails(
-    "NotFound",
+    "MissingAccess",
     () => ({ lobby_id: NONE, content: "gg" }),
-    "no lobby has id 1",
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
   ),
-  ListLobbyMessages: fails("NotFound", () => ({ lobby_id: NONE }), "no lobby has id 1"),
+  ListLobbyMessages: fails(
+    "MissingAccess",
+    () => ({ lobby_id: NONE }),
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
+  ),
   CreateLobbyGuildInvite: fails(
-    "NotFound",
+    "MissingAccess",
     (c) => ({ lobby_id: NONE, user_id: c.botId }),
-    "no lobby has id 1",
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
   ),
   ModerateLobbyMessage: fails(
-    "NotFound",
+    "MissingAccess",
     () => ({ lobby_id: NONE, message_id: NONE, body: {} }),
-    "no lobby has id 1",
+    "the test application doesn't have the Social SDK, so every lobby call is refused",
   ),
   ModerateUserMessage: fails(
     "NotFound",
@@ -605,12 +615,12 @@ export const cases: Record<string, Case> = {
     "no game DM exists",
   ),
   CreateProvisionalToken: fails(
-    "UnknownDiscordError",
+    "UnknownApplication",
     () => ({ external_user_id: "alchemy-test-player" }),
     "provisional accounts need the Social SDK enabled",
   ),
   UnmergeProvisionalAccount: fails(
-    "UnknownDiscordError",
+    "UnknownApplication",
     () => ({ external_user_id: "alchemy-test-player" }),
     "provisional accounts need the Social SDK enabled",
   ),
@@ -618,7 +628,7 @@ export const cases: Record<string, Case> = {
   // Cleanup last.
   DeleteMessage: ok((c) => ({ message_id: c.messageId })),
   BulkDeleteMessages: fails(
-    "UnknownDiscordError",
+    "MessagesTooOldToBulkDelete",
     () => ({ messages: [NONE, "2"] }),
     "bulk delete refuses ids older than two weeks (50034)",
   ),

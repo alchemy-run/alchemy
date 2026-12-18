@@ -407,14 +407,6 @@ export const BINDINGS: Row[] = [
     `{ user_id }`,
   ),
   B(
-    "GetBotMember",
-    "getMyGuildMember",
-    "Guild",
-    "Member",
-    "Read the bot's own member object in the bound guild.",
-    `{}`,
-  ),
-  B(
     "EditBotMember",
     "updateMyGuildMember",
     "Guild",

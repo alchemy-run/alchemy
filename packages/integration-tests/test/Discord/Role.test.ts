@@ -70,11 +70,18 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const guildId = yield* testGuildId;
-      const program = Discord.Role("Drift", { guildId, name: "alchemy-drift", hoist: true });
-      const role = yield* stack.deploy(program);
+      const role = yield* stack.deploy(
+        Discord.Role("Drift", { guildId, name: "alchemy-drift", hoist: true }),
+      );
       yield* dc(discord.updateGuildRole({ guild_id: guildId, role_id: role.roleId, hoist: false }));
-      yield* stack.deploy(program);
-      expect((yield* getRole(guildId, role.roleId)).hoist).toBe(true);
+      // Unchanged props plan a no-op, so change another prop: reconcile must
+      // then also restore `hoist` from the observed role, not from `olds`.
+      yield* stack.deploy(
+        Discord.Role("Drift", { guildId, name: "alchemy-drift", hoist: true, mentionable: true }),
+      );
+      const healed = yield* getRole(guildId, role.roleId);
+      expect(healed.hoist).toBe(true);
+      expect(healed.mentionable).toBe(true);
       yield* stack.destroy();
       yield* expectGone(roleExists(guildId, role.roleId));
     }),

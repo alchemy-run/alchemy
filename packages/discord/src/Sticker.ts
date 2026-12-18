@@ -111,12 +111,14 @@ export const StickerProvider = () =>
 
     diff: Effect.fn(function* ({ news, olds, output }) {
       if (!isResolved(news) || olds === undefined) return;
+      if (news.guildId !== (output?.guildId ?? olds.guildId)) return { action: "replace" } as const;
+      // Same scope: delete the old one first, or the new generation's lookup by
+      // name finds it (names repeat across a replacement) and adopts it.
       if (
-        news.guildId !== (output?.guildId ?? olds.guildId) ||
         news.file !== olds.file ||
         (news.contentType ?? "image/png") !== (olds.contentType ?? "image/png")
       ) {
-        return { action: "replace" } as const;
+        return { action: "replace", deleteFirst: true } as const;
       }
     }),
 

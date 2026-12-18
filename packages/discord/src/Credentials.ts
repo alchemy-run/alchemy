@@ -1,4 +1,3 @@
-import type { ConfigError } from "@distilled.cloud/core/errors";
 import { Credentials, DEFAULT_API_BASE_URL } from "@distilled.cloud/discord/Credentials";
 import { lazyCredentials } from "alchemy/Auth/Resolve";
 import * as Effect from "effect/Effect";
@@ -37,12 +36,12 @@ export const fromBotToken = (
 export const fromAuthProvider = () =>
   Layer.effect(
     Credentials,
-    lazyCredentials<DiscordResolvedCredentials, ConfigError>()(
-      DISCORD_AUTH_PROVIDER_NAME,
-      (creds) => ({
-        token: creds.botToken,
-        tokenType: "Bot" as const,
-        apiBaseUrl: creds.apiBaseUrl,
-      }),
-    ),
+    // distilled's Discord `Credentials` resolves with no error channel; a
+    // missing profile still fails with CredentialsUnavailable, which the
+    // engine matches around every provider call.
+    lazyCredentials<DiscordResolvedCredentials, never>()(DISCORD_AUTH_PROVIDER_NAME, (creds) => ({
+      token: creds.botToken,
+      tokenType: "Bot" as const,
+      apiBaseUrl: creds.apiBaseUrl,
+    })),
   );

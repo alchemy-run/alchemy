@@ -1,8 +1,10 @@
 import * as Discord from "@alchemy.run/discord";
 import { expect } from "@alchemy.run/test";
 import * as discord from "@distilled.cloud/discord/discord";
+import { Retry as DiscordRetry } from "@distilled.cloud/discord/Retry";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { ProfileStoreLive } from "alchemy/Auth/Profile";
+import * as DeployRetry from "alchemy/DeployRetry";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -15,7 +17,12 @@ import * as Schedule from "effect/Schedule";
  * Run distilled Discord calls with the testing profile's bot token, outside a
  * provider (out-of-band setup and verification).
  */
-const credentials = Layer.mergeAll(Discord.fromAuthProvider(), FetchHttpClient.layer).pipe(
+const credentials = Layer.mergeAll(
+  Discord.fromAuthProvider(),
+  FetchHttpClient.layer,
+  // Wait out Discord's 429s like the providers do; suites share one bot's buckets.
+  Layer.succeed(DiscordRetry, DeployRetry.policy),
+).pipe(
   Layer.provideMerge(Discord.DiscordAuth),
   Layer.provideMerge(ProfileStoreLive),
   Layer.provideMerge(CredentialsStoreLive),
@@ -39,7 +46,7 @@ export class TestGuildMissing extends Data.TaggedError("TestGuildMissing")<{
  * `alchemy-test` and invite the testing bot with Administrator
  * (`https://discord.com/oauth2/authorize?client_id=<app id>&scope=bot+applications.commands&permissions=8`).
  */
-export const testGuildId = Effect.gen(function* () {
+const findTestGuild = Effect.gen(function* () {
   const name = yield* Config.String("DISCORD_TEST_GUILD").pipe(Config.withDefault("alchemy-test"));
   const guilds = (yield* dc(discord.listMyGuilds({ limit: 200 }))) ?? [];
   const others = guilds.filter((g) => g.name !== name);
@@ -56,6 +63,15 @@ export const testGuildId = Effect.gen(function* () {
   }
   return guild.id;
 });
+
+// One lookup per run: every suite asks, and they share one rate-limit bucket.
+// A failed lookup is not cached, so the next suite asks again.
+let cachedGuildId: string | undefined;
+export const testGuildId = Effect.suspend(() =>
+  cachedGuildId !== undefined
+    ? Effect.succeed(cachedGuildId)
+    : findTestGuild.pipe(Effect.tap((id) => Effect.sync(() => (cachedGuildId = id)))),
+);
 
 /** The testing bot's application id. */
 export const testApplicationId = Effect.gen(function* () {

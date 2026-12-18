@@ -300,12 +300,6 @@
     "product": "Member"
   },
   {
-    "name": "GetBotMember",
-    "op": "getMyGuildMember",
-    "target": "Guild",
-    "product": "Member"
-  },
-  {
     "name": "EditBotMember",
     "op": "updateMyGuildMember",
     "target": "Guild",

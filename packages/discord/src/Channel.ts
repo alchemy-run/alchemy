@@ -368,7 +368,9 @@ export const ChannelProvider = () =>
       const oldType = output?.type ?? olds?.type ?? "text";
       const newType = news.type ?? "text";
       if (oldType !== newType && !isConvertible(oldType, newType)) {
-        return { action: "replace" } as const;
+        // Same scope: delete the old one first, or the new generation's lookup by
+        // name finds it (names repeat across a replacement) and adopts it.
+        return { action: "replace", deleteFirst: true } as const;
       }
     }),
 

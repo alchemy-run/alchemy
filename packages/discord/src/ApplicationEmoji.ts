@@ -78,7 +78,9 @@ export const ApplicationEmojiProvider = () =>
 
     diff: Effect.fn(function* ({ news, olds }) {
       if (!isResolved(news) || olds === undefined) return;
-      if (news.image !== olds.image) return { action: "replace" } as const;
+      // Same scope: delete the old one first, or the new generation's lookup by
+      // name finds it (names repeat across a replacement) and adopts it.
+      if (news.image !== olds.image) return { action: "replace", deleteFirst: true } as const;
     }),
 
     read: Effect.fn(function* ({ id, instanceId, olds, output }) {
