@@ -224,8 +224,6 @@ export interface LiveViewHandle {
 }
 
 export interface LiveViewOptions {
-  /** Use the alternate screen for the lifetime of a standalone live view. */
-  readonly alternate?: boolean;
   /** Place a session shell/header before completed prompt output. */
   readonly placement?: "beforeTranscript" | "afterTranscript";
   /** Commit the final view to the static transcript when it closes. */

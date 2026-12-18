@@ -118,8 +118,6 @@ export function Plan(props: PlanProps): JSX.Element {
     collapsed,
     showControls,
     lineBudget,
-    logRows,
-    planRef,
     refs: { beforeRef, summaryRef, controlsRef, afterRef },
   } = usePlanPresentation({
     tree,
@@ -127,7 +125,6 @@ export function Plan(props: PlanProps): JSX.Element {
     busy,
     collapsible,
     hasFooter: footer !== undefined,
-    hasLogs: props.history !== undefined,
   });
   const {
     selectedView,
@@ -181,11 +178,10 @@ export function Plan(props: PlanProps): JSX.Element {
   ];
 
   return (
-    <Box ref={planRef} flexDirection="column">
+    <Box flexDirection="column">
       <Box ref={beforeRef} flexDirection="column">
         {props.history ? (
           <LogViewer
-            height={logRows}
             history={props.history}
             expanded={!collapsed}
             editing={editingFilter}
