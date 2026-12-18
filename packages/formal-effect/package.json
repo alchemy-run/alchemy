@@ -63,5 +63,12 @@
   },
   "peerDependencies": {
     "effect": "catalog:"
+  },
+  "optionalDependencies": {
+    "@alchemy.run/formal-effect-darwin-arm64": "workspace:*",
+    "@alchemy.run/formal-effect-darwin-x64": "workspace:*",
+    "@alchemy.run/formal-effect-linux-arm64": "workspace:*",
+    "@alchemy.run/formal-effect-linux-x64": "workspace:*",
+    "@alchemy.run/formal-effect-win32-x64": "workspace:*"
   }
 }

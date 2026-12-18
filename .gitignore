@@ -77,6 +77,8 @@ examples/cloudflare-worker/src/scratch.ts
 
 # The native engine, built for each platform by the release.
 /packages/formal-effect/bin/*/
+# And the one with the solver in it, in the package of each platform.
+packages/formal-effect-*/bin/
 
 !/packages/alchemy/bin/cli.js
 !/packages/alchemy/bin/alchemy.js

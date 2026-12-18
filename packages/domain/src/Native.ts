@@ -726,6 +726,26 @@ const packaged = (): string | undefined => {
   }
 };
 
+/**
+ * Where the package of this platform's engine is installed, with the solver
+ * built into it: `@alchemy.run/formal-effect` lists one for each platform,
+ * and a package manager installs the one that fits. It is found from where
+ * `@alchemy.run/formal-effect` is, which is what depends on it. `undefined`
+ * where none is: optional dependencies were left out, or `node_modules` was
+ * copied from another machine.
+ */
+const platformed = (home: string): string | undefined => {
+  try {
+    return dirname(
+      createRequire(join(home, "package.json")).resolve(
+        `@alchemy.run/formal-effect-${process.platform}-${process.arch}/package.json`,
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+};
+
 /** A setting read from the environment, through whatever provides configuration: none where it is not set. */
 const setting = (name: string): Effect.Effect<string | undefined> =>
   Config.String(name).pipe(
@@ -737,7 +757,8 @@ const setting = (name: string): Effect.Effect<string | undefined> =>
 /**
  * The engine's program: the one named, which `check` reads from
  * `FORMAL_EFFECT_BINARY`, then the one built in this repository, then the one
- * `@alchemy.run/formal-effect` ships for this platform. `undefined` where
+ * this platform's package holds, with the solver in it, then the one
+ * `@alchemy.run/formal-effect` carries for this platform. `undefined` where
  * there is none.
  */
 export const binary = (named?: string): string | undefined => {
@@ -748,11 +769,13 @@ export const binary = (named?: string): string | undefined => {
   );
   if (existsSync(local)) return local;
   const home = packaged();
-  const shipped =
-    home === undefined
-      ? undefined
-      : join(home, "bin", `${process.platform}-${process.arch}`, program);
-  return shipped !== undefined && existsSync(shipped) ? shipped : undefined;
+  if (home === undefined) return undefined;
+  // The one with the solver in it, where the package of this platform is installed.
+  const whole = platformed(home);
+  const fitted = whole === undefined ? undefined : join(whole, "bin", program);
+  if (fitted !== undefined && existsSync(fitted)) return fitted;
+  const shipped = join(home, "bin", `${process.platform}-${process.arch}`, program);
+  return existsSync(shipped) ? shipped : undefined;
 };
 
 /**

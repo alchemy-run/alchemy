@@ -145,6 +145,35 @@ jobs:
           done
           (echo '{}' | packages/formal-effect/bin/linux-x64/formal-effect || true) | grep -q '"failed"'
 
+      # The engine with the solver in it goes into the package of its platform. One that
+      # was not built is left out, and where it is missing the other engine is used.
+      - name: Download the engines with the solver in them
+        if: needs.engine.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: bundled-formal-effect-*
+          path: bundled-engine
+          merge-multiple: true
+
+      - name: Put each in its package
+        if: needs.engine.result == 'success'
+        run: |
+          set -euo pipefail
+          for platform in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
+            program=formal-effect
+            if [ "$platform" = win32-x64 ]; then program=formal-effect.exe; fi
+            if [ -f "bundled-engine/$platform/$program" ]; then
+              mkdir -p "packages/formal-effect-$platform/bin"
+              cp "bundled-engine/$platform/$program" "packages/formal-effect-$platform/bin/$program"
+              chmod +x "packages/formal-effect-$platform/bin/$program"
+            else
+              echo "::warning::no engine with the solver in it was built for $platform"
+            fi
+          done
+          if [ -f packages/formal-effect-linux-x64/bin/formal-effect ]; then
+            (echo '{}' | packages/formal-effect-linux-x64/bin/formal-effect || true) | grep -q '"failed"'
+          fi
+
       # Workspace dependencies of the listed packages, such as the
       # @distilled.cloud SDKs, are packed automatically under a collapsed
       # "Transitive Dependencies" group. Keep the @alchemy.run
@@ -156,7 +185,7 @@ jobs:
           ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
           --rebuild-all-path 'scripts/package-build.ts'
           --group 'alchemy=./packages/alchemy'
-          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,stripe,polar,cloudflare,gcp,azure,aws,domain,formal-effect,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
+          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,stripe,polar,cloudflare,gcp,azure,aws,domain,formal-effect,formal-effect-linux-x64,formal-effect-linux-arm64,formal-effect-darwin-arm64,formal-effect-darwin-x64,formal-effect-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
 
       # A formal-effect packed without its engine verifies nothing where it is installed.
       - name: The engine is in what was packed
