@@ -151,8 +151,8 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
       Credentials,
       Effect.all([key, url]).pipe(
         Effect.flatMap(([apiKey, apiUrl]) => check({ apiKey, apiUrl: apiUrl || DEFAULT_API_URL })),
-        // `Credentials` has no error channel, so a bound URL that isn't an
-        // origin dies; the engine reports it as `CredentialsRequired`.
+        // `Credentials` has no error channel. The deploy already checked the
+        // bound URL, so in the host this dies only if a bound value is missing.
         orDieCredentialsUnavailable("Braintrust"),
       ),
     ),
