@@ -187,10 +187,11 @@ export const FederationRuleProvider = () =>
           return rule === undefined ? undefined : toAttributes(rule);
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
+          const name = yield* physicalName(id, olds?.name);
           const rule =
             output !== undefined
               ? yield* observeRule(output.federationRuleId)
-              : yield* findByName(yield* physicalName(id, olds?.name));
+              : yield* findByName(name);
           if (rule === undefined) return undefined;
           const attrs = toAttributes(rule);
           // A rule has no metadata to stamp: one this stack has no record

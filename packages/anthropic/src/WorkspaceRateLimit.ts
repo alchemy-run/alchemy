@@ -228,7 +228,7 @@ export const WorkspaceRateLimitProvider = () =>
             [keyof WorkspaceRateLimitValues, string]
           >) {
             const desired = news.limits[prop];
-            if (desired !== undefined && (observed[prop] !== desired || output === undefined)) {
+            if (desired !== undefined && observed[prop] !== desired) {
               changes.push({ type: wire, value: desired });
             } else if (desired === undefined && observed[prop] !== undefined) {
               changes.push({ type: wire, value: null });

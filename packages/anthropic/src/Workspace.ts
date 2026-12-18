@@ -225,10 +225,11 @@ export const WorkspaceProvider = () =>
           return workspace === undefined ? undefined : toAttributes(workspace);
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
+          const name = yield* physicalName(id, olds?.name, 40);
           const workspace =
             output !== undefined
               ? yield* observeWorkspace(output.workspaceId)
-              : yield* findByName(yield* physicalName(id, olds?.name, 40));
+              : yield* findByName(name);
           if (workspace === undefined) return undefined;
           const attrs = toAttributes(workspace);
           return output !== undefined || (yield* isOurs(id, workspace)) ? attrs : Unowned(attrs);
@@ -265,7 +266,13 @@ export const WorkspaceProvider = () =>
           }
 
           // Sync — name, colour, residency and tags, against what the API reports.
-          const { removed, upsert } = diffTags(definedTags(workspace.tags), tags);
+          // The observed tags are the baseline. A read just after a write can
+          // still show the old ones, so a tag this stack last set counts as
+          // there too: dropping it must remove it even when the read lags.
+          const { removed, upsert } = diffTags(
+            { ...output?.tags, ...definedTags(workspace.tags) },
+            tags,
+          );
           const tagPatch: Record<string, string | null> = {
             ...Object.fromEntries(upsert.map((tag) => [tag.Key, tag.Value])),
             ...Object.fromEntries(removed.map((key) => [key, null])),

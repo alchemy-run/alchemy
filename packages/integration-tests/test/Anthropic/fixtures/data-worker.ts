@@ -63,7 +63,8 @@ export default class AnthropicDataWorker extends Cloudflare.Worker<AnthropicData
     const skill = yield* Anthropic.ReadSkill(DataSkill);
     const memory = yield* Anthropic.ReadMemoryStore(DataMemory);
     const memoryWriter = yield* Anthropic.WriteMemoryStore(DataMemory);
-    const deployment = yield* Anthropic.RunDeployment(yield* DataDeployment);
+    const dataDeployment = yield* DataDeployment;
+    const deployment = yield* Anthropic.RunDeployment(dataDeployment);
     // The key is made in the Console only; a run without one binds none.
     const queue = yield* Anthropic.PollWork(DataFleet, {
       environmentKey: Config.Redacted("ANTHROPIC_TEST_ENVIRONMENT_KEY").pipe(

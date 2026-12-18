@@ -178,10 +178,11 @@ export const FederationIssuerProvider = () =>
           return issuer === undefined ? undefined : toAttributes(issuer);
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
+          const name = yield* physicalName(id, olds?.name);
           const issuer =
             output !== undefined
               ? yield* observeIssuer(output.federationIssuerId)
-              : yield* findByName(yield* physicalName(id, olds?.name));
+              : yield* findByName(name);
           if (issuer === undefined) return undefined;
           const attrs = toAttributes(issuer);
           // An issuer has no metadata to stamp: one this stack has no

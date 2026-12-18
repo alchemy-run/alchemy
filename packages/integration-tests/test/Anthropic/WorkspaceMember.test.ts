@@ -35,7 +35,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const user = yield* someMember;
-      expect(user).toBeDefined();
+      expect(user.id).toMatch(/^user_/);
 
       const program = (role: Anthropic.WorkspaceRole) =>
         Effect.gen(function* () {

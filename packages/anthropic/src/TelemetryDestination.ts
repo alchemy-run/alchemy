@@ -158,10 +158,11 @@ export const TelemetryDestinationProvider = () =>
       return {
         stables: ["destinationId", "createdAt"],
         read: Effect.fn(function* ({ id, olds, output }) {
+          const name = yield* physicalName(id, olds?.name);
           const destination =
             output !== undefined
               ? yield* observeDestination(output.destinationId)
-              : yield* findByName(yield* physicalName(id, olds?.name));
+              : yield* findByName(name);
           if (destination === undefined) return undefined;
           const attrs = toAttributes(destination);
           // A destination has no metadata to stamp: one this stack has no

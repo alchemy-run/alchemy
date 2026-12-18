@@ -21,7 +21,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
   { main: import.meta.url },
   Effect.gen(function* () {
     // Every session has the notes mounted in its container, to read.
-    const sessions = yield* Anthropic.CreateSession(yield* Writer, Sandbox, {
+    const writer = yield* Writer;
+    const sessions = yield* Anthropic.CreateSession(writer, Sandbox, {
       memoryStores: [{ store: Notes, access: "read_only" }],
     });
     const notes = yield* Anthropic.ReadWriteMemoryStore(Notes);
@@ -33,19 +34,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const [, collection, id = ""] = url.pathname.split("/");
 
         if (collection === "notes" && request.method === "PUT") {
-          const note = yield* notes.put(`/${id}.md`, yield* request.text);
+          const body = yield* request.text;
+          const note = yield* notes.put(`/${id}.md`, body);
           return yield* HttpServerResponse.json({ path: note.path });
         }
         if (collection !== "sessions") return HttpServerResponse.text("ok");
 
         if (request.method === "POST") {
+          const task = yield* request.text;
           const session = yield* sessions.create({
             title: "Release notes",
             // A quarter of list-price usage is far more than one answer costs.
             budget: { type: "limit", max_list_cost: { currency: "USD", amount: "25" } },
-            initial_events: [
-              { type: "user.message", content: [{ type: "text", text: yield* request.text }] },
-            ],
+            initial_events: [{ type: "user.message", content: [{ type: "text", text: task }] }],
           });
           return yield* HttpServerResponse.json({ sessionId: session.id }, { status: 201 });
         }

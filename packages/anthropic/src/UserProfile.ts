@@ -146,7 +146,7 @@ const externalUserInSync = (
   desired: Record<string, unknown>,
 ) =>
   Object.entries(desired).every(([key, value]) =>
-    jsonEqual((observed as unknown as Record<string, unknown>)[key], value),
+    jsonEqual(Object.entries(observed).find(([name]) => name === key)?.[1], value),
   );
 
 export const UserProfileProvider = () =>

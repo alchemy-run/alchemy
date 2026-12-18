@@ -173,10 +173,9 @@ export const TunnelProvider = () =>
             : toAttributes(tunnel, yield* revealToken(tunnel.id));
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
+          const name = yield* physicalName(id, olds?.name);
           const tunnel =
-            output !== undefined
-              ? yield* observeTunnel(output.tunnelId)
-              : yield* findByName(yield* physicalName(id, olds?.name));
+            output !== undefined ? yield* observeTunnel(output.tunnelId) : yield* findByName(name);
           if (tunnel === undefined) return undefined;
           const attrs = toAttributes(tunnel, yield* revealToken(tunnel.id));
           // A tunnel has no metadata to stamp: one this stack has no record

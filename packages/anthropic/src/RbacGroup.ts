@@ -117,10 +117,11 @@ export const RbacGroupProvider = () =>
           return group === undefined ? undefined : toAttributes(group, yield* memberIds(group.id));
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
+          const name = yield* physicalName(id, olds?.name);
           const group =
             output !== undefined
               ? yield* observeGroup(output.rbacGroupId)
-              : yield* findByName(yield* physicalName(id, olds?.name));
+              : yield* findByName(name);
           if (group === undefined) return undefined;
           const attrs = toAttributes(group, yield* memberIds(group.id));
           // A group has no metadata to stamp: one this stack has no record

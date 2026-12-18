@@ -136,10 +136,11 @@ export const ServiceAccountProvider = () =>
           return account === undefined ? undefined : toAttributes(account);
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
+          const name = yield* physicalName(id, olds?.name);
           const account =
             output !== undefined
               ? yield* observeAccount(output.serviceAccountId)
-              : yield* findByName(yield* physicalName(id, olds?.name));
+              : yield* findByName(name);
           if (account === undefined) return undefined;
           const attrs = toAttributes(account);
           // A service account has no metadata to stamp: one this stack has

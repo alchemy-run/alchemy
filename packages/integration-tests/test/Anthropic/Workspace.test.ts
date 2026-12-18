@@ -5,6 +5,7 @@ import * as organizations from "@distilled.cloud/anthropic/organizations";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: Anthropic.providers() });
@@ -26,6 +27,15 @@ const Standing = (props: Omit<Anthropic.WorkspaceProps, "name"> = {}) =>
 const getWorkspace = (workspaceId: string) =>
   organizations.getWorkspace({ workspace_id: workspaceId }).pipe(Anthropic.asAdmin);
 
+/** A read just after a write can still show the old workspace: wait for the new one. */
+const settledWorkspace = (
+  workspaceId: string,
+  settled: (workspace: organizations.Workspace) => boolean,
+) =>
+  getWorkspace(workspaceId).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("1 second"), until: settled, times: 20 }),
+  );
+
 const standingWorkspaces = organizations.listWorkspaces.items({ include_default: false }).pipe(
   Stream.filter((workspace) => workspace.name === STANDING && workspace.archived_at === null),
   Stream.runCollect,
@@ -46,7 +56,10 @@ test.provider(
       expect(workspace.tags).toEqual({ team: "agents", tier: "test" });
       // A run after the first adopts the standing workspace.
       if (before.length > 0) expect(workspace.workspaceId).toBe(before[0].id);
-      const created = yield* getWorkspace(workspace.workspaceId);
+      const created = yield* settledWorkspace(
+        workspace.workspaceId,
+        (observed) => observed.tags.team === "agents",
+      );
       expect(created.tags["alchemy::id"]).toBe("Standing");
       expect(created.tags.team).toBe("agents");
 
@@ -66,7 +79,10 @@ test.provider(
       expect(updated.displayColor.toUpperCase()).toBe("#0F9D58");
       expect(updated.defaultInferenceGeo).toBe("us");
       expect(updated.tags).toEqual({ team: "platform" });
-      const observed = yield* getWorkspace(workspace.workspaceId);
+      const observed = yield* settledWorkspace(
+        workspace.workspaceId,
+        (current) => current.tags.team === "platform",
+      );
       expect(observed.tags.tier).toBeUndefined();
       expect(observed.tags["alchemy::id"]).toBe("Standing");
       expect(observed.data_residency.allowed_inference_geos).toEqual(["us"]);
