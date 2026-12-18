@@ -152,7 +152,7 @@ export const SubscriptionProvider = () =>
       // A topic's and an endpoint's ARN are stable across their updates, so an
       // unresolved one means that resource is being replaced: the
       // subscription moves with it.
-      if (!isResolved(news.topicArn) || !isResolved(news.endpoint)) {
+      if ("topicArn" in news && (!isResolved(news.topicArn) || !isResolved(news.endpoint))) {
         return { action: "replace" } as const;
       }
       if (!isResolved(news)) return undefined;
