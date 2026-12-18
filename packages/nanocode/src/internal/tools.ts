@@ -2,13 +2,8 @@ import { isCodeMode } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
 import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
-import {
-  Sandbox,
-  SandboxError,
-  sandboxOf,
-  granting,
-  type Sandboxes,
-} from "@alchemy.run/ai/Sandbox";
+import { Sandbox, SandboxError, sandboxOf, granting, Sandboxes } from "@alchemy.run/ai/Sandbox";
+import { CodingTools as SandboxCodingTools } from "@alchemy.run/ai/SandboxCodingTools";
 import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import {
   isTool,
@@ -54,7 +49,6 @@ const resolve = Effect.fn(function* (
   ref: unknown,
   session: string,
   sandbox: Sandbox["Service"],
-  workspace: Set<string>,
 ): Effect.fn.Return<readonly Tool[], unknown, RuntimeContext | Scope.Scope> {
   if (isMcpServer(ref)) {
     const { client } = yield* ref;
@@ -105,10 +99,7 @@ const resolve = Effect.fn(function* (
   if (isToolTag(ref)) {
     const impl = yield* Effect.service(ref as unknown as Context.Key<never, ToolTagService>);
     if (impl.kind === "native") {
-      if (impl.engine !== "nanocode")
-        return yield* failure("Cannot use " + impl.engine + " tools on Nanocode");
-      workspace.add(ref.toolName);
-      return [];
+      return yield* failure("Cannot use " + impl.engine + " tool " + ref.toolName + " on Nanocode");
     }
     ({ spec, handler } = impl);
   } else if (isTool(ref)) {
@@ -171,18 +162,31 @@ export const toolset = Effect.fn(function* (
     },
     grantsOf(grants, session),
   );
-  const workspace = new Set<string>();
   let codeMode = false;
   const flatten = (ref: unknown): unknown[] => {
     if (isCodeMode(ref)) codeMode = true;
     return isToolGroup(ref) || isCodeMode(ref) ? ref.tools.flatMap(flatten) : [ref];
   };
-  const groups = yield* Effect.forEach([...new Set(refs.flatMap(flatten))], (ref) =>
-    resolve(ref, session, sandbox, workspace),
-  );
-  if (workspace.size && !CodingTools.tools.every((t) => workspace.has(t.toolName)))
-    return yield* failure("Nanocode workspace access requires the full AI.CodingTools group");
-  const direct = groups.flat();
+  const listed = new Set(refs.flatMap(flatten));
+  const coding = CodingTools.tools.filter((tag) => listed.has(tag));
+  const native = coding.filter((tag: Context.Key<unknown, ToolTagService>) => {
+    const impl = Context.getUnsafe(context, tag);
+    return impl.kind === "native" && impl.engine === "nanocode";
+  });
+  // A workspace exposes the backend's whole tool set, even with an explicit root.
+  const full = native.length === CodingTools.tools.length;
+  const useWorkspace = full || (coding.length === 0 && !!root);
+  for (const tag of native) listed.delete(tag);
+  const resolveTool = (ref: unknown) => resolve(ref, session, sandbox);
+  const direct = (yield* Effect.forEach(listed, resolveTool)).flat();
+  if (native.length && !full) {
+    if (!sandboxes) return yield* failure("Provide AI.Sandboxes to use coding tools");
+    const subset = yield* Effect.forEach(native, resolveTool).pipe(
+      Effect.provide(SandboxCodingTools),
+      Effect.provideService(Sandboxes, sandboxes),
+    );
+    direct.push(...subset.flat());
+  }
   const handlers = new Map(direct.map((tool) => [tool.spec.name, tool]));
   if (handlers.size !== direct.length) return yield* failure("Duplicate Nanocode tool name");
   const run = Effect.runPromiseWith(context);
@@ -200,6 +204,6 @@ export const toolset = Effect.fn(function* (
     specs: direct.map(({ spec }) => spec),
     tools,
     codeMode,
-    workspace: workspace.size || root ? yield* workspaceHost(sandbox, root ?? cwd) : undefined,
+    workspace: useWorkspace ? yield* workspaceHost(sandbox, root ?? cwd) : undefined,
   };
 });

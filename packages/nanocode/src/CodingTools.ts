@@ -3,8 +3,9 @@ import { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import * as Layer from "effect/Layer";
 
 /**
- * Bind AI.CodingTools to Nanocode's workspace in the session sandbox.
- * Nanocode chooses the tools and argument schemas for the active backend.
+ * The full AI.CodingTools group uses Nanocode's native workspace.
+ * Individual tags use the shared AI sandbox handlers. A subset disables
+ * the native workspace even when the model specifies a workspace root.
  *
  * @layer
  * @provides AI.CodingTools

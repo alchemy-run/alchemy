@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import {
+  CodingTools,
   HarnessLive,
   harness,
   configuredModel,
@@ -20,7 +21,7 @@ class Agent extends (AI.Process<Agent>()("Native", {
   description: "Test native dispatch.",
 })`Answer simply.`) {}
 
-const messages = (tool?: string) => [
+const messages = (tool?: string, input = {}) => [
   {
     type: "message_start",
     message: {
@@ -43,7 +44,7 @@ const messages = (tool?: string) => [
     type: "content_block_delta",
     index: 0,
     delta: tool
-      ? { type: "input_json_delta", partial_json: "{}" }
+      ? { type: "input_json_delta", partial_json: JSON.stringify(input) }
       : { type: "text_delta", text: "Hello" },
   },
   { type: "content_block_stop", index: 0 },
@@ -108,6 +109,58 @@ const gemini = [
 ];
 
 describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("a workspace root cannot widen a process's read-only tool selection", () => {
+    class Reader extends (AI.Process<Reader>()("Reader", {
+      description: "Search the repository.",
+    })`Use ${AI.Grep} and ${AI.Read}.`) {}
+    const sandboxes = Layer.succeed(AI.Sandboxes, {
+      open: () =>
+        Effect.succeed({
+          exec: () => Effect.die("Unexpected shell command"),
+          start: () => Effect.die("Unexpected background command"),
+          files: {
+            read: (path) => Effect.succeed(new TextEncoder().encode("Contents of " + path)),
+            write: () => Effect.die("Unexpected write"),
+          },
+        }),
+      suspend: () => Effect.void,
+      remove: () => Effect.void,
+    });
+    let result = "";
+    let calls = 0;
+    const model = nativeModel(Direct, {
+      provider: "claude",
+      model: "claude-haiku-5-5",
+      workspace: "/workspace",
+      code_mode: false,
+      claude_orchestration: "direct",
+      web_search: false,
+      apiKey: Redacted.make("test-key"),
+      fetch: async (request) => {
+        const body = await request.json();
+        expect(body.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+          "grep",
+          "read",
+        ]);
+        if (++calls === 1) return stream(messages("read", { path: "README.md" }));
+        result = JSON.stringify(body.messages);
+        return stream(claude);
+      },
+    });
+    return Effect.gen(function* () {
+      yield* (yield* Reader).get("reader").prompt("Read README.md");
+      expect(result).toContain("Contents of README.md");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          HarnessLive,
+          CodingTools,
+          AI.DefaultModel(Direct),
+          RuntimeContext.phantom,
+        ).pipe(Layer.provideMerge(Layer.mergeAll(model, sandboxes, SqliteStorage(":memory:")))),
+      ),
+    );
+  });
   test.effect("Bedrock uses the regional Messages endpoint and only its configured key", () => {
     const requests: Request[] = [];
     const model = "us.anthropic.claude-sonnet-5-5";
