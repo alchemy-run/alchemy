@@ -364,12 +364,15 @@ const fromProfile = () =>
  */
 const fromProvidedCredentials = (credentials: Credentials.Credentials["Service"]) =>
   Layer.unwrap(
-    Effect.map(Effect.serviceOption(Environment.AzureEnvironment), (environment) =>
-      Layer.mergeAll(
-        Option.isSome(environment)
-          ? Layer.succeed(Environment.AzureEnvironment, environment.value)
-          : Environment.environmentFromCredentials(),
-        Credentials.graphFromCredentials(),
+    Environment.AzureEnvironment.pipe(
+      Effect.serviceOption,
+      Effect.map((environment) =>
+        Layer.mergeAll(
+          Option.isSome(environment)
+            ? Layer.succeed(Environment.AzureEnvironment, environment.value)
+            : Environment.environmentFromCredentials(),
+          Credentials.graphFromCredentials(),
+        ),
       ),
     ),
   ).pipe(Layer.provideMerge(Layer.succeed(Credentials.Credentials, credentials)));
@@ -379,8 +382,11 @@ const fromProvidedCredentials = (credentials: Credentials.Credentials["Service"]
  * Azure `Credentials` provided from outside wins over the profile.
  */
 const azureLive = Layer.unwrap(
-  Effect.map(Effect.serviceOption(Credentials.Credentials), (provided) =>
-    Option.isSome(provided) ? fromProvidedCredentials(provided.value) : fromProfile(),
+  Credentials.Credentials.pipe(
+    Effect.serviceOption,
+    Effect.map((provided) =>
+      Option.isSome(provided) ? fromProvidedCredentials(provided.value) : fromProfile(),
+    ),
   ),
 ).pipe(
   // Retry throttling (Storage's write limits, a busy server farm) and other
