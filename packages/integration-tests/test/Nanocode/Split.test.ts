@@ -179,7 +179,12 @@ test(
     expect(yield* Effect.flip(reader.send("refused"))).toMatchObject({
       _tag: "SessionRequestFailed",
     });
-  }).pipe(Effect.scoped),
+  }).pipe(
+    Effect.scoped,
+    Effect.catchTag("SessionSocketClosed", ({ code, reason }) =>
+      Effect.fail(new Error(`Split session socket closed (${code}): ${reason}`)),
+    ),
+  ),
   { timeout: 30000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
