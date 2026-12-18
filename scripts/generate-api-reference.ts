@@ -64,6 +64,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/axiom/src",
   },
   {
+    srcRoot: "packages/braintrust/src",
+    providerPrefix: "Braintrust",
+    sourceDisplayPrefix: "packages/braintrust/src",
+  },
+  {
     srcRoot: "packages/e2b/src",
     providerPrefix: "E2B",
     sourceDisplayPrefix: "packages/e2b/src",

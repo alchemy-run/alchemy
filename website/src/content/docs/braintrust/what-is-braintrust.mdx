@@ -1,0 +1,22 @@
+---
+title: What is Braintrust?
+description: Projects, datasets, experiments, prompts, functions, logs, and access control — the mental model behind @alchemy.run/braintrust.
+---
+
+Braintrust is an AI observability and evaluation platform built around **projects**. Each project holds the artifacts for one AI feature or application:
+
+- **Logs** — production traces and spans streamed from your runtime (`Logs.Insert`, `Logs.Fetch`, `Logs.Feedback`).
+- **Datasets** — versioned collections of `input` / `expected` records (`Dataset`, `DatasetSnapshot`, `Datasets.*` bindings) used to benchmark model and prompt changes.
+- **Experiments** — evaluation runs comparing candidate outputs and scores against a dataset (`Experiment`, `Experiments.*` bindings).
+- **Prompts & Functions** — versioned prompt templates, scorers, and callable tools (`Prompt`, `Function`, `Functions.Invoke`).
+- **Scores, Tags, Views, Custom Columns, Span Iframes, & Automations** — review rubrics (`ProjectScore`), labels (`ProjectTag`), saved tables (`View`), BTQL columns (`CustomColumn`), custom trace UIs (`SpanIframe`), and webhook/alert rules (`ProjectAutomation`).
+- **Access Control & Secrets** — RBAC `Role`, `Group`, `Acl`, `EnvVar`, `AiSecret`, `McpServer`, `Environment`, `ServiceToken`, and `IngestKey`.
+
+## Data planes
+
+Braintrust organizations live on a regional data plane — US (`https://api.braintrust.dev`), EU (`https://api-eu.braintrust.dev`), or BYOC. If you send a request to the wrong data plane, the API responds with HTTP `421` (`DataPlaneRedirectError` with `redirectUrl`). Configure `apiBaseUrl` in your Alchemy profile (`alchemy profile edit --add Braintrust`) or set `BRAINTRUST_API_URL` in CI.
+
+## Next steps
+
+- [Setup](/braintrust/setup) — connect your API key and data plane.
+- [Braintrust overview](/braintrust) — quick example and API reference.
