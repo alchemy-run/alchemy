@@ -16,6 +16,7 @@ export interface ProcessSettings {
 
 export interface DeclaredProcess extends ProcessSettings {
   readonly binding: string;
+  readonly mcp: readonly string[];
   readonly models: readonly AnyModel[];
   readonly effectModels: boolean;
   readonly nativeWorkspace: boolean;

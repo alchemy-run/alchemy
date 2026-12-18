@@ -56,9 +56,7 @@ import {
   isToolGroup,
   ownTool,
   ToolCall,
-  toolKind,
   type AnyTool,
-  type AnyToolClass,
   type ToolHandler,
   type ToolSpec,
   type InlineTool,
@@ -555,7 +553,6 @@ export interface ProcessLayer<
   /** @internal */
   readonly definition: Definition;
   readonly actorKeys: readonly string[];
-  readonly render: (mention: (ref: unknown) => string) => string;
 }
 
 function renderProcess(prose: Definition, mention: (ref: unknown) => string) {
@@ -658,6 +655,20 @@ const snake = (name: string): string =>
 const definitionOf = (process: AnyProcess): Definition | undefined =>
   process[ProcessTypeId] === "inline" ? process.definition : undefined;
 
+/** Static references needed before a remote host can provision its runtime layers. @internal */
+export function* processReferences(
+  prose: Definition,
+  seen = new Set<Definition>(),
+): Generator<{ prose: Definition; ref: unknown }> {
+  if (seen.has(prose)) return;
+  seen.add(prose);
+  for (const ref of prose.refs) {
+    yield { prose, ref };
+    const child = isProcess(ref) && definitionOf(ref);
+    if (child) yield* processReferences(child, seen);
+  }
+}
+
 /** Under which a session started by another session is handed what that one acts as. */
 const STORED = "~as" as const;
 
@@ -684,12 +695,23 @@ export const storedAs = (
   );
 
 /** What the session of the tool call being answered acts as. */
-const actingIn = (harness: Harness["Service"]) =>
+export const actingIn = (harness: Harness["Service"]) =>
   Effect.gen(function* () {
     const call = yield* ToolCall;
     const engine = yield* harness.open;
     return (yield* storedAs(engine.values, call.conversationId)) ?? {};
   }).pipe(Effect.orDie);
+
+/** Read a tool whose middleware has already been applied by the process. @internal */
+export const toolHandler = (
+  tool: AnyTool,
+  context: Context.Context<never>,
+): Effect.Effect<ToolHandler<ToolSpec>> => {
+  if ("handler" in tool) return Effect.succeed(tool.handler);
+  if (tool.impl !== undefined)
+    return Effect.provideContext(tool.impl, context as Context.Context<unknown>);
+  return Effect.succeed(Context.getUnsafe(context, tool as never) as ToolHandler<ToolSpec>);
+};
 
 /** Resolve an AI.Tool and apply its middleware to decoded arguments. @internal */
 export const resolveTool = (
@@ -699,17 +721,7 @@ export const resolveTool = (
 ) =>
   Effect.gen(function* () {
     const spec: ToolSpec = tool.spec;
-    const impl: Effect.Effect<unknown, never, unknown> | undefined =
-      toolKind(tool) === "class" ? (tool as AnyToolClass).impl : undefined;
-    const handler: ToolHandler<ToolSpec> =
-      toolKind(tool) === "inline"
-        ? (tool as InlineTool<string, ToolSpec>).handler
-        : impl !== undefined
-          ? ((yield* Effect.provideContext(
-              impl,
-              context as Context.Context<unknown>,
-            )) as ToolHandler<ToolSpec>)
-          : (Context.getUnsafe(context, tool as never) as ToolHandler<ToolSpec>);
+    const handler = yield* toolHandler(tool, context);
     const middleware = spec.middleware;
     if (!middleware?.length) return { spec, handler };
     const guarded: ToolHandler<ToolSpec> = (parameters: unknown) =>
@@ -726,7 +738,7 @@ export const resolveTool = (
 
 /** Wrap tools and nested groups with their session middleware. @internal */
 export const guardTools = (
-  harness: Harness["Service"],
+  identity: ReturnType<typeof actingIn>,
   context: Context.Context<never>,
   cache: WeakMap<object, unknown>,
   onIdentity: () => void,
@@ -750,7 +762,7 @@ export const guardTools = (
       if (needsAs(spec.middleware, context)) onIdentity();
       const cached = cache.get(tool);
       if (cached !== undefined) return cached;
-      const resolved = yield* resolveTool(tool, context, actingIn(harness));
+      const resolved = yield* resolveTool(tool, context, identity);
       const wrapped = ownTool(tool.toolName, resolved.spec, resolved.handler) as AnyTool;
       cache.set(tool, wrapped);
       return wrapped;
@@ -891,9 +903,7 @@ const prepare = (
      * A tool that lists middleware, as one whose every call runs through it
      * as the call's session acts.
      */
-    const guarded = local
-      ? guardTools(local, context, state.guarded, () => encoders.push(captureAs))
-      : (tool: unknown) => Effect.succeed(tool);
+    const guarded = guardTools(identity, context, state.guarded, () => encoders.push(captureAs));
     /** What each mentioned binding gives the sandbox of this process's sessions. */
     const grants: Array<SandboxGrantEnv> = [];
     /** What the model reads for each, once it has been read. */
@@ -950,13 +960,12 @@ const prepare = (
       });
 
     /** Gather one piece of prose: this process's, and that of every process it may follow. */
-    const gather = (prose: Definition): Effect.Effect<void, never, any> =>
+    const gather = (root: Definition): Effect.Effect<void, never, any> =>
       Effect.gen(function* () {
-        if (seen.has(prose)) return;
-        seen.add(prose);
-        for (const ref of prose.refs) {
+        for (const { prose, ref } of processReferences(root, seen)) {
           if (typeof ref === "string" || typeof ref === "number") continue;
           if (ref === Self) {
+            if (children.has(prose.name)) continue;
             children.set(prose.name, {
               name: prose.name,
               description: prose.description,
@@ -974,7 +983,6 @@ const prepare = (
                 client: client && (() => client),
                 definition: inline,
               });
-              yield* gather(inline);
             } else if (ref[ProcessTypeId] === "tag") {
               const client = yield* Effect.service(
                 ref as unknown as Context.Key<unknown, ProcessService<any>>,
@@ -1024,7 +1032,7 @@ const prepare = (
           } else if (isModel(ref)) {
             models.push(ref);
           } else if (isMentionable(ref)) {
-            tools.push(...(yield* mentioned(ref)));
+            tools.push(...(yield* Effect.forEach(yield* mentioned(ref), guarded)));
           } else {
             const group = yield* expandGroup(ref);
             // A group stands for its tools: a harness is given each one.
@@ -1052,7 +1060,6 @@ const prepare = (
     /** What the model reads for a mention. */
     const mentionOf = (engine: Pick<Engine, "toolName">, ref: unknown): string => {
       if (typeof ref === "string" || typeof ref === "number") return String(ref);
-      if (ref === Self) return definition.name;
       if (isProcess(ref)) return ref.processName;
       if (isModel(ref)) return `\`${ref.modelName}\``;
       if (isBound(ref)) return names.get(ref) ?? "";
@@ -1064,7 +1071,7 @@ const prepare = (
       return each(expanded.get(ref) ?? ref).join(", ");
     };
     const render = (engine: Pick<Engine, "toolName">, prose: Definition) =>
-      renderProcess(prose, (ref) => mentionOf(engine, ref));
+      renderProcess(prose, (ref) => (ref === Self ? prose.name : mentionOf(engine, ref)));
 
     const follow =
       followable.length === 0
@@ -1616,41 +1623,15 @@ const hostedAs = (name: string): Hosted => {
           serve: (request, options) => {
             const connect = remote.connect;
             if (connect === undefined) return notServed(request, options);
-            if (request.headers.upgrade?.toLowerCase() !== "websocket") {
-              return Effect.succeed(
-                HttpServerResponse.empty({ status: 426, headers: { Upgrade: "websocket" } }),
-              );
-            }
-            const origin = request.headers.origin;
-            if (
-              options?.origins !== undefined &&
-              origin !== undefined &&
-              !options.origins.includes(origin)
-            ) {
-              return Effect.succeed(
-                HttpServerResponse.text("This origin may not follow the session.", { status: 403 }),
-              );
-            }
-            const query = new URL(request.url, "http://session").searchParams;
-            const asked = (name: string) => {
-              const value = Number(query.get(name));
-              return Number.isFinite(value) && value > 0 ? value : undefined;
-            };
-            const tail = options?.tail ?? asked("tail");
-            const given = options?.after ?? asked("after");
-            /** The item before the last `tail`: 0 when the session has no more than that. */
-            const after: Effect.Effect<number, NotStarted | HarnessError, RuntimeContext> =
-              given !== undefined || tail === undefined
-                ? Effect.succeed(given ?? 0)
-                : Effect.map(
-                    call<SessionPage>(key, "history", { order: "desc", take: tail }),
-                    (page) => (page.next === undefined ? 0 : (page.items.at(-1)?.seq ?? 1) - 1),
-                  );
             return Effect.gen(function* () {
+              const after = yield* sessionUpgrade(request, options, (history) =>
+                sure(call<SessionPage>(key, "history", history)),
+              );
+              if (typeof after !== "number") return after;
               const attachment: SessionSocket = {
                 id: `${yield* Random.nextInt}.${yield* Random.nextInt}`,
                 key,
-                after: yield* sure(after),
+                after,
                 allow: [...(options?.allow ?? [])],
               };
               return yield* connect(key, JSON.stringify(attachment)).pipe(
@@ -1766,7 +1747,6 @@ export const Process = (() =>
             process: this,
             definition,
             actorKeys: (options.as ?? []).map((tag) => tag.key),
-            render: (mention: (ref: unknown) => string) => renderProcess(definition, mention),
           });
         };
       },
@@ -1774,6 +1754,29 @@ export const Process = (() =>
     declared.set(key.key, Declared as unknown as DeclaredProcess);
     return Object.setPrototypeOf(Declared, key);
   }) as unknown as ProcessConstructor;
+
+/** Validate an upgrade before reading the session and resolve its replay cursor. @internal */
+export const sessionUpgrade = Effect.fn(function* (
+  request: HttpServerRequest,
+  options: ServeOptions | undefined,
+  history: Session["history"],
+) {
+  if (request.headers.upgrade?.toLowerCase() !== "websocket")
+    return HttpServerResponse.empty({ status: 426, headers: { Upgrade: "websocket" } });
+  const origin = request.headers.origin;
+  if (options?.origins && origin !== undefined && !options.origins.includes(origin))
+    return HttpServerResponse.text("This origin may not follow the session.", { status: 403 });
+  const query = new URL(request.url, "http://session").searchParams;
+  const asked = (name: string) => {
+    const n = Number(query.get(name));
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  };
+  const after = options?.after ?? asked("after");
+  const tail = options?.tail ?? asked("tail");
+  if (after !== undefined || !tail) return after ?? 0;
+  const page = yield* history({ order: "desc", take: tail });
+  return page.next === undefined ? 0 : (page.items.at(-1)?.seq ?? 1) - 1;
+});
 
 /** Apply a session socket’s command permissions before dispatch. @internal */
 export const performSessionRequest = (

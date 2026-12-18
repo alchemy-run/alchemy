@@ -1,21 +1,10 @@
-import { isCodeMode } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
 import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
 import { Sandbox, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import { CodingTools as SandboxCodingTools } from "@alchemy.run/ai/SandboxCodingTools";
 import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
-import {
-  isTool,
-  isToolGroup,
-  isToolTag,
-  ToolCall,
-  type ToolSpec,
-  type ToolHandler,
-  type ToolTagService,
-  parametersJsonSchema,
-  callTool,
-} from "@alchemy.run/ai/Tool";
+import { isTool, isToolTag, ToolCall, type ToolTagService, callTool } from "@alchemy.run/ai/Tool";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { bytesToBase64 } from "alchemy/Util/base64";
 import { McpClient } from "effect/ai";
@@ -25,6 +14,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
+import { describe, hostTools, resolveHostTool } from "./hostTools.ts";
 import { sessionSandbox } from "./sessionSandbox.ts";
 import { workspaceHost } from "./workspace.ts";
 
@@ -95,31 +85,11 @@ const resolve = Effect.fn(function* (
       };
     });
   }
-  let spec: ToolSpec;
-  let handler: ToolHandler<ToolSpec>;
-  if (isToolTag(ref)) {
-    const impl = yield* Effect.service(ref as unknown as Context.Key<never, ToolTagService>);
-    if (impl.kind === "native") {
-      return yield* failure("Cannot use " + impl.engine + " tool " + ref.toolName + " on Nanocode");
-    }
-    ({ spec, handler } = impl);
-  } else if (isTool(ref)) {
-    spec = ref.spec;
-    handler =
-      "handler" in ref
-        ? ref.handler
-        : yield* (
-            ref.impl ?? Effect.service(ref as unknown as Context.Key<never, ToolHandler<ToolSpec>>)
-          );
-  } else return yield* failure("Unsupported Nanocode tool");
+  if (!isToolTag(ref) && !isTool(ref)) return yield* failure("Unsupported Nanocode tool");
+  const { spec, handler } = yield* resolveHostTool(ref);
   return [
     {
-      spec: {
-        name: ref.toolName,
-        description: spec.description,
-        parameters: { ...parametersJsonSchema(spec) },
-        effect: spec.replay === "safe" ? "idempotent" : "external",
-      },
+      spec: describe(ref.toolName, spec),
       call: (input, callId) =>
         Effect.gen(function* () {
           const call = callTool(spec, handler, input).pipe(
@@ -144,12 +114,7 @@ export const toolset = Effect.fn(function* (
 ) {
   const context = yield* Effect.context<RuntimeContext | ThreadStateStore>();
   const sandbox = yield* sessionSandbox(sandboxes, key, grantsOf(grants, session));
-  let codeMode = false;
-  const flatten = (ref: unknown): unknown[] => {
-    if (isCodeMode(ref)) codeMode = true;
-    return isToolGroup(ref) || isCodeMode(ref) ? ref.tools.flatMap(flatten) : [ref];
-  };
-  const listed = new Set(refs.flatMap(flatten));
+  const { listed, codeMode } = hostTools(refs);
   const coding = CodingTools.tools.filter((tag) => listed.has(tag));
   const native = coding.filter((tag: Context.Key<unknown, ToolTagService>) => {
     const impl = Context.getUnsafe(context, tag);

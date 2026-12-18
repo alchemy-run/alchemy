@@ -1,5 +1,5 @@
-import { isCodeMode } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
+import { isMcpServer } from "@alchemy.run/ai/McpServer";
 import { around, needsAs } from "@alchemy.run/ai/Middleware";
 import { resolveTool } from "@alchemy.run/ai/Process";
 import { Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
@@ -9,10 +9,8 @@ import {
   callTool,
   isToolGroup,
   isToolTag,
-  type ToolTagService,
   isTool,
   type ToolGroup,
-  parametersJsonSchema,
   ToolCall,
   type AnyTool,
   type ChecksOf,
@@ -35,6 +33,7 @@ import type { App } from "nanocode-ts/cloudflare";
 import { RecoveryError, storageError } from "../Errors.ts";
 import { Actor, type DeclaredProcess } from "../internal/declaredProcess.ts";
 import { effectModel } from "../internal/effectModel.ts";
+import { describe, hostTools, resolveHostTool } from "../internal/hostTools.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, sessionState, stateStore } from "../internal/sessionState.ts";
 import { CurrentWorkspace, sessionSandboxes, workspaceForTool } from "../internal/toolSandbox.ts";
@@ -96,12 +95,8 @@ export function ToolWorker<const T extends readonly (AnyTool | ToolGroup)[]>(
   options: {
     main: string;
     tools: T;
-    /** @internal Provided by AgentSessions. */
-    declaration?: DeclaredProcess;
     /** Look up the original external receipt by account, session and call ID. Never dispatch the write again. */
     recover?: Recover<Receipt<Member<T[number]>>>;
-    /** @internal Provided by AgentSessions. */
-    sandboxes?: Layer.Layer<Sandboxes, never, Worker | WorkerEnvironment | PlatformServices>;
   },
   live: Layer.Layer<
     Exclude<Needs<Member<T[number]>>, Sandboxes>,
@@ -114,34 +109,39 @@ export function ToolWorker<const T extends readonly (AnyTool | ToolGroup)[]>(
     if (!isTool(tool)) throw new Error("Expected an AI.Tool in Nanocode ToolWorker");
     return [tool];
   };
-  const { declaration } = options;
-  const tools = options.tools.flatMap(flatten);
+  return declareToolWorker(id, options.tools.flatMap(flatten), options, live);
+}
+
+type Host = Worker | WorkerEnvironment | PlatformServices;
+
+interface ServiceOptions<R> {
+  declaration?: DeclaredProcess;
+  recover?: Recover<unknown>;
+  sandboxes?: Layer.Layer<Sandboxes, never, R>;
+}
+
+/** @internal */
+export function declareToolWorker(
+  id: string,
+  tools: readonly AnyTool[],
+  options: ServiceOptions<Host> & { main: string },
+  live: Layer.Layer<never, never, Host | Sandboxes>,
+): ToolWorker {
   const definitions = tools.map((tool) => describe(tool.toolName, tool.spec));
   if (new Set(definitions.map((d) => d.name)).size !== definitions.length)
     throw new Error("Duplicate Nanocode tool name");
   const implementation = makeToolService(tools, options, live);
   return Object.assign(Worker(id, { main: options.main, workersDev: false }, implementation), {
     definitions,
-    declaration,
+    declaration: options.declaration,
     recover: !!options.recover,
   });
 }
 
-const describe = (name: string, spec: ToolSpec): Contracts.HostTool => ({
-  name,
-  description: spec.description,
-  parameters: { ...parametersJsonSchema(spec) },
-  effect: spec.replay === "safe" ? "idempotent" : "external",
-});
-
 /** The private Worker runs this service for both plain tools and process declarations. @internal */
 export function makeToolService<R>(
   tools: readonly AnyTool[],
-  options: {
-    declaration?: DeclaredProcess;
-    recover?: Recover<unknown>;
-    sandboxes?: Layer.Layer<Sandboxes, never, R>;
-  },
+  options: ServiceOptions<R>,
   live: Layer.Layer<never, never, R | Sandboxes>,
 ) {
   const { declaration } = options;
@@ -153,24 +153,28 @@ export function makeToolService<R>(
       const sandboxes: Sandboxes["Service"] = yield* Sandboxes;
       if (prepared?.grants.length && !options.sandboxes)
         throw new Error("Provide external sandboxes for Nanocode process grants");
-      const members = (ref: unknown): unknown[] =>
-        isToolGroup(ref) || isCodeMode(ref) ? ref.tools.flatMap(members) : [ref];
-      for (const tool of new Set((prepared?.tools ?? tools).flatMap(members))) {
+      for (const tool of hostTools(prepared?.tools ?? tools).listed) {
+        if (isMcpServer(tool) && declaration?.mcp.includes(tool.serverName)) continue;
         if (!isTool(tool) && !isToolTag(tool)) throw new Error("Unsupported Nanocode process tool");
+        if (
+          isToolTag(tool) &&
+          declaration?.nativeWorkspace &&
+          CodingTools.tools.some((tag) => tag === tool)
+        )
+          continue;
         if (handlers.has(tool.toolName)) throw new Error("Duplicate Nanocode tool name");
-        if (isToolTag(tool)) {
-          if (declaration?.nativeWorkspace && CodingTools.tools.some((tag) => tag === tool))
-            continue;
-          const impl = yield* Effect.service(tool as unknown as Context.Key<never, ToolTagService>);
-          if (impl.kind !== "tool")
-            throw new Error("Expected a sandbox handler for " + tool.toolName);
-          handlers.set(tool.toolName, impl);
-        } else {
-          const spec: ToolSpec = tool.spec;
-          if (!declaration?.actorKeys.length && needsAs(spec.middleware, context))
-            throw new Error("Provide middleware for Nanocode tool " + tool.toolName);
-          handlers.set(tool.toolName, yield* resolveTool(tool, context, Actor));
-        }
+        if (
+          isTool(tool) &&
+          !declaration?.actorKeys.length &&
+          needsAs(tool.spec.middleware, context)
+        )
+          throw new Error("Provide middleware for Nanocode tool " + tool.toolName);
+        // Declared processes already guard their tools. Plain Workers have no process compiler.
+        const handler =
+          !prepared && isTool(tool)
+            ? yield* resolveTool(tool, context, Actor)
+            : yield* resolveHostTool(tool).pipe(Effect.orDie);
+        handlers.set(tool.toolName, handler);
       }
       const catalog = Array.from(handlers, ([name, tool]) => describe(name, tool.spec));
       const limits = declaration?.effectModels
@@ -322,13 +326,8 @@ export function makeToolService<R>(
           const result = yield* workspace
             ? Effect.provideService(invoke, CurrentWorkspace, workspace)
             : invoke;
-          return yield* Response.json(
-            result.isError
-              ? { error: result.text }
-              : "structured" in result
-                ? result.structured
-                : result.text,
-          );
+          if (result.isError) return Response.text(result.text, { status: 422 });
+          return yield* Response.json("structured" in result ? result.structured : result.text);
         }).pipe(Effect.catchCause(() => Effect.succeed(Response.empty({ status: 500 })))),
       };
     }).pipe(

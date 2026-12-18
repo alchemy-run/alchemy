@@ -16,12 +16,13 @@ import * as Response from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { Vision, vision, draw } from "./fixtures/Vision.ts";
+import { hostTool } from "../../../nanocode/src/internal/runnerServices.ts";
+import { Art, Vision, vision, draw } from "./fixtures/Vision.ts";
 
 class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
 class Guide extends (AI.Process<Guide>()("Guide", {
   description: "Procedure",
-})`Read with ${AI.Read} before editing.`) {}
+})`Read with ${AI.Read} before editing as ${AI.Self}.`) {}
 interface Push extends Binding.Service<Push, "Test.Push", () => Effect.Effect<SandboxGrantable>> {}
 const Push = Binding.Service<Push>("Test.Push");
 
@@ -67,13 +68,14 @@ test.effect(
       "Agent",
       Engineer.toLayer({
         description: "Engineer",
-      })`Follow ${Guide} and use ${AI.Bash} for ${Push()}.`,
+      })`Consult ${Art}. Follow ${Guide} and use ${AI.Bash} for ${Push()}.`,
       {
         main: import.meta.url,
         provider: "effect",
         model: Vision,
         token: Redacted.make("test"),
         sandboxes,
+        mcp: { art: Worker.ref("Art") },
         recover,
       },
       live,
@@ -108,6 +110,7 @@ test.effect(
         );
       const catalog = yield* json("declaration");
       expect(catalog.instructions).toContain("git push");
+      expect(catalog.instructions).toContain("Consult `art`");
       expect(JSON.stringify(catalog)).not.toContain("private");
       expect(catalog.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
         "bash",
@@ -117,7 +120,7 @@ test.effect(
       expect(catalog.limits.vision.maxTokens).toBe(8192);
       expect(
         yield* json("call", { ...call, name: "follow_engineer", input: { process: "Guide" } }),
-      ).toMatchObject({ instructions: "Read with `read` before editing." });
+      ).toMatchObject({ instructions: "Read with `read` before editing as Guide." });
       expect((yield* request("call", { ...call, name: "write" })).status).toBe(404);
       expect(yield* json("call", call)).toMatchObject({ stdout: "pushed" });
       expect(agent.recover).toBe(true);
@@ -232,4 +235,49 @@ test.effect(
       ]),
     );
   },
+);
+
+test.effect("a declared tool failure rejects the native host call with its message", () =>
+  Effect.gen(function* () {
+    const reject = AI.Tool(
+      "reject",
+      {
+        description: "Reject this request.",
+        parameters: Schema.Struct({}),
+        success: Schema.String,
+        failure: Schema.String,
+      },
+      () => Effect.fail("permission denied"),
+    );
+    const service = yield* makeToolService([reject], {}, Layer.empty);
+    const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
+    const tools = {
+      fetch: (request: globalThis.Request) =>
+        run(
+          service.fetch.pipe(
+            Effect.provideService(Request.HttpServerRequest, Request.fromWeb(request)),
+            Effect.map((response) => Response.toWeb(response)),
+          ),
+        ),
+    };
+    const call = {
+      name: "reject",
+      input: {},
+      authority: { account_id: "test", session_id: "id" },
+      context: {
+        session_id: "id",
+        call_id: "first",
+        turn_id: null,
+        model: "vision",
+        instruction_revision: null,
+        origin: null,
+        subagent: null,
+      },
+    };
+    const outcome = yield* Effect.flip(
+      Effect.tryPromise((signal) => hostTool("call", call, { TOOLS: tools }, signal)),
+    );
+    expect(outcome.cause).toBeInstanceOf(Error);
+    expect(String(outcome.cause)).toContain("permission denied");
+  }).pipe(Effect.provideService(WorkerEnvironment, {}), Effect.provide(RuntimeContext.phantom)),
 );

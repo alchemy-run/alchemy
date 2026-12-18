@@ -285,6 +285,11 @@ client layer to start it or send it messages. With token authentication,
 grants do not include a bearer for recursive calls, so `AI.Self` requires
 token authentication.
 
+Bind each `AI.McpServer` mention by its server name in `mcp`, for example
+`mcp: { art: Worker.ref("Art") }`. The native runner discovers and calls
+the tools through that private Worker. The local harness uses the server's
+Effect client layer.
+
 The full `AI.CodingTools` group uses the native workspace. Mentioning only
 `AI.Read` and `AI.Grep` exposes those two handlers and keeps the workspace
 private, including when you configure a workspace root. To use an external

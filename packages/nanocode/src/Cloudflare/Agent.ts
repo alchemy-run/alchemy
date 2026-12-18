@@ -71,7 +71,7 @@ export type AgentProps = Selection &
     workerLoader?: boolean;
     subagents?: boolean | { durable?: boolean; concurrency?: number; budgets?: boolean };
     /** Private MCP Workers keyed by server name. Each serves /mcp. */
-    mcp?: Record<string, Worker>;
+    mcp?: Record<string, Worker | Effect.Effect<Worker>>;
     /** Private Worker receiving completion metadata at POST /turn. */
     turnEvents?: Worker;
     /** Forward host tool calls to a private Worker that returns JSON. */
@@ -219,7 +219,12 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
         ],
       });
     }
-    const servers = Object.entries(mcp ?? {});
+    const servers = yield* Effect.forEach(Object.entries(mcp ?? {}), ([name, server]) =>
+      Effect.map(
+        Effect.isEffect(server) ? server : Effect.succeed(server),
+        (worker) => [name, worker] as const,
+      ),
+    );
     const region = egress.type === "bedrock" ? egress.region : undefined;
     if (region !== undefined) {
       if (provider !== "claude" || Contracts.wireProvider(provider, model) !== "claude")

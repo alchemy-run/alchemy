@@ -1,11 +1,12 @@
-import { isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
+import type { CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
 import type { Harness } from "@alchemy.run/ai/Harness";
+import { isMcpServer, type AnyMcpServer } from "@alchemy.run/ai/McpServer";
 import type { Checks } from "@alchemy.run/ai/Middleware";
 import { isModel, type AnyModel, type ModelClass } from "@alchemy.run/ai/Model";
 import {
   Self,
-  isProcess,
+  processReferences,
   prepareRemote,
   type Acts,
   type DefaultModel,
@@ -13,7 +14,7 @@ import {
   type Requires,
 } from "@alchemy.run/ai/Process";
 import type { Sandboxes } from "@alchemy.run/ai/Sandbox";
-import { isTool, isToolGroup, isToolTag, type AnyTool, type ToolGroup } from "@alchemy.run/ai/Tool";
+import { isTool, isToolTag, type ToolGroup } from "@alchemy.run/ai/Tool";
 import type { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { PlatformServices } from "alchemy/Platform";
 import { sanitizeKey } from "alchemy/RuntimeContext";
@@ -23,15 +24,17 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { Contracts } from "nanocode-ts";
 import { Actor, type DeclaredProcess } from "../internal/declaredProcess.ts";
+import { hostTools } from "../internal/hostTools.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
-import { ToolWorker, type Recover } from "./ToolWorker.ts";
+import { declareToolWorker, type ToolWorker, type Recover } from "./ToolWorker.ts";
 
 type Deployment<T> = T extends unknown
   ? Omit<T, "model" | "models" | "provider" | "instructions" | "tools">
   : never;
 
-type Needed<T, P> =
-  T extends ModelClass<infer Service, any, infer Ms>
+type Needed<T, P> = T extends AnyMcpServer
+  ? never
+  : T extends ModelClass<infer Service, any, infer Ms>
     ? P extends "effect"
       ? Service
       : Checks<Ms>
@@ -81,32 +84,26 @@ export function AgentSessions<
   if (effectModels && (props.egress || props.gateway))
     throw new Error("Effect models supply their own egress");
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
-  const tools = new Set<AnyTool>();
-  const coding = new Set<unknown>();
-  let codeMode = false;
+  const refs = Array.from(processReferences(layer.definition), ({ ref }) => ref);
+  const { listed, codeMode } = hostTools(refs);
+  const coding = CodingTools.tools.filter((tag) => listed.has(tag));
   const self = layer.definition.refs.includes(Self);
-  const seen = new Set<unknown>();
-  const inspect = (ref: unknown) => {
-    if (seen.has(ref)) return;
-    seen.add(ref);
-    if (isProcess(ref) && "definition" in ref) ref.definition.refs.forEach(inspect);
-    if (isModel(ref)) {
-      if (models.has(ref.modelName) && models.get(ref.modelName) !== ref)
-        throw new Error("Conflicting Nanocode model declarations for " + ref.modelName);
-      models.set(ref.modelName, ref);
-    }
-    if (isCodeMode(ref)) codeMode = true;
-    if (isToolGroup(ref) || isCodeMode(ref)) ref.tools.forEach(inspect);
-    if (isToolTag(ref) && CodingTools.tools.some((tag) => tag === ref)) coding.add(ref);
-    if (isTool(ref)) tools.add(ref);
-  };
-  layer.definition.refs.forEach(inspect);
+  const mcp = Object.keys(props.mcp ?? {});
+  for (const ref of listed) {
+    if (isMcpServer(ref) && !mcp.includes(ref.serverName))
+      throw new Error("Bind a private MCP Worker for " + ref.serverName);
+    if (!isModel(ref)) continue;
+    if (models.has(ref.modelName) && models.get(ref.modelName) !== ref)
+      throw new Error("Conflicting Nanocode model declarations for " + ref.modelName);
+    models.set(ref.modelName, ref);
+  }
   if (self && props.authority) throw new Error("Self needs a token-backed Split process");
   if (sandboxes && props.workspace) throw new Error("Choose one sandbox for the process");
-  if (coding.size && !sandboxes && props.workspace === false)
+  if (coding.length && !sandboxes && props.workspace === false)
     throw new Error("AI.CodingTools requires an enabled workspace or external sandboxes");
   const nativeWorkspace =
-    !sandboxes && (coding.size === CodingTools.tools.length || (!coding.size && !!props.workspace));
+    !sandboxes &&
+    (coding.length === CodingTools.tools.length || (!coding.length && !!props.workspace));
   const prepare = Effect.gen(function* () {
     const client = self ? yield* layer.process : undefined;
     return yield* prepareRemote(
@@ -126,6 +123,7 @@ export function AgentSessions<
     name: layer.process.processName,
     actorKeys: layer.actorKeys,
     binding: sanitizeKey("NANOCODE_STATE_" + id),
+    mcp,
     models: [...models.values()],
     nativeWorkspace,
     codeMode,
@@ -136,9 +134,10 @@ export function AgentSessions<
   const sessions = (options?: Parameters<typeof agent.sessions>[1]) =>
     agent.sessions(layer.process, options);
   const clients = self ? Layer.suspend(() => sessions().pipe(Layer.orDie)) : Layer.empty;
-  const worker = ToolWorker(
+  const worker = declareToolWorker(
     id + "Tools",
-    { main, tools: [...tools], declaration, sandboxes, recover },
+    [],
+    { main, declaration, sandboxes, recover },
     Layer.merge(live, clients),
   );
   const agent: ReturnType<typeof Agent<As>> = Agent<As>(id, {
@@ -146,7 +145,7 @@ export function AgentSessions<
     provider: provider === "effect" ? "claude" : provider,
     model: model.modelName,
     models: [...models.keys()],
-    workspace: props.workspace ?? (!sandboxes && coding.size > 0),
+    workspace: props.workspace ?? (!sandboxes && coding.length > 0),
     workerLoader: props.workerLoader ?? codeMode,
     tools: worker,
   });

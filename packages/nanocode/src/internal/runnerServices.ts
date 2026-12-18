@@ -69,6 +69,7 @@ export async function hostTool(
   if (action === "recover" && response.status === 204) return undefined;
   if (action === "recover" && !response.ok)
     throw new RecoveryError({ message: "Receipt lookup failed", cause: response.status });
+  if (response.status === 422) throw new Error(await response.text());
   if (!response.ok) throw new Error(`Tool Worker answered ${response.status}`);
   return response.json();
 }

@@ -2,7 +2,7 @@ import { isCodeMode, type CodeModeConvention, type CodeModeGroup } from "@alchem
 import { Harness as Registry, HarnessError, type EngineSession } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerClass } from "@alchemy.run/ai/McpServer";
 import type { AnyModel } from "@alchemy.run/ai/Model";
-import { guardTools, stateIn, storedAs } from "@alchemy.run/ai/Process";
+import { actingIn, guardTools, stateIn, storedAs } from "@alchemy.run/ai/Process";
 import {
   threadStateStoreOf,
   type AnyThreadState,
@@ -119,7 +119,7 @@ export const Harness = <
     const cache = new WeakMap<object, unknown>();
     for (const tool of tools) {
       const key = signature(tool);
-      const guard = guardTools(registry, context, cache, () => needsIdentity.add(key));
+      const guard = guardTools(actingIn(registry), context, cache, () => needsIdentity.add(key));
       byName.set(key, yield* guard(tool));
     }
     if (
