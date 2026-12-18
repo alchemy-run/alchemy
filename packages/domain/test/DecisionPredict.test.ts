@@ -25,7 +25,7 @@ import { Earned, Owner, Pay, PayMoney, Spent } from "./fixtures/Wallet.decision.
 const now = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
 
 const purses = (balances: Record<string, readonly [balance: number, version: number]>) =>
-  new Map(
+  Object.fromEntries(
     Object.entries(balances).map(([id, [balance, version]]) => [
       `Purse/${id}`,
       { state: { balance }, version },
@@ -133,7 +133,7 @@ it("a name that reads several instances gives a state for each", () => {
 });
 
 it("a keyOf that reads the command's context needs it", () => {
-  const wallets = new Map([["Wallet/w-1", { state: { balance: 50 }, version: 1 }]]);
+  const wallets = { "Wallet/w-1": { state: { balance: 50 }, version: 1 } };
   const command = new PayMoney({ to: "w-2", amount: 20 });
   const without = Pay.predict(
     wallets,
@@ -173,7 +173,7 @@ it("an effectful decide reads the clock as the time it is predicted at", () => {
       return [clocked.record(new Stamped({ at: DateTime.toEpochMillis(yield* DateTime.now) }))];
     }),
   }) {}
-  const outcome = Stamping.predict(new Map(), new Stamp({ id: "k-1" }), { now });
+  const outcome = Stamping.predict({}, new Stamp({ id: "k-1" }), { now });
   expect(outcome).toMatchObject({
     _tag: "Accepted",
     states: { clocked: { at: DateTime.toEpochMillis(now) } },

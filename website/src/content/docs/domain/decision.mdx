@@ -541,7 +541,7 @@ import { TransferMoney } from "./TransferMoney.command.ts";
 
 export const previewTransfer = (now: DateTime.Utc) =>
   Transfer.predict(
-    new Map([["Account/a-1", { state: { balance: 1000 }, version: 4 }]]),
+    { "Account/a-1": { state: { balance: 1000 }, version: 4 } },
     new TransferMoney({ from: AccountId.make("a-1"), to: AccountId.make("a-2"), amount: 900 }),
     { now },
   );

@@ -234,10 +234,9 @@ export const keysNow = (
  * `Account/a-1`. A stream that is absent is an instance that never
  * committed: `decide` reads it as `initial`, at version `0`.
  */
-export type PredictStates = ReadonlyMap<
-  string,
-  { readonly state: unknown; readonly version: number }
->;
+export type PredictStates = {
+  readonly [stream: string]: { readonly state: unknown; readonly version: number };
+};
 
 /**
  * Options for {@link predict}: what the server would give `keyOf` and
@@ -330,7 +329,7 @@ export const predict = (
       const streamOf = (id: string) => {
         const stream = `${aggregate.aggregateName}/${id}`;
         if (read.has(stream)) return stream;
-        const stored = states.get(stream);
+        const stored = states[stream];
         read.set(stream, {
           aggregate,
           seen: {
@@ -581,7 +580,7 @@ export interface DecisionClass<
    * **Example:** Show a transfer before the bank answers
    * ```typescript
    * const outcome = Transfer.predict(
-   *   new Map([["Account/a-1", { state: { balance: 100 }, version: 4 }]]),
+   *   { "Account/a-1": { state: { balance: 100 }, version: 4 } },
    *   new TransferMoney({ from: "a-1", to: "a-2", amount: 30 }),
    *   { now },
    * );
