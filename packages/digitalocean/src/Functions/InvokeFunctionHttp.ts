@@ -1,11 +1,10 @@
 import * as Fn from "@distilled.cloud/digitalocean/Functions";
 import * as Binding from "alchemy/Binding";
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { AccessKey } from "./AccessKey.ts";
 import type { Action } from "./Action.ts";
 import {
@@ -52,17 +51,13 @@ export const InvokeFunctionHttp = Layer.effect(
       // Read in the construction phase, where the host's runtime context is
       // present; request handlers close over the values.
       const runtime = globalThis.__ALCHEMY_RUNTIME__ ? yield* CurrentRuntimeContext : undefined;
-      const read = Effect.fn(function* (field: string) {
-        return runtime === undefined
-          ? undefined
-          : yield* runtime.get<string | Redacted.Redacted<string>>(envKey(fn, field));
-      });
-      const plain = (value: string | Redacted.Redacted<string> | undefined) => reveal(value);
-      const apiHost = plain(yield* read("api_host"));
-      const namespace = plain(yield* read("namespace"));
-      const name = plain(yield* read("name"));
-      const keyId = plain(yield* read("key_id"));
-      const secret = yield* read("secret");
+      const read = <T>(field: string) =>
+        runtime === undefined ? Effect.succeed(undefined) : runtime.get<T>(envKey(fn, field));
+      const apiHost = yield* read<string>("api_host");
+      const namespace = yield* read<string>("namespace");
+      const name = yield* read<string>("name");
+      const keyId = yield* read<string>("key_id");
+      const secret = yield* read<Redacted.Redacted<string>>("secret");
 
       const invoke = Effect.fn(`DigitalOcean.Functions.InvokeFunction(${fn.LogicalId})`)(function* (
         parameters?: Record<string, unknown>,
@@ -81,7 +76,7 @@ export const InvokeFunctionHttp = Layer.effect(
               Fn.fromFunctionsKey({
                 apiHost,
                 user: keyId,
-                secret: typeof secret === "string" ? Redacted.make(secret) : secret,
+                secret,
               }),
               FetchHttpClient.layer,
             ),

@@ -39,13 +39,18 @@ const verify = Effect.fn(function* (sim: Sim) {
     }
     // Everything the merge pulled is applied in timestamp order. Live deliveries
     // keep their source's order, but may arrive after a later one was applied.
+    // A row whose source gave an earlier one a later time takes that time.
+    const high = new Map<string, number>();
     const backfilled = applied
-      .filter(({ backfilling, delivery }) => backfilling && delivery.history)
-      .map(({ delivery }) => delivery);
-    const order = (d: (typeof backfilled)[number]) =>
-      [String(d.envelope.at).padStart(15, "0"), d.source, String(d.seq).padStart(12, "0")].join(
-        ":",
-      );
+      .filter(({ backfilling }) => backfilling)
+      .map(({ delivery }) => {
+        const at = Math.max(delivery.envelope.at, high.get(delivery.source) ?? 0);
+        high.set(delivery.source, at);
+        return { delivery, at };
+      })
+      .filter(({ delivery }) => delivery.history);
+    const order = ({ delivery: d, at }: (typeof backfilled)[number]) =>
+      [String(at).padStart(15, "0"), d.source, String(d.seq).padStart(12, "0")].join(":");
     expect(backfilled.map(order)).toEqual([...backfilled.map(order)].sort());
   }
   for (const source of sim.sources.values()) {
@@ -526,9 +531,79 @@ describe("Domain backfill (simulated)", { tags: ["unit", "local"] }, () => {
     { others: ["view:W#1", "view:X#1"], seeds: 40 },
   );
 
+  /** Commits whose clock steps back: a source's times don't rise with its seqs. */
+  const unordered = (sim: Sim, sources: number, count: number, keys: number) =>
+    Array.from({ length: count }, (_, i) => () => {
+      sim.now += i % 3 === 2 ? -45 : 30;
+      return sim.commit(`A/s${i % sources}`, [`k${(i * 7) % keys}`]);
+    });
+
+  scenario("a source whose times go back is applied in seq order", (sim) =>
+    Effect.gen(function* () {
+      for (const commit of unordered(sim, 4, 60, 2)) yield* commit();
+      yield* sim.deploy();
+      yield* sim.run();
+    }),
+  );
+
+  scenario(
+    "sources whose times go back, with commits during the run and faults",
+    (sim) =>
+      Effect.gen(function* () {
+        for (const commit of unordered(sim, 4, 60, 2)) yield* commit();
+        yield* sim.deploy();
+        yield* sim.run(unordered(sim, 4, 32, 2));
+      }),
+    { faults: { callBefore: 0.05, callAfter: 0.05, crash: 0.05 }, seeds: 60 },
+  );
+
+  scenario(
+    "keyed by its source, with times that go back, commits during the backfill and faults",
+    (sim) =>
+      Effect.gen(function* () {
+        sim.singleSource = true;
+        const commits = (count: number) =>
+          Array.from({ length: count }, (_, i) => () => {
+            sim.now += i % 3 === 2 ? -45 : 30;
+            return sim.commit(`A/s${i % 4}`, [`s${i % 4}`]);
+          });
+        for (const commit of commits(80)) yield* commit();
+        yield* sim.deploy();
+        yield* sim.run(commits(40));
+      }),
+    { faults: { callBefore: 0.05, callAfter: 0.05, crash: 0.05 }, seeds: 300 },
+  );
+
   scenario("two consumers with faults", (sim) => backfill(sim, 6, 30, 3), {
     others: ["view:W#1"],
     faults: { callBefore: 0.05, callAfter: 0.05, crash: 0.05 },
     seeds: 60,
+  });
+});
+
+describe("a key's intake", { tags: ["unit"] }, () => {
+  const at = (source: string, seq: number, prev?: number) =>
+    ({
+      target: { kind: "projection", name: "P" },
+      key: "k",
+      source,
+      seq,
+      ...(prev === undefined ? {} : { prev }),
+    }) as Parameters<typeof Backfill.firstGap>[1][number];
+
+  it("takes repeats as repeats, rows without `prev` by seq, and refuses the first row past a gap", () => {
+    // A repeat, then the next row, then one with no `prev`: nothing refused.
+    expect(Backfill.firstGap({ a: 2 }, [at("a", 2, 1), at("a", 3, 2), at("a", 5)], 0)).toBe(
+      undefined,
+    );
+    // Rows taken in order move the cursor: the third follows the second.
+    expect(Backfill.firstGap({}, [at("a", 1), at("a", 2, 1), at("a", 3, 2)], 0)).toBe(undefined);
+    // It follows 2, and the key has 1: refused, with what the key has.
+    expect(Backfill.firstGap({ a: 1, b: 9 }, [at("b", 10, 9), at("a", 3, 2)], 0)).toEqual({
+      delivery: at("a", 3, 2),
+      cursor: 1,
+    });
+    // Another generation's rows are left out.
+    expect(Backfill.firstGap({}, [at("a", 3, 2)], 1)).toBe(undefined);
   });
 });

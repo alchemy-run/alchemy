@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { account, Balance, Bank, customer, HeldBy } from "./bank.ts";
 import { eventCase, storeCases } from "./storeCases.ts";
@@ -30,7 +31,7 @@ describe("Ontology in ClickHouse", { tags: ["provider:docker", "local"] }, () =>
         );
         const clickhouse = OntologyClickHouse.Engine({
           url: `http://127.0.0.1:${db.ports["8123/tcp"]!}`,
-          password: PASSWORD,
+          password: Redacted.make(PASSWORD),
         }).pipe(Layer.provide(FetchHttpClient.layer));
         const query = (sql: string) =>
           Effect.flatMap(Lake.Engine, (engine) => engine.query(sql)).pipe(

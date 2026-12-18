@@ -112,7 +112,8 @@ A Cloudflare Worker reaches AWS, GCP and Azure this way. Each binding adds
 an `oidc_token` binding to the Worker for the cloud's audience, and the
 cloud trusts tokens from `https://oidc.cloudflare.com/accounts/<account>`
 whose subject is that Worker. Under `alchemy dev` the Worker runs locally
-and can't mint tokens, so it gets a key instead.
+and can't mint tokens, so it gets a key instead. See
+[Cloudflare federated identity](/cloudflare/security/federated-identity).
 
 ## When the platform signs nothing
 
@@ -156,5 +157,7 @@ retry the first call after a deploy.
   ECS, EC2, Batch, EKS and Fly Services calling GCP.
 - [Fly federated identity](/fly/federated-identity) — Fly Machine OIDC
   tokens, and how Fly Services call AWS and GCP.
+- [Cloudflare federated identity](/cloudflare/security/federated-identity)
+  — Workers OIDC tokens, and how Workers call AWS, GCP and Azure.
 - [Layers](/infrastructure-as-effects/layers) — hide bindings behind a
   service interface.

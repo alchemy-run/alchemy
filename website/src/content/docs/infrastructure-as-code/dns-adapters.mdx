@@ -1,6 +1,6 @@
 ---
 title: DNS Adapters
-description: Publish a custom domain's DNS records in Route 53, Cloudflare, or Hetzner DNS from any platform, and build an adapter for another DNS host.
+description: Publish a custom domain's DNS records in Route 53, Cloudflare, Hetzner DNS, Google Cloud DNS, or Azure DNS from any platform, and build an adapter for another DNS host.
 ---
 
 A custom domain has two parts. The platform that **serves** the hostname
@@ -35,15 +35,18 @@ Cloudflare.providers())`.
 | `Cloudflare.DNS.Adapter()` | A Cloudflare zone | `zone` (zone id, zone name, or `Zone` resource), `proxied` |
 | `AWS.Route53.Adapter()` | A Route 53 hosted zone | `hostedZoneId` |
 | `Hetzner.DNS.Adapter()` | A Hetzner DNS zone | `zone` (zone id, zone name, or `Hetzner.Zone` resource) |
+| `GCP.DNS.Adapter()` | A Google Cloud DNS managed zone | `zone` (managed zone name, numeric id, or `GCP.DNS.ManagedZone` resource) |
+| `Azure.Dns.Adapter()` | An Azure DNS zone | `zone` (zone name or `Azure.Dns.Zone` resource), `resourceGroup` |
 
 Each adapter infers the zone from every hostname by walking its parent
-domains. Pass `zone` (or `hostedZoneId`) to pin it.
+domains. Route 53 and Cloud DNS consider only public zones, and Azure DNS
+looks across the subscription. Pass `zone` (or `hostedZoneId`) to pin it.
 
 `Cloudflare.DNS.Adapter({ proxied: true })` sends the alias records through
 Cloudflare's proxy. Validation and verification records are always
-DNS-only. Cloudflare flattens a `CNAME` at the zone apex; Route 53 and
-Hetzner can't, so an apex hostname on those hosts needs an AWS alias target
-(Route 53) or an address target.
+DNS-only. Cloudflare flattens a `CNAME` at the zone apex; Route 53,
+Hetzner, Cloud DNS, and Azure DNS can't, so an apex hostname on those hosts
+needs an AWS alias target (Route 53) or an address target.
 
 ## Where `dns` works
 
@@ -190,6 +193,8 @@ appear in the plan and in state like any other resource:
 | Cloudflare | `Cloudflare.DNS.Records` (`CNAME`), or `Cloudflare.DNS.RecordList` for addresses | `Cloudflare.DNS.RecordList` |
 | Route 53 | `AWS.Route53.Record` (`A`/`AAAA` alias or `CNAME`), `AWS.Route53.Records` (`A` + `AAAA`) for a Router | `AWS.Route53.RecordList` |
 | Hetzner | `Hetzner.DNS.RecordList` | `Hetzner.DNS.RecordList` |
+| Cloud DNS | `GCP.DNS.RecordList` | `GCP.DNS.RecordList` |
+| Azure DNS | `Azure.Dns.RecordList` | `Azure.Dns.RecordList` |
 
 Record ownership follows the rest of Alchemy:
 
@@ -402,6 +407,8 @@ built-in adapters.
 | `OwnedBySomeoneElse` | A record already exists at a hostname the domain aliases. Delete it, or deploy with `--adopt` to take it over. |
 | `CertificateCaaError` | A `CAA` record on the domain doesn't authorize Amazon, so ACM refused to issue the certificate. Add `0 issue "amazon.com"` (and `issuewild` for wildcard names) at the zone apex and redeploy. Alchemy never writes `CAA` records. |
 | `DnsAdapterError` | The DNS host can't publish a record as requested, for example a `CNAME` at the apex of a pinned Hetzner zone. Use an address target or a host that flattens `CNAME`s. |
+| `GCP.DNS.RecordListInvalidProps` | Cloud DNS can't publish a record as requested: a `CNAME` at a zone apex, a hostname outside the pinned managed zone, or no public managed zone in the project that contains the hostname. A zone is pinned by its managed zone name, so an apex `CNAME` is refused on deploy rather than while the program is built. |
+| `Azure.Dns.RecordListInvalidProps` | Azure DNS can't publish a record as requested: a `CNAME` at the apex of a zone given as a resource or inferred, a hostname outside the pinned zone, or no zone in the subscription that contains the hostname. |
 | `SaasQuotaNotAllocated` | A Worker's `domain.dns` names another host, but Cloudflare for SaaS isn't enabled on the SaaS zone. |
 
 ## Where to go next

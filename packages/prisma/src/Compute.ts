@@ -2299,9 +2299,7 @@ const ProviderLive = () =>
               environmentClass: currentEnvironmentScope.class,
               environmentBranchId: currentEnvironmentScope.branchId,
             });
-            const outputArtifactHash = reveal(
-              output?.artifactHash as Redacted.Redacted<string> | string | undefined,
-            );
+            const outputArtifactHash = reveal(output?.artifactHash);
             const persistedDeployment = output?.deploymentId
               ? yield* observeDeployment(output.deploymentId).pipe(
                   Effect.catchTag("NotFound", () => Effect.undefined),
