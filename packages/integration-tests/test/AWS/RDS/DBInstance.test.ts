@@ -1063,10 +1063,14 @@ lifecycle(4, process.env.RDS_TEST_LIFECYCLE)(
         .pipe(Effect.provideService(HttpClient.HttpClient, client));
       expect(versioned.engineVersion).toBe(created.engineVersion);
       expect(
-        requests
-          .filter((request) => request.action === "ModifyDBInstance")
-          .map((request) => request.engineVersion),
-      ).not.toContain(major);
+        requests.filter(
+          (request) => request.action === "ModifyDBInstance" && request.engineVersion !== null,
+        ),
+      ).toEqual([]);
+      expect(
+        (yield* stack.plan(portProgram(5432, "major-version", undefined, major))).resources
+          .PortInstance,
+      ).toMatchObject({ action: "noop" });
 
       requests.length = 0;
       const changed = yield* deploy(5433);

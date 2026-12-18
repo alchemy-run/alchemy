@@ -588,7 +588,7 @@ export interface DBInstanceLookup {
 }
 
 /** Whether the version RDS reports is the one asked for, or a minor of it. */
-export const engineVersionMet = (desired: string, observed: string | undefined) =>
+const engineVersionMet = (desired: string, observed: string | undefined) =>
   observed !== undefined && (observed === desired || observed.startsWith(`${desired}.`));
 
 /**
