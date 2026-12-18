@@ -224,7 +224,8 @@ const toBase64 = (bytes: Uint8Array) => {
   return btoa(binary);
 };
 
-const messageOf = (cause: unknown): string =>
+/** @internal */
+export const sandboxErrorMessage = (cause: unknown): string =>
   cause !== null && typeof cause === "object" && "message" in cause
     ? String((cause as { message: unknown }).message)
     : String(cause);
@@ -258,7 +259,7 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
             new SandboxError({
               operation,
               code: "unknown",
-              message: messageOf(cause),
+              message: sandboxErrorMessage(cause),
               ...(path !== undefined ? { path } : {}),
             }),
         ),
@@ -287,7 +288,12 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
     effect.pipe(
       Effect.mapError(
         (cause) =>
-          new SandboxError({ operation, code: "unknown", message: messageOf(cause), path }),
+          new SandboxError({
+            operation,
+            code: "unknown",
+            message: sandboxErrorMessage(cause),
+            path,
+          }),
       ),
       // A harness runs this where the platform's runtime context is provided.
     ) as unknown as Effect.Effect<A, SandboxError>;

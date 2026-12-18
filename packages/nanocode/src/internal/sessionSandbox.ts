@@ -1,5 +1,6 @@
 import {
   SandboxError,
+  sandboxErrorMessage,
   sandboxOf,
   granting,
   type SandboxGrantEnv,
@@ -12,7 +13,7 @@ export const sessionSandbox = Effect.fn(function* (
   sandboxes: Sandboxes["Service"] | undefined,
   key: string,
   grants: readonly SandboxGrantEnv[],
-  beforeOpen?: Effect.Effect<unknown>,
+  beforeOpen?: Effect.Effect<unknown, string>,
 ) {
   const context = yield* Effect.context<RuntimeContext>();
   const open = yield* Effect.cached(
@@ -24,7 +25,12 @@ export const sessionSandbox = Effect.fn(function* (
     }).pipe(
       Effect.provideContext(context),
       Effect.mapError(
-        (cause) => new SandboxError({ operation: "open", code: "unknown", message: String(cause) }),
+        (cause) =>
+          new SandboxError({
+            operation: "open",
+            code: "unknown",
+            message: sandboxErrorMessage(cause),
+          }),
       ),
     ),
   );

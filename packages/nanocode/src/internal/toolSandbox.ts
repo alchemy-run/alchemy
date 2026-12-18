@@ -1,5 +1,6 @@
 import {
   SandboxError,
+  sandboxErrorMessage,
   Sandboxes,
   type SandboxHandle,
   type ExecOptions,
@@ -14,7 +15,7 @@ import { sessionObject } from "./sessionState.ts";
 
 class CurrentWorkspace extends Context.Service<
   CurrentWorkspace,
-  { key: string; handle: Effect.Effect<SandboxHandle> }
+  { key: string; handle: Effect.Effect<SandboxHandle, string> }
 >()("Nanocode.CurrentWorkspace") {}
 
 const unavailable = (operation: string) =>
@@ -27,15 +28,21 @@ const unavailable = (operation: string) =>
   );
 
 export const sessionSandboxes = Layer.succeed(Sandboxes, {
-  open: (key) =>
-    Effect.flatMap(Effect.serviceOption(CurrentWorkspace), (current) =>
-      current._tag === "Some" && current.value.key === key
-        ? current.value.handle
-        : unavailable("open"),
-    ),
+  open: Effect.fn(function* (key) {
+    const current = yield* Effect.serviceOption(CurrentWorkspace);
+    if (current._tag === "None" || current.value.key !== key) return yield* unavailable("open");
+    return yield* current.value.handle;
+  }),
   suspend: () => unavailable("suspend"),
   remove: () => unavailable("remove"),
 });
+
+// sandboxOf and sessionSandbox attach the operation and path to typed failures.
+export const workspaceRequest = <A>(run: (signal: AbortSignal) => Promise<A>) =>
+  Effect.tryPromise({
+    try: run,
+    catch: sandboxErrorMessage,
+  });
 
 export function workspaceForTool(
   env: Record<string, unknown>,
@@ -50,20 +57,20 @@ export function workspaceForTool(
   const cwd = (env[binding + "_CWD"] as string | undefined) ?? "/workspace";
   const stub = sessionObject(namespace, account, name);
   return Effect.gen(function* () {
-    const epoch = yield* Effect.promise(() => stub.alchemyWorkspace(key));
+    const epoch = yield* workspaceRequest(() => stub.alchemyWorkspace(key));
     const call: Call = { object, account, scope: "owner", epoch, cwd };
     const handle: SandboxHandle = {
       files: {
-        read: (path) => Effect.promise(() => sandbox.readBytes(call, path)),
+        read: (path) => workspaceRequest(() => sandbox.readBytes(call, path)),
         write: (path, data) =>
-          Effect.promise(() =>
+          workspaceRequest(() =>
             typeof data === "string"
               ? sandbox.write(call, path, data)
               : sandbox.writeBytes(call, path, data),
           ),
       },
       exec: (command, options?: ExecOptions) =>
-        Effect.promise(async (signal) => {
+        workspaceRequest(async (signal) => {
           const runId = SecureRandom.uuidV4Unsafe();
           const cancel = () => {
             void sandbox.cancel?.(runId).catch(() => undefined);
@@ -73,7 +80,11 @@ export function workspaceForTool(
             const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
             const variables = Object.entries(options?.env ?? {}).map(([name, value]) => {
               if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
-                throw new Error("Invalid environment variable");
+                throw new SandboxError({
+                  operation: "exec",
+                  code: "invalid",
+                  message: "Invalid environment variable",
+                });
               return "export " + name + "=" + quote(value) + "\n";
             });
             const line = typeof command === "string" ? command : command.map(quote).join(" ");

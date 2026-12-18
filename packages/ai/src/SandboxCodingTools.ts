@@ -2,15 +2,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as AI from "./CodingTools.ts";
-import { Sandbox, Sandboxes } from "./Sandbox.ts";
+import { Sandbox, Sandboxes, sandboxErrorMessage, type SandboxError } from "./Sandbox.ts";
 
 /**
  * A tool whose calls run in the session's sandbox. Its handler asks for the
  * sandbox when it is called, so the place sandboxes come from is looked up
  * here, while the tool is built: a plan then lists it as what the tool reaches.
  */
-const inSandbox = <Handler>(handler: Handler) =>
-  Effect.as(Effect.serviceOption(Sandboxes), handler);
+const inSandbox = <Input, Output>(
+  handler: (input: Input) => Effect.Effect<Output, SandboxError | string, Sandbox>,
+) =>
+  Effect.as(Effect.serviceOption(Sandboxes), (input: Input) =>
+    handler(input).pipe(Effect.mapError(sandboxErrorMessage)),
+  );
 
 /** The most of a command's output or a file the model is given. */
 const MAX_CHARS = 30_000;
@@ -34,6 +38,7 @@ export const Bash = AI.Bash.make(
         Schema.Number.annotate({ description: "Seconds to wait before giving up (default 120)" }),
       ),
     }),
+    failure: Schema.String,
     success: Schema.Struct({
       exitCode: Schema.Number,
       stdout: Schema.String,
@@ -43,9 +48,9 @@ export const Bash = AI.Bash.make(
   inSandbox(
     Effect.fn(function* ({ command, timeout }) {
       const sandbox = yield* Sandbox;
-      const result = yield* sandbox
-        .exec(["bash", "-lc", command], { timeout: (timeout ?? 120) * 1000 })
-        .pipe(Effect.orDie);
+      const result = yield* sandbox.exec(["bash", "-lc", command], {
+        timeout: (timeout ?? 120) * 1000,
+      });
       return {
         exitCode: result.exitCode,
         stdout: tail(result.stdout),
@@ -69,6 +74,7 @@ export const Read = AI.Read.make(
         Schema.Number.annotate({ description: "How many lines to return (default 2000)" }),
       ),
     }),
+    failure: Schema.String,
     success: Schema.Struct({
       content: Schema.String,
       /** Lines in the whole file. */
@@ -79,7 +85,7 @@ export const Read = AI.Read.make(
   inSandbox(
     Effect.fn(function* ({ path, offset, limit }) {
       const sandbox = yield* Sandbox;
-      const all = (yield* sandbox.readTextFile(path).pipe(Effect.orDie)).split("\n");
+      const all = (yield* sandbox.readTextFile(path)).split("\n");
       const first = Math.max(1, offset ?? 1);
       return {
         content: tail(
@@ -103,15 +109,14 @@ export const Write = AI.Write.make(
       path: Schema.String.annotate({ description: "Path of the file" }),
       content: Schema.String.annotate({ description: "The file's full content" }),
     }),
+    failure: Schema.String,
     success: Schema.Struct({ bytes: Schema.Number }),
   },
   inSandbox(
     Effect.fn(function* ({ path, content }) {
       const sandbox = yield* Sandbox;
-      yield* sandbox
-        .exec(["sh", "-c", 'mkdir -p "$(dirname "$1")"', "mkdir", path])
-        .pipe(Effect.orDie);
-      yield* sandbox.writeFile(path, content).pipe(Effect.orDie);
+      yield* sandbox.exec(["sh", "-c", 'mkdir -p "$(dirname "$1")"', "mkdir", path]);
+      yield* sandbox.writeFile(path, content);
       return { bytes: new TextEncoder().encode(content).length };
     }),
   ),
@@ -127,25 +132,24 @@ export const Edit = AI.Edit.make(
       oldText: Schema.String.annotate({ description: "The exact text to replace" }),
       newText: Schema.String.annotate({ description: "What to put in its place" }),
     }),
+    failure: Schema.String,
     success: Schema.Struct({ bytes: Schema.Number }),
   },
   inSandbox(
     Effect.fn(function* ({ path, oldText, newText }) {
       const sandbox = yield* Sandbox;
-      const before = yield* sandbox.readTextFile(path).pipe(Effect.orDie);
+      const before = yield* sandbox.readTextFile(path);
       const found = before.split(oldText).length - 1;
       if (oldText.length === 0 || found !== 1) {
-        return yield* Effect.die(
-          new Error(
-            found === 0
-              ? `oldText was not found in ${path}`
-              : `oldText matches ${found} places in ${path}: add surrounding lines so it matches one`,
-          ),
+        return yield* Effect.fail(
+          found === 0
+            ? `oldText was not found in ${path}`
+            : `oldText matches ${found} places in ${path}: add surrounding lines so it matches one`,
         );
       }
       const index = before.indexOf(oldText);
       const after = `${before.slice(0, index)}${newText}${before.slice(index + oldText.length)}`;
-      yield* sandbox.writeFile(path, after).pipe(Effect.orDie);
+      yield* sandbox.writeFile(path, after);
       return { bytes: new TextEncoder().encode(after).length };
     }),
   ),
@@ -188,27 +192,26 @@ export const Grep = AI.Grep.make(
         }),
       ),
     }),
+    failure: Schema.String,
     success: Found,
     replay: "safe",
   },
   inSandbox(
     Effect.fn(function* ({ pattern, path, include }) {
       const sandbox = yield* Sandbox;
-      const result = yield* sandbox
-        .exec([
-          "bash",
-          "-c",
-          `${HOME_PATH}; shift; exec grep -rnE --exclude-dir=.git --exclude-dir=node_modules "$@" "$p"`,
-          "grep",
-          path ?? ".",
-          ...(include === undefined ? [] : [`--include=${include}`]),
-          "--",
-          pattern,
-        ])
-        .pipe(Effect.orDie);
+      const result = yield* sandbox.exec([
+        "bash",
+        "-c",
+        `${HOME_PATH}; shift; exec grep -rnE --exclude-dir=.git --exclude-dir=node_modules "$@" "$p"`,
+        "grep",
+        path ?? ".",
+        ...(include === undefined ? [] : [`--include=${include}`]),
+        "--",
+        pattern,
+      ]);
       // grep exits 1 when nothing matches, and 2 when it could not search.
       if (result.exitCode > 1) {
-        return yield* Effect.die(new Error(result.stderr.trim() || "grep could not search"));
+        return yield* Effect.fail(result.stderr.trim() || "grep could not search");
       }
       return lines(result.stdout);
     }),
@@ -225,29 +228,28 @@ export const Glob = AI.Glob.make(
         Schema.String.annotate({ description: "Directory to search from (default: .)" }),
       ),
     }),
+    failure: Schema.String,
     success: Found,
     replay: "safe",
   },
   inSandbox(
     Effect.fn(function* ({ pattern, path }) {
       const sandbox = yield* Sandbox;
-      const result = yield* sandbox
-        .exec([
-          "bash",
-          "-O",
-          "globstar",
-          "-O",
-          "nullglob",
-          "-c",
-          // An empty IFS keeps a pattern with spaces whole while it still expands.
-          `${HOME_PATH}; cd "$p" && IFS= && printf "%s\\n" $2`,
-          "glob",
-          path ?? ".",
-          pattern,
-        ])
-        .pipe(Effect.orDie);
+      const result = yield* sandbox.exec([
+        "bash",
+        "-O",
+        "globstar",
+        "-O",
+        "nullglob",
+        "-c",
+        // An empty IFS keeps a pattern with spaces whole while it still expands.
+        `${HOME_PATH}; cd "$p" && IFS= && printf "%s\\n" $2`,
+        "glob",
+        path ?? ".",
+        pattern,
+      ]);
       if (result.exitCode !== 0) {
-        return yield* Effect.die(new Error(result.stderr.trim() || "glob could not search"));
+        return yield* Effect.fail(result.stderr.trim() || "glob could not search");
       }
       return lines(result.stdout);
     }),

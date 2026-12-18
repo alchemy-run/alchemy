@@ -37,7 +37,12 @@ import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import { describe, hostTools, resolveHostTool } from "../internal/hostTools.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, sessionState, stateStore } from "../internal/sessionState.ts";
-import { CurrentWorkspace, sessionSandboxes, workspaceForTool } from "../internal/toolSandbox.ts";
+import {
+  CurrentWorkspace,
+  sessionSandboxes,
+  workspaceForTool,
+  workspaceRequest,
+} from "../internal/toolSandbox.ts";
 
 export type ToolWorker = Effect.Effect<Worker, never, Providers> & {
   readonly declaration?: DeclaredProcess;
@@ -319,7 +324,7 @@ export function makeToolService<R>(
           if (options.sandboxes && declaration && session_name) {
             const namespace = env[declaration.binding] as App.Env["SESSIONS"];
             const key = sandboxKey(namespace, call.authority);
-            const lease = Effect.promise(() =>
+            const lease = workspaceRequest(() =>
               sessionObject(namespace, account_id, session_name).alchemyWorkspace(session_id),
             );
             sandbox = yield* sessionSandbox(sandboxes, key, prepared?.grants ?? [], lease);
