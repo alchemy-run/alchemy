@@ -116,6 +116,12 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
           case "crash":
             yield* session.crash().pipe(Effect.ignore);
             return yield* HttpServerResponse.json({ ok: true });
+          case "phase":
+            if (body.phase !== undefined) yield* session.setPhase(name!, body.phase);
+            return yield* HttpServerResponse.json(yield* session.phase(name!));
+          case "fork":
+            yield* session.fork(name!, body.as);
+            return yield* HttpServerResponse.json({ ok: true });
           case "answered":
             return yield* HttpServerResponse.json({ answered: yield* session.answered(name!) });
           case "codemode":
@@ -124,7 +130,9 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
           case "offered":
             return yield* HttpServerResponse.json(yield* session.offered(name!));
           case "section":
-            return yield* HttpServerResponse.json({ section: yield* session.section(name!) });
+            return yield* HttpServerResponse.json({
+              section: yield* session.section(name!, body.key),
+            });
           case "programs":
             return yield* HttpServerResponse.json(yield* session.programs(name!));
           case "results":

@@ -1213,10 +1213,9 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
           ),
           Effect.forkScoped,
         );
-        const settle = (expected: string) =>
-          Effect.gen(function* () {
-            while (results.at(-1) !== expected) yield* Effect.sleep("5 millis");
-          }).pipe(Effect.timeout("2 seconds"));
+        const settle = Effect.fn(function* (expected: string) {
+          while (results.at(-1) !== expected) yield* Effect.sleep("5 millis");
+        }, Effect.timeout("2 seconds"));
         yield* settle("0@0");
         // Over 5, the View's `validate` refuses the read: the stream ends with the rejection.
         yield* client.Increment({ counterId: target, amount: 6 });

@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 import * as Redacted from "effect/Redacted";
 import type { DatabaseStatus } from "../Types.ts";
 
@@ -141,19 +142,10 @@ export interface ObservedProject {
   readonly workspace: { readonly id: string };
 }
 
-/** Read a required possibly-redacted secret as a plain string. */
-export const requiredSecretValue = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 /** Read a possibly-redacted secret as a plain string. */
 export const secretValue = (
   value: string | Redacted.Redacted<string> | undefined | null,
-): string | undefined =>
-  value === undefined || value === null
-    ? undefined
-    : typeof value === "string"
-      ? value
-      : Redacted.value(value);
+): string | undefined => (value === undefined || value === null ? undefined : reveal(value));
 
 /**
  * Recover the discriminated source union from an observed database's

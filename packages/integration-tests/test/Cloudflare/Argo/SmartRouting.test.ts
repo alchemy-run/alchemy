@@ -50,7 +50,7 @@ const getSmartRouting = (zoneId: string) =>
 // same cloud state regardless of what a previous (possibly interrupted)
 // run left behind.
 const setBaseline = (zoneId: string, value: "on" | "off") =>
-  argo.patchSmartRouting({ zoneId, value }).pipe(
+  argo.editSmartRouting({ zoneId, value }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

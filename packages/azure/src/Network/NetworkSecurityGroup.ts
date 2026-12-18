@@ -17,6 +17,7 @@ import {
   userTags,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -279,7 +280,7 @@ const refs = (items: ReadonlyArray<{ id?: string }> | undefined) =>
   items?.flatMap((item) => (item.id === undefined ? [] : [{ id: item.id }]));
 
 /** Re-encode an observed security rule as PUT input. */
-const ruleInput = (rule: network.SecurityRule_6): network.SecurityRuleInput => {
+const ruleInput = (rule: network.SecurityRule): network.SecurityRuleInput => {
   const p = rule.properties;
   return {
     id: rule.id,
@@ -326,7 +327,8 @@ export const NetworkSecurityGroupProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameId(news.resourceGroup, output.resourceGroup) ||
         (news.name !== undefined && !sameId(news.name, output.networkSecurityGroupName)) ||

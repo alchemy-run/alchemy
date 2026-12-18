@@ -5,6 +5,7 @@ import { Resource } from "alchemy/Resource";
 import { arrayEqualsUnordered } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
@@ -85,7 +86,7 @@ export type Ssl = {
   /**
    * Private key (PEM) for `customCertificate`.
    */
-  customKey?: string;
+  customKey?: Redacted.Redacted<string>;
   /**
    * Identifier of a previously generated custom CSR.
    */
@@ -416,7 +417,7 @@ export const CustomHostnameProvider = () =>
       }
       if (Object.keys(patch).length > 0) {
         observed = narrowHostname(
-          yield* customHostnames.patchCustomHostname({
+          yield* customHostnames.editCustomHostname({
             zoneId,
             customHostnameId: observed.id,
             ...patch,

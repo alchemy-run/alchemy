@@ -335,9 +335,13 @@ export const rules = (aggregate: Aggregate.Any): Readonly<Record<string, Kept["h
       Object.entries(transitions).map(([name, holds]) => [
         name,
         (moved: Moved) => {
-          const { context, ...step } = moved;
-          const made = holds(step);
-          return Effect.isEffect(made) ? Effect.runSync(Effect.provide(made, context)) : made;
+          const made = holds({
+            before: moved.before,
+            after: moved.after,
+            command: moved.command,
+            events: moved.events,
+          });
+          return Effect.isEffect(made) ? Effect.runSync(made) : made;
         },
       ]),
     ),
@@ -716,23 +720,22 @@ export const agree = Effect.fn(function* (
  * path read them in. Where one does not, the real code took another path,
  * which the prover read too.
  */
-const inOrder = <E>(
+const inOrder = Effect.fn(function* <E>(
   run: Run,
   build: (value: V) => Effect.Effect<unknown, E>,
-): Effect.Effect<boolean, E> =>
-  Effect.gen(function* () {
-    for (const order of run.orders) {
-      const read: Array<unknown> = [];
-      for (const item of order.items) read.push(yield* build(item));
-      const real =
-        order.kind === "HashSet"
-          ? [...HashSet.fromIterable(read)]
-          : [...HashMap.fromIterable(read as ReadonlyArray<readonly [unknown, unknown]>)];
-      if (real.length !== read.length || real.some((item, i) => canon(item) !== canon(read[i])))
-        return false;
-    }
-    return true;
-  });
+): Effect.fn.Return<boolean, E> {
+  for (const order of run.orders) {
+    const read: Array<unknown> = [];
+    for (const item of order.items) read.push(yield* build(item));
+    const real =
+      order.kind === "HashSet"
+        ? [...HashSet.fromIterable(read)]
+        : [...HashMap.fromIterable(read as ReadonlyArray<readonly [unknown, unknown]>)];
+    if (real.length !== read.length || real.some((item, i) => canon(item) !== canon(read[i])))
+      return false;
+  }
+  return true;
+});
 
 /**
  * Whether an invariant, or the state's schema, can be false at the end of one
@@ -843,14 +846,7 @@ export const transition = (decision: Decision.Any, name: string): DecisionKept =
       command: moved.command,
       events: moved.ran.events,
     });
-    return (
-      (Effect.isEffect(made)
-        ? made.pipe(
-            Effect.provideContext(moved.context as Context.Context<unknown>),
-            Effect.runSync,
-          )
-        : made) === true
-    );
+    return Effect.isEffect(made) ? Effect.runSync(made) : made;
   },
 });
 

@@ -6,7 +6,7 @@ import * as acr from "@distilled.cloud/azure/containerregistry-data";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
@@ -43,7 +43,7 @@ import { managedIdentityHostBundle } from "../AzureBindings.ts";
 import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { Registry } from "../ContainerRegistry/Registry.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import {
@@ -540,7 +540,7 @@ const transformContainerGroupProps = (id: string, props: ContainerGroupProps) =>
  * ### Logs and Cost
  * **Example:** Send container logs to Log Analytics
  * ```typescript
- * import type * as Redacted from "effect/Redacted";
+ * import * as Redacted from "effect/Redacted";
  *
  * const logs = yield* Azure.LogAnalytics.Workspace("Logs");
  * const api = yield* Azure.ContainerInstance.ContainerGroup("Api", {
@@ -1138,14 +1138,15 @@ const pushProgramImage = Effect.fn(function* (options: {
 /** An env value as a string; a secret (or a packed secret) goes to secure env. */
 const splitEnv = (values: Record<string, unknown>) => {
   const plain: Record<string, string> = {};
-  const secure: Record<string, string> = {};
+  // Secure environment values are sensitive in the API.
+  const secure: Record<string, Redacted.Redacted<string>> = {};
   for (const [key, value] of Object.entries(values)) {
     if (value === undefined) continue;
     const packed = typeof value === "string" ? value : packEnvValue(value);
     const secret =
       Redacted.isRedacted(value) ||
       (typeof value === "string" && Redacted.isRedacted(unpackEnvValue(value)));
-    if (secret) secure[key] = packed;
+    if (secret) secure[key] = Redacted.make(packed);
     else plain[key] = packed;
   }
   return { plain, secure };
@@ -1188,8 +1189,10 @@ export const ContainerGroupProvider = () =>
           });
         }),
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
-          if (!isResolved(news) || output === undefined) return undefined;
+        diff: Effect.fn(function* ({ news: desired, olds, output }) {
+          const news = stripExportEffects(desired);
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as ContainerGroupProps;
           const ip = props.ipAddress;
           const oldIp = olds.ipAddress;
@@ -1289,7 +1292,7 @@ export const ContainerGroupProvider = () =>
               {
                 server: hosting.loginServer,
                 username: credentials.username ?? hosting.registryName,
-                password: secret(password),
+                password: password,
               },
             ];
             const stack = yield* Stack;

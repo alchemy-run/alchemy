@@ -5,12 +5,12 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as sandboxes from "@distilled.cloud/e2b/sandboxes";
 import * as Git from "@distilled.cloud/github/git";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Served } from "./conformance/app.ts";
 import { expectGatewayed } from "./conformance/conformance.ts";
@@ -35,9 +35,7 @@ const ask = <A>(templateId: string, path: string) =>
           .get(`https://3000-${sandbox.sandboxID}.${sandbox.domain ?? "e2b.app"}${path}`, {
             headers: token
               ? {
-                  "e2b-traffic-access-token": Redacted.isRedacted(token)
-                    ? Redacted.value(token)
-                    : token,
+                  "e2b-traffic-access-token": reveal(token),
                 }
               : {},
           })

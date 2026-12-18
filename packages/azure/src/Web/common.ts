@@ -46,10 +46,6 @@ export const isSiteOwnedByStack = Effect.fn(function* (
   return tags["alchemy::stack"] === stack && tags["alchemy::stage"] === stage;
 });
 
-/** Unwrap a secret prop that may be given as plain text or `Redacted`. */
-export const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /**
  * Whether the observed JSON value satisfies the desired one. Objects match
  * when every desired key matches (Azure echoes extra defaults back), arrays

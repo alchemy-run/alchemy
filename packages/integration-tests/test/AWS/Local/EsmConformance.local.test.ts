@@ -153,10 +153,10 @@ test.provider(
         Runtime: "nodejs20.x",
         Handler: "index.handler",
         Role: base.role.roleArn,
-        Code: { ZipFile: archive },
+        Code: { ZipFile: Redacted.make(archive) },
         Timeout: 30,
         Environment: {
-          Variables: { TARGET_BUCKET: base.bucket.bucketName },
+          Variables: { TARGET_BUCKET: Redacted.make(base.bucket.bucketName) },
         },
       }).pipe(Effect.provide(flociContext));
 

@@ -197,223 +197,222 @@ const declare = (declarations: Map<string, Declaration>, node: Node): void => {
  * bodies, and the loaded module for the classes, schemas and constants the
  * code refers to.
  */
-export const loader = (
+export const loader = Effect.fn(function* (
   reading: Reading = {},
-): Effect.Effect<Loader, LoadError, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const resolver = yield* Resolve.make;
-    const given = new Set<unknown>(reading.opaque ?? []);
-    /** The opaque functions by name: what a second load of a file exports one under. */
-    const named = new Map<string, (...args: ReadonlyArray<unknown>) => unknown>();
-    for (const fn of reading.opaque ?? [])
-      if (fn.name !== "") named.set(fn.name, fn as (...args: ReadonlyArray<unknown>) => unknown);
-    const opaque: Loader["opaque"] = (value, exported) => {
-      if (typeof value !== "function") return undefined;
-      const call = value as (...args: ReadonlyArray<unknown>) => unknown;
-      if (given.has(value)) return { name: call.name || exported || "a function", call };
-      const twin = exported === undefined ? undefined : named.get(exported);
-      return twin !== undefined && call.name === exported && twin.length === call.length
-        ? { name: exported!, call: twin }
-        : undefined;
-    };
-    const assumed = new Set(named.keys());
-    const found = new Map<string, string | undefined>();
-    const resolve: Loader["resolve"] = Effect.fn(function* (from: Module, specifier: string) {
-      if (specifier.startsWith("node:")) return undefined;
-      const key = `${from.path}\n${specifier}`;
-      if (!found.has(key)) found.set(key, yield* resolver.bare(from.path, specifier));
-      return found.get(key);
-    });
-    const runtimes = new Map<string, Readonly<Record<string, unknown>> | undefined>();
-    const runtime: Loader["runtime"] = Effect.fn(function* (from: Module, specifier: string) {
-      const builtin = specifier.startsWith("node:");
-      if (given.size === 0 && !builtin) return undefined;
-      const file = builtin ? specifier : yield* resolve(from, specifier);
-      if (file === undefined) return undefined;
-      if (runtimes.has(file)) return runtimes.get(file);
-      const href = builtin
-        ? Effect.succeed(specifier)
-        : path.toFileUrl(file).pipe(Effect.map((url) => url.href));
-      const namespace = yield* href.pipe(
-        Effect.flatMap((href) =>
-          Effect.tryPromise(() => import(href) as Promise<Readonly<Record<string, unknown>>>),
-        ),
-        Effect.orElseSucceed(() => undefined),
-      );
-      runtimes.set(file, namespace);
-      return namespace;
-    });
-    const oxc = yield* Effect.tryPromise({
-      try: () => import("oxc-parser"),
-      catch: (cause) =>
-        new LoadError({
-          file: "oxc-parser",
-          message: `oxc-parser, a dependency of @alchemy.run/domain, did not load: ${String(cause)}`,
-        }),
-    });
-    const loaded = new Map<string, Module>();
-    /** The caller's classes by what they are, and the classes of a second load they stand for. */
-    const ours = new Map<string, Set<unknown>>();
-    const twins = new Map<unknown, unknown>();
+): Effect.fn.Return<Loader, LoadError, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const resolver = yield* Resolve.make;
+  const given = new Set<unknown>(reading.opaque ?? []);
+  /** The opaque functions by name: what a second load of a file exports one under. */
+  const named = new Map<string, (...args: ReadonlyArray<unknown>) => unknown>();
+  for (const fn of reading.opaque ?? [])
+    if (fn.name !== "") named.set(fn.name, fn as (...args: ReadonlyArray<unknown>) => unknown);
+  const opaque: Loader["opaque"] = (value, exported) => {
+    if (typeof value !== "function") return undefined;
+    const call = value as (...args: ReadonlyArray<unknown>) => unknown;
+    if (given.has(value)) return { name: call.name || exported || "a function", call };
+    const twin = exported === undefined ? undefined : named.get(exported);
+    return twin !== undefined && call.name === exported && twin.length === call.length
+      ? { name: exported!, call: twin }
+      : undefined;
+  };
+  const assumed = new Set(named.keys());
+  const found = new Map<string, string | undefined>();
+  const resolve: Loader["resolve"] = Effect.fn(function* (from: Module, specifier: string) {
+    if (specifier.startsWith("node:")) return undefined;
+    const key = `${from.path}\n${specifier}`;
+    if (!found.has(key)) found.set(key, yield* resolver.bare(from.path, specifier));
+    return found.get(key);
+  });
+  const runtimes = new Map<string, Readonly<Record<string, unknown>> | undefined>();
+  const runtime: Loader["runtime"] = Effect.fn(function* (from: Module, specifier: string) {
+    const builtin = specifier.startsWith("node:");
+    if (given.size === 0 && !builtin) return undefined;
+    const file = builtin ? specifier : yield* resolve(from, specifier);
+    if (file === undefined) return undefined;
+    if (runtimes.has(file)) return runtimes.get(file);
+    const href = builtin
+      ? Effect.succeed(specifier)
+      : path.toFileUrl(file).pipe(Effect.map((url) => url.href));
+    const namespace = yield* href.pipe(
+      Effect.flatMap((href) =>
+        Effect.tryPromise(() => import(href) as Promise<Readonly<Record<string, unknown>>>),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    runtimes.set(file, namespace);
+    return namespace;
+  });
+  const oxc = yield* Effect.tryPromise({
+    try: () => import("oxc-parser"),
+    catch: (cause) =>
+      new LoadError({
+        file: "oxc-parser",
+        message: `oxc-parser, a dependency of @alchemy.run/domain, did not load: ${String(cause)}`,
+      }),
+  });
+  const loaded = new Map<string, Module>();
+  /** The caller's classes by what they are, and the classes of a second load they stand for. */
+  const ours = new Map<string, Set<unknown>>();
+  const twins = new Map<unknown, unknown>();
 
-    const adopt: Loader["adopt"] = (root) => {
-      const seen = new Set<unknown>();
-      const visit = (value: unknown): void => {
-        const identity = identityOf(value);
-        if (identity === undefined || seen.has(value)) return;
-        seen.add(value);
-        ours.set(identity, (ours.get(identity) ?? new Set()).add(value));
-        for (const [, child] of listed(value)) visit(child);
-      };
-      visit(root);
-    };
-
-    /** Pair a class of a second load with the caller's, and the classes each lists in the same place. */
-    const pair = (theirs: unknown, mine: unknown): void => {
-      if (theirs === mine || twins.has(theirs) || identityOf(theirs) !== identityOf(mine)) return;
-      twins.set(theirs, mine);
-      const places = new Map(listed(mine));
-      for (const [at, child] of listed(theirs)) pair(child, places.get(at));
-    };
-
-    /** The caller's class a loaded value stands for, or the value. */
-    const canonical = (value: unknown): unknown => {
+  const adopt: Loader["adopt"] = (root) => {
+    const seen = new Set<unknown>();
+    const visit = (value: unknown): void => {
       const identity = identityOf(value);
-      if (identity === undefined) return value;
-      const known = ours.get(identity);
-      if (known?.has(value)) return value;
-      // Two classes may share a tag: only a name one class carries says which one this is.
-      if (!twins.has(value) && known?.size === 1) pair(value, [...known][0]);
-      return twins.get(value) ?? value;
+      if (identity === undefined || seen.has(value)) return;
+      seen.add(value);
+      ours.set(identity, (ours.get(identity) ?? new Set()).add(value));
+      for (const [, child] of listed(value)) visit(child);
     };
+    visit(root);
+  };
 
-    const load: Loader["load"] = Effect.fn(function* (file: string) {
-      const known = loaded.get(file);
-      if (known) return known;
-      const failed = (step: string) => (cause: unknown) =>
-        new LoadError({ file, message: `${step}: ${String(cause)}` });
-      const source = yield* fs.readFileString(file).pipe(Effect.mapError(failed("cannot read")));
-      const parsed = yield* Effect.try({
-        try: () => oxc.parseSync(file, source),
-        catch: failed("cannot parse"),
+  /** Pair a class of a second load with the caller's, and the classes each lists in the same place. */
+  const pair = (theirs: unknown, mine: unknown): void => {
+    if (theirs === mine || twins.has(theirs) || identityOf(theirs) !== identityOf(mine)) return;
+    twins.set(theirs, mine);
+    const places = new Map(listed(mine));
+    for (const [at, child] of listed(theirs)) pair(child, places.get(at));
+  };
+
+  /** The caller's class a loaded value stands for, or the value. */
+  const canonical = (value: unknown): unknown => {
+    const identity = identityOf(value);
+    if (identity === undefined) return value;
+    const known = ours.get(identity);
+    if (known?.has(value)) return value;
+    // Two classes may share a tag: only a name one class carries says which one this is.
+    if (!twins.has(value) && known?.size === 1) pair(value, [...known][0]);
+    return twins.get(value) ?? value;
+  };
+
+  const load: Loader["load"] = Effect.fn(function* (file: string) {
+    const known = loaded.get(file);
+    if (known) return known;
+    const failed = (step: string) => (cause: unknown) =>
+      new LoadError({ file, message: `${step}: ${String(cause)}` });
+    const source = yield* fs.readFileString(file).pipe(Effect.mapError(failed("cannot read")));
+    const parsed = yield* Effect.try({
+      try: () => oxc.parseSync(file, source),
+      catch: failed("cannot parse"),
+    });
+    if (parsed.errors.length > 0)
+      return yield* new LoadError({
+        file,
+        message: `cannot parse: ${parsed.errors[0]!.message}`,
       });
-      if (parsed.errors.length > 0)
-        return yield* new LoadError({
-          file,
-          message: `cannot parse: ${parsed.errors[0]!.message}`,
-        });
-      const url = yield* path.toFileUrl(file).pipe(Effect.mapError(failed("not a file path")));
-      const namespace = yield* Effect.tryPromise({
-        try: () => import(url.href) as Promise<Record<string, unknown>>,
-        catch: failed("cannot load"),
-      });
-      const exports: Record<string, unknown> = {};
-      for (const [name, value] of Object.entries(namespace)) exports[name] = canonical(value);
-      const program = parsed.program as unknown as Node;
-      const declarations = new Map<string, Declaration>();
-      const imports = new Map<string, Import>();
-      const stars: Array<string> = [];
-      const specifiers = new Set<string>();
-      for (const statement of program.body as ReadonlyArray<Node>) {
-        if (statement.type === "ImportDeclaration") {
-          if (statement.importKind === "type") continue;
+    const url = yield* path.toFileUrl(file).pipe(Effect.mapError(failed("not a file path")));
+    const namespace = yield* Effect.tryPromise({
+      try: () => import(url.href) as Promise<Record<string, unknown>>,
+      catch: failed("cannot load"),
+    });
+    const exports: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(namespace)) exports[name] = canonical(value);
+    const program = parsed.program as unknown as Node;
+    const declarations = new Map<string, Declaration>();
+    const imports = new Map<string, Import>();
+    const stars: Array<string> = [];
+    const specifiers = new Set<string>();
+    for (const statement of program.body as ReadonlyArray<Node>) {
+      if (statement.type === "ImportDeclaration") {
+        if (statement.importKind === "type") continue;
+        const specifier = statement.source.value as string;
+        specifiers.add(specifier);
+        for (const spec of statement.specifiers as ReadonlyArray<Node>) {
+          if (spec.importKind === "type") continue;
+          const local = nameOf(spec.local);
+          if (local === undefined) continue;
+          imports.set(local, {
+            specifier,
+            imported:
+              spec.type === "ImportNamespaceSpecifier"
+                ? "*"
+                : spec.type === "ImportDefaultSpecifier"
+                  ? "default"
+                  : (nameOf(spec.imported) ?? local),
+          });
+        }
+      } else if (statement.type === "ExportNamedDeclaration") {
+        if (statement.exportKind === "type") continue;
+        if (statement.declaration) declare(declarations, statement.declaration);
+        else if (statement.source) {
           const specifier = statement.source.value as string;
           specifiers.add(specifier);
           for (const spec of statement.specifiers as ReadonlyArray<Node>) {
-            if (spec.importKind === "type") continue;
+            const exported = nameOf(spec.exported);
             const local = nameOf(spec.local);
-            if (local === undefined) continue;
-            imports.set(local, {
-              specifier,
-              imported:
-                spec.type === "ImportNamespaceSpecifier"
-                  ? "*"
-                  : spec.type === "ImportDefaultSpecifier"
-                    ? "default"
-                    : (nameOf(spec.imported) ?? local),
-            });
+            if (exported !== undefined && local !== undefined)
+              imports.set(exported, { specifier, imported: local });
           }
-        } else if (statement.type === "ExportNamedDeclaration") {
-          if (statement.exportKind === "type") continue;
-          if (statement.declaration) declare(declarations, statement.declaration);
-          else if (statement.source) {
-            const specifier = statement.source.value as string;
-            specifiers.add(specifier);
-            for (const spec of statement.specifiers as ReadonlyArray<Node>) {
-              const exported = nameOf(spec.exported);
-              const local = nameOf(spec.local);
-              if (exported !== undefined && local !== undefined)
-                imports.set(exported, { specifier, imported: local });
-            }
-          }
-        } else if (statement.type === "ExportAllDeclaration") {
-          if (statement.exportKind === "type") continue;
-          const specifier = statement.source.value as string;
-          specifiers.add(specifier);
-          // `export * as packed from "./more"`: the other file, under a name.
-          const exported = nameOf(statement.exported);
-          if (exported === undefined) stars.push(specifier);
-          else imports.set(exported, { specifier, imported: "*" });
-        } else if (statement.type === "ExportDefaultDeclaration") {
-          // What a file exports by default is declared under `default`, and under its own name where it has one.
-          const made = statement.declaration as Node;
-          if (made.type === "FunctionDeclaration" || made.type === "ClassDeclaration") {
-            declare(declarations, made);
-            declarations.set(
-              "default",
-              made.type === "FunctionDeclaration"
-                ? { _tag: "Function", node: made }
-                : { _tag: "Class", node: made },
-            );
-          } else if (!made.type.startsWith("TS") || made.type === "TSAsExpression")
-            declarations.set("default", { _tag: "Const", init: made });
-        } else declare(declarations, statement);
-      }
-      const resolved = new Map<string, string>();
-      for (const specifier of specifiers)
-        if (specifier.startsWith("."))
-          resolved.set(specifier, yield* resolver.relative(file, specifier));
-      const module: Module = {
-        path: file,
-        source,
-        lineStarts: lineStartsOf(source),
-        program,
-        declarations,
-        imports,
-        stars,
-        resolved,
-        exports,
-      };
-      loaded.set(file, module);
-      return module;
-    });
-
-    const parse: Loader["parse"] = Effect.fn(function* (file: string, text: string) {
-      const parsed = yield* Effect.try({
-        try: () => oxc.parseSync(file, `(${text}\n)`),
-        catch: (cause) => new LoadError({ file, message: `cannot parse: ${String(cause)}` }),
-      });
-      const statement = (parsed.program as unknown as Node).body[0] as Node | undefined;
-      if (parsed.errors.length > 0 || statement?.type !== "ExpressionStatement")
-        return yield* new LoadError({
-          file,
-          message: `cannot parse: ${parsed.errors[0]?.message ?? "not an expression"}`,
-        });
-      let expression = statement.expression as Node;
-      while (expression.type === "ParenthesizedExpression") expression = expression.expression;
-      return expression;
-    });
-
-    return {
-      load,
-      adopt,
-      parse,
-      opaque,
-      opaques: () => [...assumed],
-      assume: (name) => void assumed.add(name),
-      resolve,
-      runtime,
+        }
+      } else if (statement.type === "ExportAllDeclaration") {
+        if (statement.exportKind === "type") continue;
+        const specifier = statement.source.value as string;
+        specifiers.add(specifier);
+        // `export * as packed from "./more"`: the other file, under a name.
+        const exported = nameOf(statement.exported);
+        if (exported === undefined) stars.push(specifier);
+        else imports.set(exported, { specifier, imported: "*" });
+      } else if (statement.type === "ExportDefaultDeclaration") {
+        // What a file exports by default is declared under `default`, and under its own name where it has one.
+        const made = statement.declaration as Node;
+        if (made.type === "FunctionDeclaration" || made.type === "ClassDeclaration") {
+          declare(declarations, made);
+          declarations.set(
+            "default",
+            made.type === "FunctionDeclaration"
+              ? { _tag: "Function", node: made }
+              : { _tag: "Class", node: made },
+          );
+        } else if (!made.type.startsWith("TS") || made.type === "TSAsExpression")
+          declarations.set("default", { _tag: "Const", init: made });
+      } else declare(declarations, statement);
+    }
+    const resolved = new Map<string, string>();
+    for (const specifier of specifiers)
+      if (specifier.startsWith("."))
+        resolved.set(specifier, yield* resolver.relative(file, specifier));
+    const module: Module = {
+      path: file,
+      source,
+      lineStarts: lineStartsOf(source),
+      program,
+      declarations,
+      imports,
+      stars,
+      resolved,
+      exports,
     };
+    loaded.set(file, module);
+    return module;
   });
+
+  const parse: Loader["parse"] = Effect.fn(function* (file: string, text: string) {
+    const parsed = yield* Effect.try({
+      try: () => oxc.parseSync(file, `(${text}\n)`),
+      catch: (cause) => new LoadError({ file, message: `cannot parse: ${String(cause)}` }),
+    });
+    const statement = (parsed.program as unknown as Node).body[0] as Node | undefined;
+    if (parsed.errors.length > 0 || statement?.type !== "ExpressionStatement")
+      return yield* new LoadError({
+        file,
+        message: `cannot parse: ${parsed.errors[0]?.message ?? "not an expression"}`,
+      });
+    let expression = statement.expression as Node;
+    while (expression.type === "ParenthesizedExpression") expression = expression.expression;
+    return expression;
+  });
+
+  return {
+    load,
+    adopt,
+    parse,
+    opaque,
+    opaques: () => [...assumed],
+    assume: (name) => void assumed.add(name),
+    resolve,
+    runtime,
+  };
+});

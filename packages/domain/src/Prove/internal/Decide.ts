@@ -55,7 +55,8 @@ export const run = (
     _tag: "Unpredictable",
     cause: Cause.die(new Error(reason)),
   });
-  const ids = def.keyOf(command);
+  const ids = Decision.keysNow(def, command, options.context);
+  if (ids === undefined) return unpredictable("keyOf reads a context it was not given");
   const read = new Map<
     string,
     { aggregate: Aggregate.Any; id: string; state: unknown; version: number }
@@ -89,16 +90,10 @@ export const run = (
       record: (event: unknown) => Decision.recorded(stream, event),
     };
   };
-  let decided = def.decide(
-    Object.fromEntries(
-      Object.entries(streams).map(([name, stream]) => [
-        name,
-        typeof stream === "string" ? seen(stream) : stream.map(seen),
-      ]),
-    ),
-    command,
-    { commandId: options.commandId, now: options.now },
-  );
+  let decided = def.decide(Decision.byName(streams, seen), command, {
+    commandId: options.commandId,
+    now: options.now,
+  });
   if (Effect.isEffect(decided)) {
     const settled = decided.pipe(
       Effect.provideContext(options.context as Context.Context<unknown>),
@@ -158,13 +153,4 @@ export const run = (
 };
 
 /** A value for each name in `reads`, of its instance or of each of its instances. */
-export const byName = <A>(
-  streams: Readonly<Record<string, string | ReadonlyArray<string>>>,
-  of: (stream: string) => A,
-): Readonly<Record<string, A | ReadonlyArray<A>>> =>
-  Object.fromEntries(
-    Object.entries(streams).map(([name, stream]) => [
-      name,
-      typeof stream === "string" ? of(stream) : stream.map(of),
-    ]),
-  );
+export const byName = Decision.byName;

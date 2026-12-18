@@ -1,6 +1,7 @@
 import * as Output from "alchemy/Output";
 import { RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -517,7 +518,7 @@ export const CreateSandbox = (
     const target: Target = {
       endpoint: (yield* bind<string>("ENDPOINT", services.endpoint)) ?? "",
       namespace: (yield* bind<string>("NAMESPACE", services.namespace)) ?? "",
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : reveal(token),
     };
     return { getOrCreate: (key) => makeHandle(target, template, key) } satisfies SandboxClient;
   });
