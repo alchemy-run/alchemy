@@ -55,7 +55,7 @@
     "@aws-sdk/client-sqs": "3.984.0",
     "@cloudflare/containers": "catalog:",
     "@cloudflare/puppeteer": "catalog:",
-    "@cloudflare/vite-plugin": "catalog:",
+    "@cloudflare/vite-plugin": "catalog:cloudflare-vite-plugin-v1",
     "@cloudflare/workers-types": "catalog:",
     "@distilled.cloud/acme": "workspace:*",
     "@distilled.cloud/archil": "workspace:*",
