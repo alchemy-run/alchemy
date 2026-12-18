@@ -75,11 +75,11 @@ test(
       token,
     );
     yield* waitUntilStable(
-      "Nanocode runner",
+      "Nanocode session",
       requestWorker(
-        HttpClientRequest.bearerToken(HttpClientRequest.get(new URL("/health", url).href), token),
+        HttpClientRequest.bearerToken(HttpClientRequest.get(session + "/hands"), token),
       ).pipe(Effect.map((response) => response.status === 200)),
-      { timeout: "20 seconds", consecutive: 2 },
+      { timeout: "20 seconds" },
     );
     const connected = Promise.withResolvers<void>();
     const revoked = Promise.withResolvers<boolean>();

@@ -15,7 +15,7 @@ type Env = App.Env &
   Record<`MCP_${number}`, App.PrivateBinding> & {
     TOKEN?: string;
     AUTH?: App.PrivateBinding;
-    principal?: App.Principal;
+    stream?: { principal?: App.Principal };
     TURN_EVENTS?: App.PrivateBinding;
     SETTINGS: string;
     API_KEY?: string;
@@ -63,7 +63,11 @@ function egress(bindings: Env): App.PrivateBinding {
 type Runner = ReturnType<typeof Split.create<Env>>;
 const runner: Runner = Split.create<Env>({
   hands: "attached",
-  authenticate: (request, bindings) => bindings.principal ?? authenticate(request, bindings),
+  async authenticate(request, bindings) {
+    const principal = await authenticate(request, bindings);
+    if (principal && bindings.stream) bindings.stream.principal = principal;
+    return principal;
+  },
   egress,
   codeMode: { fetch: denyNetwork },
   instructions: settings.instructions,
@@ -105,17 +109,11 @@ export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
     if (request.method !== "DELETE" || !settings.deleteSessions) {
       try {
-        if (
-          bindings.AUTH &&
-          (request.headers.has("upgrade") ||
-            request.headers.get("accept")?.includes("text/event-stream"))
-        ) {
-          const principal = await authenticate(request, bindings);
-          if (!principal) return new Response(null, { status: 401 });
-          const response = await runner.fetch(request, { ...bindings, principal }, ctx);
-          return guardEvents(response, principal, bindings.AUTH);
-        }
-        return await runner.fetch(request, bindings, ctx);
+        if (!bindings.AUTH) return await runner.fetch(request, bindings, ctx);
+        // The SDK validates hand tokens in the session without calling authenticate.
+        const stream: NonNullable<Env["stream"]> = {};
+        const response = await runner.fetch(request, { ...bindings, stream }, ctx);
+        return stream.principal ? guardEvents(response, stream.principal, bindings.AUTH) : response;
       } catch (error) {
         // RPC reads throw on deletion while the object fetch routes return 410.
         if (error instanceof Error && error.name === "Lease.DeletedError")
