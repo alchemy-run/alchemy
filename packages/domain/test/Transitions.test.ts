@@ -30,7 +30,7 @@ it.effect(
       });
       expect(verdict("CountsWhatItWasAsked", "Count")).toEqual({ _tag: "Proved" });
       expect(verdict("CountsWhatItWasAsked", "Clear")).toEqual({ _tag: "Proved" });
-      // The transition reads who sent the command, and Clear never asks.
+      // Clear records who sent it, and never asks whether they may.
       expect(verdict("OnlyAnAdminClears", "Clear")).toMatchObject({
         _tag: "Violated",
         counterexample: { context: [{ name: "Operator", value: { admin: false } }] },

@@ -167,13 +167,14 @@ export type Definition<C extends Command.Any, R extends Reads> = {
    * the states it read, the command, the events it recorded and the states
    * after: `true` while the rule holds. They say what holds of the instances
    * together, which no one aggregate's rule can: that a transfer takes from
-   * one account what it gives the other. `Prove.decision` proves that
-   * `decide` can't break one.
+   * one account what it gives the other. One reads no request context: a rule
+   * about who sent the command reads the event that recorded them.
+   * `Prove.decision` proves that `decide` can't break one.
    */
   readonly transitions?: {
     readonly [name: string]: (
       step: Transition<StatesOf<R>, InstanceOf<C>, InstanceOf<C["events"][number]>>,
-    ) => boolean | Effect.Effect<boolean, never, Command.ContextOf<C>>;
+    ) => boolean | Effect.Effect<boolean>;
   };
 } & (C["reply"] extends Schema.Top
   ? {
@@ -225,7 +226,9 @@ export interface AnyDefinition {
   readonly reads: Reads;
   readonly keyOf: (command: any) => Keys | Effect.Effect<Keys, never, any>;
   readonly decide: (reads: any, command: any, context: DecideContext) => unknown;
-  readonly transitions?: { readonly [name: string]: (step: any) => unknown } | undefined;
+  readonly transitions?:
+    | { readonly [name: string]: (step: any) => boolean | Effect.Effect<boolean> }
+    | undefined;
   readonly reply?: ((states: any, events: ReadonlyArray<any>) => unknown) | undefined;
 }
 

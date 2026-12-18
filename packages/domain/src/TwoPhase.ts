@@ -198,56 +198,53 @@ export interface Drive {
  * Tell `others` what became of an attempt, and note who received it. An
  * instance this doesn't reach is told again by the primary's wake-up.
  */
-export const deliver = (
+export const deliver = Effect.fn(function* (
   drive: Drive,
   txId: string,
   outcome: Outcome,
   others: ReadonlyArray<Address>,
-): Effect.Effect<void> =>
-  Effect.gen(function* () {
-    if (others.length === 0) return;
-    const reached = yield* Effect.forEach(
-      others,
-      ({ aggregate, id }) => {
-        const participant = drive.participant({ aggregate, id });
-        return (outcome === "Committed" ? participant.commit(txId) : participant.abort(txId)).pipe(
-          Effect.as([{ aggregate, id }]),
-          Effect.catchTag("Unreachable", () => Effect.succeed([])),
-        );
-      },
-      { concurrency: "unbounded" },
-    );
-    yield* drive.primary.delivered(txId, reached.flat());
-  });
+): Effect.fn.Return<void> {
+  if (others.length === 0) return;
+  const reached = yield* Effect.forEach(
+    others,
+    ({ aggregate, id }) => {
+      const participant = drive.participant({ aggregate, id });
+      return (outcome === "Committed" ? participant.commit(txId) : participant.abort(txId)).pipe(
+        Effect.as([{ aggregate, id }]),
+        Effect.catchTag("Unreachable", () => Effect.succeed([])),
+      );
+    },
+    { concurrency: "unbounded" },
+  );
+  yield* drive.primary.delivered(txId, reached.flat());
+});
 
 /**
  * Carry a plan the primary holds to its end: prepare the others, commit, and
  * deliver. Every step may be repeated, so this runs again, unchanged, when
  * the call that started it died, and two runs of it may overlap.
  */
-export const finish = (drive: Drive, plan: Plan): Effect.Effect<Outcome> =>
-  Effect.gen(function* () {
-    const { others: _, receipt: __, ...shared } = plan;
-    for (const other of plan.others) {
-      const answer = yield* drive
-        .participant(other)
-        .prepare({ ...shared, version: other.version, events: other.events })
-        .pipe(Effect.catchTag("Unreachable", () => Effect.succeed({ _tag: "Unreachable" })));
-      if (answer._tag !== "Prepared") return yield* undo(drive, plan);
-    }
-    // The commit point. `Gone`: another run of this ended the attempt first.
-    if ((yield* drive.primary.commit(plan.txId)) === "Gone") return yield* undo(drive, plan);
-    yield* deliver(drive, plan.txId, "Committed", plan.others);
-    return "Committed" as const;
-  });
+export const finish = Effect.fn(function* (drive: Drive, plan: Plan): Effect.fn.Return<Outcome> {
+  const { others: _, receipt: __, ...shared } = plan;
+  for (const other of plan.others) {
+    const answer = yield* drive
+      .participant(other)
+      .prepare({ ...shared, version: other.version, events: other.events })
+      .pipe(Effect.catchTag("Unreachable", () => Effect.succeed({ _tag: "Unreachable" })));
+    if (answer._tag !== "Prepared") return yield* undo(drive, plan);
+  }
+  // The commit point. `Gone`: another run of this ended the attempt first.
+  if ((yield* drive.primary.commit(plan.txId)) === "Gone") return yield* undo(drive, plan);
+  yield* deliver(drive, plan.txId, "Committed", plan.others);
+  return "Committed" as const;
+});
 
 /** Abort an attempt, unless it committed first; either way, tell the others. */
-const undo = (drive: Drive, plan: Plan) =>
-  Effect.gen(function* () {
-    const outcome = yield* drive.primary.abort(plan.txId);
-    yield* deliver(drive, plan.txId, outcome, plan.others);
-    return outcome;
-  });
+const undo = Effect.fn(function* (drive: Drive, plan: Plan) {
+  const outcome = yield* drive.primary.abort(plan.txId);
+  yield* deliver(drive, plan.txId, outcome, plan.others);
+  return outcome;
+});
 
 /** An attempt lost a race: an instance moved on, was held, or couldn't be reached. Try again. */
 class Contended extends Data.TaggedError("Contended")<{}> {}
@@ -386,23 +383,22 @@ export type CommitStrategy = (input: CommitInput) => Effect.Effect<DecisionResul
  * The two-phase commit described in this module's header: hand the command
  * to the first instance it reads, which drives the rest.
  */
-export const twoPhase: CommitStrategy = ({ kit, command, meta, primary }) =>
-  Effect.gen(function* () {
-    const [first] = yield* kit.reads(command, meta.context);
-    if (first !== undefined) return yield* primary(first);
-    // A command that reads nothing records nothing.
-    const result = yield* kit.decide({
-      command,
-      commandId: meta.commandId,
-      context: meta.context,
-      now: yield* Clock.currentTimeMillis,
-      correlationId: meta.correlationId,
-      trace: meta.trace,
-      link: meta.link,
-      states: [],
-    });
-    return result._tag === "Rejected" ? result : { _tag: "Accepted", receipt: result.receipt };
+export const twoPhase: CommitStrategy = Effect.fn(function* ({ kit, command, meta, primary }) {
+  const [first] = yield* kit.reads(command, meta.context);
+  if (first !== undefined) return yield* primary(first);
+  // A command that reads nothing records nothing.
+  const result = yield* kit.decide({
+    command,
+    commandId: meta.commandId,
+    context: meta.context,
+    now: yield* Clock.currentTimeMillis,
+    correlationId: meta.correlationId,
+    trace: meta.trace,
+    link: meta.link,
+    states: [],
   });
+  return result._tag === "Rejected" ? result : { _tag: "Accepted", receipt: result.receipt };
+});
 
 /**
  * How decisions commit on a platform whose instances each keep their own

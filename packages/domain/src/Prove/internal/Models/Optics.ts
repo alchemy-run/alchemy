@@ -40,47 +40,58 @@ export const make = (kit: Kit) => {
     Effect.fail(Value.notTranslated(site, what));
 
   /** What every step finds, one inside another. */
-  const found = (path: ReadonlyArray<OpticStep>, source: V, site: Site): Eval<Got> =>
-    Effect.gen(function* () {
-      let at = source;
-      for (const step of path) {
-        const got = yield* step.get(at, site);
-        if (!got.ok) return MISSED;
-        at = got.value;
-      }
-      return FOUND(at);
-    });
+  const found: (
+    path: ReadonlyArray<OpticStep>,
+
+    source: V,
+
+    site: Site,
+  ) => Eval<Got> = Effect.fn(function* (path, source, site) {
+    let at = source;
+    for (const step of path) {
+      const got = yield* step.get(at, site);
+      if (!got.ok) return MISSED;
+      at = got.value;
+    }
+    return FOUND(at);
+  });
 
   /**
    * A value with the focus replaced: nothing where a step cannot put it back.
    * An optic of one step puts it back as that step does; one of several first
    * finds every part on the way down, as the library does.
    */
-  const replaced = (path: ReadonlyArray<OpticStep>, value: V, source: V, site: Site): Eval<Got> =>
-    Effect.gen(function* () {
-      if (path.length === 1) return yield* path[0]!.set(value, source, site);
-      if (sourceFree(kindOf(path))) {
-        let made = value;
-        for (const step of path.toReversed())
-          made = whole(yield* step.set(made, Value.undef, site));
-        return FOUND(made);
-      }
-      const sources: Array<V> = [];
-      let at = source;
-      for (const step of path) {
-        sources.push(at);
-        const got = yield* step.get(at, site);
-        if (!got.ok) return MISSED;
-        at = got.value;
-      }
+  const replaced: (
+    path: ReadonlyArray<OpticStep>,
+
+    value: V,
+
+    source: V,
+
+    site: Site,
+  ) => Eval<Got> = Effect.fn(function* (path, value, source, site) {
+    if (path.length === 1) return yield* path[0]!.set(value, source, site);
+    if (sourceFree(kindOf(path))) {
       let made = value;
-      for (const [index, step] of [...path.entries()].toReversed()) {
-        const put = yield* step.set(made, sources[index]!, site);
-        if (!put.ok) return MISSED;
-        made = put.value;
-      }
+      for (const step of path.toReversed()) made = whole(yield* step.set(made, Value.undef, site));
       return FOUND(made);
-    });
+    }
+    const sources: Array<V> = [];
+    let at = source;
+    for (const step of path) {
+      sources.push(at);
+      const got = yield* step.get(at, site);
+      if (!got.ok) return MISSED;
+      at = got.value;
+    }
+    let made = value;
+    for (const [index, step] of [...path.entries()].toReversed()) {
+      const put = yield* step.set(made, sources[index]!, site);
+      if (!put.ok) return MISSED;
+      made = put.value;
+    }
+    return FOUND(made);
+  });
 
   const asResult = (got: Got): V => (got.ok ? Brands.success(got.value) : Brands.failure(ISSUE));
 
@@ -225,17 +236,16 @@ export const make = (kit: Kit) => {
             ),
           )
         : unseen(site, "reads Optic.entries of a value that is not a record"),
-    set: (value, _, site) =>
-      Effect.gen(function* () {
-        const fields: Record<string, V> = {};
-        for (const pair of kit.itemsOf(value) ?? []) {
-          const [key, item] = kit.itemsOf(pair) ?? [];
-          if (key?._tag !== "Str")
-            return yield* unseen(site, "makes a record of Optic.entries of keys it cannot see");
-          fields[key.value] = item ?? Value.undef;
-        }
-        return FOUND(Value.obj(fields));
-      }),
+    set: Effect.fn(function* (value, _, site) {
+      const fields: Record<string, V> = {};
+      for (const pair of kit.itemsOf(value) ?? []) {
+        const [key, item] = kit.itemsOf(pair) ?? [];
+        if (key?._tag !== "Str")
+          return yield* unseen(site, "makes a record of Optic.entries of keys it cannot see");
+        fields[key.value] = item ?? Value.undef;
+      }
+      return FOUND(Value.obj(fields));
+    }),
   };
 
   // ---- A traversal: an optic onto an array, and one onto each of its items.
@@ -249,35 +259,33 @@ export const make = (kit: Kit) => {
     inner: ReadonlyArray<OpticStep>,
   ): OpticStep => ({
     kind: "Optional",
-    get: (source, site) =>
-      Effect.gen(function* () {
-        const got = yield* found(outer, source, site);
-        if (!got.ok) return MISSED;
-        const kept: Array<V> = [];
-        for (const item of yield* itemsOf(got.value, site)) {
-          const each = yield* found(inner, item, site);
-          if (each.ok) kept.push(each.value);
-        }
-        return FOUND(arr(kept));
-      }),
-    set: (values, source, site) =>
-      Effect.gen(function* () {
-        const got = yield* found(outer, source, site);
-        if (!got.ok) return MISSED;
-        const items = yield* itemsOf(got.value, site);
-        const given = yield* itemsOf(values, site);
-        const at: Array<number> = [];
-        for (const [index, item] of items.entries())
-          if ((yield* found(inner, item, site)).ok) at.push(index);
-        if (given.length !== at.length) return MISSED;
-        const out = [...items];
-        for (const [k, index] of at.entries()) {
-          const put = yield* replaced(inner, given[k]!, items[index]!, site);
-          if (!put.ok) return MISSED;
-          out[index] = put.value;
-        }
-        return yield* replaced(outer, arr(out), source, site);
-      }),
+    get: Effect.fn(function* (source, site) {
+      const got = yield* found(outer, source, site);
+      if (!got.ok) return MISSED;
+      const kept: Array<V> = [];
+      for (const item of yield* itemsOf(got.value, site)) {
+        const each = yield* found(inner, item, site);
+        if (each.ok) kept.push(each.value);
+      }
+      return FOUND(arr(kept));
+    }),
+    set: Effect.fn(function* (values, source, site) {
+      const got = yield* found(outer, source, site);
+      if (!got.ok) return MISSED;
+      const items = yield* itemsOf(got.value, site);
+      const given = yield* itemsOf(values, site);
+      const at: Array<number> = [];
+      for (const [index, item] of items.entries())
+        if ((yield* found(inner, item, site)).ok) at.push(index);
+      if (given.length !== at.length) return MISSED;
+      const out = [...items];
+      for (const [k, index] of at.entries()) {
+        const put = yield* replaced(inner, given[k]!, items[index]!, site);
+        if (!put.ok) return MISSED;
+        out[index] = put.value;
+      }
+      return yield* replaced(outer, arr(out), source, site);
+    }),
   });
   const itemsOf = (v: V, site: Site): Eval<ReadonlyArray<V>> => {
     const items = kit.itemsOf(v);
@@ -292,16 +300,23 @@ export const make = (kit: Kit) => {
   const getAll = (path: ReadonlyArray<OpticStep>, source: V, site: Site): Eval<V> =>
     Effect.map(found(path, source, site), (got) => (got.ok ? got.value : arr([])));
   /** Each item a traversal finds, changed by the function. */
-  const modifyAll = (path: ReadonlyArray<OpticStep>, f: V, source: V, site: Site): Eval<V> =>
-    Effect.gen(function* () {
-      const got = yield* found(path, source, site);
-      if (!got.ok) return source;
-      const changed: Array<V> = [];
-      for (const item of yield* itemsOf(got.value, site))
-        changed.push(yield* host.call(f, [item], site));
-      const put = yield* replaced(path, arr(changed), source, site);
-      return put.ok ? put.value : source;
-    });
+  const modifyAll: (
+    path: ReadonlyArray<OpticStep>,
+
+    f: V,
+
+    source: V,
+
+    site: Site,
+  ) => Eval<V> = Effect.fn(function* (path, f, source, site) {
+    const got = yield* found(path, source, site);
+    if (!got.ok) return source;
+    const changed: Array<V> = [];
+    for (const item of yield* itemsOf(got.value, site))
+      changed.push(yield* host.call(f, [item], site));
+    const put = yield* replaced(path, arr(changed), source, site);
+    return put.ok ? put.value : source;
+  });
 
   // ---- The methods of an optic value.
 
