@@ -250,4 +250,77 @@ describe("Railway create rate-limit gates", { tags: ["unit", "provider:railway",
         expect(validationAttempts).toBe(1);
       }),
   );
+
+  it.effect("stops resending RailwayRateLimited refusals after 8 sends (120s capped backoff)", () =>
+    Effect.gen(function* () {
+      const refusal: Pick<RailwayRateLimited, "_tag" | "message" | "retryAfter"> = {
+        _tag: "RailwayRateLimited",
+        message: "You are creating projects too quickly",
+      };
+      const attemptTimes: Array<number> = [];
+      const exhausted = yield* waitOutCreateRateLimit(
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((at) => {
+            attemptTimes.push(at);
+            return Effect.fail(refusal);
+          }),
+        ),
+      ).pipe(
+        Effect.provide(tokenLayer("token-create-refusal-exhausted")),
+        Effect.flip,
+        Effect.forkChild({ startImmediately: true }),
+      );
+
+      for (const delay of [
+        "2 seconds",
+        "4 seconds",
+        "8 seconds",
+        "16 seconds",
+        "30 seconds",
+        "30 seconds",
+        "30 seconds",
+      ] as const) {
+        yield* TestClock.adjust(delay);
+      }
+
+      expect(yield* Fiber.join(exhausted)).toEqual(refusal);
+      expect(attemptTimes).toEqual([0, 2_000, 6_000, 14_000, 30_000, 60_000, 90_000, 120_000]);
+    }),
+  );
+
+  it.effect(
+    "serializes uncredentialed creates under the fallback key without blocking credentialed calls",
+    () =>
+      Effect.gen(function* () {
+        const ranAt: Array<{ readonly label: string; readonly at: number }> = [];
+        const recordCreate = (label: string) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.map((at) => {
+              ranAt.push({ label, at });
+              return `${label}:${at}`;
+            }),
+          );
+
+        const first = yield* waitOutCreateRateLimit(recordCreate("uncredentialed-a")).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const second = yield* waitOutCreateRateLimit(recordCreate("uncredentialed-b")).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const credentialed = yield* waitOutCreateRateLimit(recordCreate("credentialed")).pipe(
+          Effect.provide(tokenLayer("token-create-alongside-uncredentialed")),
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+        expect(yield* Fiber.join(first)).toBe("uncredentialed-a:0");
+        expect(yield* Fiber.join(credentialed)).toBe("credentialed:0");
+        yield* TestClock.adjust("30 seconds");
+        expect(ranAt.filter((entry) => entry.label.startsWith("uncredentialed"))).toEqual([
+          { label: "uncredentialed-a", at: 0 },
+        ]);
+
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(second)).toBe("uncredentialed-b:31000");
+      }),
+  );
 });

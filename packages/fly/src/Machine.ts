@@ -77,10 +77,6 @@ export interface MachineGuest {
    * @default 256
    */
   memoryMb?: number;
-  /** GPU kind, if this Machine should have a GPU. */
-  gpuKind?: string;
-  /** Number of GPUs. */
-  gpus?: number;
 }
 
 export interface MachineInit {
@@ -266,7 +262,7 @@ export interface MachinePropsBase {
    */
   name?: string;
   /**
-   * Region to start the Machine in (`iad`, `ewr`, `ord`, …). Changing it
+   * Region to start the Machine in (`iad`, `fra`, `sjc`, …). Changing it
    * replaces the Machine.
    *
    * @default "iad"
@@ -505,7 +501,7 @@ export interface MachineLookup {
  * ```typescript
  * const web = yield* Fly.Machine("Web", {
  *   app: Site,
- *   region: "ewr",
+ *   region: "lhr",
  *   image: "nginx:alpine",
  * });
  * ```
@@ -526,26 +522,6 @@ export interface MachineLookup {
  *   region: "iad",
  *   image: "nginx:alpine",
  *   guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
- * });
- * ```
- *
- * ### GPU
- * Set `gpuKind` and `gpus` on `guest` when the Machine should have a
- * GPU.
- *
- * **Example:** GPU guest
- * ```typescript
- * const worker = yield* Fly.Machine("Worker", {
- *   app: Site,
- *   region: "iad",
- *   image: "my-gpu-image:tag",
- *   guest: {
- *     cpuKind: "performance",
- *     cpus: 2,
- *     memoryMb: 4096,
- *     gpuKind: "a10",
- *     gpus: 1,
- *   },
  * });
  * ```
  *
@@ -962,16 +938,11 @@ const mergeDisks = (props: DiskSpec[] | undefined, bindingMounts: DiskSpec[]): D
   return [...byPath.values()];
 };
 
-const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => {
-  const fly: FlyMachineGuest = {
-    cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
-    cpus: guest?.cpus ?? DEFAULT_CPUS,
-    memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
-  };
-  if (guest?.gpuKind !== undefined) fly.gpu_kind = guest.gpuKind;
-  if (guest?.gpus !== undefined) fly.gpus = guest.gpus;
-  return fly;
-};
+const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => ({
+  cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
+  cpus: guest?.cpus ?? DEFAULT_CPUS,
+  memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
+});
 
 const toFlyInit = (init: MachineInit): FlyMachineInit => ({
   cmd: init.cmd,
@@ -1042,9 +1013,7 @@ const sameImage = (machine: FlyMachine, image: string) => {
 const sameGuest = (observed: FlyMachineGuest | undefined, desired: FlyMachineGuest) =>
   (observed?.cpu_kind ?? DEFAULT_CPU_KIND) === desired.cpu_kind &&
   (observed?.cpus ?? DEFAULT_CPUS) === desired.cpus &&
-  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb &&
-  observed?.gpu_kind === desired.gpu_kind &&
-  observed?.gpus === desired.gpus;
+  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb;
 
 const sameEnv = (
   observed: Record<string, string | undefined> | undefined,

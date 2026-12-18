@@ -1,10 +1,12 @@
 import * as Railway from "@alchemy.run/railway";
-import { expect } from "@alchemy.run/test";
+import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { CredentialsFromToken, Railway as RailwaySdk } from "@distilled.cloud/railway";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -122,8 +124,65 @@ test.provider(
   { tags: ["provider:railway", "provider:railway:project", "live"], timeout: 120_000 },
 );
 
+describe("Railway workspace environment", { tags: ["unit", "provider:railway", "local"] }, () => {
+  it.live(
+    "passes through RailwayWorkspaceScopeRequired and wraps unreachable lookups without caching failures",
+    () =>
+      Effect.gen(function* () {
+        const projectRejected = yield* Railway.RailwayEnvironment.current.pipe(
+          Effect.provide(
+            Railway.fromCredentials().pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  CredentialsFromToken({
+                    token: Redacted.make("project-token"),
+                    tokenKind: "project",
+                    apiBaseUrl: "http://127.0.0.1:1",
+                  }),
+                  FetchHttpClient.layer,
+                ),
+              ),
+            ),
+          ),
+          Effect.flip,
+        );
+        expect(projectRejected._tag).toBe("Railway.WorkspaceScopeRequired");
+        expect(projectRejected.message).toContain("RAILWAY_TOKEN");
+        expect(projectRejected.message).toContain("RAILWAY_API_TOKEN");
+
+        const unreachableLayer = Railway.fromCredentials().pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              CredentialsFromToken({
+                token: Redacted.make("token"),
+                tokenKind: "account",
+                apiBaseUrl: "http://127.0.0.1:1",
+              }),
+              FetchHttpClient.layer,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const firstFailed = yield* Effect.flip(Railway.RailwayEnvironment.current);
+          expect(firstFailed._tag).toBe("Railway.WorkspaceLookupFailed");
+          expect(firstFailed.message).toContain("GraphQLTransportError");
+
+          const secondFailed = yield* Effect.flip(Railway.RailwayEnvironment.current);
+          expect(secondFailed._tag).toBe("Railway.WorkspaceLookupFailed");
+          expect(secondFailed.message).toContain("GraphQLTransportError");
+          if (
+            firstFailed._tag === "Railway.WorkspaceLookupFailed" &&
+            secondFailed._tag === "Railway.WorkspaceLookupFailed"
+          ) {
+            expect(secondFailed.cause).not.toBe(firstFailed.cause);
+          }
+        }).pipe(Effect.provide(unreachableLayer));
+      }),
+  );
+});
+
 test.provider(
-  "resolveWorkspace matches raw Railway workspace lookup and rejects invalid tokens",
+  "resolveWorkspace matches raw Railway workspace lookup and fromCredentials rejects invalid or project tokens",
   () =>
     Effect.gen(function* () {
       const resolved = yield* Railway.resolveWorkspace();
@@ -138,20 +197,51 @@ test.provider(
 
       expect(expected).toBeDefined();
       expect(resolved).toEqual(expected);
-      expect(yield* Railway.resolveWorkspace()).toEqual(resolved);
 
-      const rejected = yield* Railway.resolveWorkspace().pipe(
+      const first = yield* Railway.RailwayEnvironment.current;
+      expect(first.workspaceId).toEqual(resolved.id);
+      const second = yield* Railway.RailwayEnvironment.current;
+      expect(second).toBe(first);
+
+      const rejected = yield* Railway.RailwayEnvironment.current.pipe(
         Effect.provide(
-          CredentialsFromToken({
-            token: Redacted.make("invalid"),
-            tokenKind: "account",
-          }),
+          Railway.fromCredentials().pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                CredentialsFromToken({
+                  token: Redacted.make("invalid"),
+                  tokenKind: "account",
+                }),
+                FetchHttpClient.layer,
+              ),
+            ),
+          ),
         ),
         Effect.flip,
       );
       expect(rejected._tag).toBe("Railway.WorkspaceNotFound");
       expect(rejected.message).toContain("RAILWAY_API_TOKEN");
       expect(rejected.message).toContain("RAILWAY_TOKEN");
+
+      const projectTokenRejected = yield* Railway.RailwayEnvironment.current.pipe(
+        Effect.provide(
+          Railway.fromCredentials().pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                CredentialsFromToken({
+                  token: Redacted.make("invalid"),
+                  tokenKind: "project",
+                }),
+                FetchHttpClient.layer,
+              ),
+            ),
+          ),
+        ),
+        Effect.flip,
+      );
+      expect(projectTokenRejected._tag).toBe("Railway.WorkspaceScopeRequired");
+      expect(projectTokenRejected.message).toContain("RAILWAY_TOKEN");
+      expect(projectTokenRejected.message).toContain("RAILWAY_API_TOKEN");
     }).pipe(logLevel),
   { tags: ["provider:railway", "provider:railway:project", "live"], timeout: 60_000 },
 );

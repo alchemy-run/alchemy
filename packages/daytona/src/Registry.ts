@@ -3,7 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -18,7 +18,7 @@ export interface RegistryProps {
   /** User name for the registry. */
   username: string;
   /** Password or access token for the registry. Updated in place. */
-  password: string | Redacted.Redacted<string>;
+  password: Redacted.Redacted<string>;
   /** Project or namespace within the registry, if it has them. */
   project?: string;
   /** IAM role Daytona assumes for mTLS to the registry (ECR). */
@@ -142,9 +142,7 @@ export const RegistryProvider = () =>
           name,
           url: news.url,
           username: news.username,
-          password: Redacted.isRedacted(news.password)
-            ? news.password
-            : Redacted.make(news.password),
+          password: news.password,
           project: news.project,
           mtlsRoleArn: news.mtlsRoleArn ?? null,
           mtlsSecretArn: news.mtlsSecretArn ?? null,

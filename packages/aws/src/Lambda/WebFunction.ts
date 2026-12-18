@@ -338,7 +338,7 @@ export interface WebFunction extends Resource<
      * and the log-group guard), as observed. Lets `alchemy drift` detect
      * out-of-band edits.
      */
-    executionRolePolicies?: Record<string, unknown>;
+    executionRolePolicies?: Record<string, PolicyDocument>;
   },
   {
     env?: Record<string, any>;
@@ -1131,7 +1131,9 @@ export const WebFunctionProvider = () =>
       }) {
         const readInlinePolicy = (PolicyName: string) =>
           iam.getRolePolicy({ RoleName: roleName, PolicyName }).pipe(
-            Effect.map((policy): unknown => JSON.parse(decodeURIComponent(policy.PolicyDocument))),
+            Effect.map(
+              (policy) => JSON.parse(decodeURIComponent(policy.PolicyDocument)) as PolicyDocument,
+            ),
             Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
           );
         const readTags = LambdaWeb.listTags({ resource: functionArn }).pipe(

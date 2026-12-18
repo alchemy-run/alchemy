@@ -112,7 +112,11 @@ export const Vite = (id: string, props: ViteProps = {}) =>
     target: VITE_NODE_TARGET_SPECIFIER,
     options: {
       ...viteOptions(props),
-      notFoundHandling: "spa",
+      notFoundHandling:
+        props.assets?.notFoundHandling === undefined ||
+        props.assets.notFoundHandling === "single-page-application"
+          ? "spa"
+          : props.assets.notFoundHandling,
       htmlHandling: props.assets?.htmlHandling,
     },
     static: staticConfigFromAssets(props.assets, {

@@ -110,6 +110,9 @@ import {
   type RewriteStatus,
   type SeedResult,
   type SendResult,
+  type ReceiptLookup,
+  receiptResult,
+  type ReceiptResult,
   reusedBy,
   sendResultOf,
   stampRevisions,
@@ -750,6 +753,32 @@ const PASS_MS = 5_000;
  * per hop until the host refuses the call (Cloudflare limits how deep a
  * chain of calls may go).
  */
+/**
+ * For each key of `target` the outbox holds deliveries for (staged, or sent
+ * and not yet answered), the highest of their seqs. See `SourceHost.pending`.
+ */
+const pendingDeliveries = Effect.fn(function* (state: ObjectStateShape, target: string) {
+  const pending: Record<string, number> = {};
+  let after: string | undefined;
+  while (true) {
+    const page = yield* state.storage.list<Delivery>({
+      prefix: "outbox:",
+      limit: CALL_ROWS,
+      ...(after === undefined ? {} : { startAfter: after }),
+    });
+    for (const [row, delivery] of page) {
+      after = row;
+      if (
+        delivery.target.kind !== "policy" &&
+        delivery.revision === undefined &&
+        targetId(delivery.target) === target
+      )
+        pending[delivery.key] = Math.max(pending[delivery.key] ?? 0, delivery.seq);
+    }
+    if (page.size < CALL_ROWS) return pending;
+  }
+});
+
 /** An outbox's lanes: one per target object, which takes its deliveries in order. */
 const DELIVERY_LANES = {
   lane: (delivery: Delivery) => `${delivery.target.kind}\0${delivery.target.name}\0${delivery.key}`,
@@ -1089,12 +1118,11 @@ const makeExpiry = Effect.gen(function* () {
   );
   rearm = (at) => callback.schedule(JOB, { at, payload: {} }).pipe(Effect.orDie);
   const expiry: Expiry = {
-    arm: (at) =>
-      Effect.gen(function* () {
-        const pending = yield* callback.getStatus(JOB);
-        if (pending !== undefined && pending.scheduledAt <= at) return;
-        yield* callback.schedule(JOB, { at, payload: {} });
-      }).pipe(Effect.orDie),
+    arm: Effect.fn(function* (at) {
+      const pending = yield* callback.getStatus(JOB);
+      if (pending !== undefined && pending.scheduledAt <= at) return;
+      yield* callback.schedule(JOB, { at, payload: {} });
+    }, Effect.orDie),
   };
   return expiry;
 });
@@ -1183,8 +1211,8 @@ export const backfillRuntime = Effect.fn(function* (
   // One at a time: the callback is one row, so a later schedule would replace a sooner one.
   const tickLock = yield* Semaphore.make(1);
   /** Make sure a tick fires by `due`. */
-  const tickBy = (due: number) =>
-    Effect.gen(function* () {
+  const tickBy = Effect.fn(
+    function* (due: number) {
       const pending = yield* state.storage.get<number>("bf:tick");
       if (pending !== undefined && pending <= due) return;
       const at = yield* now;
@@ -1197,7 +1225,10 @@ export const backfillRuntime = Effect.fn(function* (
         progress,
       });
       yield* state.storage.put({ "bf:tick": due, "bf:tick-progress": progress });
-    }).pipe(Effect.orDie, tickLock.withPermits(1));
+    },
+    Effect.orDie,
+    tickLock.withPermits(1),
+  );
   const tick: Effect.Effect<void, never, ObjectState | RuntimeContext> = Effect.gen(function* () {
     yield* state.storage.delete("bf:tick");
     ticking = true;
@@ -1282,8 +1313,8 @@ export const plansOf = (targets: ReadonlyArray<string>, planOf: PlanOf) => {
 };
 
 /** A directory node: one object per path in the tree. */
-const directoryObject = (net: Backfill.Network, random: Random): ObjectImpl =>
-  Effect.gen(function* () {
+const directoryObject: (net: Backfill.Network, random: Random) => ObjectImpl = Effect.fn(
+  function* (net, random) {
     let node: Backfill.Node | undefined;
     const runtime = yield* backfillRuntime(random, (id) => node!.run(id));
     node = Backfill.makeNode(runtime.storage, runtime.jobs, net, Backfill.defaultLimits);
@@ -1293,7 +1324,8 @@ const directoryObject = (net: Backfill.Network, random: Random): ObjectImpl =>
       child: (path: string, child: string) => reportDefects(role.child(path, child)),
       list: (path: string, after: string | undefined) => reportDefects(role.list(path, after)),
     };
-  });
+  },
+);
 
 /**
  * The object of a consumer's class that scans one source instance for it: one
@@ -1639,6 +1671,7 @@ const aggregateObject = Effect.fn(function* (
         ),
       version: runtime.provide(Effect.map(currentMeta, (meta) => meta.version)),
       routed: runtime.provide(state.storage.get<Routed>("routed")),
+      pending: (target) => runtime.provide(pendingDeliveries(state, target)),
       markLive: (target) =>
         runtime.provide(
           Effect.gen(function* () {
@@ -2076,13 +2109,12 @@ const aggregateObject = Effect.fn(function* (
       ? yield* Effect.die(new Error(`the rewrite ${input.rewriteId} left no result`))
       : record.result;
   });
-  const rewriteStatus = (rewriteId: string) =>
-    Effect.gen(function* (): Generator<any, RewriteStatus | undefined> {
-      const record = yield* rewriteRecord(rewriteId);
-      if (record !== undefined) return record.status;
-      const job = yield* rewriteJob;
-      return job?.rewriteId === rewriteId ? { done: false, sent: [] } : undefined;
-    });
+  const rewriteStatus = Effect.fn(function* (rewriteId: string) {
+    const record = yield* rewriteRecord(rewriteId);
+    if (record !== undefined) return record.status;
+    const job = yield* rewriteJob;
+    return job?.rewriteId === rewriteId ? { done: false, sent: [] } : undefined;
+  });
 
   // ------------------------------------------------ compactions
   // `compacted`: the version at the last roll-up. `compacting`: the events
@@ -2229,54 +2261,50 @@ const aggregateObject = Effect.fn(function* (
         done === STALE ? Effect.die(new StaleWrite()) : Effect.succeed(done),
       ),
     );
-  const applyIntentOnce = (id: string, txId: string) =>
-    Effect.gen(function* () {
-      const intent = yield* intentOf;
-      if (intent === undefined || intent.txId !== txId) return false;
-      const current = yield* currentMeta;
-      const result =
-        intent.events.length === 0
-          ? undefined
-          : yield* kit.record({
-              id,
-              state: current.state,
-              version: current.version,
-              events: intent.events,
-              commandId: intent.commandId,
-              now: intent.now,
-              correlationId: intent.correlationId,
-              trace: intent.trace,
+  const applyIntentOnce = Effect.fn(function* (id: string, txId: string) {
+    const intent = yield* intentOf;
+    if (intent === undefined || intent.txId !== txId) return false;
+    const current = yield* currentMeta;
+    const result =
+      intent.events.length === 0
+        ? undefined
+        : yield* kit.record({
+            id,
+            state: current.state,
+            version: current.version,
+            events: intent.events,
+            commandId: intent.commandId,
+            now: intent.now,
+            correlationId: intent.correlationId,
+            trace: intent.trace,
+          });
+    const committed = yield* state.storage.transaction(
+      Effect.gen(function* () {
+        // Another copy applied it first (see `stillAt`).
+        if ((yield* intentOf)?.txId !== txId || (yield* currentMeta).version !== current.version) {
+          return STALE;
+        }
+        yield* release;
+        if (isPlan(intent)) {
+          yield* state.storage.put(
+            `decided:${intent.commandId}`,
+            storedDecisionReceipt(intent.receipt),
+          );
+          yield* receiptKept(`decided:${intent.commandId}`);
+          if (intent.others.length > 0) {
+            yield* state.storage.put<Recorded>(outcomeKey(txId), {
+              outcome: "Committed",
+              waiting: intent.others.map(({ aggregate, id }) => ({ aggregate, id })),
             });
-      const committed = yield* state.storage.transaction(
-        Effect.gen(function* () {
-          // Another copy applied it first (see `stillAt`).
-          if (
-            (yield* intentOf)?.txId !== txId ||
-            (yield* currentMeta).version !== current.version
-          ) {
-            return STALE;
           }
-          yield* release;
-          if (isPlan(intent)) {
-            yield* state.storage.put(
-              `decided:${intent.commandId}`,
-              storedDecisionReceipt(intent.receipt),
-            );
-            yield* receiptKept(`decided:${intent.commandId}`);
-            if (intent.others.length > 0) {
-              yield* state.storage.put<Recorded>(outcomeKey(txId), {
-                outcome: "Committed",
-                waiting: intent.others.map(({ aggregate, id }) => ({ aggregate, id })),
-              });
-            }
-          }
-          if (result !== undefined) yield* persist(id, current.version, result);
-        }),
-      );
-      if (committed === STALE) return STALE;
-      yield* Effect.suspend(() => rest);
-      return true;
-    }).pipe(Effect.orDie);
+        }
+        if (result !== undefined) yield* persist(id, current.version, result);
+      }),
+    );
+    if (committed === STALE) return STALE;
+    yield* Effect.suspend(() => rest);
+    return true;
+  }, Effect.orDie);
   /** Drop the intent, as an instance told its attempt aborted. Callers run it `exclusively`. */
   const dropIntent = Effect.fn(function* (txId: string) {
     const dropped = yield* state.storage.transaction(
@@ -2307,19 +2335,18 @@ const aggregateObject = Effect.fn(function* (
   };
   /** This instance's storage, as the primary of a decision: each step is one exclusive section. */
   const primaryOf = (id: string, provided: Provided): TwoPhase.Primary => ({
-    read: (commandId) =>
-      Effect.gen(function* () {
-        if (!(yield* settle(id))) return { _tag: "Busy" } as const;
-        return yield* exclusively(
-          Effect.gen(function* () {
-            const receipt = yield* decidedOf(commandId);
-            if (receipt !== undefined) return { _tag: "Decided", receipt } as const;
-            if ((yield* intentOf) !== undefined) return { _tag: "Busy" } as const;
-            if ((yield* rewriteJob) !== undefined) return { _tag: "Busy" } as const;
-            return { _tag: "Read", ...(yield* currentMeta) } as const;
-          }),
-        );
-      }).pipe(provided),
+    read: Effect.fn(function* (commandId) {
+      if (!(yield* settle(id))) return { _tag: "Busy" } as const;
+      return yield* exclusively(
+        Effect.gen(function* () {
+          const receipt = yield* decidedOf(commandId);
+          if (receipt !== undefined) return { _tag: "Decided", receipt } as const;
+          if ((yield* intentOf) !== undefined) return { _tag: "Busy" } as const;
+          if ((yield* rewriteJob) !== undefined) return { _tag: "Busy" } as const;
+          return { _tag: "Read", ...(yield* currentMeta) } as const;
+        }),
+      );
+    }, provided),
     hold: (plan) =>
       exclusively(
         Effect.gen(function* () {
@@ -2347,12 +2374,11 @@ const aggregateObject = Effect.fn(function* (
           return { _tag: "Held" } as const;
         }),
       ).pipe(provided),
-    commit: (txId) =>
-      Effect.gen(function* () {
-        if (yield* exclusively(applyIntent(id, txId))) return "Committed" as const;
-        const recorded = yield* state.storage.get<Recorded>(outcomeKey(txId));
-        return recorded?.outcome === "Committed" ? ("Committed" as const) : ("Gone" as const);
-      }).pipe(provided),
+    commit: Effect.fn(function* (txId) {
+      if (yield* exclusively(applyIntent(id, txId))) return "Committed" as const;
+      const recorded = yield* state.storage.get<Recorded>(outcomeKey(txId));
+      return recorded?.outcome === "Committed" ? ("Committed" as const) : ("Gone" as const);
+    }, provided),
     abort: (txId) =>
       exclusively(
         Effect.gen(function* () {
@@ -2432,33 +2458,34 @@ const aggregateObject = Effect.fn(function* (
    * instance asks the primary. `true` when the instance is free. Calls
    * other objects, so it runs outside `exclusively`.
    */
-  const settle = (id: string): Effect.Effect<boolean, never, ObjectState | RuntimeContext> =>
-    Effect.gen(function* () {
-      // A rewrite holds the instance too: carry it on, and the instance is free.
-      if ((yield* rewriteJob) !== undefined) {
-        yield* driveRewrite;
-        return true;
-      }
-      const intent = yield* intentOf;
-      if (intent === undefined) return true;
-      if (isPlan(intent)) {
-        if ((yield* Clock.currentTimeMillis) - intent.at < RESUME_AFTER_MS) return false;
-        yield* TwoPhase.finish(yield* driveOf(id), intent);
-        return true;
-      }
-      const primary = peer(intent.primary);
-      if (primary === undefined) return false;
-      const outcome = yield* callOnce<TwoPhase.Outcome | "Pending">(
-        primary.txOutcome(intent.primary.id, intent.txId),
-      ).pipe(Effect.catchCause(() => Effect.succeed("Pending" as const)));
-      if (outcome === "Pending") return false;
-      if (outcome === "Aborted") {
-        yield* exclusively(dropIntent(intent.txId));
-        return true;
-      }
-      yield* exclusively(applyIntent(id, intent.txId));
+  const settle = Effect.fn(function* (
+    id: string,
+  ): Effect.fn.Return<boolean, never, ObjectState | RuntimeContext> {
+    // A rewrite holds the instance too: carry it on, and the instance is free.
+    if ((yield* rewriteJob) !== undefined) {
+      yield* driveRewrite;
       return true;
-    });
+    }
+    const intent = yield* intentOf;
+    if (intent === undefined) return true;
+    if (isPlan(intent)) {
+      if ((yield* Clock.currentTimeMillis) - intent.at < RESUME_AFTER_MS) return false;
+      yield* TwoPhase.finish(yield* driveOf(id), intent);
+      return true;
+    }
+    const primary = peer(intent.primary);
+    if (primary === undefined) return false;
+    const outcome = yield* callOnce<TwoPhase.Outcome | "Pending">(
+      primary.txOutcome(intent.primary.id, intent.txId),
+    ).pipe(Effect.catchCause(() => Effect.succeed("Pending" as const)));
+    if (outcome === "Pending") return false;
+    if (outcome === "Aborted") {
+      yield* exclusively(dropIntent(intent.txId));
+      return true;
+    }
+    yield* exclusively(applyIntent(id, intent.txId));
+    return true;
+  });
   /**
    * Run `effect` exclusively once no decision holds the instance: one whose
    * driver stopped is settled first.
@@ -2478,8 +2505,9 @@ const aggregateObject = Effect.fn(function* (
   // The wake-up: while this instance holds an intent, or an outcome some
   // instance hasn't received, it wakes to carry that on. It is what makes
   // a decision finish when the call that was driving it died.
-  const waker = yield* makeCallback("domain:settle", (job: { readonly id: string }) =>
-    Effect.gen(function* () {
+  const waker = yield* makeCallback(
+    "domain:settle",
+    Effect.fn(function* (job: { readonly id: string }) {
       const free = yield* settle(job.id);
       const drive = yield* driveOf(job.id);
       const pending = yield* state.storage.list<Recorded>({ prefix: "tx:" });
@@ -2492,7 +2520,7 @@ const aggregateObject = Effect.fn(function* (
       const left = yield* state.storage.list({ prefix: "tx:", limit: 1 });
       // Dying asks for another wake-up: the host redelivers it a little later each time.
       if (!free || left.size > 0) return yield* Effect.die(new InstanceHeld());
-    }).pipe(Effect.orDie),
+    }, Effect.orDie),
   );
   const wake = (id: string) =>
     waker
@@ -2522,45 +2550,44 @@ const aggregateObject = Effect.fn(function* (
   // which outlives the receipt; an arming from before the mark has its receipt.
   const timers = yield* makeCallback(
     "domain:schedule",
-    (job: {
+    Effect.fn(function* (job: {
       readonly id: string;
       readonly command: Json;
       readonly meta: Aggregate.SendMeta;
       readonly token?: string;
       /** Absent on jobs scheduled before names: the command id stands in. */
       readonly name?: string;
-    }) =>
-      Effect.gen(function* () {
-        const key = `scheduled:${job.name ?? job.meta.commandId}`;
-        yield* whenFree(
-          job.id,
-          Effect.gen(function* () {
-            // A job scheduled before tokens existed has none, and runs.
-            if (job.token !== undefined && (yield* state.storage.get<string>(key)) !== job.token)
-              return;
-            const sent = yield* commit(job.id, job.command, job.meta);
-            yield* state.storage.delete(key);
-            const name = job.name ?? job.meta.commandId;
-            const armed = yield* state.storage.get<Armed>(`armed:${name}`);
-            if (sent._tag === "Accepted" && armed?.commandId === job.meta.commandId) {
-              yield* state.storage.put(`armed:${name}`, { ...armed, executed: true });
-            }
-          }),
-        );
-        // A failure is a defect here: the job is redelivered.
-      }).pipe(Effect.orDie),
+    }) {
+      const key = `scheduled:${job.name ?? job.meta.commandId}`;
+      yield* whenFree(
+        job.id,
+        Effect.gen(function* () {
+          // A job scheduled before tokens existed has none, and runs.
+          if (job.token !== undefined && (yield* state.storage.get<string>(key)) !== job.token)
+            return;
+          const sent = yield* commit(job.id, job.command, job.meta);
+          yield* state.storage.delete(key);
+          const name = job.name ?? job.meta.commandId;
+          const armed = yield* state.storage.get<Armed>(`armed:${name}`);
+          if (sent._tag === "Accepted" && armed?.commandId === job.meta.commandId) {
+            yield* state.storage.put(`armed:${name}`, { ...armed, executed: true });
+          }
+        }),
+      );
+      // A failure is a defect here: the job is redelivered.
+    }, Effect.orDie),
   );
   return {
     send: (id: string, command: Json, meta: Aggregate.SendMeta) =>
       reportDefects(send(id, command, meta)),
-    schedule: (
-      id: string,
-      name: string,
-      command: Json,
-      meta: Aggregate.SendMeta,
-      due: Aggregate.Due,
-    ) =>
-      Effect.gen(function* () {
+    schedule: Effect.fn(
+      function* (
+        id: string,
+        name: string,
+        command: Json,
+        meta: Aggregate.SendMeta,
+        due: Aggregate.Due,
+      ) {
         // The same arming again (a policy or step ran again): leave it as it is.
         const armed = yield* state.storage.get<Armed>(`armed:${name}`);
         if (armed?.commandId === meta.commandId) return { at: armed.at };
@@ -2587,9 +2614,12 @@ const aggregateObject = Effect.fn(function* (
           payload: { id, command, meta, token, name },
         });
         return { at };
-      }).pipe(exclusively, reportDefects),
-    unschedule: (name: string) =>
-      Effect.gen(function* () {
+      },
+      exclusively,
+      reportDefects,
+    ),
+    unschedule: Effect.fn(
+      function* (name: string) {
         // Before names, the command id was the name.
         const armed = yield* state.storage.get<Armed>(`armed:${name}`);
         if (armed?.executed === true || (yield* executed(armed?.commandId ?? name))) {
@@ -2610,74 +2640,85 @@ const aggregateObject = Effect.fn(function* (
         );
         yield* timers.cancel(name);
         return "Cancelled" as const;
-      }).pipe(exclusively, reportDefects),
+      },
+      exclusively,
+      reportDefects,
+    ),
     importEvents: (id: string, events: ReadonlyArray<Json>, meta: ImportMeta) =>
       whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
     state: () => reportDefects(currentMeta),
+    receipt: (id: string, lookup: ReceiptLookup) =>
+      reportDefects(
+        Effect.flatMap(receiptOf(lookup.commandId), (stored) =>
+          receiptResult(stored, lookup, (found) => resent(id, found)),
+        ),
+      ),
     after: (after: number) => reportDefects(eventsAfter(after)),
     eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
     rewrite: (id: string, input: RewriteInput) => reportDefects(rewrite(id, input)),
     rewriteStatus: (rewriteId: string) => reportDefects(rewriteStatus(rewriteId)),
     compact: (id: string, name: string) => reportDefects(compact(id, name)),
     // A decision, with this instance as its primary: see `TwoPhase.decide`.
-    txDecide: (id: string, name: string, command: Json, meta: Aggregate.SendMeta) =>
-      Effect.gen(function* () {
-        const decision = decisionOf(name);
-        if (decision === undefined) {
-          return yield* Effect.die(new Error(`the decision ${name} isn't in the code ${id} runs`));
-        }
-        return yield* TwoPhase.decide({
-          kit: decision,
-          command,
-          meta,
-          drive: yield* driveOf(id),
-          txId: Effect.orDie(random.uuidV4()),
-        });
-      }).pipe(reportDefects),
+    txDecide: Effect.fn(function* (
+      id: string,
+      name: string,
+      command: Json,
+      meta: Aggregate.SendMeta,
+    ) {
+      const decision = decisionOf(name);
+      if (decision === undefined) {
+        return yield* Effect.die(new Error(`the decision ${name} isn't in the code ${id} runs`));
+      }
+      return yield* TwoPhase.decide({
+        kit: decision,
+        command,
+        meta,
+        drive: yield* driveOf(id),
+        txId: Effect.orDie(random.uuidV4()),
+      });
+    }, reportDefects),
     // As the primary: what became of an attempt, for an instance that holds its intent.
     txOutcome: (_id: string, txId: string) => outcomeOf(txId).pipe(exclusively, reportDefects),
     // As any other instance of a decision: see `TwoPhase.Participant`.
-    txRead: (id: string) =>
-      Effect.gen(function* () {
-        if (!(yield* settle(id))) return { _tag: "Busy" } satisfies TwoPhase.ReadResult;
-        return yield* exclusively(
-          Effect.gen(function* (): Generator<any, TwoPhase.ReadResult> {
-            if ((yield* intentOf) !== undefined) return { _tag: "Busy" };
-            if ((yield* rewriteJob) !== undefined) return { _tag: "Busy" };
-            return { _tag: "Read", ...(yield* currentMeta) };
-          }),
-        );
-      }).pipe(reportDefects),
-    txPrepare: (id: string, prepare: TwoPhase.Prepare) =>
-      Effect.gen(function* () {
-        yield* settle(id);
-        return yield* exclusively(
-          Effect.gen(function* (): Generator<any, TwoPhase.PrepareResult> {
-            // Checked in the transaction that holds it (see `stillAt`).
-            const checked = yield* state.storage.transaction(
-              Effect.gen(function* (): Generator<any, TwoPhase.PrepareResult | undefined> {
-                const held = yield* intentOf;
-                if (held !== undefined) {
-                  return held.txId === prepare.txId ? { _tag: "Prepared" } : { _tag: "Busy" };
-                }
-                if ((yield* rewriteJob) !== undefined) return { _tag: "Busy" };
-                const current = yield* currentMeta;
-                if (current.version !== prepare.version) return { _tag: "Conflict" };
-                yield* state.storage.put<Intent>("intent", {
-                  ...prepare,
-                  at: yield* Clock.currentTimeMillis,
-                });
-                yield* state.storage.put("meta", { ...current, held: true });
-                return undefined;
-              }),
-            );
-            if (checked !== undefined) return checked;
-            // Should the outcome never arrive, it wakes and asks the primary.
-            yield* wake(id);
-            return { _tag: "Prepared" };
-          }),
-        );
-      }).pipe(reportDefects),
+    txRead: Effect.fn(function* (id: string) {
+      if (!(yield* settle(id))) return { _tag: "Busy" } satisfies TwoPhase.ReadResult;
+      return yield* exclusively(
+        Effect.gen(function* (): Generator<any, TwoPhase.ReadResult> {
+          if ((yield* intentOf) !== undefined) return { _tag: "Busy" };
+          if ((yield* rewriteJob) !== undefined) return { _tag: "Busy" };
+          return { _tag: "Read", ...(yield* currentMeta) };
+        }),
+      );
+    }, reportDefects),
+    txPrepare: Effect.fn(function* (id: string, prepare: TwoPhase.Prepare) {
+      yield* settle(id);
+      return yield* exclusively(
+        Effect.gen(function* (): Generator<any, TwoPhase.PrepareResult> {
+          // Checked in the transaction that holds it (see `stillAt`).
+          const checked = yield* state.storage.transaction(
+            Effect.gen(function* (): Generator<any, TwoPhase.PrepareResult | undefined> {
+              const held = yield* intentOf;
+              if (held !== undefined) {
+                return held.txId === prepare.txId ? { _tag: "Prepared" } : { _tag: "Busy" };
+              }
+              if ((yield* rewriteJob) !== undefined) return { _tag: "Busy" };
+              const current = yield* currentMeta;
+              if (current.version !== prepare.version) return { _tag: "Conflict" };
+              yield* state.storage.put<Intent>("intent", {
+                ...prepare,
+                at: yield* Clock.currentTimeMillis,
+              });
+              yield* state.storage.put("meta", { ...current, held: true });
+              return undefined;
+            }),
+          );
+          if (checked !== undefined) return checked;
+          // Should the outcome never arrive, it wakes and asks the primary.
+          yield* wake(id);
+          return { _tag: "Prepared" };
+        }),
+      );
+    }, reportDefects),
     // The primary recorded the outcome before it told anyone, so it is taken at its word.
     txCommit: (id: string, txId: string) =>
       exclusively(applyIntent(id, txId)).pipe(Effect.asVoid, reportDefects),
@@ -2699,6 +2740,7 @@ const aggregateObject = Effect.fn(function* (
         ),
       ),
     bfCursor: (id: string, target: string) => reportDefects(sourceFor(id).cursor(target)),
+    bfFloors: (id: string, target: string) => reportDefects(sourceFor(id).floors(target)),
     bfRead: (id: string, target: string, key: string, after: number, limit: number) =>
       reportDefects(sourceFor(id).read(target, key, after, limit)),
     bfHandoff: (id: string, target: string, key: string, through: number) =>
@@ -2766,8 +2808,8 @@ const viewObject = Effect.fn(function* (
    * Apply deliveries to the key and route what it emits. Callers hold the
    * exclusive section and its transaction.
    */
-  const apply = (key: string, arrived: ReadonlyArray<Delivery>) =>
-    Effect.gen(function* () {
+  const apply = Effect.fn(
+    function* (key: string, arrived: ReadonlyArray<Delivery>) {
       yield* reset;
       const before = yield* read;
       // An event a rewrite changed before it got here arrives as it is now.
@@ -2810,6 +2852,10 @@ const viewObject = Effect.fn(function* (
         const { rows } = yield* kit.recall(key, recall, deliveries);
         deliveries = rows.map((row) => viewInputOf(row).delivery);
       }
+      // One that follows an event the key hasn't had from its source: refused, and
+      // its sender delivers it again.
+      const gap = Backfill.firstGap(before.checkpoints, deliveries, kit.generation);
+      if (gap !== undefined) return yield* Effect.die(Backfill.intakeGap(kit.name, gap));
       const result = yield* kit.apply(key, before, deliveries);
       if (recalls.length > 0) {
         const kept = keptRecalls(recalls, result.snapshot.checkpoints);
@@ -2856,7 +2902,9 @@ const viewObject = Effect.fn(function* (
           }),
         ),
       );
-    }).pipe(kit.observe(key, arrived));
+    },
+    (effect, key, arrived) => effect.pipe(kit.observe(key, arrived)),
+  );
   /**
    * Take the revisions a source has sent for one rewrite: fold the key's
    * inputs again with them, and tell its own consumers what changed among
@@ -3042,6 +3090,14 @@ const viewObject = Effect.fn(function* (
       sources: () => planOf(target)?.sources ?? [],
       history: (ref, rows) => kit.history(target, ref.source, ref.id, rows),
       apply: (deliveries) => runtime.provide(Effect.orDie(apply(key, deliveries))),
+      gap: (delivery) =>
+        runtime.provide(
+          Effect.map(
+            read,
+            (snapshot) =>
+              Backfill.firstGap(snapshot.checkpoints, [delivery], kit.generation) !== undefined,
+          ),
+        ),
       after: runtime.provide(flushAfter),
     }));
   // An object of this class named for a source instance scans it (see `scannerName`).
@@ -3076,6 +3132,7 @@ const viewObject = Effect.fn(function* (
         ),
       version: runtime.provide(Effect.map(read, (snapshot) => snapshot.seq)),
       routed: runtime.provide(state.storage.get<Routed>("routed")),
+      pending: (target) => runtime.provide(pendingDeliveries(state, target)),
       markLive: (target) =>
         runtime.provide(
           Effect.gen(function* () {
@@ -3157,6 +3214,8 @@ const viewObject = Effect.fn(function* (
       ),
     bfCursor: (key: string, target: string) =>
       reportDefects(Effect.andThen(filled(key), sourceFor(key).cursor(target))),
+    bfFloors: (key: string, target: string) =>
+      reportDefects(Effect.andThen(filled(key), sourceFor(key).floors(target))),
     bfRead: (key: string, target: string, reader: string, after: number, limit: number) =>
       reportDefects(Effect.andThen(filled(key), sourceFor(key).read(target, reader, after, limit))),
     bfHandoff: (key: string, target: string, consumerKey: string, through: number) =>
@@ -3663,7 +3722,12 @@ const projectionObject = Effect.fn(function* (
     }
     yield* reset;
     let meta = yield* upgrade(yield* readMeta);
-    if ((yield* cursor(INTAKE, delivery.source)) >= delivery.seq) return false;
+    const had = yield* cursor(INTAKE, delivery.source);
+    if (had >= delivery.seq) return false;
+    // One that follows an event the key hasn't had from its source: refused, and
+    // its sender delivers it again.
+    const gap = Backfill.firstGap({ [delivery.source]: had }, [delivery], kit.generation);
+    if (gap !== undefined) return yield* Effect.die(Backfill.intakeGap(kit.name, gap));
     meta = { ...meta, key };
     /** Write `meta` with the source's intake row in one put. */
     const save = (next: ProjectionMeta) =>
@@ -3727,6 +3791,8 @@ const projectionObject = Effect.fn(function* (
       for (; index < deliveries.length && ordinary(deliveries[index]!); index += 1) {
         const delivery = deliveries[index]!;
         const accepted = cursors.get(delivery.source) ?? (yield* cursor(INTAKE, delivery.source));
+        const gap = Backfill.firstGap({ [delivery.source]: accepted }, [delivery], kit.generation);
+        if (gap !== undefined) return yield* Effect.die(Backfill.intakeGap(kit.name, gap));
         cursors.set(delivery.source, Math.max(accepted, delivery.seq));
         if (accepted >= delivery.seq) continue;
         const position = meta.accepted + 1;
@@ -3798,6 +3864,15 @@ const projectionObject = Effect.fn(function* (
       sources: () => planOf(target)?.sources ?? [],
       history: (ref, rows) => kit.history(target, ref.source, ref.id, rows),
       apply: (deliveries) => runtime.provide(Effect.orDie(intakeAll(key, deliveries))),
+      gap: (delivery) =>
+        runtime.provide(
+          Effect.map(
+            cursor(INTAKE, delivery.source),
+            (had) =>
+              Backfill.firstGap({ [delivery.source]: had }, [delivery], kit.generation) !==
+              undefined,
+          ),
+        ),
       after: runtime.provide(Effect.flatMap(Clock.currentTimeMillis, handOn)),
     }));
   // Listed before the backfill writes its first entry, or by its job after a live one.
@@ -3889,8 +3964,8 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
   const latest = (meta: StreamMeta) =>
     meta.seq === 0 ? Effect.undefined : state.storage.get<StreamEntry>(`entry:${pad(meta.seq)}`);
   return {
-    append: (key: string, writes: ReadonlyArray<StreamWrite>, handled?: StreamHandled) =>
-      Effect.gen(function* () {
+    append: Effect.fn(
+      function* (key: string, writes: ReadonlyArray<StreamWrite>, handled?: StreamHandled) {
         const before = yield* readMeta;
         // Each write is admitted as if it came alone, after the ones before it.
         let meta = before;
@@ -3949,11 +4024,17 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
             return yield* kit.push(key, subscription, next, entries, added[added.length - 1]);
           }),
         );
-      }).pipe(exclusively, reportDefects),
-    advance: (handled: StreamHandled) =>
-      Effect.gen(function* () {
+      },
+      exclusively,
+      reportDefects,
+    ),
+    advance: Effect.fn(
+      function* (handled: StreamHandled) {
         yield* state.storage.put("meta", advanceStreamMeta(yield* readMeta, handled));
-      }).pipe(exclusively, reportDefects),
+      },
+      exclusively,
+      reportDefects,
+    ),
     revise: (key: string, revision: StreamRevision) =>
       state.storage
         .transaction(
@@ -4238,6 +4319,14 @@ export const makePlatform = <R>(
                 ? callOnce<number>(sourceObject(namespace, ref).bfCursor(ref.id, target))
                 : Effect.succeed(0);
             },
+            floors: (ref, target) => {
+              const namespace = sourceNamespace(ref);
+              return namespace
+                ? callOnce<Readonly<Record<string, number>>>(
+                    sourceObject(namespace, ref).bfFloors(ref.id, target),
+                  )
+                : Effect.succeed({});
+            },
             log: (ref, after, limit) => {
               const namespace = sourceNamespace(ref);
               return namespace
@@ -4470,6 +4559,10 @@ export const makePlatform = <R>(
                           namespace.getByName(id).importEvents(id, events, meta),
                         ),
                       ),
+                    ),
+                  receipt: (id, lookup) =>
+                    unwrapDefects<ReceiptResult | undefined>(
+                      namespace.getByName(id).receipt(id, lookup),
                     ),
                   state: (id) =>
                     announce.pipe(
@@ -4756,8 +4849,8 @@ export const makePlatform = <R>(
             ),
           history: (target) =>
             net.run.phase(target).pipe(Effect.map((phase) => ({ complete: phase === "complete" }))),
-          start: (targets, plansOfTarget, backfilled) =>
-            Effect.gen(function* () {
+          start: Effect.fn(
+            function* (targets, plansOfTarget, backfilled) {
               // At deploy time: the host runs the backfill of new consumers and waits.
               if (
                 !globalThis.__ALCHEMY_RUNTIME__ &&
@@ -4767,27 +4860,32 @@ export const makePlatform = <R>(
                 planOf = plansOfTarget;
                 yield* inInit(deployBackfill(backfilled));
               }
-            }).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  model = targets;
-                  planOf = plansOfTarget;
-                  if (backfilled.length === 0) return Effect.void;
-                  // Where no deploy-time job runs, the first call starts each run (once).
-                  // Each run's root is an object of its own: start them all at once.
-                  news = Effect.suspend(() => {
-                    const plans = plansOf(backfilled, planOf);
-                    return Effect.forEach(
-                      backfilled.filter((target) => plans[target] !== undefined),
-                      (target) => net.run.begin(target, plans[target]!),
-                      { discard: true, concurrency: "unbounded" },
-                    );
-                  });
-                  // A host that can reach the runs on its own begins them now.
-                  return host.begin === undefined ? Effect.void : inInit(host.begin(beginPending));
-                }),
+            },
+            (effect, targets, plansOfTarget, backfilled) =>
+              effect.pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    model = targets;
+                    planOf = plansOfTarget;
+                    if (backfilled.length === 0) return Effect.void;
+                    // Where no deploy-time job runs, the first call starts each run (once).
+                    // Each run's root is an object of its own: start them all at once.
+                    news = Effect.suspend(() => {
+                      const plans = plansOf(backfilled, planOf);
+                      return Effect.forEach(
+                        backfilled.filter((target) => plans[target] !== undefined),
+                        (target) => net.run.begin(target, plans[target]!),
+                        { discard: true, concurrency: "unbounded" },
+                      );
+                    });
+                    // A host that can reach the runs on its own begins them now.
+                    return host.begin === undefined
+                      ? Effect.void
+                      : inInit(host.begin(beginPending));
+                  }),
+                ),
               ),
-            ),
+          ),
           policy: (policy, kit) =>
             inInit(
               Effect.gen(function* () {

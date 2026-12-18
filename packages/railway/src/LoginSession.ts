@@ -12,12 +12,6 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
-/**
- * A login-session pairing code. Whoever holds it can claim the session's token,
- * so it stays Redacted until sent or shown.
- */
-export type LoginSessionCode = Redacted.Redacted<string>;
-
 /** Dashboard host used by `railway login --browserless` pairing URLs. */
 export const RAILWAY_CLI_LOGIN_HOST = "https://railway.com";
 
@@ -44,7 +38,7 @@ export const RAILWAY_CLI_LOGIN_HOST = "https://railway.com";
  * ```
  */
 export const loginSessionUrl = (
-  code: LoginSessionCode,
+  code: Redacted.Redacted<string>,
   options?: { hostname?: string; host?: string },
 ): string => {
   const hostname = options?.hostname ?? "alchemy";
@@ -75,11 +69,11 @@ const LOGIN_POLL_TIMES = 300;
 
 export const createLoginSession = Query.fn(() => Railway.loginSessionCreate());
 
-export const cancelLoginSession = Query.fn((code: LoginSessionCode) =>
+export const cancelLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
   Railway.loginSessionCancel({ code }),
 );
 
-const consumeLoginSession = Query.fn((code: LoginSessionCode) =>
+const consumeLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
   Railway.loginSessionConsume({ code }),
 );
 
@@ -91,7 +85,7 @@ const consumeLoginSession = Query.fn((code: LoginSessionCode) =>
  * report a timeout. A cancelled, consumed or expired session fails with
  * `RailwayLoginSessionNotFound`.
  */
-export const pollLoginSessionToken = (code: LoginSessionCode) =>
+export const pollLoginSessionToken = (code: Redacted.Redacted<string>) =>
   consumeLoginSession(code).pipe(
     Effect.catchTag("RailwayNotFound", () => Effect.succeed(null)),
     Effect.map((token) => (token != null && Redacted.value(token).length > 0 ? token : undefined)),

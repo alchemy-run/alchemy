@@ -554,8 +554,8 @@ const commandService = (
       const client = (yield* Effect.service(api.Client)) as AnyClient;
       const held = yield* Held;
       const withDefaults = yield* captureDefaults;
-      return (args: CommandArgs<DomainCommand.Any>) =>
-        Effect.gen(function* () {
+      return Effect.fn(
+        function* (args: CommandArgs<DomainCommand.Any>) {
           const commandId = args.commandId ?? (yield* yield* NewCommandId);
           return yield* Effect.gen(function* () {
             const callHeaders = Headers.fromInput(yield* headersFor(command.tag));
@@ -612,7 +612,10 @@ const commandService = (
               },
             ),
           );
-        }).pipe(Effect.updateContext(withDefaults)) as Effect.Effect<any, any>;
+        },
+        Effect.updateContext(withDefaults),
+        (effect) => effect as Effect.Effect<any, any>,
+      );
     }) as Effect.Effect<any, never, any>,
   );
   return { service, layer };

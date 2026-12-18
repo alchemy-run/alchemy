@@ -125,10 +125,10 @@ const envCredentials = readEnvToken.pipe(
  * Supported methods:
  * - `env`: reads the variables the Railway CLI reads. `RAILWAY_TOKEN` holds a
  *   project token (`Project-Access-Token`); `RAILWAY_API_TOKEN` holds an
- *   account or workspace token (Bearer). When both are set, `RAILWAY_TOKEN`
- *   wins as a project token, matching the Railway CLI. Either variable, when
- *   set, is used instead of a `stored` or `oauth` profile.
- * - `stored`: prompts for an API token and stores it in the provider file.
+ *   account or workspace token (`Authorization: Bearer`). When both are set,
+ *   `RAILWAY_TOKEN` wins as a project token.
+ * - `stored`: prompts for an account or workspace token and stores it in the
+ *   provider file.
  * - `oauth`: CLI login session (`loginSessionCreate` → open the pairing URL →
  *   poll `loginSessionConsume` → store the token).
  *   Does not require a pre-existing token. An optional `RAILWAY_API_URL`
@@ -199,7 +199,7 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
         ),
       );
 
-      if (token == null || Redacted.value(token).length === 0) {
+      if (token == null) {
         yield* cancel;
         return yield* AuthError.make({
           message: "Railway login session timed out after 5 minutes.",
@@ -209,8 +209,6 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
       yield* Interaction.success("Railway: OAuth credentials saved.");
       return {
         method: "oauth" as const,
-        // Unwrapped only here: the profile document stores the token as text,
-        // the same as the `stored` method.
         token: Redacted.value(token),
         apiBaseUrl: apiBaseUrl === DEFAULT_API_BASE_URL ? undefined : apiBaseUrl,
       };

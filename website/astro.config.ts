@@ -55,6 +55,7 @@ function providersSidebarEntry() {
       { label: "Better Auth", link: "/better-auth" },
       { label: "Axiom", link: "/axiom" },
       { label: "GitHub", link: "/github" },
+      { label: "Discord", link: "/discord" },
       { label: "Stripe", link: "/stripe" },
       { label: "Polar", link: "/polar" },
       { label: "Docker", link: "/docker" },
@@ -597,6 +598,10 @@ export default defineConfig({
                   link: "/cloudflare/security/secrets-store",
                 },
                 { label: "Access", link: "/cloudflare/security/access" },
+                {
+                  label: "Federated identity",
+                  link: "/cloudflare/security/federated-identity",
+                },
               ],
             },
             {
@@ -2484,6 +2489,15 @@ export default defineConfig({
           ],
         },
         {
+          label: "Discord",
+          items: [
+            { label: "Overview", link: "/discord" },
+            { label: "What is Discord?", link: "/discord/what-is-discord" },
+            { label: "Setup", link: "/discord/setup" },
+            providerResourcesEntry("Discord"),
+          ],
+        },
+        {
           label: "Git",
           items: [
             { label: "Overview", link: "/git" },
@@ -2917,6 +2931,7 @@ export default defineConfig({
                 { label: "Tool", link: "/ai/tools" },
                 { label: "Delegation", link: "/ai/delegation" },
                 { label: "Coding tools", link: "/ai/coding-tools" },
+                { label: "Thread state", link: "/ai/thread-state" },
                 { label: "MCP server", link: "/ai/mcp-servers" },
                 { label: "Code mode", link: "/ai/code-mode" },
                 { label: "Harness", link: "/ai/harnesses" },

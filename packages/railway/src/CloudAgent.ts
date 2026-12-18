@@ -246,6 +246,7 @@ const cloudAgentCreate = Query.fn(
         input: {
           environmentId: input.environmentId,
           name: input.name,
+          // Variables may hold secrets; the API takes them Redacted.
           ...(input.variables !== undefined ? { variables: Redacted.make(input.variables) } : {}),
         },
       }),

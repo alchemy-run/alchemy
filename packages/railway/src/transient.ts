@@ -1,25 +1,20 @@
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
-import {
-  currentCredentialsDigest,
-  RailwayClientState,
-  withCreateGate,
-  withVolumeCreateGate,
-} from "./internal/clientState.ts";
+import * as Semaphore from "effect/Semaphore";
+import { currentCredentialsDigest, withCreateGate } from "./internal/clientState.ts";
 
-/** Railway allows one project create and one environment create per 30 seconds per workspace. */
+/** Railway's 30-second create window plus one second of headroom. */
 const CREATE_WINDOW_MS = 31_000;
 
 const isCreateRefusal = (error: { readonly _tag: string; readonly retryAfter?: number }) =>
   error._tag === "RailwayRateLimited" && error.retryAfter === undefined;
 
-/** The most a create waits on refusals in total, beyond this process's own spacing. */
-const CREATE_REFUSAL_BUDGET_MS = 120_000;
+/** Maximum delay between resends of a refused create. */
+const CREATE_REFUSAL_MAX_DELAY_MS = 30_000;
 
-/** At most 8 sends of one create. */
+/** At most 8 sends of one create (2 + 4 + 8 + 16 + 30 + 30 + 30 = 120s total wait). */
 const CREATE_REFUSAL_RESENDS = 7;
 
 /**
@@ -49,45 +44,36 @@ export const waitOutCreateRateLimit = <A, E extends { readonly _tag: string }, R
         yield* recordAcceptedAt(acceptedAt);
         return result;
       });
-      const attempt = (resends: number, waited: number): Effect.Effect<A, E, R> => {
-        const wait = Math.min(2_000 * 2 ** resends, 30_000, CREATE_REFUSAL_BUDGET_MS - waited);
-        return send.pipe(
+      const attempt = (resends: number): Effect.Effect<A, E, R> =>
+        send.pipe(
           Effect.catchIf(
-            (error) => isCreateRefusal(error) && resends < CREATE_REFUSAL_RESENDS && wait > 0,
+            (error) => isCreateRefusal(error) && resends < CREATE_REFUSAL_RESENDS,
             () =>
-              Effect.sleep(Duration.millis(wait)).pipe(
-                Effect.flatMap(() => attempt(resends + 1, waited + wait)),
-              ),
+              Effect.sleep(
+                Duration.millis(Math.min(2_000 * 2 ** resends, CREATE_REFUSAL_MAX_DELAY_MS)),
+              ).pipe(Effect.flatMap(() => attempt(resends + 1))),
           ),
         );
-      };
-      return attempt(0, 0);
+      return attempt(0);
     });
   });
 
 /**
- * Railway refuses a burst of volume creates (`You are creating volumes too
- * quickly`), and the refusal creates nothing, so only it is resent: up to 4
- * times, 2, 4, 8 and 16 seconds apart (30 seconds in all). The gate is held
- * while waiting, so other volume creates under the same credentials don't add
- * to the burst.
+ * Railway throttles volume creation: a new environment that creates many
+ * volumes at once is answered `You are creating volumes too quickly`. A
+ * throttled create created nothing, so retry it every 5 seconds, up to 10
+ * times.
  */
 export const waitOutVolumeCreateThrottle = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  Effect.gen(function* () {
-    const digest = yield* currentCredentialsDigest;
-    return yield* withVolumeCreateGate(
-      digest,
-      effect.pipe(
-        Effect.retry({
-          while: isCreateRefusal,
-          schedule: Schedule.exponential("2 seconds"),
-          times: 4,
-        }),
-      ),
-    );
-  });
+  effect.pipe(
+    Effect.retry({
+      while: (error) => error._tag === "RailwayRateLimited",
+      times: 10,
+      schedule: Schedule.spaced("5 seconds"),
+    }),
+  );
 
 /**
  * One in-flight environment-config mutation per environment. Railway's
@@ -96,12 +82,16 @@ export const waitOutVolumeCreateThrottle = <A, E extends { readonly _tag: string
  * `serviceDomainCreate` races those patches — the API answers
  * `Failed to create service domain, please try again`.
  */
+const environmentConfigGates = new Map<string, Semaphore.Semaphore>();
+
 export const withEnvironmentConfigLock = <A, E, R>(
   environmentId: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.serviceOption(RailwayClientState).pipe(
-    Effect.flatMap((state) =>
-      Option.isSome(state) ? state.value.withEnvironmentConfigLock(environmentId, effect) : effect,
-    ),
-  );
+): Effect.Effect<A, E, R> => {
+  let gate = environmentConfigGates.get(environmentId);
+  if (gate === undefined) {
+    gate = Semaphore.makeUnsafe(1);
+    environmentConfigGates.set(environmentId, gate);
+  }
+  return Semaphore.withPermits(gate, 1)(effect);
+};

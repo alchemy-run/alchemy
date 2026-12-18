@@ -429,7 +429,7 @@ const triggersHashOf = (triggers: unknown) =>
  */
 const triggersChanged = Effect.fn(function* (
   triggers: unknown,
-  persisted: Redacted.Redacted<string> | string | undefined,
+  persisted: Redacted.Redacted<string> | undefined,
 ) {
   const recorded = reveal(persisted);
   if (triggers === undefined || recorded === undefined) return false;

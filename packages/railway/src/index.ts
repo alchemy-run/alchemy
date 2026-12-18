@@ -1,15 +1,7 @@
 export * from "./AuthProvider.ts";
 export * from "./Bind.ts";
 export { enableRailwayRpc, serveRailwayRpc } from "./rpc-server.ts";
-export {
-  cancelLoginSession,
-  createLoginSession,
-  loginSessionUrl,
-  pollLoginSessionToken,
-  provideAnonymousRailway,
-  RAILWAY_CLI_LOGIN_HOST,
-  type LoginSessionCode,
-} from "./LoginSession.ts";
+export * from "./LoginSession.ts";
 export * from "./Bucket.ts";
 export * from "./Catalog.ts";
 export * from "./CloudAgent.ts";
@@ -17,7 +9,6 @@ export * from "./DeleteObject.ts";
 export * from "./DeleteObjectHttp.ts";
 export * from "./GetObject.ts";
 export * from "./GetObjectHttp.ts";
-export { ResourceDeletionPending } from "./GraphQL.ts";
 export * from "./HeadObject.ts";
 export * from "./HeadObjectHttp.ts";
 export * from "./ListObjectsV2.ts";
@@ -26,18 +17,9 @@ export * from "./PutObject.ts";
 export * from "./PutObjectHttp.ts";
 export * from "./Credentials.ts";
 export * from "./CustomDomain.ts";
-export {
-  fromCredentials,
-  RailwayEnvironment,
-  RailwayWorkspaceLookupFailed,
-  RailwayWorkspaceNotFound,
-  RailwayWorkspaceScopeRequired,
-  resolveWorkspace,
-  resolveWorkspaceId,
-  type RailwayEnvironmentShape,
-  type RailwayWorkspace,
-} from "./Environment.ts";
+export * from "./Environment.ts";
 export * from "./Function.ts";
+export { ResourceDeletionPending } from "./GraphQL.ts";
 export type { InferEnv } from "./InferEnv.ts";
 export * from "./Group.ts";
 export * from "./Metadata.ts";

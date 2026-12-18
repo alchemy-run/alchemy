@@ -776,12 +776,14 @@ const SECTIONS: Section[] = [
         "ai/tutorial/part-4",
         "ai/tutorial/part-5",
         "ai/tutorial/part-6",
+        "ai/tutorial/part-7",
         "ai/processes",
         "ai/process-graphs",
         "ai/models",
         "ai/tools",
         "ai/delegation",
         "ai/coding-tools",
+        "ai/thread-state",
         "ai/mcp-servers",
         "ai/code-mode",
         "ai/harnesses",
@@ -1044,6 +1046,14 @@ const SECTIONS: Section[] = [
         "axiom/guides/dashboards",
         "axiom/guides/annotations",
       ],
+    },
+  },
+  {
+    heading: "Discord",
+    intro:
+      "Discord guild channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, bot bindings for runtimes, and verified interactions on Workers.",
+    pages: {
+      slugs: ["discord/index", "discord/what-is-discord", "discord/setup"],
     },
   },
   {

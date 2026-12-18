@@ -175,7 +175,7 @@ test.provider(
       const url = Railway.redisConnectionUrl({
         host: created.proxy.domain,
         port: created.proxy.proxyPort,
-        password: password!,
+        password: Redacted.make(password!),
       });
 
       yield* Effect.logDebug("Redis test: PING started");

@@ -407,7 +407,69 @@ test(
 );
 
 test(
-  "an extension's hook blocks a tool call and its sections reach the model",
+  "a conversation's state is written by a tool, read by a section, and kept when its object is evicted",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/phased/create`, { tools: ["advance"] });
+    // A conversation that never wrote the state has what the declaration starts it with.
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "research" });
+
+    // The model's tool call writes the state of its own conversation.
+    yield* call(`/${user}/phased/prompt`, {
+      text: "The research is done. Advance.",
+      requestId: "phase-1",
+    });
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "draft" });
+    // Another conversation of the same object has a value of its own.
+    yield* call(`/${user}/other/create`, { tools: ["advance"] });
+    expect(yield* call(`/${user}/other/phase`)).toEqual({ phase: "research" });
+
+    // Written from outside, and read by the extension's section before the next request.
+    expect(yield* call(`/${user}/phased/phase`, { phase: "publish" })).toEqual({
+      phase: "publish",
+    });
+    yield* call(`/${user}/phased/prompt`, {
+      text: "Which phase is this conversation in? Reply with only the word.",
+      requestId: "phase-2",
+    });
+    const messages = (yield* call(`/${user}/phased/transcript`)) as ReadonlyArray<Message>;
+    expect(
+      textOf(messages.filter((message) => message.role === "assistant").at(-1)!).toLowerCase(),
+    ).toContain("publish");
+
+    // The state is in the object's storage: a fresh instance reads the same value.
+    yield* call(`/${user}/phased/crash`, {});
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "publish" });
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a fork starts with its parent's state as of the entry it forks from",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/trunk/create`, { tools: ["advance"] });
+    yield* call(`/${user}/trunk/prompt`, {
+      text: "The research is done. Advance.",
+      requestId: "fork-1",
+    });
+    expect(yield* call(`/${user}/trunk/phase`)).toEqual({ phase: "draft" });
+
+    // Forked at its newest entry, then the parent moves on.
+    yield* call(`/${user}/trunk/fork`, { as: "branch" });
+    yield* call(`/${user}/trunk/phase`, { phase: "publish" });
+
+    expect(yield* call(`/${user}/branch/phase`)).toEqual({ phase: "draft" });
+    // Each goes its own way from there.
+    yield* call(`/${user}/branch/phase`, { phase: "research" });
+    expect(yield* call(`/${user}/branch/phase`)).toEqual({ phase: "research" });
+    expect(yield* call(`/${user}/trunk/phase`)).toEqual({ phase: "publish" });
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "an extension's hook blocks a tool call and its section reaches the model",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;
     const { id } = yield* call(`/${user}/guarded/create`, { tools: ["save_note"] });
@@ -433,18 +495,6 @@ test(
     expect(textOf(messages.filter((message) => message.role === "assistant").at(-1)!)).toContain(
       `XYZZY-${id}`,
     );
-
-    // A section reads the conversation's latest committed agent document.
-    const told = Effect.map(
-      call(`/${user}/guarded/section`, { key: "told" }),
-      (body) => (body as { section: string | null }).section,
-    );
-    expect(yield* told).toBe(
-      "You were last told: You are terse. Use your tools whenever they apply.",
-    );
-    yield* call(`/${user}/guarded/instruct`, { text: "Answer in one word." });
-    yield* call(`/${user}/guarded/prompt`, { text: "Say hi.", requestId: "guard-3" });
-    expect(yield* told).toBe("You were last told: Answer in one word.");
   }),
   { tags, timeout: 180_000 },
 );

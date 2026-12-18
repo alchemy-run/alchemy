@@ -189,7 +189,7 @@ export type WorkerPoolProps = PlatformProps & {
    * Region (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the pool. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -247,6 +247,17 @@ export type WorkerPoolProps = PlatformProps & {
    */
   runtime?: ContainerRuntime;
   /**
+   * Container image. Beside `main`, the base the bundled program is built
+   * on, in place of the {@link runtime}'s own (`node:26-slim`, `oven/bun:1`):
+   * use it for system packages or native modules the bundle can't carry
+   * (ffmpeg, sharp); it needs the runtime's binary (`node` or `bun`) on its
+   * `PATH`. Without `main`, the image the main container
+   * (`template.containers[0]`) runs as is — shorthand for setting it on the
+   * container. Exclusive with {@link dockerfile} and {@link context}.
+   * @default the runtime's base image with `main`; else the container's `image`
+   */
+  image?: string;
+  /**
    * Additional environment variables for the Effect-native container.
    * A `Redacted` value (here, or bound by a capability) is kept out of the
    * revision: it goes into a Secret Manager secret of the worker pool's own,
@@ -279,11 +290,12 @@ const imageSourceOf = (props: WorkerPoolProps, handler = props.handler) =>
     ? {
         main: props.main,
         runtime: props.runtime,
+        image: props.image,
         handler,
         build: props.build,
         dockerfile: props.dockerfile,
       }
-    : { context: props.context, dockerfile: props.dockerfile };
+    : { context: props.context, dockerfile: props.dockerfile, image: props.image };
 
 export type WorkerPool = Resource<
   "GCP.Run.WorkerPool",
@@ -570,12 +582,16 @@ const desiredTemplate = (
   news: WorkerPoolProps,
 ): cloudrun.GoogleCloudRunV2WorkerPoolRevisionTemplate => {
   const template = news.template ?? {};
+  const [main = { image: DEFAULT_IMAGE }, ...rest] = template.containers ?? [];
   return {
     ...template,
     // Until `sealSecretEnv` runs, an env value may still be `Redacted`.
-    containers: (template.containers ?? [
-      { image: DEFAULT_IMAGE },
-    ]) as cloudrun.GoogleCloudRunV2Container[],
+    // Beside `main`, `image` is the bundle's base, and the built image
+    // replaces this one.
+    containers: [
+      { ...main, image: news.image ?? main.image },
+      ...rest,
+    ] as cloudrun.GoogleCloudRunV2Container[],
   };
 };
 
@@ -1006,7 +1022,7 @@ const makeWorkerPoolProvider = () =>
         // WorkerPools list rejects the `-` wildcard; Services/Jobs accept it.
         return yield* listAt(env.project, "-", env.region).pipe(
           Effect.catchTag("LocationWildcardUnsupported", () =>
-            // `us-central1` was the default before `GCP.Region`; keep
+            // `us-central1` was the default before `GCP.region`; keep
             // listing it so older pools are still found.
             Effect.forEach([...new Set([env.region, "us-central1"])], (location) =>
               listAt(env.project, location, env.region),

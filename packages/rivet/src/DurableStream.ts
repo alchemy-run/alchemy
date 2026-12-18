@@ -1,6 +1,5 @@
 import * as Output from "alchemy/Output";
 import { RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
-import { reveal } from "alchemy/Util/Redaction";
 import type * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -473,10 +472,10 @@ const clientOf = <A>(name: string, props: DurableStreamProps<A>) =>
           Output.isOutput(value) ? value : Output.literal(value),
         )
         .pipe(Effect.flatMap((bound) => ctx.get<T>(bound)));
-    const token = yield* bind<Redacted.Redacted<string> | string>("TOKEN", services.token);
+    const token = yield* bind<Redacted.Redacted<string>>("TOKEN", services.token);
     return makeClient(name, props, format, {
       endpoint: (yield* bind<string>("ENDPOINT", services.endpoint)) ?? "",
       namespace: (yield* bind<string>("NAMESPACE", services.namespace)) ?? "",
-      token: token === undefined ? "" : reveal(token),
+      token: token === undefined ? "" : Redacted.value(token),
     });
   });
