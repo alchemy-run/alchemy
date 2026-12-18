@@ -3,6 +3,7 @@ import * as Cluster from "@alchemy.run/effect-cluster";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -26,6 +27,8 @@ const urlStack = Core.scratchStack(testOptions, "ClusterDockerUrl", import.meta.
 
 // The front's port is one Swarm picks, read from the deploy.
 let baseUrl = "";
+// The labels Alchemy puts on the shared stack's Swarm services.
+let stackLabels: ReadonlyArray<string> = [];
 
 // The Effect Cluster conformance cases, against entities on two local Docker
 // runners coordinating through Postgres, called from a Docker service through
@@ -41,11 +44,13 @@ describe.skipIf(!!process.env.FAST)(
         const outputs = yield* sharedStack.deploy(
           Effect.gen(function* () {
             const front = yield* Front;
-            return { front: front.name, ports: front.ports };
+            const { name, stage } = yield* Stack;
+            return { front: front.name, ports: front.ports, stack: name, stage };
           }).pipe(Effect.provide(Lives)),
         );
         expect(outputs.front).toBeTruthy();
         baseUrl = publishedUrl(outputs.ports);
+        stackLabels = [`alchemy::stack=${outputs.stack}`, `alchemy::stage=${outputs.stage}`];
         yield* waitForReady(baseUrl);
       }),
       { timeout: 600_000 },
@@ -105,6 +110,69 @@ describe.skipIf(!!process.env.FAST)(
         expect((yield* get(`${baseUrl}/echo/again`)).value).toBe("echo again");
       }),
       { timeout: 600_000, exclusive: true },
+    );
+
+    // Swarm stops a task with SIGTERM, then SIGKILL after its grace period.
+    // A runner that ignored the signal was killed (exit 137) and left its
+    // registration behind for the other runners to time out.
+    test(
+      "a runner Swarm stops unregisters and exits cleanly",
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        const task = Effect.fn(function* (id: string) {
+          const filters = [...stackLabels, `alchemy::id=${id}`].flatMap((label) => [
+            "--filter",
+            `label=${label}`,
+          ]);
+          const service = (yield* docker.run([
+            ...["service", "ls", "--format", "{{.Name}}"],
+            ...filters,
+          ])).stdout;
+          expect(service).toBeTruthy();
+          const containers = (yield* docker.run([
+            "ps",
+            "-q",
+            "--filter",
+            `label=com.docker.swarm.service.name=${service}`,
+          ])).stdout.split("\n");
+          expect(containers[0]).toBeTruthy();
+          return containers[0]!;
+        });
+        const db = yield* task("ClusterPostgres");
+        const runner = yield* task("DefaultPool");
+        const addresses = docker
+          .run([
+            ...["exec", db, "psql", "-U", "postgres", "-d", "cluster", "-XAtc"],
+            "SELECT address FROM cluster_runners",
+          ])
+          .pipe(Effect.map(({ stdout }) => stdout.split("\n")));
+        const ips = (yield* docker.run([
+          "inspect",
+          "-f",
+          "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+          runner,
+        ])).stdout
+          .split(" ")
+          .filter(Boolean);
+        const registered = (rows: ReadonlyArray<string>) =>
+          rows.some((address) => ips.some((ip) => address.startsWith(`${ip}:`)));
+        expect(registered(yield* addresses)).toBe(true);
+
+        yield* docker.container.stop(runner);
+        expect((yield* docker.run(["wait", runner])).stdout).toBe("0");
+        expect((yield* docker.run(["logs", runner])).stdout).toContain(
+          "Effect Cluster runner completed.",
+        );
+        expect(registered(yield* addresses)).toBe(false);
+
+        // Swarm replaces the task; the pool serves again.
+        expect(
+          (yield* get(`${baseUrl}/echo/back`).pipe(
+            Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 30 }),
+          )).value,
+        ).toBe("echo back");
+      }).pipe(Effect.provide(Docker.DockerLive)),
+      { timeout: 180_000, exclusive: true },
     );
 
     test(
