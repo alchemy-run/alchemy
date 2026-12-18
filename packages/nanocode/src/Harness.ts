@@ -54,6 +54,15 @@ type Input = SendOptions & { readonly images?: readonly ImageAttachment[] };
 
 export interface ManagedSession extends EngineSession {
   readonly snapshot: Effect.Effect<Contracts.Snapshotted, HarnessError, RuntimeContext>;
+  readonly compact: Effect.Effect<Contracts.Compacted, HarnessError, RuntimeContext>;
+  readonly preconnect: Effect.Effect<void, HarnessError, RuntimeContext>;
+  readonly sideQuestion: (
+    question: string,
+  ) => Effect.Effect<Contracts.SideAnswer, HarnessError, RuntimeContext>;
+  /** Set thinking and service tier before the first turn. GateLog replays the original settings. */
+  readonly settings: (
+    settings: Contracts.RuntimeSettings,
+  ) => Effect.Effect<void, HarnessError, RuntimeContext>;
   readonly send: (text: string, options?: Input) => ReturnType<EngineSession["send"]>;
   readonly prompt: (text: string, options?: Input) => ReturnType<EngineSession["prompt"]>;
 }
@@ -62,6 +71,7 @@ interface Identity {
   id: string;
   model: string;
   native?: { provider: Contracts.ModelProvider; model: string };
+  settings?: Contracts.RuntimeSettings;
   active?: string;
   cancelling?: string;
   size: number;
@@ -412,6 +422,7 @@ function makeEngine(
             subagents: false,
             web_search: false,
           }),
+          ...entry.settings,
           tools: specs,
           workspace: workspace?.root,
         };
@@ -901,15 +912,54 @@ function makeEngine(
           start();
         }
       };
+      const idleSession = async () => {
+        if (inFlight || (await identity())?.active) return;
+        const session = await open();
+        if (!(await session.runtime.pending(name)).length) return session;
+      };
+      const requireIdle = async () => {
+        const session = await idleSession();
+        if (!session) throw new Error("Nanocode session is busy");
+        return session;
+      };
       return {
         snapshot: task(async () => {
-          const entry = await identity();
-          if (!entry) return { snapshot: false } as const;
-          if (inFlight || entry.active) return { busy: true } as const;
-          const { runtime } = await open();
-          if ((await runtime.pending(name)).length) return { busy: true } as const;
-          return runtime.snapshot();
+          if (!(await identity())) return { snapshot: false } as const;
+          const session = await idleSession();
+          return session ? session.runtime.snapshot() : ({ busy: true } as const);
         }),
+        compact: task(async () => {
+          const session = await idleSession();
+          if (!session) return { busy: true } as const;
+          // Reusing the compacted WASM instance can trap on the next turn lookup.
+          session.reusable = false;
+          return session.runtime.compact();
+        }),
+        preconnect: task(async () => (await requireIdle()).runtime.preconnect()),
+        sideQuestion: (question) =>
+          task(async () => {
+            if (!question.trim()) throw new Error("Expected a nonempty side question");
+            return (await requireIdle()).runtime.sideQuestion({ question });
+          }),
+        settings: (settings) =>
+          task(async () => {
+            const session = await requireIdle();
+            const { runtime, entry } = session;
+            if (!entry.native) throw new Error("Nanocode settings require a native model");
+            if (entry.size || entry.stopReason)
+              throw new Error("Configure Nanocode settings before the first turn");
+            const next = { ...entry.settings };
+            if (settings.thinking !== undefined) next.thinking = settings.thinking;
+            if (settings.service_tier !== undefined) next.service_tier = settings.service_tier;
+            try {
+              await runtime.settings(next);
+              await save({ ...entry, settings: next });
+              entry.settings = next;
+            } catch (error) {
+              session.reusable = false;
+              throw error;
+            }
+          }),
         exists: task(async () => !!(await identity())),
         open: (opts) =>
           task(async () => {

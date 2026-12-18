@@ -1,5 +1,5 @@
 import * as AI from "@alchemy.run/ai";
-import { Harness, HarnessLive } from "@alchemy.run/nanocode";
+import { Harness, HarnessLive, nativeModel } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -16,6 +16,7 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Scripted, scripted } from "./fixtures/Editor.ts";
+import modelWorker from "./fixtures/ModelWorker.ts";
 import { Canned, cannedLive } from "./fixtures/Notes.ts";
 import { Vision, vision, pixel, usage } from "./fixtures/Vision.ts";
 
@@ -63,7 +64,70 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       });
     }).pipe(Effect.provide(live));
   });
-  test.effect("reports a busy snapshot while the model owns the runtime", () =>
+  test.effect(
+    "retains native settings before the first turn and keeps side questions out of history",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* fs.makeTempFileScoped();
+        const efforts: string[] = [];
+        const model = nativeModel(Canned, {
+          provider: "claude",
+          model: "claude-haiku-5-5",
+          code_mode: false,
+          claude_orchestration: "direct",
+          dispatch: async (request) => {
+            const body = (await new globalThis.Response(
+              request.body instanceof Uint8Array ? request.body.slice() : request.body,
+            ).json()) as { output_config: { effort: string }; messages: unknown };
+            if (JSON.stringify(body.messages).includes("reject-turn")) {
+              return globalThis.Response.json(
+                { error: { type: "invalid_request_error", message: "Invalid input" } },
+                { status: 400 },
+              );
+            }
+            efforts.push(body.output_config.effort);
+            return modelWorker.fetch();
+          },
+        });
+        const live = () =>
+          Layer.mergeAll(HarnessLive, RuntimeContext.phantom, model).pipe(
+            Layer.provide(SqliteStorage(path)),
+          );
+        yield* Effect.gen(function* () {
+          const harness = yield* Harness({ models: [Canned] });
+          const failed = harness.session("failed");
+          expect(yield* Effect.flip(failed.prompt("reject-turn"))).toMatchObject({
+            _tag: "HarnessError",
+          });
+          const session = harness.session("settings");
+          yield* session.settings({ thinking: "medium" });
+          yield* session.settings({ thinking: "low" });
+          expect(yield* Effect.flip(session.settings({ service_tier: "priority" }))).toMatchObject({
+            _tag: "HarnessError",
+          });
+        }).pipe(Effect.provide(live()));
+        yield* Effect.gen(function* () {
+          const harness = yield* Harness({ models: [Canned] });
+          expect(
+            (yield* Effect.flip(harness.session("failed").settings({ thinking: "low" }))).message,
+          ).toContain("before the first turn");
+          const session = harness.session("settings");
+          yield* session.preconnect;
+          expect((yield* session.prompt("first")).text).toBe("split-ok");
+          expect(efforts).toEqual(["low"]);
+          expect((yield* Effect.flip(session.settings({ thinking: "high" }))).message).toContain(
+            "before the first turn",
+          );
+          const history = yield* session.history();
+          expect((yield* session.sideQuestion("What did you say?")).text).toBe("split-ok");
+          expect(yield* session.history()).toEqual(history);
+          expect(yield* session.compact).toEqual({ compacted: true });
+          expect((yield* session.prompt("after compaction")).text).toBe("split-ok");
+        }).pipe(Effect.provide(live()));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  );
+  test.effect("reports busy controls while the model owns the runtime", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
@@ -75,6 +139,12 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         const session = (yield* Harness({ models: [Canned] })).session("busy");
         const reply = yield* session.prompt("first-marker").pipe(Effect.forkChild);
         yield* Deferred.await(entered);
+        expect(yield* session.compact).toEqual({ busy: true });
+        expect((yield* Effect.flip(session.sideQuestion("busy"))).message).toContain("busy");
+        expect((yield* Effect.flip(session.preconnect)).message).toContain("busy");
+        expect((yield* Effect.flip(session.settings({ thinking: "low" }))).message).toContain(
+          "busy",
+        );
         expect(
           yield* session.snapshot.pipe(Effect.ensuring(Deferred.succeed(release, undefined))),
         ).toEqual({ busy: true });
@@ -122,9 +192,16 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       expect(
         yield* Effect.flip(harness.session("issue", { as: Owner.context("bob") }).open()),
       ).toMatchObject({ _tag: "HarnessError" });
-      expect(
-        yield* Effect.flip(harness.session("issue", { as: Owner.context("bob") }).snapshot),
-      ).toMatchObject({ _tag: "HarnessError" });
+      const other = harness.session("issue", { as: Owner.context("bob") });
+      for (const control of [
+        Effect.asVoid(other.snapshot),
+        Effect.asVoid(other.compact),
+        other.preconnect,
+        Effect.asVoid(other.sideQuestion("who")),
+        other.settings({ thinking: "low" }),
+      ]) {
+        expect((yield* Effect.flip(control)).message).toContain("identity");
+      }
       yield* session.delete;
       const next = harness.session("issue", { as: Owner.context("bob") });
       expect(yield* next.state(Calls)).toBe(0);
@@ -148,9 +225,13 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
             instructions: "Remember this.",
           });
           expect(yield* session.exists).toBe(false);
+          expect((yield* Effect.flip(session.settings({ thinking: "low" }))).message).toContain(
+            "native model",
+          );
           expect((yield* session.prompt("first-marker", { requestId: "one" })).text).toBe(
             "first-marker",
           );
+          expect((yield* session.sideQuestion("Repeat second-marker")).text).toBe("second-marker");
           expect(yield* session.snapshot).toEqual({ snapshot: true });
         }).pipe(Effect.provide(live()));
         yield* Effect.gen(function* () {

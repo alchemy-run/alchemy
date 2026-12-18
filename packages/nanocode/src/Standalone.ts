@@ -90,11 +90,21 @@ type Defaults<M, T> = {
 };
 
 export interface StandaloneSession extends Pick<
-  EngineSession,
-  "exists" | "steer" | "withdraw" | "interrupt" | "history" | "events" | "delete"
+  ManagedSession,
+  | "exists"
+  | "steer"
+  | "withdraw"
+  | "interrupt"
+  | "history"
+  | "events"
+  | "delete"
+  | "snapshot"
+  | "compact"
+  | "sideQuestion"
+  | "preconnect"
+  | "settings"
 > {
   state<S extends AnyThreadState>(declared: S): ThreadStateOf<S["spec"]["initial"], HarnessError>;
-  readonly snapshot: ManagedSession["snapshot"];
   readonly status: NonNullable<EngineSession["state"]>;
   open(): ReturnType<EngineSession["open"]>;
   send(text: string, options?: MessageOptions): ReturnType<EngineSession["send"]>;
@@ -264,6 +274,10 @@ export const Harness = <
             existing,
             (s) => s?.snapshot ?? Effect.succeed({ snapshot: false } as const),
           ),
+          compact: Effect.flatMap(get, (s) => s.compact),
+          preconnect: Effect.flatMap(get, (s) => s.preconnect),
+          sideQuestion: (question) => Effect.flatMap(get, (s) => s.sideQuestion(question)),
+          settings: (settings) => Effect.flatMap(get, (s) => s.settings(settings)),
           open: () => Effect.flatMap(get, (s) => s.open()),
           prompt: (text: string, opts?: MessageOptions) =>
             Effect.flatMap(get, (s) => s.prompt(...message(text, opts))),
