@@ -540,7 +540,26 @@ export interface ProcessTag<Service, Name extends string, As = never> extends Co
       ? TemplateStringsArray
       : NotDeclaredAs<Exclude<Acts<Refs[number]>, As>>,
     ...refs: Refs
-  ) => Layer.Layer<Service, never, Requires<Refs[number]> | Harness | DefaultModel>;
+  ) => ProcessLayer<Service, Name, As, Refs>;
+}
+
+/** A process layer a remote host can inspect without opening a local harness. */
+export interface ProcessLayer<
+  Service,
+  Name extends string,
+  As,
+  Refs extends readonly unknown[],
+> extends Layer.Layer<Service, never, Requires<Refs[number]> | Harness | DefaultModel> {
+  readonly process: ProcessTag<Service, Name, As>;
+  readonly "~refs"?: Refs;
+  readonly actorKeys: readonly string[];
+  readonly render: (mention: (ref: unknown) => string) => string;
+}
+
+function renderProcess(prose: Definition, mention: (ref: unknown) => string) {
+  return dedent(prose.strings)
+    .map((text, index) => (index < prose.refs.length ? text + mention(prose.refs[index]) : text))
+    .join("");
 }
 
 /**
@@ -1048,14 +1067,8 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           : [`\`${isMcpServer(tool) ? tool.serverName : engine.toolName(tool)}\``];
       return each(expanded.get(ref) ?? ref).join(", ");
     };
-    const render = (engine: Engine, prose: Definition): string => {
-      const strings = dedent(prose.strings);
-      return strings
-        .map((text, index) =>
-          index < prose.refs.length ? text + mentionOf(engine, prose.refs[index]) : text,
-        )
-        .join("");
-    };
+    const render = (engine: Engine, prose: Definition) =>
+      renderProcess(prose, (ref) => mentionOf(engine, ref));
 
     const follow =
       followable.length === 0
@@ -1638,7 +1651,7 @@ export const Process = (() =>
     name: string,
     options: {
       readonly description?: string;
-      readonly as?: ReadonlyArray<unknown>;
+      readonly as?: ReadonlyArray<Context.Key<any, any>>;
     },
   ) => {
     // oxlint-disable-next-line effecttsgo/service-not-as-class -- one tag per declared process, extended by the user's class
@@ -1660,12 +1673,16 @@ export const Process = (() =>
       processName: name,
       description: options.description,
       "~actsAs": (options.as ?? []).length > 0,
-      toLayer:
-        (layer: { readonly description: string }) =>
-        (strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) => {
+      toLayer(layer: { readonly description: string }) {
+        return (strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) => {
           const definition = define(name, layer.description, strings, refs);
-          return Layer.effect(key, compile(definition));
-        },
+          return Object.assign(Layer.effect(key, compile(definition)), {
+            process: this,
+            actorKeys: (options.as ?? []).map((tag) => tag.key),
+            render: (mention: (ref: unknown) => string) => renderProcess(definition, mention),
+          });
+        };
+      },
     });
     declared.set(key.key, Declared as unknown as DeclaredProcess);
     return Object.setPrototypeOf(Declared, key);

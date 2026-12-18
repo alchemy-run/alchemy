@@ -77,7 +77,10 @@ tools' handlers and middleware in the layer. Call `yield* currentToolCall`
 in a handler or middleware to read the runner's authority, grant and call ID.
 You can nest `AI.ToolGroup` entries in `tools`. Every tool name must be unique.
 The tool and the calling process share `AI.ThreadState` for that account and
-session. Use the in-process harness for tools that require `AI.Sandbox`.
+session. With `workspace: true`, a handler can yield `AI.Sandbox` to execute
+commands, read files and write files in the active session workspace. Nanocode
+owns the workspace lifetime. Without a workspace, operations fail with
+`SandboxError`.
 
 For an external write, store its receipt in a trusted ledger keyed by
 account, session and call ID. Supply `recover(call)` in the `ToolWorker`
@@ -228,8 +231,13 @@ provides the bearer inside the request handler.
 To select an allowed model, declare an `AI.Model` whose name matches the
 SDK model ID. Pass the tag to `process.start(key, { model: Fast })` for the
 initial choice. A later `session.prompt(text, { model: Other })` changes the
-selection for subsequent turns. Selection happens before dispatch. Model
-middleware requires an in-process harness.
+selection for subsequent turns. Selection happens before dispatch. Use
+`AgentSessions` below for models with middleware.
+
+The first history or status read on an agent indexes the native log in its
+session object. Later reads process new events and fetch at most 500 entries
+per page. Pass `page.next` as `after` with the same order to continue. A
+custom Split runner still uses the native event log directly.
 
 Use `session.state(MyState)` to share values with tools. The session object
 compares and swaps each update atomically. The runner reserves
@@ -238,6 +246,54 @@ POST requires write access for model selection and for all state operations,
 including reads. Treat state as caller-controlled data if you expose the
 runner to writers. Keep authorization decisions and payment receipts in
 a separate trusted store.
+
+### Deploy a declared process
+
+Export `AgentSessions` from its own Worker module. It renders the instructions
+from the process layer and registers the mentioned tools and models. The
+default model and all mentioned models use the same provider. Give each
+model ID one tag so it has one middleware policy.
+
+```ts
+import * as AI from "@alchemy.run/ai";
+import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
+import * as Layer from "effect/Layer";
+
+export class Notes extends AI.Process<Notes>()("Notes", {}) {}
+class Fast extends AI.Model<Fast>()("claude-haiku-5-5") {}
+const NotesLive = Notes.toLayer({ description: "Maintain notes" })`
+  Use ${AI.CodingTools} to keep notes in the workspace.
+`;
+
+export default AgentSessions("NotesAgent", NotesLive, {
+  main: import.meta.url,
+  provider: "claude",
+  model: Fast,
+  authority: Worker.ref("Authority"),
+}, Layer.empty);
+```
+
+Import the default export as `notes` and yield `notes.agent` in the stack.
+On the API Worker provide `notes.sessions({ credential })`. Supply tool
+handlers and middleware checks in the last argument to `AgentSessions`.
+The full `AI.CodingTools` group enables the workspace. A partial group is
+rejected because the native workspace exposes all its tools together.
+
+For a process declared with `as: [Owner]`, call
+`yield* process.start(key, { as: Owner.context(owner) })` from trusted API
+code. The private start binding stores only the declared request contexts.
+A retry with the same identity succeeds. Changing the identity requires
+deletion. The bearer still controls access to the account, so authorize
+the caller for the session key in the API Worker.
+
+The private tool Worker restores the identity for tool calls and runs model
+middleware around each HTTP dispatch. Guarded models require a transport
+that exposes each request. A persistent provider socket cannot supply that
+check and is refused. Client session sockets still work. See the
+[owner and model policy fixture](../integration-tests/test/Nanocode/fixtures/Declared.ts).
+
+### Bind a custom Split runner
 
 For a custom runner, provide `SplitSessions`
 on the API Worker. Bind `ACCESS_TOKEN` in that Worker's `env` as a secret.

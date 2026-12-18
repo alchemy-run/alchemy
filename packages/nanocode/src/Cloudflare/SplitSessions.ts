@@ -5,12 +5,19 @@ import {
   type SendOptions,
 } from "@alchemy.run/ai/Harness";
 import type { AnyModel } from "@alchemy.run/ai/Model";
-import type { ProcessService, ProcessTag, Session } from "@alchemy.run/ai/Process";
+import {
+  NotStarted,
+  type ProcessService,
+  type ProcessTag,
+  type Session,
+} from "@alchemy.run/ai/Process";
 import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import * as RequestContext from "alchemy/RequestContext";
 import { sanitizeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
+import type * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,6 +29,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
+import type { DeclaredProcess } from "../internal/declaredProcess.ts";
 import { stateStore, type Operation } from "../internal/sessionState.ts";
 import type { Snapshot } from "../internal/splitIndex.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
@@ -42,6 +50,8 @@ export interface SplitSessionsOptions<R> {
   readonly model: string;
   /** Agent allowlist. Enables persistent selection and shared AI.ThreadState. */
   readonly models?: readonly string[];
+  /** @internal Provided by AgentSessions. */
+  readonly declaration?: DeclaredProcess;
   /** Resolve the bearer from the current request on each operation. */
   readonly credential?: Effect.Effect<
     Redacted.Redacted<string>,
@@ -130,13 +140,20 @@ const unsupported = (what: string) =>
  * @layer
  * @provides AI.Process
  */
-export const SplitSessions = <Service, Name extends string, R>(
-  process: ProcessTag<Service, Name, never>,
+export const SplitSessions = <Service, Name extends string, R, As = never>(
+  process: ProcessTag<Service, Name, NoInfer<As>>,
   options: SplitSessionsOptions<R>,
 ) =>
   Layer.effect(
     process,
     Effect.gen(function* () {
+      const declaration = options.declaration;
+      const keys = declaration?.actorKeys ?? [];
+      if (
+        (declaration && declaration.name !== process.processName) ||
+        !!keys.length !== ("~actsAs" in process && !!process["~actsAs"])
+      )
+        throw new Error("Use AgentSessions with the declared process and its request context");
       const binding = sanitizeKey(`${process.processName}NanocodeRunner`);
       const secret = binding + "Token";
       if (!globalThis.__ALCHEMY_RUNTIME__) {
@@ -145,6 +162,16 @@ export const SplitSessions = <Service, Name extends string, R>(
         yield* worker.bind`${binding}`({
           bindings: [
             { type: "service", name: binding, service: runner.workerName },
+            ...(keys.length
+              ? [
+                  {
+                    type: "service" as const,
+                    name: binding + "Start",
+                    service: runner.workerName,
+                    entrypoint: "SessionStart",
+                  },
+                ]
+              : []),
             ...(options.bindToken
               ? [{ type: "secret_text" as const, name: secret, text: options.bindToken }]
               : []),
@@ -180,7 +207,11 @@ export const SplitSessions = <Service, Name extends string, R>(
         body?: unknown,
         stream = false,
       ) => {
-        const fetcher = (env as Record<string, Fetcher | undefined>)[binding];
+        const start = path === "start";
+        const fetcher = (env as Record<string, Fetcher | undefined>)[
+          start ? binding + "Start" : binding
+        ];
+        if (start) path = "alchemy";
         if (!fetcher) throw new Error("Missing service binding " + binding);
         const name = encodeURIComponent(process.processName + "/" + key);
         return fetcher.fetch(
@@ -238,13 +269,20 @@ export const SplitSessions = <Service, Name extends string, R>(
           if (response.status !== 200) return yield* refused(response.status, response.text);
           return response.json.result as string | boolean | undefined;
         });
-      const select = (key: string, tag?: AnyModel, change = false) =>
+      const validate = (tag?: AnyModel) =>
         Effect.gen(function* () {
           const model = tag?.modelName ?? options.model;
-          if (tag?.middleware.length)
+          if (tag && declaration && !declaration.models.includes(tag))
+            return yield* harnessError(new ModelUnavailable({ model }));
+          if (!declaration && tag?.middleware.length)
             return yield* unsupported("model middleware on a remote runner");
           if (!(options.models ?? [options.model]).includes(model))
             return yield* harnessError(new ModelUnavailable({ model }));
+          return model;
+        });
+      const select = (key: string, tag?: AnyModel, change = false) =>
+        Effect.gen(function* () {
+          const model = yield* validate(tag);
           if (!options.models || options.models.length === 1) return model;
           const chosen = yield* state(key, { op: change ? "change" : "select", model });
           if (typeof chosen !== "string" || !options.models.includes(chosen))
@@ -404,6 +442,12 @@ export const SplitSessions = <Service, Name extends string, R>(
         delivery: "send" | "steer" | "prompt" = "send",
       ) =>
         Effect.gen(function* () {
+          if (keys.length) {
+            const response = yield* request(key, "GET", "alchemy");
+            if (response.status === 412)
+              return yield* new NotStarted({ process: process.processName, key });
+            if (response.status !== 200) return yield* refused(response.status, response.text);
+          }
           const model = yield* select(key, given?.model, !!given?.model);
           const requestId = given?.requestId ?? SecureRandom.uuidV4Unsafe();
           // The SDK accepts steers for an idle session while its lease is warm.
@@ -571,8 +615,20 @@ export const SplitSessions = <Service, Name extends string, R>(
         };
       };
 
-      const service: ProcessService<never> = {
-        start: (key, given) => Effect.asVoid(select(key, given?.model)),
+      const service: ProcessService<As> = {
+        start: (key: string, given?: { model?: AnyModel; as?: Context.Context<never> }) =>
+          Effect.gen(function* () {
+            if (!keys.length) return yield* Effect.asVoid(select(key, given?.model));
+            const model = yield* validate(given?.model);
+            const context = given?.as;
+            if (!context || keys.some((k) => !context.mapUnsafe.has(k)))
+              return yield* refused(403, "");
+            const captured = yield* RequestContext.capture.pipe(Effect.provideContext(context));
+            if (keys.some((k) => !Object.hasOwn(captured, k))) return yield* refused(403, "");
+            const actor = Object.fromEntries(keys.map((k) => [k, captured[k]]));
+            const response = yield* request(key, "POST", "start", { actor, model });
+            if (response.status !== 204) return yield* refused(response.status, response.text);
+          }),
         get: session,
         delete: (key) =>
           options.deleteSessions

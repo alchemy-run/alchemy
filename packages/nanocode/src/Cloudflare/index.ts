@@ -27,3 +27,4 @@ export const DurableObjectStorage = (
 export { Split, type SplitProps } from "./Split.ts";
 export { Agent, type AgentProps, type AgentEgress } from "./Agent.ts";
 export { ToolWorker, currentToolCall } from "./ToolWorker.ts";
+export { AgentSessions } from "./AgentSessions.ts";

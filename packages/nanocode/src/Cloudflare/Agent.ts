@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { Contracts } from "nanocode-ts";
 import type { create } from "nanocode-ts/cloudflare/sandbox";
+import type { ProcessSettings } from "../internal/declaredProcess.ts";
 import { bedrockEndpoint, credentialName } from "../internal/endpoints.ts";
 import type { CatalogModel } from "../Models.ts";
 import { Split, type SplitProps } from "./Split.ts";
@@ -86,6 +87,8 @@ export type AgentSettings = Pick<
   provider: Contracts.ModelProvider;
   model: string;
   models: string[];
+  process?: ProcessSettings;
+  guardModels?: boolean;
   workspace?: Shell;
   region?: string;
   tools?: Contracts.HostTool[];
@@ -108,7 +111,7 @@ export type AgentSettings = Pick<
  * });
  * ```
  */
-export const Agent = (id: string, props: AgentProps) => {
+export const Agent = <As = never>(id: string, props: AgentProps) => {
   const { provider, model } =
     typeof props.model === "string"
       ? { provider: props.provider!, model: props.model }
@@ -128,6 +131,8 @@ export const Agent = (id: string, props: AgentProps) => {
       }),
     ]),
   ];
+  const declaration = Effect.isEffect(props.tools) ? props.tools.declaration : undefined;
+  const guardModels = declaration?.models.some((model) => model.middleware.length > 0);
   const deploy = Effect.gen(function* () {
     const {
       token,
@@ -190,8 +195,19 @@ export const Agent = (id: string, props: AgentProps) => {
       : undefined;
     if (tools && stateBinding) {
       const scriptName = (yield* Worker.ref(id + "Objects")).workerName;
+      const runner = guardModels ? yield* Worker.ref(id) : undefined;
       yield* tools.worker.bind`${stateBinding}`({
         bindings: [
+          ...(runner
+            ? [
+                {
+                  type: "service" as const,
+                  name: "MODEL_EGRESS",
+                  service: runner.workerName,
+                  entrypoint: "ModelEgress",
+                },
+              ]
+            : []),
           {
             type: "durable_object_namespace",
             name: stateBinding,
@@ -213,6 +229,8 @@ export const Agent = (id: string, props: AgentProps) => {
       provider,
       model,
       models,
+      guardModels,
+      process: declaration && { name: declaration.name, actorKeys: declaration.actorKeys },
       instructions,
       maxTokens,
       workspace: workspace ? shell : undefined,
@@ -310,13 +328,14 @@ export const Agent = (id: string, props: AgentProps) => {
   });
   return Object.assign(deploy, {
     sessions<Service, Name extends string>(
-      process: ProcessTag<Service, Name, never>,
+      process: ProcessTag<Service, Name, As>,
       options: Pick<SplitSessionsOptions<never>, "turn" | "timeout" | "token" | "credential"> = {},
     ) {
       if (props.authority && !options.token && !options.credential)
         throw new Error("Provide a caller token for the Nanocode authority");
-      return SplitSessions(process, {
+      return SplitSessions<Service, Name, never, As>(process, {
         ...options,
+        declaration,
         runner: Worker.ref(id),
         provider,
         model,

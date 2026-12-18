@@ -1,8 +1,12 @@
 export default {
   async fetch(request?: Request) {
     const body = (await request?.text()) ?? "";
-    const tool =
-      !body.includes("check-private-tools") || body.includes("confirmed-record")
+    const declared = body.includes("declared-instructions");
+    const tool = declared
+      ? body.includes("tool_result")
+        ? undefined
+        : "whoami"
+      : !body.includes("check-private-tools") || body.includes("confirmed-record")
         ? undefined
         : body.includes("found-record")
           ? "confirm"
@@ -31,7 +35,14 @@ export default {
         index: 0,
         delta: tool
           ? { type: "input_json_delta", partial_json: "{}" }
-          : { type: "text_delta", text: "split-ok" },
+          : {
+              type: "text_delta",
+              text: declared
+                ? body.includes("owner-alice")
+                  ? "verified"
+                  : "incorrect"
+                : "split-ok",
+            },
       },
       { type: "content_block_stop", index: 0 },
       {

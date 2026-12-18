@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as Output from "alchemy/Output";
@@ -7,6 +8,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 
 class Notes extends AI.Process<Notes>()("team-notes.v1", {}) {}
@@ -234,5 +236,42 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         ),
       );
     },
+  );
+});
+
+describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
+  class Fast extends AI.Model<Fast>()("claude-haiku-5-5") {}
+  const options = {
+    main: import.meta.url,
+    provider: "claude" as const,
+    model: Fast,
+    token: Redacted.make("test"),
+  };
+  const notes = Notes.toLayer({ description: "Notes" });
+  test.effect("requires the whole workspace group and one policy per model ID", () =>
+    Effect.sync(() => {
+      class Other extends AI.Model<Other>()("claude-haiku-5-5") {}
+      expect(() => AgentSessions("Notes", notes`Use ${AI.Read}.`, options, Layer.empty)).toThrow(
+        "AI.CodingTools",
+      );
+      expect(() => AgentSessions("Notes", notes`Use ${Other}.`, options, Layer.empty)).toThrow(
+        "Conflicting Nanocode model",
+      );
+      expect(() =>
+        AgentSessions(
+          "Notes",
+          notes`Use ${AI.CodingTools}.`,
+          { ...options, workspace: false },
+          Layer.empty,
+        ),
+      ).toThrow("AI.CodingTools");
+      const declared = AgentSessions(
+        "Notes",
+        notes`Use ${AI.CodeMode(AI.CodingTools)} on ${Fast}.`,
+        options,
+        Layer.empty,
+      );
+      expect(declared.definitions).toEqual([]);
+    }),
   );
 });
