@@ -17,6 +17,7 @@ export * from "./DeleteObject.ts";
 export * from "./DeleteObjectHttp.ts";
 export * from "./GetObject.ts";
 export * from "./GetObjectHttp.ts";
+export { ResourceDeletionPending } from "./GraphQL.ts";
 export * from "./HeadObject.ts";
 export * from "./HeadObjectHttp.ts";
 export * from "./ListObjectsV2.ts";
