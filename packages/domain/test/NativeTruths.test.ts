@@ -14,6 +14,19 @@ import * as Effect from "effect/Effect";
 // false, and one it checks through every model is true. What a proof makes of an expression
 // is what JavaScript makes of it, or one of these says so.
 
+/** Every way of proving but the one that has the solver find what a rule rests on. */
+const STEPS = [
+  "own",
+  "relations",
+  "whole",
+  "each",
+  "across",
+  "tally",
+  "settled",
+  "kinds",
+  "decisions",
+];
+
 const dir = new URL("./fixtures/.truths/", import.meta.url);
 const written = new URL("./fixtures/truths.json", import.meta.url);
 
@@ -239,6 +252,18 @@ it.effect(
               limit: 50_000,
             });
             const wrong: Array<string> = [...(report.refuted ?? [])];
+            // What is written down is what is proved step by step, which is the same
+            // whatever solver answers. What a solver finds for a rule to rest on is held
+            // to the truth above like the rest, and not written down: one version of a
+            // solver finds what another gives up on.
+            const steady = yield* Native.check(module[name] as never, {
+              source,
+              apis: [module[`${name}Api`]] as never,
+              scope: { numbers: [-3, -2, -1, 0, 1, 2, 3] },
+              limit: 1,
+              passes: STEPS,
+            });
+            wrong.push(...(steady.refuted ?? []));
             let stood = "";
             let ways = 0;
             report.rules.forEach((rule, at) => {
@@ -253,7 +278,13 @@ it.effect(
               if (rule.standing === "checked" && rule.unproved === undefined)
                 wrong.push(`${name} ${rule.name} is not proved, and does not say why`);
               if (rule.unproved?.includes("ways through it")) ways++;
-              stood += rule.standing === "proved" ? "p" : so ? "t" : "b";
+              const stepped = steady.rules[at]!.standing === "proved";
+              if (stepped && !so)
+                wrong.push(`${name} ${rule.name} is proved step by step, and a state breaks it`);
+              // What the steps prove, every way of proving together proves too.
+              if (stepped && rule.standing !== "proved")
+                wrong.push(`${name} ${rule.name} is proved step by step, and not by every way`);
+              stood += stepped ? "p" : so ? "t" : "b";
             });
             if ((report.unread ?? []).length > 0)
               wrong.push(`${name} has what the engine did not run: ${report.unread![0]}`);
