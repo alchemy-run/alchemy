@@ -70,6 +70,8 @@ export default Alchemy.Stack(
                   [`${issuer}:aud`]: AUDIENCE,
                   [`${issuer}:sub`]: `worker:${workerId}`,
                 },
+                // Only a `federated_credential` binding's tokens name a role.
+                Bool: { "sts:RoleAuthorizedByIdp": "true" },
               })),
             ),
           },

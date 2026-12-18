@@ -115,6 +115,8 @@ export type FederatedCredentialBinding = Binding.Binding<
  *               [`${issuer}:aud`]: "sts.amazonaws.com",
  *               [`${issuer}:sub`]: `worker:${workerId}`,
  *             },
+ *             // Only a `federated_credential` binding's tokens name a role.
+ *             Bool: { "sts:RoleAuthorizedByIdp": "true" },
  *           })),
  *         ),
  *       },
